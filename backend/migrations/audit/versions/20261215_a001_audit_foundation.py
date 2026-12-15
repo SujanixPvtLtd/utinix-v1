@@ -1,10 +1,9 @@
-"""audit foundation: hash-chained audit events, tool-call audit, roles (database utinix_audit)
+"""audit foundation: hash-chained audit events and roles (database utinix_audit)
 
-AD-MO-05 audit log (180-day store, I-11) and CO-10 tool-call audit. Every event is chained to
-the previous one of its org: a trigger sets `seq`, `prev_hash` and `hash`, so an edited, deleted
-or reordered row breaks the chain and `audit.verify_chain()` reports where. Writers may only
-INSERT; nobody may UPDATE, DELETE or TRUNCATE; retention drops whole monthly partitions.
-Rows carry HMACs, codes and ids, never content (I-1).
+AD-MO-05 audit log (180-day store, I-11). A trigger chains each event to the previous one of its
+org (`seq`, `prev_hash`, `hash`), so an edited, deleted or reordered row breaks the chain and
+`audit.verify_chain()` says where. Writers only INSERT; nobody may UPDATE, DELETE or TRUNCATE;
+retention drops monthly partitions. Rows carry HMACs, codes and ids, never content (I-1).
 """
 
 from __future__ import annotations
@@ -47,20 +46,6 @@ CREATE TABLE audit.audit_event (
 CREATE TABLE audit.audit_event_default PARTITION OF audit.audit_event DEFAULT;
 CREATE INDEX audit_event_chain ON audit.audit_event (org_id, seq);
 CREATE INDEX audit_event_object ON audit.audit_event (org_id, object_type, object_id, at);
-CREATE TABLE audit.tool_call_audit (
-    id uuid NOT NULL DEFAULT gen_random_uuid(),
-    org_id uuid NOT NULL,
-    at timestamptz NOT NULL DEFAULT now(),
-    run_id uuid NOT NULL,
-    tool text NOT NULL CHECK (tool ~ '^[a-z][a-z0-9_.]{1,79}$'),
-    args_sha256 text NOT NULL CHECK (args_sha256 ~ '^[0-9a-f]{64}$'),
-    outcome text NOT NULL CHECK (outcome IN ('success', 'denied', 'failure', 'timeout')),
-    latency_ms integer NOT NULL CHECK (latency_ms >= 0),
-    actor_hmac text CHECK (actor_hmac ~ '^[A-Za-z0-9_=+/-]{16,128}$'),
-    PRIMARY KEY (id, at)
-) PARTITION BY RANGE (at);
-CREATE TABLE audit.tool_call_audit_default PARTITION OF audit.tool_call_audit DEFAULT;
-
 -- Canonical form: a JSON array, so no field can smuggle a separator into its neighbour.
 CREATE FUNCTION audit.event_hash(e audit.audit_event) RETURNS text
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
@@ -95,10 +80,6 @@ CREATE TRIGGER audit_event_append_only BEFORE UPDATE OR DELETE ON audit.audit_ev
     FOR EACH ROW EXECUTE FUNCTION audit.refuse_change();
 CREATE TRIGGER audit_event_no_truncate BEFORE TRUNCATE ON audit.audit_event
     FOR EACH STATEMENT EXECUTE FUNCTION audit.refuse_change();
-CREATE TRIGGER tool_call_append_only BEFORE UPDATE OR DELETE ON audit.tool_call_audit
-    FOR EACH ROW EXECUTE FUNCTION audit.refuse_change();
-CREATE TRIGGER tool_call_no_truncate BEFORE TRUNCATE ON audit.tool_call_audit
-    FOR EACH STATEMENT EXECUTE FUNCTION audit.refuse_change();
 
 -- First broken sequence number for an org, or NULL when the whole chain and its head check out.
 CREATE FUNCTION audit.verify_chain(p_org uuid) RETURNS bigint
@@ -130,7 +111,7 @@ DECLARE
     v_created integer := 0;
     v_name text;
 BEGIN
-    IF p_table NOT IN ('audit.audit_event', 'audit.tool_call_audit') THEN
+    IF p_table NOT IN ('audit.audit_event') THEN
         RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'ensure_month_partitions: not allowed';
     END IF;
     FOR i IN 0 .. greatest(p_months, 1) - 1 LOOP
@@ -145,8 +126,6 @@ BEGIN
     RETURN v_created;
 END $$;
 SELECT audit.ensure_month_partitions('audit.audit_event', (now() - interval '1 month')::date, 5);
-SELECT audit.ensure_month_partitions('audit.tool_call_audit',
-                                     (now() - interval '1 month')::date, 5);
 """
 
 COMMENTS: dict[str, dict[str, str]] = {
@@ -165,13 +144,6 @@ COMMENTS: dict[str, dict[str, str]] = {
         "outcome": "AUD: success, denied or failure", "request_id": "AUD: request id",
         "details": "AUD: codes and ids only, never content (I-1)",
         "prev_hash": "AUD: hash of the previous event", "hash": "AUD: hash of this event",
-    },
-    "tool_call_audit": {
-        "id": "AUD: identifier", "org_id": "ORG: organisation; RLS key",
-        "at": "AUD: call time; partition key", "run_id": "AUD: agent run",
-        "tool": "AUD: tool name", "args_sha256": "AUD: digest of the arguments, not the arguments",
-        "outcome": "AUD: success, denied, failure or timeout", "latency_ms": "AUD: duration",
-        "actor_hmac": "PER: keyed hash of the user the run acts for",
     },
 }  # fmt: skip
 
@@ -197,12 +169,12 @@ def upgrade() -> None:
     op.execute("GRANT EXECUTE ON FUNCTION audit.event_hash(audit.audit_event) "
                "TO utinix_audit_chain, utinix_auditor")  # fmt: skip
     op.execute("ALTER FUNCTION audit.chain_event() OWNER TO utinix_audit_chain")
-    op.execute("GRANT INSERT ON audit.audit_event, audit.tool_call_audit TO utinix_audit_writer")
+    op.execute("GRANT INSERT ON audit.audit_event TO utinix_audit_writer")
     op.execute("GRANT EXECUTE ON FUNCTION audit.ensure_month_partitions(text, date, int) "
                "TO utinix_audit_writer")  # fmt: skip
     op.execute("GRANT SELECT ON ALL TABLES IN SCHEMA audit TO utinix_auditor")
     op.execute("GRANT EXECUTE ON FUNCTION audit.verify_chain(uuid) TO utinix_auditor")
-    for table in ("audit_event", "tool_call_audit"):
+    for table in ("audit_event",):
         op.execute(f"ALTER TABLE audit.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE audit.{table} FORCE ROW LEVEL SECURITY")
         op.execute(f"CREATE POLICY {table}_write ON audit.{table} FOR INSERT "
