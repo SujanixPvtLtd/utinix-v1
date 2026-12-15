@@ -20,9 +20,14 @@ datasources:
     type: tempo
     url: http://127.0.0.1:13200
     jsonData:
-      tracesToLogsV2: {datasourceUid: loki, filterByTraceID: true, spanStartTimeShift: "-5m", spanEndTimeShift: "5m"}
+      # trace_id is Loki structured metadata, not text in the line, so a line filter finds nothing.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        customQuery: true
+        query: '{service_name=~"utinix.*"} | trace_id="$${__trace.traceId}"'
       tracesToMetrics: {datasourceUid: prom}
-      serviceMap: {datasourceUid: prom}
   - name: Alertmanager
     uid: am
     type: alertmanager

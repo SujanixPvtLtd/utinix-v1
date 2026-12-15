@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -16,9 +17,21 @@ from opentelemetry.sdk.trace.export import (
     SpanExportResult,
 )
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
-from opentelemetry.trace import Span, SpanKind, Status, StatusCode
+from opentelemetry.trace import (
+    Span,
+    SpanContext,
+    SpanKind,
+    Status,
+    StatusCode,
+    TraceState,
+)
 
-from utinix.pulse.attributes import clean
+from utinix.pulse.attributes import REDACTED, clean
+
+# Span names are constants ("model.reason") or "METHOD /route/{template}"; anything else is
+# treated as content and replaced.
+_SPAN_NAME = re.compile(r"^(?:[A-Z_]{1,10} )?[A-Za-z0-9_.:/{}\-]{1,100}$")
+_LONG_DIGITS = re.compile(r"\d{6,}")
 
 _TRACER_NAME = "utinix"
 
@@ -43,11 +56,23 @@ class AllowlistSpanExporter(SpanExporter):
         return self._inner.force_flush(timeout_millis)
 
 
+def _safe_name(name: str) -> str:
+    ok = _SPAN_NAME.fullmatch(name) and not _LONG_DIGITS.search(name)
+    return name if ok else REDACTED
+
+
+def _no_state(ctx: SpanContext | None) -> SpanContext | None:
+    """Same ids, empty tracestate: the header is client-supplied free text."""
+    if ctx is None:
+        return None
+    return SpanContext(ctx.trace_id, ctx.span_id, ctx.is_remote, ctx.trace_flags, TraceState())
+
+
 def _scrub(span: ReadableSpan) -> ReadableSpan:
     return ReadableSpan(
-        name=span.name,
-        context=span.context,
-        parent=span.parent,
+        name=_safe_name(span.name),
+        context=_no_state(span.context),
+        parent=_no_state(span.parent),
         resource=span.resource,
         attributes=clean(dict(span.attributes or {})),
         events=(),

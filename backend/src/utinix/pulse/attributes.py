@@ -45,13 +45,16 @@ ALLOWED_KEYS = frozenset(
 
 # An identifier, route template, model id or enum value: no spaces, no free text.
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:/{}\-]{1,80}$")
+# Six or more digits in a row look like an Aadhaar, phone or consumer number (I-6); no allowed
+# field legitimately holds one as text (numbers are sent as numbers).
+_LONG_DIGITS = re.compile(r"\d{6,}")
 REDACTED = "redacted"
 
 
 def safe_value(value: object) -> Scalar:
     if isinstance(value, bool | int | float):
         return value
-    if isinstance(value, str) and _SAFE_VALUE.fullmatch(value):
+    if isinstance(value, str) and _SAFE_VALUE.fullmatch(value) and not _LONG_DIGITS.search(value):
         return value
     return REDACTED
 

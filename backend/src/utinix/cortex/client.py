@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any, Literal, cast
@@ -55,6 +56,11 @@ _DEFAULT_RERANK_INSTRUCTION = (
     "Given a staff question about utility policy, judge whether the passage answers it"
 )
 _EMBED_BATCH = 128
+# Chat-template control tokens (<|im_end|> and friends). A passage containing them could rewrite
+# the hand-built Qwen3 rerank prompt around it and inflate its own score, so they are removed.
+_SPECIAL_TOKEN = re.compile(r"<\|[^|<>]{1,40}\|>")
+# Finish reasons that mean the model ended the answer itself (stop) or hit the token cap (length).
+_COMPLETE = frozenset({"stop", "length"})
 
 type _Json = dict[str, Any]
 
@@ -145,9 +151,15 @@ class VLLMCortex:
             "stream_options": {"include_usage": True},
             "chat_template_kwargs": {"enable_thinking": cfg.thinking},
         }
-        if cfg.thinking and cfg.thinking_budget is not None:
-            body["thinking_token_budget"] = cfg.thinking_budget
         limit = max_tokens if max_tokens is not None else cfg.max_tokens
+        if cfg.thinking and cfg.thinking_budget is not None:
+            if limit is not None and limit <= cfg.thinking_budget:
+                # Hidden thinking would use every token and the caller would get an empty answer.
+                msg = (
+                    f"{name}: max_tokens {limit} must exceed thinking_budget {cfg.thinking_budget}"
+                )
+                raise ValueError(msg)
+            body["thinking_token_budget"] = cfg.thinking_budget
         if limit is not None:
             body["max_tokens"] = min(limit, cfg.max_tokens) if cfg.max_tokens else limit
         if cfg.temperature is not None:
@@ -183,10 +195,13 @@ class VLLMCortex:
                 async for chunk in state.chunks(response.aiter_lines()):
                     for text in state.apply(chunk):
                         yield TextDelta(text)
+            state.check_complete()
             outcome = "ok"
             yield Finished(state.finish_reason, state.usage, state.model)
-        except GeneratorExit:
-            outcome = "cancelled"  # the caller stopped reading; closing the stream aborts the job
+        except (GeneratorExit, asyncio.CancelledError):
+            # The caller stopped reading or its task was cancelled (user closed the stream);
+            # closing the HTTP stream aborts the vLLM job.
+            outcome = "cancelled"
             raise
         except (TimeoutError, httpx.TimeoutException) as exc:
             outcome = "timeout"
@@ -271,6 +286,10 @@ class VLLMCortex:
         except CortexError as exc:
             outcome = exc.outcome
             raise
+        except (KeyError, TypeError, ValueError) as exc:
+            err = InvalidModelOutput(f"{name}: malformed embeddings response")
+            outcome = err.outcome
+            raise err from exc
         finally:
             self._record(
                 alias="embed",
@@ -288,9 +307,15 @@ class VLLMCortex:
             return []
         name, _server, cfg = self._resolve("rerank", ServerKind.RERANK)
         if cfg.rerank_format == "qwen3":
+            # The Qwen3 prompt is built here, so the rerank server must run WITHOUT
+            # --chat-template (vLLM suggests one at start-up); with it the template is applied
+            # twice and scores degrade silently.
             instruction = cfg.rerank_instruction or _DEFAULT_RERANK_INSTRUCTION
+            query = _SPECIAL_TOKEN.sub(" ", query)
             q = f"{_QWEN3_RERANK_PREFIX}<Instruct>: {instruction}\n<Query>: {query}\n"
-            docs = [f"<Document>: {d}{_QWEN3_RERANK_SUFFIX}" for d in documents]
+            docs = [
+                f"<Document>: {_SPECIAL_TOKEN.sub(' ', d)}{_QWEN3_RERANK_SUFFIX}" for d in documents
+            ]
         else:
             q, docs = query, list(documents)
         body: _Json = {"model": name, "query": q, "documents": docs}
@@ -299,7 +324,7 @@ class VLLMCortex:
         start = time.monotonic()
         outcome: Outcome = "error"
         try:
-            payload = await self._post_json(name, "/v1/rerank", body, cfg.total_timeout_s)
+            payload = await self._post_json(name, "/rerank", body, cfg.total_timeout_s)
             hits = [
                 RerankHit(int(r["index"]), float(r["relevance_score"]))
                 for r in cast(list[_Json], payload.get("results") or [])
@@ -312,6 +337,10 @@ class VLLMCortex:
         except CortexError as exc:
             outcome = exc.outcome
             raise
+        except (KeyError, TypeError, ValueError) as exc:
+            err = InvalidModelOutput(f"{name}: malformed rerank response")
+            outcome = err.outcome
+            raise err from exc
         finally:
             self._record(
                 alias="rerank",
@@ -351,6 +380,7 @@ class _StreamState:
         self.model = server
         self.usage = Usage()
         self.finish_reason = "unknown"
+        self.done = False
         self.first_token_ms: float | None = None
         self._start = time.monotonic()
         self._total_s = total_s
@@ -358,6 +388,16 @@ class _StreamState:
 
     def elapsed_ms(self) -> float:
         return (time.monotonic() - self._start) * 1000
+
+    def check_complete(self) -> None:
+        """A stream that closed early (server restart, proxy cut) or was aborted is a failure,
+        never a short answer that looks complete."""
+        if not self.done or self.finish_reason == "unknown":
+            raise ModelUnavailable(f"{self.server}: stream ended before the answer finished")
+        if self.finish_reason == "abort":
+            raise ModelUnavailable(f"{self.server}: generation aborted by the server")
+        if self.finish_reason not in _COMPLETE:
+            raise InvalidModelOutput(f"{self.server}: unexpected finish {self.finish_reason!r}")
 
     async def chunks(self, lines: AsyncIterator[str]) -> AsyncIterator[_Json]:
         while True:
@@ -367,11 +407,12 @@ class _StreamState:
             try:
                 line = await asyncio.wait_for(anext(lines), timeout=remaining)
             except StopAsyncIteration:
-                return
+                return  # check_complete() decides whether the answer actually finished
             if not line.startswith("data:"):
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                self.done = True
                 return
             chunk = _parse_chunk(data, self.server)
             if "error" in chunk:

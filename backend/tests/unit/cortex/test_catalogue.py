@@ -166,3 +166,25 @@ def test_thinking_budget_must_leave_room_for_answer(
     data["aliases"]["draft"]["thinking_budget"] = data["aliases"]["draft"]["max_tokens"]
     with pytest.raises(CatalogueError, match="leave room"):
         load_catalogue(_write(tmp_path, data))
+
+
+def test_thinking_alias_needs_a_reasoning_parser(
+    tmp_path: Path, catalogue_raw: dict[str, Any]
+) -> None:
+    catalogue_raw["servers"]["reason"].pop("reasoning_parser")
+    with pytest.raises(CatalogueError, match="reasoning_parser"):
+        load_catalogue(_write(tmp_path, catalogue_raw))
+
+
+def test_first_token_deadline_cannot_exceed_total(
+    tmp_path: Path, catalogue_raw: dict[str, Any]
+) -> None:
+    catalogue_raw["aliases"]["reason"]["first_token_timeout_s"] = 999
+    with pytest.raises(CatalogueError, match="first_token_timeout_s"):
+        load_catalogue(_write(tmp_path, catalogue_raw))
+
+
+def test_rerank_server_must_pin_kv_cache(tmp_path: Path, catalogue_raw: dict[str, Any]) -> None:
+    catalogue_raw["servers"]["rerank"].pop("kv_cache_gib")
+    with pytest.raises(CatalogueError, match="kv_cache_gib"):
+        load_catalogue(_write(tmp_path, catalogue_raw))

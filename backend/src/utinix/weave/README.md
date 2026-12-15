@@ -17,7 +17,7 @@ text itself (Shield does).
 |---|---|---|
 | consumes | `RetrievalPort.retrieve(principal, text, as_of)` | Vault (Indra) |
 | consumes | rerank + pack (`lens` port) | Lens (Narashimha) |
-| consumes | `ChatModelPort.stream(alias, messages, json_schema)` | Cortex (Lourdu Raju) via Conduit |
+| consumes | `ChatModelPort.stream(alias: ChatAlias, messages, *, output: OutputSchema \| None = None, max_tokens: int \| None = None)` and `complete(...)` with the same arguments | Cortex (Lourdu Raju) via Conduit |
 | consumes | `shield.mask`, `shield.check_input`, `shield.check_output` | Shield (Kartick) |
 | consumes | `keystone.current_user()` | Keystone (Rajesh) |
 | offers | `/api/v1` chat endpoints and the SSE stream | to Converse chat (Ajith) |

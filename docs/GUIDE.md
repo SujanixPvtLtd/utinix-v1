@@ -14,11 +14,11 @@ Every layer has one home. Stay inside it; reach other layers only through their 
 | Weave | Madhan | `backend/src/utinix/{weave,api,agents,notify}/` | those + `contracts/openapi`, `contracts/sse` |
 | Lens | Narashimha | `backend/src/utinix/lens/` | `lens/` |
 | Vault | Indra | `backend/src/utinix/vault/`, `backend/migrations/` | those + `tests/leak/` |
-| Cortex + Forge | Lourdu Raju | `backend/src/utinix/cortex/`, `deploy/cortex/`, `deploy/charts/model-servers/` | those |
+| Cortex + Forge | Lourdu Raju | `backend/src/utinix/cortex/`, `deploy/cortex/` | those |
 | Conduit | Dasharatha | `backend/src/utinix/conduit/` | `conduit/` |
 | Keystone | Rajesh | `backend/src/utinix/keystone/` | those + `audit/`, `docs/threat-model/` |
 | Shield + Proof | Kartick | `backend/src/utinix/{shield,proof_runtime,policy}/`, `evals/` | those + `contracts/policy` |
-| Pulse | Lourdu Raju, Indra | `backend/src/utinix/{pulse,audit}/`, `deploy/observability/` | those |
+| Pulse | Lourdu Raju, Indra | `backend/src/utinix/{pulse,audit}/`, `deploy/pulse/` | those |
 | Bedrock | Lourdu Raju | `deploy/`, `.github/`, `Makefile`, `backend/src/utinix/config/` | those |
 | Relay | Joel, Ajith | `backend/src/utinix/relay/` | `relay/` |
 
@@ -33,11 +33,16 @@ Issue (feature ID + acceptance criteria)
   -> branch  feat/CH-32-grounded-citations                 (lives <= 2 days)
   -> code + tests against fakes; make fmt; make ci         (green locally first)
   -> PR <= 400 lines, Conventional title, template filled  (pr-size, conventional-title)
-  -> CI on the Spark B runner                              (ci-ok)
+  -> CI on GitHub-hosted arm64 runners                     (ci-ok)
   -> review by a code owner who is not you                 (CODEOWNERS)
   -> squash merge; branch auto-deleted
-  -> signed bundle published; Flux deploys to staging      (nobody deploys by hand)
+  -> later (P0 pilot, k3s): signed bundle; Flux deploys to staging (nobody deploys by hand)
 ```
+
+**This phase (P0, local):** there is no bundle, Flux or staging yet; services run as local
+processes on Spark A ([ADR 0003](adr/0003-local-processes-before-k3s.md)). CI moves back to a
+self-hosted runner when Spark B is in use. Once the lead approves the phase plan, layer owners may
+land work as squash-merged PRs with admin bypass; the flow above stays the default.
 
 ### Working in parallel without waiting
 
@@ -45,8 +50,8 @@ Issue (feature ID + acceptance criteria)
   `fakes.py`. A port change needs approval from both teams.
 - **Web to backend:** build against the contract with the Prism mock (`make mock-api`). The
   endpoint is "done" only when the contract test passes against the real server.
-- **Anyone to models:** call model aliases (`reason`, `embed`, `rerank`, `guard`) through Cortex.
-  Never call a model server directly; only Cortex + Forge deploys models.
+- **Anyone to models:** call model aliases (`reason`, `draft`, `swift`, `embed`, `rerank`) through
+  Cortex. Never call a model server directly; only Cortex + Forge runs model servers.
 - **Anyone to data:** only Vault writes SQL. Ask Vault for a repository method; never query tables.
 
 ### Reviewing
@@ -66,7 +71,7 @@ browser (web/chat, Ajith)
 api.chat (Weave, Madhan) ......... HTTP + SSE only, no logic
   1 keystone   (Rajesh)      verify session -> Principal{user_id, groups}; never from the body
   2 shield.in  (Kartick)     Tier-0 mask: Aadhaar (Verhoeff), phone, consumer no. -> MaskedText
-  3 shield.in  (Kartick)     Prompt Guard 2 + HAP injection score (shadow in P0)
+  3 shield.in  (Kartick)     Prompt Guard 2 + HAP injection score (shadow in P0; not served yet)
   4 weave      (Madhan)      classify lane (policy/draft/chit-chat/out-of-scope), detect as-of date
   5 vault      (Indra)       retrieve(): ACL + validity in the SQL WHERE, BM25 + dense, RRF, 150 cands
   6 lens       (Narashimha)  rerank 150 -> 20, pack <= 4k tokens, superseded text never passed
@@ -83,8 +88,9 @@ relay (Joel, Ajith) upload / SMB -> lens parse + chunk -> vault index, audience 
 ```
 
 **Proof (Kartick)** measures the whole path: correct answers, false refusals, refusal type,
-citation validity, supersession, and zero permission leaks. **Bedrock (Lourdu Raju)** runs it all on
-k3s from one signed bundle. **Admin (Joel)** shows collections, gates, scorecard and audit.
+citation validity, supersession, and zero permission leaks. **Bedrock (Lourdu Raju)** will run it
+all on k3s from one signed bundle (later; this phase it runs as local processes on Spark A).
+**Admin (Joel)** shows collections, gates, scorecard and audit.
 
 ## 4. P0 acceptance flows everyone builds toward
 
@@ -100,8 +106,13 @@ k3s from one signed bundle. **Admin (Joel)** shows collections, gates, scorecard
 | Place | Use |
 |---|---|
 | Your machine | Development, `make ci`, unit and contract tests, Testcontainers |
-| Spark B (192.168.0.32) | Staging, CI runner, eval judge, Langfuse, batch OCR |
+| Spark B (192.168.0.32) | Planned: staging, CI runner, eval judge, Langfuse, batch OCR. Not in use yet |
 | Spark A (192.168.0.127) | Production only. No experiments, no CI, no ad-hoc containers |
+
+**This phase (P0, local):** Spark A runs everything: model servers (`make forge-up`), the API,
+Pulse (`make pulse-up`; Grafana read-only at http://192.168.0.127:13000), dev and benchmarks. CI
+runs on GitHub-hosted arm64 runners. The "production only" rule returns when Spark B is in use.
+See [ADR 0003](adr/0003-local-processes-before-k3s.md).
 
 ## 6. Getting help
 

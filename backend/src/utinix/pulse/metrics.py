@@ -91,6 +91,15 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        # Create every closed-set series at 0 up front. Otherwise an error series is born at 1,
+        # rate() never sees that first error, and "no errors" reads as "no data".
+        for alias in ALIASES:
+            for outcome in OUTCOMES:
+                self.model_calls.labels(alias, outcome)
+        for outcome in ANSWER_OUTCOMES:
+            self.answers.labels(outcome)
+        for result in CITATION_RESULTS:
+            self.citations.labels(result)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)

@@ -15,7 +15,8 @@ def main() -> int:
         labels = cast("dict[str, str]", t["labels"])
         name = labels.get("server") or labels.get("component") or ""
         sys.stdout.write(f"{t['health']:8}{labels['job']:12}{name:14}{t['scrapeUrl']}\n")
-        down += t["health"] != "up"
+        # forge-smoke's target is only up while a smoke run lingers; down is its normal state.
+        down += t["health"] != "up" and labels["job"] != "utinix-bench"
     return 1 if down else 0
 
 

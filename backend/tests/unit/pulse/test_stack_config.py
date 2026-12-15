@@ -29,6 +29,7 @@ def test_every_service_is_capped_pinned_and_local() -> None:
     for name, svc in services.items():
         assert "@sha256:" in svc["image"], f"{name} must be pinned by digest"
         total_mib += int(str(svc["mem_limit"]).rstrip("m"))
+        # Only Grafana may face the office LAN, and only when make pulse-up asks for it.
         assert "0.0.0.0" not in str(svc), f"{name} must bind to 127.0.0.1 only"  # noqa: S104
     assert total_mib <= 4096, f"Pulse stack caps sum to {total_mib} MiB > 4 GiB budget"
 
@@ -38,3 +39,10 @@ def test_log_retention_meets_cert_in() -> None:
     assert loki["limits_config"]["retention_period"] == "4320h"
     assert loki["compactor"]["retention_enabled"] is True
     assert loki["analytics"]["reporting_enabled"] is False
+
+
+def test_grafana_defaults_to_local_and_is_read_only_for_anonymous() -> None:
+    env = _yaml("compose.yaml")["services"]["grafana"]["environment"]
+    assert env["GF_SERVER_HTTP_ADDR"] == "${UTINIX_GRAFANA_ADDR:-127.0.0.1}"
+    assert env["GF_AUTH_ANONYMOUS_ORG_ROLE"] == "Viewer"
+    assert env["GF_USERS_VIEWERS_CAN_EDIT"] == "false"

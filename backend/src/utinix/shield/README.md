@@ -25,7 +25,8 @@ zero-leak suite. **Policy** holds the 74 configurable values, changed only by fo
 
 - **CH-33** Ingress masking (L): Verhoeff-checked Aadhaar, phone, consumer number, PAN, bank account
 - Seeded-identifier scanner across DB, vector index, logs, traces, backups: target zero hits
-- Prompt Guard 2 + HAP-38M in **shadow**; Granite Guardian **log-only** (models served by Cortex)
+- Prompt Guard 2 + HAP-38M in **shadow**; Granite Guardian **log-only** (Cortex reserves memory for them,
+  fraction 0.095 in `deploy/cortex/catalogue.yaml`; the guard models are not served yet and have no alias)
 - **AD-SF-04** India PII pack (read-only), **AD-SF-11** Decision log data
 - Proof harness: correct, false refusals, refusal type, citation validity, supersession; CI on recorded responses
 - Golden set v1: 300 cases with SMEs (≥25% SME-written, half hard); judge agreement ≥85% on 100 human labels

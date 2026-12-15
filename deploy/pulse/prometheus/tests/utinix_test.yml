@@ -77,3 +77,51 @@ tests:
         exp_alerts:
           - exp_labels: {severity: none}
             exp_annotations: {summary: "Always firing. If this stops arriving, alerting itself is broken."}
+
+  - name: an idle night after traffic fires no SLO alert (regression)
+    interval: 1m
+    input_series:
+      # 30 min of healthy traffic, then nothing for 2 h: counters flat.
+      - {series: 'utinix_model_calls_total{alias="reason",outcome="ok"}', values: '0+100x30 3000x120'}
+      - {series: 'utinix_model_calls_total{alias="reason",outcome="timeout"}', values: '0x150'}
+      - {series: 'utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}', values: '0+100x30 3000x120'}
+      - {series: 'utinix_model_first_token_seconds_count{alias="reason"}', values: '0+100x30 3000x120'}
+    alert_rule_test:
+      - {eval_time: 140m, alertname: FirstTokenSlowBurnFast, exp_alerts: []}
+      - {eval_time: 140m, alertname: AnswerErrorBudgetBurnFast, exp_alerts: []}
+
+  - name: answer errors fire from a series pre-created at zero
+    interval: 1m
+    input_series:
+      - {series: 'utinix_model_calls_total{alias="reason",outcome="ok"}', values: '0+90x90'}
+      - {series: 'utinix_model_calls_total{alias="reason",outcome="unavailable"}', values: '0+10x90'}
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AnswerErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Answers failing fast enough to spend the monthly error budget in ~2 days", runbook: "deploy/pulse/README.md#answers-failing"}
+
+  - name: collector export failures use the real metric names
+    interval: 1m
+    input_series:
+      - {series: 'otelcol_exporter_send_failed_spans{exporter="otlp/tempo"}', values: '0+5x30'}
+      - {series: 'otelcol_exporter_queue_size{exporter="otlp/tempo"}', values: '0x30'}
+      - {series: 'otelcol_exporter_queue_capacity{exporter="otlp/tempo"}', values: '1000x30'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: TelemetryExportFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Collector failing to export traces or logs", runbook: "deploy/pulse/README.md#pulse-down"}
+
+  - name: losing node-exporter is itself an alert (memory alarms would go silent)
+    interval: 1m
+    input_series:
+      - {series: 'up{job="pulse",component="loki"}', values: '1x10'}
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TelemetryPipelineDown
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Pulse component  is down", runbook: "deploy/pulse/README.md#pulse-down"}

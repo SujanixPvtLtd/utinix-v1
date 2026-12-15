@@ -3,13 +3,14 @@
 Owner: **Rajesh** · Team: `@SujanixPvtLtd/keystone` · Co-owns `audit/` and `docs/threat-model/`
 
 Answers "who is this user, and which groups are they in?" Everything downstream trusts only what
-Keystone returns. Keycloak (via its Operator) brokers the utility's AD/LDAP; the browser never sees a
-token: the API is a backend-for-frontend with an HttpOnly session cookie.
+Keystone returns. Keycloak brokers the utility's AD/LDAP (run via its Operator once k3s is in place, later;
+ADR 0003); the browser never sees a token: the API is a backend-for-frontend with an HttpOnly
+session cookie.
 
 ## Where you work
 
 - `keystone/`: OIDC authorization code + PKCE, BFF session, `current_user()`, group mapping.
-- Keycloak realm config (exported, in `deploy/` with Bedrock).
+- Keycloak realm config (exported, in `deploy/` with Bedrock; the folder for it is created when it lands).
 - Never: accept a user id or group from a request body, query or header set by the client.
 
 ## Ports you offer

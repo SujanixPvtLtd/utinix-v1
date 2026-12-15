@@ -12,9 +12,9 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from opentelemetry import context, propagate
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import SpanKind, Status, StatusCode
 
-from utinix.pulse.metrics import METRICS, Metrics
+from utinix.pulse.metrics import METHODS, METRICS, Metrics
 from utinix.pulse.tracing import span
 
 type Scope = MutableMapping[str, Any]
@@ -44,7 +44,7 @@ class TelemetryMiddleware:
         carrier = {
             k.decode("latin-1"): v.decode("latin-1")
             for k, v in scope.get("headers", [])
-            if k in (b"traceparent", b"tracestate")
+            if k == b"traceparent"  # tracestate is free text from the client; never read it
         }
         token = context.attach(propagate.extract(carrier))
         status = 500
@@ -56,7 +56,8 @@ class TelemetryMiddleware:
                 status = int(message["status"])
             await send(message)
 
-        method = str(scope.get("method", "GET"))
+        raw_method = str(scope.get("method", "GET"))
+        method = raw_method if raw_method in METHODS else "_OTHER"
         try:
             with span("http.request", {"http.request.method": method}, kind=SpanKind.SERVER) as s:
                 try:
@@ -67,6 +68,8 @@ class TelemetryMiddleware:
                     s.update_name(f"{method} {route}")
                     s.set_attribute("http.route", route)
                     s.set_attribute("http.response.status_code", status)
+                    if status >= 500:
+                        s.set_status(Status(StatusCode.ERROR))
                     self.metrics.http_request(route, method, status, seconds)
                     _log.info(
                         "http.request",

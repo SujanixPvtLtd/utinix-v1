@@ -74,15 +74,22 @@ services:
     image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
     mem_limit: 512m
     environment:
-      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      # Office access: `make pulse-up` sets 0.0.0.0 (read-only viewers, no login); the firewall
+      # rule limits it to the office LAN. Run compose directly and it stays on 127.0.0.1.
+      GF_SERVER_HTTP_ADDR: ${UTINIX_GRAFANA_ADDR:-127.0.0.1}
       GF_SERVER_HTTP_PORT: "13000"
+      GF_SERVER_ROOT_URL: ${UTINIX_GRAFANA_URL:-http://localhost:13000}
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_AUTH_ANONYMOUS_ENABLED: "false"
-      # First login is admin/admin and Grafana forces a new password. No secret lives here.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"         # anyone on the LAN can view dashboards...
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer        # ...but not edit, and not use Explore
+      GF_AUTH_ANONYMOUS_HIDE_VERSION: "true"
+      GF_USERS_VIEWERS_CAN_EDIT: "false"
+      # Editors and admins log in. The admin password was changed on first login; no secret
+      # lives here. Telemetry holds no user content (I-1), which is what makes viewing safe.
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

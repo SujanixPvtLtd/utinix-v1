@@ -11,23 +11,25 @@ fails if any byte of it is exported.
 ## Run it
 
 ```bash
-make pulse-up          # 7 containers, all on 127.0.0.1, 3.7 GiB of hard caps
+make pulse-up          # 7 containers, 3.7 GiB of hard caps; only Grafana faces the office LAN
 make dev-api           # API with Pulse: metrics 127.0.0.1:19464, traces to the collector
-deploy/cortex/run-local.sh start && eval "$(deploy/cortex/run-local.sh env)"
+make forge-up && eval "$(deploy/cortex/run-local.sh env)"
 make forge-smoke       # model calls through Cortex, reported to Pulse
 make pulse-status      # container state + every Prometheus target
 make pulse-check       # promtool config/rules/unit tests + collector config validation
 make pulse-down        # stop; data volumes are kept
 ```
 
-Grafana: http://127.0.0.1:13000 (first login `admin`/`admin`, Grafana forces a new password).
+Grafana: **http://192.168.0.127:13000** from any office machine (http://localhost:13000 on the
+Spark). Viewing needs no login: anonymous visitors are read-only Viewers (no editing, no
+Explore). Editors and admins sign in; the admin password is set and kept by the Pulse owner.
 Folder **Utinix**: *Answers* (SLOs, incident clock), *Models* (Forge), *Box* (memory floor,
 disk, clock, Pulse itself). Click an exemplar dot on a latency chart to open that request's
 trace in Tempo; from the trace, "Logs for this span" opens its log lines in Loki.
 
-| Port (127.0.0.1) | What |
+| Port (127.0.0.1 unless noted) | What |
 |---|---|
-| 13000 | Grafana |
+| 13000 | Grafana (office LAN, read-only without login) |
 | 19090 | Prometheus (30 days, 8 GB cap, exemplars on) |
 | 19093 | Alertmanager |
 | 13100 | Loki (logs, 180 days: CERT-In) |
@@ -90,8 +92,11 @@ its owner. Then `make forge-check` to confirm the budget still holds.
 `max_num_seqs` or the KV size without re-running `make forge-check`.
 
 ### clock
-`ClockNotSynced` / `ClockOffsetHigh`. CERT-In needs NIC/NPL time: apply
-`chrony-utinix.conf` (needs sudo, a human step), then `chronyc tracking`.
+`ClockNotSynced` / `ClockOffsetHigh`. CERT-In needs NIC/NPL time. This Spark uses
+systemd-timesyncd: apply `timesyncd-utinix.conf` (needs sudo, a human step; commands in the
+file), then `timedatectl show-timesync -p ServerName` must name a NIC or NPL server. The alerts
+check that the clock is synced, not which server it uses. `chrony-utinix.conf` is the same
+setting for machines that run chrony.
 
 ### disk
 `DiskFillingUp`. Loki keeps 180 days by design; Prometheus is capped at 8 GB. Look for
@@ -108,9 +113,24 @@ Always firing by design. If it is missing from Alertmanager, alerting itself is 
 ## CERT-In (I-11)
 
 - Logs: 180 days on local disk (in India by definition), `loki.yaml` `retention_period`.
-- Clock: NIC/NPL via chrony (`chrony-utinix.conf`), alerts on drift.
+- Clock: NIC/NPL via systemd-timesyncd (`timesyncd-utinix.conf`), alerts on drift. Not yet
+  applied on Spark A: it still syncs to ntp.ubuntu.com.
 - 6-hour reporting: the Answers dashboard's incident clock shows hours since the oldest
   critical alert began. Whether an incident is reportable is a human decision.
+
+## Office access, and what it exposes
+
+`make pulse-up` binds Grafana to all interfaces (`UTINIX_GRAFANA_ADDR=0.0.0.0`); running
+`docker compose` directly keeps it on 127.0.0.1. The host firewall (ufw) decides who reaches it.
+Open it to the office subnet only (a human with sudo):
+
+```bash
+sudo ufw allow from 192.168.0.0/24 to any port 13000 proto tcp comment 'Grafana read-only'
+```
+
+A Viewer can run any read query through Grafana's API, not just the dashboards. That is
+acceptable only because no user content exists in Pulse (I-1, the canary test). If content ever
+needs to be stored, turn anonymous access off first (`GF_AUTH_ANONYMOUS_ENABLED`).
 
 ## Not yet (P1)
 

@@ -22,12 +22,12 @@ ports take Vault-owned types (`RetrievalScope`) rather than other layers' types.
 | `RetrievalPort.retrieve(scope, text, dense, as_of, k) -> list[RetrievedChunk]`; `RetrievalScope(org_id, groups)` is built by Keystone from the verified session (I-2) | Weave |
 | `ChatRepository`, `MessageRepository` (accepts `MaskedText`, never `str`; the type lives in `utinix.contracts` so Vault can import it) | Weave |
 | `ChunkRepository.upsert_chunks(...)` with audience + validity | Lens, Relay |
-| `AuditRepository.append(...)` INSERT-only, into the separate `utinix_audit` database (ADR 0013) | Pulse/audit |
-| `BlobStore` (`put_stream`, `get_stream`, `presign_get`, `delete`, `set_legal_hold`) over SeaweedFS S3 (ADR 0014) | Lens, Weave, Relay |
+| `AuditRepository.append(...)` INSERT-only, into the separate `utinix_audit` database (ADR 0013, proposed in PR #18) | Pulse/audit |
+| `BlobStore` (`put_stream`, `get_stream`, `presign_get`, `delete`, `set_legal_hold`) over SeaweedFS S3 (ADR 0014, proposed in PR #18) | Lens, Weave, Relay |
 
 ## P0 scope
 
-- Postgres 17 (CNPG) + pgvector 0.8.7 + pg_textsearch (BM25); Alembic, one head, expand/contract
+- Postgres 17 + pgvector 0.8.7 + pg_textsearch (BM25); Alembic, one head, expand/contract
 - Schema: Chat, Message (MaskedText), Collection, Document, DocumentVersion, Clause, Chunk with
   `audience text[]`, `valid tstzrange` + exclusion constraint (one current version per clause)
 - **KN-17** Permission-filtered retrieval (L): one SQL function applying `org_id = :org AND audience && :groups AND
@@ -52,8 +52,8 @@ privacy class (`PUB ORG PER CPI RST AUD`) in its comment.
 
 ## Done for P0
 
-Leak suite 0 of 120 probes; fused recall@150 measured; supersession traps return only the current clause;
-a restore from backup passes the same leak suite.
+Leak suite 0 of 120 probes; fused recall@150 measured; supersession traps return only the current clause.
+Later, with k3s (CNPG backups, ADR 0003): a restore from backup passes the same leak suite.
 
 ## First tasks
 
@@ -62,4 +62,5 @@ a restore from backup passes the same leak suite.
 3. Testcontainers fixture (pgvector image) that every integration test uses.
 
 Status (15 Dec 2026): all three are up for review in #18, with ADRs 0013 (databases, schemas,
-roles), 0014 (object storage) and 0015 (fleet console), and the retrieval port with its fake.
+roles), 0014 (object storage) and 0015 (fleet console) proposed there, and the retrieval port
+with its fake. Postgres runs under CNPG once k3s is in place (later; ADR 0003).

@@ -26,6 +26,10 @@ from utinix.pulse.tracing import current_ids
 
 _EVENT = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
 REDACTED_EVENT = "log.redacted"
+# Marks a record this filter already cleaned (two handlers share it). An object identity, so a
+# caller cannot forge it through ``extra`` and skip the filter.
+_CLEANED = object()
+_MARK = "_utinix_cleaned"
 
 
 class ContentFilter(logging.Filter):
@@ -36,7 +40,7 @@ class ContentFilter(logging.Filter):
     )
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if hasattr(record, "utinix_fields"):  # already cleaned by another handler's filter
+        if record.__dict__.get(_MARK) is _CLEANED:  # already cleaned by another handler's filter
             return True
         msg = record.msg
         record.msg = msg if isinstance(msg, str) and _EVENT.fullmatch(msg) else REDACTED_EVENT
@@ -58,6 +62,7 @@ class ContentFilter(logging.Filter):
         record.utinix_fields = fields
         ids = current_ids()
         record.utinix_trace = ids
+        setattr(record, _MARK, _CLEANED)
         return True
 
 

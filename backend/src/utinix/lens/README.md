@@ -35,7 +35,7 @@ context the model sees. Parsing quality caps retrieval quality, so Lens is measu
 |---|---|
 | 1 | Corpus intake: 2 collections, ~40 docs; version metadata sheet |
 | 2 | Docling parse + chunker; clause and effective-date extraction |
-| 3 | Contextual chunk headers; bge-m3 dense + sparse embedding (via Cortex) |
+| 3 | Contextual chunk headers; bge-m3 dense embedding (via Cortex; it serves dense vectors only, so sparse vectors would need Lens-side work) |
 | 5 | Rerank 150 → 20; 4k pack; recall@20 on the first 100 questions |
 | 8–10 | Tune on golden set (300); error analysis; final gate run |
 

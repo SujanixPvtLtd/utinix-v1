@@ -145,9 +145,18 @@ class Catalogue(_Strict):
             )
             if expected is not None and server.kind is not expected:
                 raise ValueError(f"alias {name!r} needs a {expected} server, got {server.kind}")
+            chat_alias = server.kind is ServerKind.CHAT
+            if chat_alias and alias.first_token_timeout_s > alias.total_timeout_s:
+                raise ValueError(f"alias {name!r}: first_token_timeout_s exceeds total_timeout_s")
+            if alias.thinking and not server.reasoning_parser:
+                # Without a parser, hidden reasoning streams as visible content to the user.
+                raise ValueError(f"thinking alias {name!r} needs reasoning_parser on its server")
         for name, server in self.servers.items():
-            if server.kind is ServerKind.CHAT and server.kv_cache_gib is None:
-                raise ValueError(f"chat server {name!r} must set kv_cache_gib")
+            # Decoder servers (chat, and the Qwen3 reranker) need an explicit KV size: vLLM
+            # mis-measures free memory on unified-memory machines (ADR 0004).
+            decoder = server.kind in (ServerKind.CHAT, ServerKind.RERANK)
+            if decoder and server.kv_cache_gib is None:
+                raise ValueError(f"{server.kind} server {name!r} must set kv_cache_gib")
         ports = [s.port for s in self.servers.values()]
         if len(ports) != len(set(ports)):
             raise ValueError("two servers share a port")

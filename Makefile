@@ -1,5 +1,5 @@
-# One entry point for humans, agents and CI. The self-hosted runner runs exactly these targets,
-# so a CI outage never means merging unchecked code: `make ci` passes locally first.
+# One entry point for humans, agents and CI. CI runs exactly these targets, so a CI outage
+# never means merging unchecked code: `make ci` passes locally first.
 
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
@@ -59,12 +59,24 @@ web-ci: ## Web typecheck, lint and build
 # ------------------------------------------------------------------ forge (model servers)
 CATALOGUE := deploy/cortex/catalogue.yaml
 
+.PHONY: forge-up
+forge-up: ## Start the model servers as local vLLM processes, one at a time (127.0.0.1:18000-18002)
+	deploy/cortex/run-local.sh start
+
+.PHONY: forge-down
+forge-down: ## Stop the model servers and wait until their memory is free
+	deploy/cortex/run-local.sh stop
+
+.PHONY: forge-status
+forge-status: ## Model server pids, health and free memory
+	deploy/cortex/run-local.sh status
+
 .PHONY: forge-check
 forge-check: ## Validate the model catalogue and the single-Spark memory budget
 	$(UV) run python -m utinix.cortex.budget ../$(CATALOGUE)
 
 .PHONY: forge-render
-forge-render: ## Render Forge k3s manifests from the catalogue to stdout
+forge-render: ## Render Forge k3s manifests from the catalogue (for later: ADR 0003)
 	@$(UV) run python -m utinix.cortex.manifests ../$(CATALOGUE)
 
 .PHONY: forge-smoke
@@ -75,6 +87,9 @@ forge-smoke: ## Smoke + latency check against running model servers; reports to 
 # ------------------------------------------------------------------ pulse (observability)
 export UTINIX_LOG_DIR   ?= $(HOME)/.local/state/utinix/logs
 export UTINIX_STATE_DIR ?= $(HOME)/.local/state/utinix/pulse
+# Grafana is read-only for the office LAN (no login to view); the firewall limits who reaches it.
+export UTINIX_GRAFANA_ADDR ?= 0.0.0.0
+export UTINIX_GRAFANA_URL  ?= http://$(shell hostname -I | awk '{print $$1}'):13000
 PULSE    := docker compose -f deploy/pulse/compose.yaml
 DOCKER1  := docker run --rm
 PROMTOOL := $(DOCKER1) --entrypoint promtool --volume $(CURDIR)/deploy/pulse/prometheus:/p:ro \
@@ -90,7 +105,7 @@ pulse-check: ## Validate Prometheus config, alert rules (unit-tested) and the co
 	$(OTELCOL) validate --config=/c.yaml
 
 .PHONY: pulse-up
-pulse-up: ## Start the local Pulse stack (Grafana on 127.0.0.1:13000)
+pulse-up: ## Start the Pulse stack; Grafana read-only for the office on port 13000
 	mkdir -p $(UTINIX_LOG_DIR) $(UTINIX_STATE_DIR)/otelcol
 	UTINIX_UID=$$(id -u) UTINIX_GID=$$(id -g) $(PULSE) up -d --wait
 

@@ -11,7 +11,7 @@ receivers:
       grpc: {endpoint: 127.0.0.1:14317}
       http: {endpoint: 127.0.0.1:14318}
   filelog:
-    include: [/var/log/utinix/*.jsonl]
+    include: [/var/log/utinix/*.jsonl*]   # rotated files too; fingerprints stop duplicates
     start_at: beginning
     storage: file_storage
     include_file_name: false

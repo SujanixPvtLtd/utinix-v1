@@ -1,41 +1,50 @@
 # SLOs (P0): reason answers succeed 99.5% of the time; 99% get a first word within 1.5 s.
 # Alerts use multi-window burn rates (Google SRE workbook): page when the error budget is
 # burning 14.4x too fast over 1 h (confirmed over 5 m), warn at 6x over 6 h (confirmed 30 m).
+# With no traffic the ratios are 0/0 = NaN, so no SLO alert fires on an idle night.
 groups:
   - name: slo-recording
     rules:
       - record: utinix:answer_errors:ratio_rate5m
         expr: |
           sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[5m]))
-          / clamp_min(sum(rate(utinix_model_calls_total{alias="reason"}[5m])), 1e-9)
+          / sum(rate(utinix_model_calls_total{alias="reason"}[5m]))
       - record: utinix:answer_errors:ratio_rate30m
         expr: |
           sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[30m]))
-          / clamp_min(sum(rate(utinix_model_calls_total{alias="reason"}[30m])), 1e-9)
+          / sum(rate(utinix_model_calls_total{alias="reason"}[30m]))
       - record: utinix:answer_errors:ratio_rate1h
         expr: |
           sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[1h]))
-          / clamp_min(sum(rate(utinix_model_calls_total{alias="reason"}[1h])), 1e-9)
+          / sum(rate(utinix_model_calls_total{alias="reason"}[1h]))
       - record: utinix:answer_errors:ratio_rate6h
         expr: |
           sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[6h]))
-          / clamp_min(sum(rate(utinix_model_calls_total{alias="reason"}[6h])), 1e-9)
+          / sum(rate(utinix_model_calls_total{alias="reason"}[6h]))
       - record: utinix:first_token_slow:ratio_rate5m
         expr: |
-          1 - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[5m]))
-          / clamp_min(sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[5m])), 1e-9)
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[5m]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[5m]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[5m]))
       - record: utinix:first_token_slow:ratio_rate30m
         expr: |
-          1 - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[30m]))
-          / clamp_min(sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[30m])), 1e-9)
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[30m]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[30m]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[30m]))
       - record: utinix:first_token_slow:ratio_rate1h
         expr: |
-          1 - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[1h]))
-          / clamp_min(sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[1h])), 1e-9)
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[1h]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[1h]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[1h]))
       - record: utinix:first_token_slow:ratio_rate6h
         expr: |
-          1 - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[6h]))
-          / clamp_min(sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[6h])), 1e-9)
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[6h]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[6h]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[6h]))
 
   - name: utinix-alerts
     rules:
@@ -135,14 +144,18 @@ groups:
           runbook: "deploy/pulse/README.md#disk"
 
       - alert: TelemetryPipelineDown
-        expr: up{job="pulse"} == 0
+        expr: up{job=~"pulse|node"} == 0 or absent(node_memory_MemAvailable_bytes)
         for: 5m
         labels: {severity: warning}
         annotations:
           summary: "Pulse component {{ $labels.component }} is down"
           runbook: "deploy/pulse/README.md#pulse-down"
       - alert: TelemetryExportFailing
-        expr: sum(rate(otelcol_exporter_send_failed_spans_total[5m])) + sum(rate(otelcol_exporter_send_failed_log_records_total[5m])) > 0
+        # Collector 0.167 names these without _total and creates them on the first failure.
+        expr: |
+          (sum(rate(otelcol_exporter_send_failed_spans[5m])) or vector(0))
+          + (sum(rate(otelcol_exporter_send_failed_log_records[5m])) or vector(0)) > 0
+          or max(otelcol_exporter_queue_size / otelcol_exporter_queue_capacity) > 0.8
         for: 10m
         labels: {severity: warning}
         annotations:
