@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Utinix console</title>
+<style>
+  :root { --bg:#fff; --fg:#14161a; --muted:#6b7280; --line:#e6e8ec; --soft:#f6f7f9;
+          --ok:#0e9f6e; --bad:#dc2626; --accent:#2f6feb; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --fg:#e7e9ee; --muted:#8b93a1; --line:#262a33; --soft:#171a21; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 24px 60px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
+       color: var(--muted); margin: 28px 0 8px; }
+  .muted { color: var(--muted); }
+  .grow { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--soft); color: var(--fg);
+           padding: 6px 14px; border-radius: 8px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;
+           margin-top: 18px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card b { display: block; font-size: 20px; font-weight: 650; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted);
+       text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 6px 0;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num { font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; font-size: 12.5px; }
+  tr.group td { font-weight: 600; padding-top: 16px; border-bottom: none; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px;
+         background: var(--muted); }
+  .up .dot { background: var(--ok); } .down .dot { background: var(--bad); }
+  .down .state { color: var(--bad); font-weight: 600; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .ask { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; color: var(--fg);
+             background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--fg); }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  #answer { white-space: pre-wrap; margin-top: 14px; min-height: 1.5em; }
+  #answer:empty { display: none; }
+  #stats { font-size: 12.5px; }
+  .checks { margin-top: 10px; }
+  kbd { font-family: ui-monospace, monospace; font-size: 12px; border: 1px solid var(--line);
+        border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Utinix console</h1>
+    <span class="muted">Spark A · Forge, Cortex, Pulse · Lourdu Raju</span>
+    <span class="grow"></span>
+    <span class="muted" id="checked" aria-live="polite"></span>
+    <button id="refresh">Refresh</button>
+    <button id="testall" class="primary">Test everything</button>
+  </header>
+
+  <div class="cards" aria-live="polite">
+    <div class="card"><span class="muted">Services up</span><b id="upcount">–</b></div>
+    <div class="card"><span class="muted">Memory free</span><b id="mem">–</b><span class="muted" id="memnote"></span></div>
+    <div class="card"><span class="muted">Dashboards</span><b><a id="grafana" href="#">Grafana</a></b><span class="muted">office LAN, view only</span></div>
+    <div class="card"><span class="muted">Playbook</span><b><a href="https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.md">GitHub</a></b><span class="muted">stages 0–11</span></div>
+  </div>
+
+  <h2>Ask the model</h2>
+  <section class="ask" aria-label="Ask the model">
+    <label for="q" class="muted">Raw model, no documents or citations yet (that is Weave). Nothing you type is logged.</label>
+    <textarea id="q" placeholder="Ask anything… (Ctrl+Enter to send)"></textarea>
+    <div class="row">
+      <label for="alias" class="muted">Alias</label>
+      <select id="alias"></select>
+      <span class="muted" id="aliasnote"></span>
+      <span class="grow"></span>
+      <button id="stop" disabled>Stop</button>
+      <button id="send" class="primary">Ask</button>
+    </div>
+    <div id="answer" aria-live="polite"></div>
+    <div id="stats" class="muted"></div>
+  </section>
+
+  <h2>Model checks</h2>
+  <div id="checks" class="muted">Press “Test everything” to send a fixed test through embed, rerank and an answer.</div>
+
+  <h2>Ports</h2>
+  <table>
+    <thead><tr><th>Service</th><th>Port</th><th>State</th><th>Time</th><th>Owner</th><th>Open</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <h2>Commands</h2>
+  <p class="muted">Start, stop and everything else is <kbd>cli/utinix</kbd>: <kbd>up</kbd> <kbd>down</kbd>
+    <kbd>status</kbd> <kbd>test</kbd> <kbd>ask</kbd> <kbd>models …</kbd> <kbd>pulse …</kbd>
+    <kbd>api …</kbd> <kbd>logs</kbd> <kbd>check</kbd>. Run <kbd>cli/utinix help</kbd> for the list.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+let controller = null;
+
+async function refresh() {
+  const res = await fetch("/api/status", {cache: "no-store"});
+  const data = await res.json();
+  const rows = $("rows"); rows.replaceChildren();
+  let group = null, up = 0, total = 0;
+  for (const s of data.services) {
+    const optional = s.name.includes("smoke only");
+    if (!optional) { total++; if (s.up) up++; }
+    if (s.group !== group) {
+      group = s.group;
+      const tr = el("tr", null, "group"); const td = el("td", group); td.colSpan = 6; tr.append(td); rows.append(tr);
+    }
+    const tr = el("tr", null, s.up ? "up" : "down");
+    const name = el("td"); name.append(el("span", null, "dot"), document.createTextNode(s.name));
+    const state = el("td", s.up ? "up · " + s.detail : (optional ? "idle" : "DOWN · " + s.detail), "state");
+    const open = el("td");
+    if (s.url) { const a = el("a", s.url.replace(/^https?:\/\//, "")); a.href = s.url; a.target = "_blank"; a.rel = "noopener"; open.append(a); }
+    tr.append(name, el("td", String(s.port), "num"), state, el("td", s.ms + " ms", "num"), el("td", s.owner, "muted"), open);
+    rows.append(tr);
+    if (s.name.startsWith("Grafana")) $("grafana").href = s.url;
+  }
+  $("upcount").textContent = up + " / " + total;
+  const m = data.memory;
+  $("mem").textContent = m.available_gib + " GiB";
+  $("memnote").textContent = m.available_gib >= m.floor_gib ? "of " + m.total_gib + ", floor " + m.floor_gib + " ok" : "BELOW the " + m.floor_gib + " GiB floor";
+  $("checked").textContent = "checked " + data.checked;
+}
+
+async function testAll() {
+  $("testall").disabled = true;
+  $("checks").textContent = "Running embed, rerank and an answer…";
+  try {
+    await refresh();
+    const res = await fetch("/api/selftest", {method: "POST"});
+    const checks = await res.json();
+    const table = el("table", null, "checks");
+    for (const c of checks) {
+      const tr = el("tr", null, c.ok ? "up" : "down");
+      const name = el("td"); name.append(el("span", null, "dot"), document.createTextNode(c.check));
+      tr.append(name, el("td", c.ok ? "ok" : "FAILED", "state"), el("td", c.ms + " ms", "num"), el("td", c.detail, "muted"));
+      table.append(tr);
+    }
+    $("checks").replaceChildren(table);
+  } catch (e) { $("checks").textContent = "Test failed: " + e; }
+  $("testall").disabled = false;
+}
+
+async function loadAliases() {
+  const aliases = await (await fetch("/api/aliases")).json();
+  for (const [name, a] of Object.entries(aliases)) {
+    const o = el("option", name); o.value = name; o.dataset.note = (a.thinking ? "thinks first, " : "answers at once, ") + "up to " + a.max_tokens + " tokens"; $("alias").append(o);
+  }
+  const note = () => { $("aliasnote").textContent = $("alias").selectedOptions[0]?.dataset.note || ""; };
+  $("alias").onchange = note; note();
+}
+
+async function send() {
+  const question = $("q").value.trim(); if (!question) return;
+  $("answer").textContent = ""; $("stats").textContent = "waiting for the first word…";
+  $("send").disabled = true; $("stop").disabled = false;
+  controller = new AbortController();
+  try {
+    const res = await fetch("/api/ask", {method: "POST", signal: controller.signal,
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({alias: $("alias").value, question})});
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i; while ((i = buf.indexOf("\n")) >= 0) {
+        const ev = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        if (ev.t === "token") { $("answer").append(document.createTextNode(ev.v)); $("stats").textContent = "answering…"; }
+        else if (ev.t === "error") { $("stats").textContent = "Error: " + ev.v; }
+        else if (ev.t === "done") { $("stats").textContent = ev.alias + " · first word " + ev.first_word_ms + " ms · " + ev.tokens + " tokens in " + (ev.total_ms / 1000).toFixed(1) + " s · " + ev.tok_per_s + " tok/s · finish " + ev.finish; }
+      }
+    }
+  } catch (e) { $("stats").textContent = e.name === "AbortError" ? "stopped" : "Error: " + e; }
+  $("send").disabled = false; $("stop").disabled = true; controller = null;
+}
+
+$("refresh").onclick = refresh;
+$("testall").onclick = testAll;
+$("send").onclick = send;
+$("stop").onclick = () => controller && controller.abort();
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
+loadAliases(); refresh(); setInterval(refresh, 10000);
+</script>
+</body>
+</html>

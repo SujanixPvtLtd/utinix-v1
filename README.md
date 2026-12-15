@@ -50,6 +50,7 @@ backend/       Python modular monolith (package `utinix`): api + worker entrypoi
 web/           pnpm workspace: chat SPA, admin SPA, shared client, design system
 evals/         Proof: golden sets, leak suite, red team, recorded responses
 deploy/        Model servers (cortex/) and the observability stack (pulse/); k3s packaging later
+cli/           `cli/utinix`: start, stop and test everything on the Spark; console page on :13080
 docs/          Plans, ADRs, runbooks, threat model, compliance controls
 .github/       CI workflows, CODEOWNERS, templates
 ```

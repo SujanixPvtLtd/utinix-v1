@@ -193,6 +193,11 @@ shows, then run `make pulse-up` and `make pulse-alert-test`.
 
 ## Commands
 
+Everything below is also one command, `cli/utinix` (`up`, `down`, `status`, `test`, `ask`,
+`models …`, `pulse …`, `api …`, `logs`), and one page on the Spark: `cli/utinix console start`,
+then http://127.0.0.1:13080 for every port, model checks and a box to ask the model
+([cli/README.md](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/cli/README.md)).
+
 ```bash
 make forge-up          # start reason, embed, rerank (one at a time, waits for health)
 make forge-status      # pids, health, free memory
@@ -213,6 +218,7 @@ make ci                # everything CI runs, locally first
 | Repository | https://github.com/SujanixPvtLtd/utinix-v1 |
 | This playbook (Markdown / PDF) | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.md · [PDF](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.pdf) |
 | Grafana (office LAN) | http://192.168.0.127:13000 |
+| Console (on the Spark) | http://127.0.0.1:13080 |
 | Forge runbook | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/deploy/cortex/README.md |
 | Pulse runbook and alert actions | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/deploy/pulse/README.md |
 | Model catalogue | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/deploy/cortex/catalogue.yaml |
