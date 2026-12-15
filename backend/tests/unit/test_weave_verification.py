@@ -92,6 +92,46 @@ def test_decide_answer_refuses_when_not_found() -> None:
     assert decision.refusal_type == RefusalType.NOT_FOUND
 
 
+def test_verify_citations_accepts_bom_in_chunk() -> None:
+    from .fixtures.unicode_quotes import BOM_CHUNK, BOM_QUOTE  # noqa: PLC0415
+
+    result = verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=BOM_QUOTE)],
+        [EvidenceChunk(chunk_id="c1", text=BOM_CHUNK)],
+    )
+    assert result.ok is True
+
+
+def test_verify_citations_accepts_nbsp_in_chunk() -> None:
+    from .fixtures.unicode_quotes import NBSP_CHUNK, NBSP_QUOTE  # noqa: PLC0415
+
+    result = verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=NBSP_QUOTE)],
+        [EvidenceChunk(chunk_id="c1", text=NBSP_CHUNK)],
+    )
+    assert result.ok is True
+
+
+def test_verify_citations_accepts_curly_quotes_in_chunk() -> None:
+    from .fixtures.unicode_quotes import CURLY_CHUNK, CURLY_QUOTE  # noqa: PLC0415
+
+    result = verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=CURLY_QUOTE)],
+        [EvidenceChunk(chunk_id="c1", text=CURLY_CHUNK)],
+    )
+    assert result.ok is True
+
+
+def test_verify_citations_accepts_endash_in_chunk() -> None:
+    from .fixtures.unicode_quotes import ENDASH_CHUNK, ENDASH_QUOTE  # noqa: PLC0415
+
+    result = verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=ENDASH_QUOTE)],
+        [EvidenceChunk(chunk_id="c1", text=ENDASH_CHUNK)],
+    )
+    assert result.ok is True
+
+
 def test_decide_answer_answers_only_with_verified_citation() -> None:
     evidence = [
         EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")

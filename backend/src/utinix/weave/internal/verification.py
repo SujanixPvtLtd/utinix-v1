@@ -5,6 +5,7 @@ This code is pure: no I/O, no logging, no network, no database.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 
 from utinix.weave.api import (
@@ -18,6 +19,44 @@ from utinix.weave.api import (
 
 OUT_OF_SCOPE_LANES = frozenset({"out_of_scope", "chit_chat"})
 
+_BOM = "﻿"
+_QUOTE_MAP = str.maketrans(
+    {
+        "“": '"',  # LEFT DOUBLE QUOTATION MARK
+        "”": '"',  # RIGHT DOUBLE QUOTATION MARK
+        "„": '"',  # DOUBLE LOW-9
+        "‘": "'",  # LEFT SINGLE QUOTATION MARK
+        "’": "'",  # RIGHT SINGLE QUOTATION MARK
+        "‚": "'",  # SINGLE LOW-9
+    }
+)
+_DASH_MAP = str.maketrans(
+    {
+        "–": "-",  # EN DASH
+        "—": "-",  # EM DASH
+        "−": "-",  # MINUS SIGN
+    }
+)
+
+
+def normalize_for_verify(s: str) -> str:
+    """Normalize a string so verifier substring matching is stable.
+
+    Four passes (case preserved — policy quotes depend on it):
+    1. Unicode NFC normalization (composes accents; strips BOM).
+    2. Curly quote fold to ASCII ``"`` and ``'``.
+    3. Dash fold (en-dash, em-dash, minus) to ASCII hyphen.
+    4. Collapse any ``\\s+`` run to a single space; strip ends.
+
+    The verifier applies this to BOTH the stored chunk text and the
+    model's quote, then checks substring. This closes the 20%-false-refusal
+    gap the previous attempt bled on without allowing semantic paraphrase.
+    """
+    out = unicodedata.normalize("NFC", s).replace(_BOM, "")
+    out = out.translate(_QUOTE_MAP).translate(_DASH_MAP)
+    out = " ".join(out.split())
+    return out
+
 
 def verify_citations(
     citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
@@ -27,7 +66,8 @@ def verify_citations(
     Rules (fail closed):
     - there must be at least one citation
     - cited chunk must exist in the provided evidence
-    - quote must be a non-empty exact substring of that chunk's text
+    - quote must be a non-empty substring of the chunk's text after
+      :func:`normalize_for_verify` is applied to both
     """
     if not citations:
         return VerificationResult(ok=False, reason="no_citations")
@@ -39,8 +79,8 @@ def verify_citations(
         if chunk is None:
             invalid.append(citation.ref)
             continue
-        quote = citation.quote
-        if not quote or quote not in chunk.text:
+        quote_n = normalize_for_verify(citation.quote)
+        if not quote_n or quote_n not in normalize_for_verify(chunk.text):
             invalid.append(citation.ref)
 
     if invalid:
