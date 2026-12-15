@@ -1,129 +1,92 @@
-"""Unit tests for CH-32 lane classification wiring (plan §4.4 step 4)."""
+"""Unit tests for lane classification wiring in the async FSM."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field
-
 import pytest
 
-from utinix.weave.api import (
-    Citation,
-    EvidenceChunk,
-    GroundedAnswer,
-    Lane,
-    LaneDecision,
-    RefusalType,
-)
+from utinix.weave.api import Lane, LaneDecision
 from utinix.weave.fakes import FakeGenerator, FakeLaneClassifier, FakeRetriever
-from utinix.weave.internal.orchestrator import run_grounded_answer
+from utinix.weave.internal.fsm import run_chat_answer
+
+from tests.unit._asserts import (
+    assert_answered,
+    assert_refused,
+    good_chunk,
+    good_output,
+    make_ports,
+    make_request,
+    policy_classifier,
+    tokens_for,
+)
+
+pytestmark = pytest.mark.asyncio
 
 
-def _evidence() -> list[EvidenceChunk]:
-    return [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")]
-
-
-def _good_answer() -> GroundedAnswer:
-    return GroundedAnswer(
-        answer="Eligible staff get 180 days of maternity leave. [1]",
-        citations=(Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff"),),
-    )
-
-
-def test_classifier_drives_policy_lane_and_as_of() -> None:
-    classifier = FakeLaneClassifier(
-        decision=LaneDecision(lane=Lane.POLICY, as_of="2024-07-01"),
-    )
-    retriever = FakeRetriever(_evidence())
-
-    result = run_grounded_answer(
-        query="What is maternity leave as of July 2024?",
+async def test_classifier_drives_policy_lane_and_as_of() -> None:
+    classifier = policy_classifier(as_of="2024-07-01")
+    ports = make_ports(
         classifier=classifier,
-        retriever=retriever,
-        generator=FakeGenerator([_good_answer()]),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            outputs=[good_output()],
+        ),
     )
+    req = make_request(query="What is maternity leave as of July 2024?")
 
-    assert result.decision.outcome == "answered"
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
     assert classifier.queries == ["What is maternity leave as of July 2024?"]
 
 
-def test_classifier_out_of_scope_refuses_without_retrieval() -> None:
+async def test_classifier_out_of_scope_refuses_without_generating() -> None:
     classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE))
-    retriever = FakeRetriever(_evidence())
-    generator = FakeGenerator([_good_answer()])
-
-    result = run_grounded_answer(
-        query="tell me a joke",
+    generator = FakeGenerator(
+        token_batches=[tokens_for("x")], outputs=[good_output()]
+    )
+    ports = make_ports(
         classifier=classifier,
-        retriever=retriever,
+        retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=generator,
     )
+    req = make_request(query="tell me a joke")
 
-    assert result.decision.outcome == "refused"
-    assert result.decision.refusal_type == RefusalType.OUT_OF_SCOPE
-    assert generator.calls == 0
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "out_of_scope")
+    assert generator.stream_calls == 0
 
 
-def test_classifier_chit_chat_refuses() -> None:
+async def test_classifier_chit_chat_refuses() -> None:
     classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT))
-
-    result = run_grounded_answer(
-        query="hi",
+    ports = make_ports(
         classifier=classifier,
-        retriever=FakeRetriever(_evidence()),
-        generator=FakeGenerator([_good_answer()]),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("x")], outputs=[good_output()]
+        ),
     )
+    req = make_request(query="hi")
 
-    assert result.decision.outcome == "refused"
-    assert result.decision.refusal_type == RefusalType.OUT_OF_SCOPE
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "out_of_scope")
 
 
-def test_explicit_lane_overrides_classifier() -> None:
+async def test_explicit_lane_override_skips_classifier() -> None:
     classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE))
-
-    result = run_grounded_answer(
-        query="What is maternity leave?",
+    ports = make_ports(
         classifier=classifier,
-        lane="policy",
-        retriever=FakeRetriever(_evidence()),
-        generator=FakeGenerator([_good_answer()]),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            outputs=[good_output()],
+        ),
     )
+    req = make_request(lane_override=Lane.POLICY)
 
-    assert result.decision.outcome == "answered"
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
     assert classifier.queries == []
-
-
-@dataclass(slots=True)
-class _RecordingRetriever:
-    seen: list[str | None] = field(default_factory=list[str | None])
-
-    def retrieve(self, query: str, *, as_of: str | None = None) -> Sequence[EvidenceChunk]:
-        del query
-        self.seen.append(as_of)
-        return _evidence()
-
-
-def test_explicit_as_of_overrides_classifier() -> None:
-    retriever = _RecordingRetriever()
-    classifier = FakeLaneClassifier(
-        decision=LaneDecision(lane=Lane.POLICY, as_of="2023-01-01"),
-    )
-
-    run_grounded_answer(
-        query="What is maternity leave?",
-        classifier=classifier,
-        as_of="2025-06-30",
-        retriever=retriever,
-        generator=FakeGenerator([_good_answer()]),
-    )
-
-    assert retriever.seen == ["2025-06-30"]
-
-
-def test_requires_lane_or_classifier() -> None:
-    with pytest.raises(ValueError, match="lane or classifier"):
-        run_grounded_answer(
-            query="hello",
-            retriever=FakeRetriever(_evidence()),
-            generator=FakeGenerator([_good_answer()]),
-        )

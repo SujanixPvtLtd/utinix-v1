@@ -1,16 +1,21 @@
 """Public surface for the Weave answer engine.
 
 This module exposes the CH-32 grounding primitives: citation verification,
-sufficiency checks, and typed refusals.
+sufficiency checks, typed refusals, and the top-level
+``ChatAnswerRequest`` / ``WeavePorts`` the FSM consumes.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+if TYPE_CHECKING:
+    from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
 
 
 class RefusalType(StrEnum):
@@ -173,6 +178,58 @@ class RunResult:
     answer: GroundedAnswer | None = None
 
 
+# ---- top-level request + port bundle (design §5.1, §5.6) ------------
+
+
+def _empty_groups() -> frozenset[str]:
+    return frozenset()
+
+
+def _empty_collections() -> frozenset[str]:
+    return frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class ChatAnswerRequest:
+    """One answer run's inputs (design §5.1).
+
+    ``message_id`` is the SSE envelope's ``message_id`` and, when the agent
+    loop is on, doubles as the agent ``run_id`` (design C7). Identity
+    fields come from the verified session (I-2); ``collections`` is the
+    workspace scope the retrieval SQL filters on (I-5).
+    """
+
+    message_id: UUID
+    chat_id: UUID
+    thread_id: UUID
+    query: str
+    assistant_id: str | None = None
+    lane_override: Lane | None = None
+    as_of_override: str | None = None
+    sufficiency_threshold: float = 0.45
+    deadline_s: float | None = None
+    stream_thinking: bool = False
+    user_hash: bytes = b""
+    groups: frozenset[str] = field(default_factory=_empty_groups)
+    collections: frozenset[str] = field(default_factory=_empty_collections)
+    model_alias: str = "reason"
+
+
+@dataclass(frozen=True, slots=True)
+class WeavePorts:
+    """Bundle of the five dependencies the FSM needs (design §5.6).
+
+    Instances are built by the composition root (``api.chat``) and passed
+    down; the FSM never constructs its own ports.
+    """
+
+    classifier: LaneClassifier
+    retriever: Retriever
+    generator: Generator
+    verifier: QuoteVerifier
+    clock: Clock
+
+
 def verify_citations(
     citations: tuple[Citation, ...] | list[Citation],
     evidence: tuple[EvidenceChunk, ...] | list[EvidenceChunk],
@@ -190,7 +247,12 @@ def decide_answer(
     lane: str,
     has_permitted_evidence: bool,
 ) -> Decision:
-    """Apply CH-32 grounding rules: verified citation or typed refusal."""
+    """Apply CH-32 grounding rules: verified citation or typed refusal.
+
+    Kept as a public helper for the eval harness and for unit tests of the
+    pre-FSM decision rule; the async FSM does this inline inside
+    ``run_chat_answer``.
+    """
     from utinix.weave.internal.verification import decide_answer as _decide  # noqa: PLC0415
 
     return _decide(
@@ -198,44 +260,4 @@ def decide_answer(
         evidence=tuple(evidence),
         lane=lane,
         has_permitted_evidence=has_permitted_evidence,
-    )
-
-
-def run_grounded_answer(  # noqa: PLR0913 - explicit args keep call sites clear
-    *,
-    query: str,
-    retriever: object,
-    generator: object,
-    classifier: object | None = None,
-    lane: str | None = None,
-    as_of: str | None = None,
-    has_permitted_evidence: bool = True,
-    sufficiency_threshold: float = 0.45,
-) -> RunResult:
-    """Run CH-32 retrieve-generate-verify flow with one regenerate attempt.
-
-    Either ``lane`` (pre-classified) or ``classifier`` must be provided; the
-    orchestrator calls the classifier when lane is not supplied (plan §4.4 step 4).
-    ``sufficiency_threshold`` (POL-KN-04, default 0.45) refuses with ``not_found``
-    before generation when the top rerank score is below it; if no chunk carries
-    a score the check is skipped.
-    """
-    from utinix.weave.internal.orchestrator import run_grounded_answer as _run  # noqa: PLC0415
-    from utinix.weave.ports import Generator, LaneClassifier, Retriever  # noqa: PLC0415
-
-    if not isinstance(retriever, Retriever) or not isinstance(generator, Generator):
-        msg = "retriever/generator must satisfy Weave ports"
-        raise TypeError(msg)
-    if classifier is not None and not isinstance(classifier, LaneClassifier):
-        msg = "classifier must satisfy LaneClassifier port"
-        raise TypeError(msg)
-    return _run(
-        query=query,
-        retriever=retriever,
-        generator=generator,
-        classifier=classifier,
-        lane=lane,
-        as_of=as_of,
-        has_permitted_evidence=has_permitted_evidence,
-        sufficiency_threshold=sufficiency_threshold,
     )

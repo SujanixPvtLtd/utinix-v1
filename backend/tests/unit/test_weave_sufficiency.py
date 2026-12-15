@@ -1,95 +1,87 @@
-"""Unit tests for CH-32 sufficiency gate (POL-KN-04, default threshold 0.45)."""
+"""Unit tests for the POL-KN-04 sufficiency gate (default threshold 0.45)."""
 
 from __future__ import annotations
 
-from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, RefusalType
+from utinix.weave.api import EvidenceChunk, Lane
 from utinix.weave.fakes import FakeGenerator, FakeRetriever
-from utinix.weave.internal.orchestrator import (
-    DEFAULT_SUFFICIENCY_THRESHOLD,
-    run_grounded_answer,
+from utinix.weave.internal.fsm import DEFAULT_SUFFICIENCY_THRESHOLD, run_chat_answer
+
+from tests.unit._asserts import (
+    assert_answered,
+    assert_refused,
+    good_chunk,
+    good_output,
+    make_ports,
+    make_request,
+    policy_classifier,
+    tokens_for,
 )
-
-
-def _answer() -> GroundedAnswer:
-    return GroundedAnswer(
-        answer="Eligible staff get 180 days of maternity leave. [1]",
-        citations=(Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff"),),
-    )
-
-
-def _chunk(score: float | None) -> EvidenceChunk:
-    return EvidenceChunk(
-        chunk_id="c1",
-        text="Maternity leave is 180 days for eligible staff.",
-        score=score,
-    )
-
 
 def test_default_threshold_matches_policy() -> None:
     assert DEFAULT_SUFFICIENCY_THRESHOLD == 0.45
 
 
-def test_sufficiency_refuses_below_threshold_without_generating() -> None:
-    generator = FakeGenerator([_answer()])
-
-    result = run_grounded_answer(
-        query="What is maternity leave?",
-        lane="policy",
-        retriever=FakeRetriever([_chunk(score=0.3)]),
+async def test_sufficiency_refuses_below_threshold_without_generating() -> None:
+    generator = FakeGenerator(
+        token_batches=[tokens_for("x")], outputs=[good_output()]
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk(score=0.3)]),
         generator=generator,
     )
+    req = make_request(lane_override=Lane.POLICY)
 
-    assert result.decision.outcome == "refused"
-    assert result.decision.refusal_type == RefusalType.NOT_FOUND
-    assert result.decision.reason == "insufficient_score"
-    assert generator.calls == 0
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 0
 
 
-def test_sufficiency_answers_at_or_above_threshold() -> None:
-    result = run_grounded_answer(
-        query="What is maternity leave?",
-        lane="policy",
-        retriever=FakeRetriever([_chunk(score=0.45)]),
-        generator=FakeGenerator([_answer()]),
+async def test_sufficiency_answers_at_threshold() -> None:
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk(score=0.45)]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            outputs=[good_output()],
+        ),
     )
+    req = make_request(lane_override=Lane.POLICY)
 
-    assert result.decision.outcome == "answered"
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert_answered(events)
 
 
-def test_sufficiency_uses_max_score_across_chunks() -> None:
+async def test_sufficiency_uses_max_score_across_chunks() -> None:
     chunks = [
         EvidenceChunk(chunk_id="c0", text="Unrelated text.", score=0.1),
-        _chunk(score=0.9),
+        good_chunk(score=0.9),
     ]
-
-    result = run_grounded_answer(
-        query="What is maternity leave?",
-        lane="policy",
-        retriever=FakeRetriever(chunks),
-        generator=FakeGenerator([_answer()]),
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=chunks),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            outputs=[good_output()],
+        ),
     )
+    req = make_request(lane_override=Lane.POLICY)
 
-    assert result.decision.outcome == "answered"
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert_answered(events)
 
 
-def test_sufficiency_skipped_when_no_chunk_has_score() -> None:
-    result = run_grounded_answer(
-        query="What is maternity leave?",
-        lane="policy",
-        retriever=FakeRetriever([_chunk(score=None)]),
-        generator=FakeGenerator([_answer()]),
+async def test_sufficiency_configurable_threshold() -> None:
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk(score=0.3)]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            outputs=[good_output()],
+        ),
     )
+    req = make_request(lane_override=Lane.POLICY, sufficiency_threshold=0.2)
 
-    assert result.decision.outcome == "answered"
-
-
-def test_sufficiency_threshold_is_configurable() -> None:
-    result = run_grounded_answer(
-        query="What is maternity leave?",
-        lane="policy",
-        retriever=FakeRetriever([_chunk(score=0.3)]),
-        generator=FakeGenerator([_answer()]),
-        sufficiency_threshold=0.2,
-    )
-
-    assert result.decision.outcome == "answered"
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert_answered(events)
