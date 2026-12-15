@@ -1,0 +1,83 @@
+"""Unit tests for CH-32 quote verification and refusal decisions."""
+
+from __future__ import annotations
+
+from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, RefusalType, decide_answer, verify_citations
+
+
+def test_verify_citations_accepts_exact_quote() -> None:
+    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")]
+    citations = [Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff")]
+
+    result = verify_citations(citations, evidence)
+
+    assert result.ok is True
+    assert result.invalid_refs == ()
+
+
+def test_verify_citations_rejects_quote_not_in_chunk() -> None:
+    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days.")]
+    citations = [Citation(ref=1, chunk_id="c1", quote="90 days")]
+
+    result = verify_citations(citations, evidence)
+
+    assert result.ok is False
+    assert result.reason == "invalid_citation"
+    assert result.invalid_refs == (1,)
+
+
+def test_verify_citations_rejects_missing_chunk_fail_closed() -> None:
+    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days.")]
+    citations = [Citation(ref=1, chunk_id="missing", quote="180 days")]
+
+    result = verify_citations(citations, evidence)
+
+    assert result.ok is False
+    assert result.invalid_refs == (1,)
+
+
+def test_decide_answer_refuses_when_no_permitted_evidence() -> None:
+    answer = GroundedAnswer(answer="It is 180 days.", citations=())
+
+    decision = decide_answer(
+        answer=answer,
+        evidence=[],
+        lane="policy",
+        has_permitted_evidence=False,
+    )
+
+    assert decision.outcome == "refused"
+    assert decision.refusal_type == RefusalType.NOT_PERMITTED
+
+
+def test_decide_answer_refuses_when_not_found() -> None:
+    answer = GroundedAnswer(answer="It is 180 days.", citations=())
+    evidence = [EvidenceChunk(chunk_id="c1", text="Unrelated text.")]
+
+    decision = decide_answer(
+        answer=answer,
+        evidence=evidence,
+        lane="policy",
+        has_permitted_evidence=True,
+    )
+
+    assert decision.outcome == "refused"
+    assert decision.refusal_type == RefusalType.NOT_FOUND
+
+
+def test_decide_answer_answers_only_with_verified_citation() -> None:
+    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")]
+    answer = GroundedAnswer(
+        answer="Eligible staff get 180 days of maternity leave. [1]",
+        citations=(Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff"),),
+    )
+
+    decision = decide_answer(
+        answer=answer,
+        evidence=evidence,
+        lane="policy",
+        has_permitted_evidence=True,
+    )
+
+    assert decision.outcome == "answered"
+    assert decision.refusal_type is None
