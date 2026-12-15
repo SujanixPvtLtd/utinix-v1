@@ -27,9 +27,14 @@ backup must pass the same suite.
    ```sql
    c.org_id = p_org
    AND c.audience && p_groups          -- at least one group in common
-   AND dv.status = 'effective'
-   AND dv.valid @> p_as_of             -- the version in force at the as-of time
+   AND c.status = 'effective'
+   AND c.valid @> p_as_of              -- the version in force at the as-of time
    ```
+
+   `status` and `valid` are copied onto each chunk from its clause (or document version) in the
+   same transaction that publishes or supersedes it, so the filter needs no join and can run
+   inside the HNSW and BM25 index scans. A test checks that no chunk's copy disagrees with its
+   clause.
 
    Reciprocal-rank fusion (k = 60) then combines the two ranked lists. Filtering after fusion is
    forbidden: a top-k list filtered later can return documents a user may not see if any later
