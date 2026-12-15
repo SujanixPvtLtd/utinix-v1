@@ -174,6 +174,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TABLE knowledge.ingestion_job")
-    for fn in QUEUE:
+    for fn in QUEUE:  # functions first: claim_ingestion_job returns the table's row type
         op.execute(f"DROP FUNCTION knowledge.{fn}")
+    op.execute("DROP TABLE knowledge.ingestion_job")
