@@ -14,6 +14,19 @@ revision: str = "0009_governance"
 down_revision: str | None = "0008_conversation"
 
 TABLES = r"""
+-- `required` lists who must approve: admin roles only, each at least once. The proposer writes
+-- it, so without this check a count of 0 (or the role 'member') would let them apply alone.
+CREATE FUNCTION governance.valid_required(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT jsonb_typeof(p) = 'array' AND jsonb_array_length(p) BETWEEN 1 AND 5
+       AND NOT EXISTS (
+           SELECT 1 FROM jsonb_array_elements(p) e
+            WHERE jsonb_typeof(e) <> 'object'
+               OR NOT coalesce((e->>'role') = ANY (ARRAY['platform_admin', 'security_admin',
+                                                'assistant_owner', 'knowledge_owner',
+                                                'budget_owner']), false)
+               OR coalesce(jsonb_typeof(e->'count'), 'missing') <> 'number'
+               OR (e->>'count')::numeric NOT IN (1, 2, 3, 4, 5)) $$;
 CREATE TABLE governance.change_request (
     id uuid PRIMARY KEY DEFAULT ops.uuid7(),
     org_id uuid NOT NULL,
@@ -24,7 +37,7 @@ CREATE TABLE governance.change_request (
     proposer_id uuid NOT NULL,
     reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
     required jsonb NOT NULL DEFAULT '[{"role": "platform_admin", "count": 1}]'
-        CHECK (jsonb_typeof(required) = 'array' AND jsonb_array_length(required) > 0),
+        CHECK (governance.valid_required(required)),
     proof_run_id uuid,
     status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'proof_running',
         'proof_failed', 'rejected', 'expired', 'applied')),
@@ -167,7 +180,9 @@ def upgrade() -> None:
         "change_request_read": ("change_request", "SELECT", f"USING ({ORG} AND {READERS})"),
         "change_request_propose": ("change_request", "INSERT", f"WITH CHECK ({ORG} AND {PROPOSERS}"
             " AND proposer_id = (SELECT ops.current_user_id()) AND status = 'pending')"),
-        "change_request_status": ("change_request", "UPDATE", f"USING ({ORG} AND {PROPOSERS}) "
+        # Only an open request moves; a rejected, expired or failed one is never reopened.
+        "change_request_status": ("change_request", "UPDATE", f"USING ({ORG} AND {PROPOSERS} "
+            "AND status IN ('pending', 'proof_running')) "
             "WITH CHECK (status IN ('pending', 'proof_running', 'proof_failed', 'rejected', "
             "'expired'))"),
         "change_approval_read": ("change_approval", "SELECT", f"USING ({ORG} AND {READERS})"),
@@ -201,6 +216,10 @@ def upgrade() -> None:
     op.execute(f"CREATE POLICY outbox_policy_writer ON ops.outbox FOR INSERT TO {WRITER} "
                f"WITH CHECK ({ORG})")  # fmt: skip
     op.execute(f"ALTER FUNCTION governance.apply_change_request(uuid) OWNER TO {WRITER}")
+    # The CHECK on `required` runs with the rights of whoever writes the row.
+    op.execute(
+        f"GRANT EXECUTE ON FUNCTION governance.valid_required(jsonb) TO utinix_api, {WRITER}"
+    )
 
 
 def downgrade() -> None:
