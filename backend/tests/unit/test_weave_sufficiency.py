@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from utinix.weave.api import EvidenceChunk, Lane
-from utinix.weave.fakes import FakeGenerator, FakeRetriever
-from utinix.weave.internal.fsm import DEFAULT_SUFFICIENCY_THRESHOLD, run_chat_answer
-
 from tests.unit._asserts import (
     assert_answered,
     assert_refused,
@@ -16,15 +12,17 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
+from utinix.weave.api import EvidenceChunk, Lane
+from utinix.weave.fakes import FakeGenerator, FakeRetriever
+from utinix.weave.internal.fsm import DEFAULT_SUFFICIENCY_THRESHOLD, run_chat_answer
+
 
 def test_default_threshold_matches_policy() -> None:
     assert DEFAULT_SUFFICIENCY_THRESHOLD == 0.45
 
 
 async def test_sufficiency_refuses_below_threshold_without_generating() -> None:
-    generator = FakeGenerator(
-        token_batches=[tokens_for("x")], outputs=[good_output()]
-    )
+    generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
     ports = make_ports(
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk(score=0.3)]),

@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from utinix.weave.api import Lane
-from utinix.weave.fakes import FakeGenerator, FakeRetriever
-from utinix.weave.internal.fsm import run_chat_answer
-
 from tests.unit._asserts import (
     assert_answered,
     assert_refused,
@@ -19,6 +15,9 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
+from utinix.weave.api import Lane
+from utinix.weave.fakes import FakeGenerator, FakeRetriever
+from utinix.weave.internal.fsm import run_chat_answer
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,7 +27,12 @@ async def test_fsm_returns_verified_answer() -> None:
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=FakeGenerator(
-            token_batches=[tokens_for("Eligible staff get 180 days.", quote="180 days for eligible staff")],
+            token_batches=[
+                tokens_for(
+                    "Eligible staff get 180 days.",
+                    quote="180 days for eligible staff",
+                )
+            ],
             outputs=[good_output()],
         ),
     )

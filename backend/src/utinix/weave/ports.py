@@ -54,7 +54,7 @@ class Retriever(Protocol):
     through, never decides.
     """
 
-    async def retrieve(
+    async def retrieve(  # noqa: PLR0913 - explicit args for identity (I-2) + scope (I-5)
         self,
         *,
         query: str,
@@ -76,7 +76,7 @@ class Generator(Protocol):
     regenerate on ``ValidationError``, then typed refusal — design §5.4).
     """
 
-    def stream(
+    def stream(  # noqa: PLR0913 - explicit args keep the call site auditable
         self,
         *,
         query: str,

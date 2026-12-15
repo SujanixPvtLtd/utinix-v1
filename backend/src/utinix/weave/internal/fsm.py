@@ -44,7 +44,7 @@ OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CH
 _MAX_ATTEMPTS = 2
 
 
-async def run_chat_answer(
+async def run_chat_answer(  # noqa: PLR0912 - state transitions are intentionally explicit
     *, request: ChatAnswerRequest, ports: WeavePorts
 ) -> AsyncIterator[WeaveEvent]:
     """Run one CH-32 answer and stream its events.
@@ -58,9 +58,7 @@ async def run_chat_answer(
     emitter = EventEmitter(message_id=request.message_id, clock=ports.clock)
     buffer = CitationBuffer()
     try:
-        yield emitter.started(
-            model_alias=request.model_alias, assistant_id=request.assistant_id
-        )
+        yield emitter.started(model_alias=request.model_alias, assistant_id=request.assistant_id)
 
         lane, as_of = await _resolve_lane(request=request, ports=ports)
 
@@ -135,22 +133,21 @@ async def run_chat_answer(
                 return
 
             # Answered: build Citations from refs+quotes, verify, maybe commit.
-            if isinstance(verdict, Answered):
-                citations = _citations_from(verdict)
-                verify_result = await ports.verifier.verify(citations, evidence)
-                if verify_result.ok:
-                    evidence_by_id = {c.chunk_id: c for c in evidence}
-                    for ev in buffer.commit(evidence_by_id, emitter):
-                        yield ev
-                    yield emitter.message_completed(
-                        outcome="answered",
-                        refusal_type=None,
-                        usage={"input_tokens": 0, "output_tokens": len("".join(text_buf))},
-                    )
-                    return
-                buffer.drop()
-                regenerate_hint = "verify_failed"
-                continue
+            # Narrowed by the Refused branch above; the Verdict union has no third arm.
+            citations = _citations_from(verdict)
+            verify_result = await ports.verifier.verify(citations, evidence)
+            if verify_result.ok:
+                evidence_by_id = {c.chunk_id: c for c in evidence}
+                for ev in buffer.commit(evidence_by_id, emitter):
+                    yield ev
+                yield emitter.message_completed(
+                    outcome="answered",
+                    refusal_type=None,
+                    usage={"input_tokens": 0, "output_tokens": len("".join(text_buf))},
+                )
+                return
+            buffer.drop()
+            regenerate_hint = "verify_failed"
 
         # Both attempts failed verify.
         yield emitter.message_completed(
@@ -190,6 +187,5 @@ def _citations_from(verdict: Answered) -> tuple[Citation, ...]:
     """
     pairs = zip(verdict.refs, verdict.quotes, strict=False)
     return tuple(
-        Citation(ref=ref, chunk_id=quote.chunk_id, quote=quote.text)
-        for ref, quote in pairs
+        Citation(ref=ref, chunk_id=quote.chunk_id, quote=quote.text) for ref, quote in pairs
     )

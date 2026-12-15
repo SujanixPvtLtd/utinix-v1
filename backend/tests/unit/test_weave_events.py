@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from utinix.weave.api import Citation, EvidenceChunk, RefusalType
+from utinix.weave.api import EvidenceChunk, RefusalType
 from utinix.weave.fakes import FakeClock
 from utinix.weave.internal.events import (
     CitationBuffer,

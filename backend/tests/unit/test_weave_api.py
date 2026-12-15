@@ -4,16 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from utinix.weave import (
-    ChatAnswerRequest,
-    Lane,
-    MessageCompleted,
-    MessageStarted,
-    WeavePorts,
-    run_chat_answer,
-)
-from utinix.weave.fakes import FakeGenerator, FakeRetriever
-
 from tests.unit._asserts import (
     good_chunk,
     good_output,
@@ -22,6 +12,13 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
+from utinix.weave import (
+    Lane,
+    MessageCompleted,
+    MessageStarted,
+    run_chat_answer,
+)
+from utinix.weave.fakes import FakeGenerator, FakeRetriever
 
 
 async def test_run_chat_answer_is_exported_from_package_root() -> None:
@@ -30,7 +27,12 @@ async def test_run_chat_answer_is_exported_from_package_root() -> None:
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=FakeGenerator(
-            token_batches=[tokens_for("Eligible staff get 180 days.", quote="180 days for eligible staff")],
+            token_batches=[
+                tokens_for(
+                    "Eligible staff get 180 days.",
+                    quote="180 days for eligible staff",
+                )
+            ],
             outputs=[good_output()],
         ),
     )
@@ -46,7 +48,7 @@ async def test_run_chat_answer_is_exported_from_package_root() -> None:
 async def test_run_chat_answer_rejects_non_weaveports() -> None:
     req = make_request()
     with pytest.raises(TypeError, match="WeavePorts"):
-        async for _ in run_chat_answer(request=req, ports=object()):  # type: ignore[arg-type]
+        async for _ in run_chat_answer(request=req, ports=object()):
             pass
 
 
@@ -63,7 +65,7 @@ def test_weave_ports_is_frozen() -> None:
 
 
 def test_public_names_exported() -> None:
-    import utinix.weave as weave  # noqa: PLC0415
+    from utinix import weave  # noqa: PLC0415
 
     expected = {
         "run_chat_answer",

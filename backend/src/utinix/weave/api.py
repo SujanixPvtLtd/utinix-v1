@@ -242,9 +242,7 @@ def verify_citations(
     return _verify(tuple(citations), tuple(evidence))
 
 
-def run_chat_answer(
-    *, request: ChatAnswerRequest, ports: object
-) -> AsyncIterator["WeaveEvent"]:
+def run_chat_answer(*, request: ChatAnswerRequest, ports: object) -> AsyncIterator[WeaveEvent]:
     """Run one chat answer and stream its events.
 
     Thin public wrapper over ``utinix.weave.internal.fsm.run_chat_answer``:

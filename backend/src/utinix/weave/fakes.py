@@ -31,7 +31,7 @@ def _empty_chunks() -> list[EvidenceChunk]:
     return []
 
 
-def _empty_tokens() -> list[GenToken]:
+def _empty_token_batches() -> list[list[GenToken]]:
     return []
 
 
@@ -70,7 +70,7 @@ class FakeRetriever:
 
     chunks: list[EvidenceChunk] = field(default_factory=_empty_chunks)
 
-    async def retrieve(
+    async def retrieve(  # noqa: PLR0913 - matches Retriever port signature
         self,
         *,
         query: str,
@@ -94,12 +94,12 @@ class FakeGenerator:
     last element so one-call tests don't need to pad.
     """
 
-    token_batches: list[list[GenToken]] = field(default_factory=list)
+    token_batches: list[list[GenToken]] = field(default_factory=_empty_token_batches)
     outputs: list[ModelOutput] = field(default_factory=_empty_outputs)
     stream_calls: int = 0
     parse_calls: int = 0
 
-    def stream(
+    def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
         *,
         query: str,
@@ -121,9 +121,7 @@ class FakeGenerator:
         self.parse_calls += 1
         if not self.outputs:
             return ModelOutput(
-                verdict=Refused(
-                    kind="refused", refusal_type="not_found", reason="no evidence"
-                )
+                verdict=Refused(kind="refused", refusal_type="not_found", reason="no evidence")
             )
         return self.outputs[index]
 

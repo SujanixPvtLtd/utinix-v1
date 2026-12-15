@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from utinix.weave.api import Lane, LaneDecision
-from utinix.weave.fakes import FakeGenerator, FakeLaneClassifier, FakeRetriever
-from utinix.weave.internal.fsm import run_chat_answer
-
 from tests.unit._asserts import (
     assert_answered,
     assert_refused,
@@ -18,6 +14,9 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
+from utinix.weave.api import Lane, LaneDecision
+from utinix.weave.fakes import FakeGenerator, FakeLaneClassifier, FakeRetriever
+from utinix.weave.internal.fsm import run_chat_answer
 
 pytestmark = pytest.mark.asyncio
 
@@ -42,9 +41,7 @@ async def test_classifier_drives_policy_lane_and_as_of() -> None:
 
 async def test_classifier_out_of_scope_refuses_without_generating() -> None:
     classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE))
-    generator = FakeGenerator(
-        token_batches=[tokens_for("x")], outputs=[good_output()]
-    )
+    generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
     ports = make_ports(
         classifier=classifier,
         retriever=FakeRetriever(chunks=[good_chunk()]),
@@ -63,9 +60,7 @@ async def test_classifier_chit_chat_refuses() -> None:
     ports = make_ports(
         classifier=classifier,
         retriever=FakeRetriever(chunks=[good_chunk()]),
-        generator=FakeGenerator(
-            token_batches=[tokens_for("x")], outputs=[good_output()]
-        ),
+        generator=FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()]),
     )
     req = make_request(query="hi")
 

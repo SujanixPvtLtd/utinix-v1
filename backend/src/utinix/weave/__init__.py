@@ -8,6 +8,7 @@ Owner: Weave (Madhan). See README.md "Layers and owners".
 from __future__ import annotations
 
 from utinix.weave.api import (
+    Answered,
     ChatAnswerRequest,
     Citation,
     Decision,
@@ -21,10 +22,9 @@ from utinix.weave.api import (
     Quote,
     RefusalType,
     Refused,
-    Answered,
     RunResult,
-    VerificationResult,
     Verdict,
+    VerificationResult,
     WeavePorts,
     decide_answer,
     run_chat_answer,

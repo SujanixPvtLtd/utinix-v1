@@ -33,7 +33,9 @@ def assert_answered(events: Sequence[WeaveEvent]) -> MessageCompleted:
     """Return the final MessageCompleted event and assert answered outcome."""
     assert len(events) >= 2, f"expected started+completed; got {len(events)}"
     completed = events[-1]
-    assert isinstance(completed, MessageCompleted), f"not MessageCompleted: {type(completed).__name__}"
+    assert isinstance(completed, MessageCompleted), (
+        f"not MessageCompleted: {type(completed).__name__}"
+    )
     assert completed.outcome == "answered", f"outcome={completed.outcome}"
     assert completed.refusal_type is None
     return completed
@@ -46,7 +48,9 @@ def assert_refused(
     """Return the final MessageCompleted event and assert refused with the given type."""
     assert len(events) >= 2, f"expected started+completed; got {len(events)}"
     completed = events[-1]
-    assert isinstance(completed, MessageCompleted), f"not MessageCompleted: {type(completed).__name__}"
+    assert isinstance(completed, MessageCompleted), (
+        f"not MessageCompleted: {type(completed).__name__}"
+    )
     assert completed.outcome == "refused", f"outcome={completed.outcome}"
     assert completed.refusal_type == refusal_type, (
         f"refusal_type={completed.refusal_type} want {refusal_type}"
@@ -138,7 +142,9 @@ def refused_output(
     )
 
 
-def tokens_for(answer: str, *, ref: int = 1, chunk_id: str = "c1", quote: str = "") -> list[GenToken]:
+def tokens_for(
+    answer: str, *, ref: int = 1, chunk_id: str = "c1", quote: str = ""
+) -> list[GenToken]:
     """Emit a text token stream followed by a citation hint and a done token."""
     out: list[GenToken] = [GenToken(kind="text", delta=answer)]
     if quote:

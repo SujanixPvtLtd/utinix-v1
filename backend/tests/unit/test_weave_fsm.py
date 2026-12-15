@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 from datetime import UTC, datetime
 
 import pytest
 
+from tests.unit._asserts import (
+    assert_answered,
+    assert_refused,
+    bad_output,
+    good_chunk,
+    good_output,
+    make_ports,
+    make_request,
+    policy_classifier,
+    tokens_for,
+)
 from utinix.weave.api import (
     EvidenceChunk,
     GenToken,
@@ -32,18 +44,6 @@ from utinix.weave.internal.events import (
 )
 from utinix.weave.internal.fsm import run_chat_answer
 
-from tests.unit._asserts import (
-    assert_answered,
-    assert_refused,
-    bad_output,
-    good_chunk,
-    good_output,
-    make_ports,
-    make_request,
-    policy_classifier,
-    tokens_for,
-)
-
 pytestmark = pytest.mark.asyncio
 
 
@@ -64,7 +64,10 @@ async def test_fsm_cancel_mid_generation_emits_message_stopped() -> None:
     )
     req = make_request(lane_override=Lane.POLICY)
 
-    agen = run_chat_answer(request=req, ports=ports)
+    agen = cast(
+        "AsyncGenerator[WeaveEvent, None]",
+        run_chat_answer(request=req, ports=ports),
+    )
     events: list[WeaveEvent] = []
     # Pump until we have at least three text.delta events.
     while sum(1 for e in events if isinstance(e, TextDelta)) < 3:
@@ -141,13 +144,17 @@ async def test_fsm_skips_sufficiency_when_no_scores() -> None:
     assert_answered(events)
 
 
+def _no_chunks() -> list[EvidenceChunk]:
+    return []
+
+
 @dataclass(slots=True)
 class _YieldingRetriever:
     """Retriever that yields the event loop between its await points."""
 
-    chunks: list[EvidenceChunk] = field(default_factory=list)
+    chunks: list[EvidenceChunk] = field(default_factory=_no_chunks)
 
-    async def retrieve(
+    async def retrieve(  # noqa: PLR0913 - matches Retriever port signature
         self,
         *,
         query: str,
@@ -188,10 +195,10 @@ async def test_fsm_seq_monotonic_through_overlap() -> None:
 class _CountingRetriever:
     """Retriever that counts how many times ``retrieve`` is called."""
 
-    chunks: list[EvidenceChunk] = field(default_factory=list)
+    chunks: list[EvidenceChunk] = field(default_factory=_no_chunks)
     calls: int = 0
 
-    async def retrieve(
+    async def retrieve(  # noqa: PLR0913 - matches Retriever port signature
         self,
         *,
         query: str,

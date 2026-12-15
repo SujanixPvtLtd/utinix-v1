@@ -187,7 +187,7 @@ class EventEmitter:
             seq=seq, message_id=self.message_id, ts=ts, call_id=call_id, status=status
         )
 
-    def citation(
+    def citation(  # noqa: PLR0913 - mirrors contracts/sse citation payload
         self,
         *,
         ref: int,
@@ -227,7 +227,7 @@ class EventEmitter:
             message_id=self.message_id,
             ts=ts,
             outcome=outcome,
-            refusal_type=refusal_type.value if refusal_type is not None else None,  # type: ignore[arg-type]
+            refusal_type=refusal_type.value if refusal_type is not None else None,
             usage=usage,
         )
 
