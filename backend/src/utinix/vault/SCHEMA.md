@@ -15,7 +15,8 @@ This is the map. Tables marked **P0** are built now; the rest are built when the
 4. No raw user ids in logs or audit: audit uses an HMAC of the user id (`actor_hmac`).
 5. Fast-growing tables are range-partitioned by month (`message`, `gateway_request`,
    `audit_event`), with a `DEFAULT` partition so an insert never fails for a missing month.
-6. Cross-database references are plain UUIDs, never foreign keys.
+6. Cross-database references are plain UUIDs, never foreign keys. Within the database, foreign
+   keys carry `org_id` (`(org_id, x_id)` → `UNIQUE (org_id, id)`), so no row points into another org.
 7. Expand/contract only: a merged migration is never edited.
 
 ## Request context (set by Vault, per transaction, from Keystone's verified session)
@@ -31,15 +32,18 @@ Helpers: `ops.current_org()`, `ops.current_user_id()`, `ops.current_groups()`,
 | Role | Login | What it may do |
 |---|---|---|
 | `utinix_migrator` | migration job | owns everything |
-| `utinix_api` | API process | DML on `identity`, `conversation`, `assistant`, `governance`, `gateway`, `ops.outbox`; `EXECUTE` on `retrieval.*`; **no** `SELECT` on `knowledge` |
-| `utinix_worker` | Lens, Relay workers | DML on `knowledge`, `storage`; the ingestion queue functions; no chat tables |
+| `utinix_api` | API process | DML on `identity` (writes need `directory_sync` or an admin role in the request context), `conversation`, `assistant`, `governance`, `gateway`; `INSERT` on `ops.outbox`; `EXECUTE` on `retrieval.*`; **no** `SELECT` on `chunk` or `clause` |
+| `utinix_worker` | Lens, Relay workers | DML on `knowledge`, `storage`; the ingestion queue functions; outbox relay (`UPDATE` of delivery columns only); no chat tables |
 | `utinix_retrieval_owner` | no | owns `retrieval.search_chunks()`; reads `knowledge.chunk` |
+| `utinix_storage_guard` | no | owns `storage.bytes_releasable()`; reads key and hold columns of every org's `stored_object` |
 | `utinix_audit_writer` | API, worker | `INSERT` only on `utinix_audit.audit.*` |
 | `utinix_auditor` | console audit pages | `SELECT` only on `utinix_audit` |
 
 Admin roles (AD-US-17, seeded; values of `identity.role_assignment.role`):
 `platform_admin`, `security_admin`, `assistant_owner`, `knowledge_owner`, `budget_owner`,
-`auditor`, `member`.
+`auditor`, `member`. A platform admin grants any role; a security admin all but the two admin
+roles; nobody grants to themselves. Context-only roles (never assigned): `directory_sync`
+(Keystone's login and directory sync) and `scanner` (the upload scan job).
 
 ## Database `utinix`
 
@@ -55,7 +59,7 @@ Admin roles (AD-US-17, seeded; values of `identity.role_assignment.role`):
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `org` | `name`, `slug`, `release_gate_pct`, `second_approver_threshold` | plan 03 §4.6: the one config value |
+| `org` | `name`, `slug`, `release_gate_pct`, `second_approver_threshold` | plan 03 §4.6; no API write: settings change only by applying an approved ChangeRequest (I-9) |
 | `department` | `code`, `name` | |
 | `app_user` | `idp_subject`, `display_name` PER, `email` PER, `department_id`, `status` | unique `(org_id, idp_subject)`; never keyed by email |
 | `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group |
@@ -84,7 +88,7 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `stored_object` | `bucket`, `object_key`, `sha256`, `byte_size`, `content_type`, `purpose`, `status` (`quarantined`, `clean`, `rejected`, `deleted`), `scanned_at`, `legal_hold`, `created_by` | unique `(org_id, bucket, object_key)`; only `clean` objects may be referenced by a version |
+| `stored_object` | as ADR 0014: `bucket`, `object_key`, `sha256`, `size_bytes`, `sniffed_mime`, `scan_status` (`pending`, `clean`, `blocked`), `privacy_class`, `owner_kind` + `owner_id`, `retention_until`, `legal_hold`, `display_name` PER, `created_by`, `scanned_at`, `deleted_at` | keys are content-addressed, so one key can back rows in several orgs: bytes are deleted only when `storage.bytes_releasable()` says no row uses or holds them; only the `scanner` records a verdict |
 
 ### `conversation` (P0): Weave writes; each user sees only their own
 
@@ -148,8 +152,9 @@ breaks the chain and the verifier finds it.
 1. This document.
 2. `0003_ops_foundation`: helpers, `ops` tables, request context.
 3. `0004_identity`.
-4. `0005_knowledge_ingestion` + `0006_storage`.
-5. `0007_conversation` + `MaskedText` + chat and message repositories.
-6. `0008_assistant_governance`.
-7. `0009_gateway` + `GatewayRequestRepository` (Conduit's sink).
-8. `utinix_audit` environment + `AuditRepository`.
+4. `0005_storage`.
+5. `0006_knowledge_metadata` + `0007_ingestion_queue`.
+6. `0008_conversation` + `MaskedText` + chat and message repositories.
+7. `0009_assistant_governance`.
+8. `0010_gateway` + `GatewayRequestRepository` (Conduit's sink).
+9. `utinix_audit` environment + `AuditRepository`.
