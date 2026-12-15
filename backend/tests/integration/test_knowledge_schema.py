@@ -20,6 +20,7 @@ MANAGED_SCHEMAS = (
     "conversation",
     "governance",
     "gateway",
+    "assistant",
 )
 PRIVACY_CLASS = re.compile(r"^(PUB|ORG|PER|CPI|RST|AUD)\b")
 ORG = uuid.uuid4()
