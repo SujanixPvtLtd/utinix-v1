@@ -6,8 +6,9 @@ hands tests a SQLAlchemy engine. It never falls back to an existing server (see 
 
 from __future__ import annotations
 
+import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,13 @@ from testcontainers.community.postgres import PostgresContainer
 # pgvector 0.8.7 on Postgres 17, as pinned in plan 03 section 3; bump together with deploy/.
 PG_IMAGE = os.environ.get("UTINIX_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg17")
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def pytest_asyncio_loop_factories(
+    config: pytest.Config, item: pytest.Item
+) -> dict[str, Callable[[], asyncio.AbstractEventLoop]]:
+    """psycopg's async mode needs a selector loop (Windows defaults to proactor)."""
+    return {"selector": asyncio.SelectorEventLoop}
 
 
 def alembic_config() -> Config:
