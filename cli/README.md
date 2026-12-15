@@ -24,16 +24,23 @@ Optional, to type `utinix` from anywhere: `ln -s "$PWD/cli/utinix" ~/.local/bin/
 - **Test everything**: embed and rerank go through the Cortex client (as Weave and Lens will
   call them), plus a short answer through the `swift` alias. Rerank fails if it ranks the
   wrong passage first.
-- **Ask the model**: pick `reason`, `draft` or `swift`; the answer streams in with first-word
-  time and tokens per second. The settings come from the alias in `deploy/cortex/catalogue.yaml`.
+- **Ask the model**: pick `reason`, `draft`, `swift` or a candidate (stopped ones are marked);
+  the answer streams in with first-word time and tokens per second. The settings come from the
+  alias in `deploy/cortex/catalogue.yaml`.
+- **Models**: Start or Stop any Forge server, or **Switch to** a candidate (stops the other
+  candidates, then starts it). It runs `deploy/cortex/run-local.sh`, so the same memory-floor
+  check applies. One action at a time; the output of the last one is shown. Stopping a
+  production server asks first, because the API and its aliases fail until it is back.
 
 What it is not: the answers come from the raw model, with no documents and no citations;
 grounded answers are Weave's job. Hidden thinking (`draft`) is never shown, as in Cortex.
 Nothing typed is logged: the server writes no access log, and questions are not stored.
 
-The page is bound to 127.0.0.1 on purpose. The question box reaches the model with no login,
-so it is not opened to the office LAN; the office uses Grafana (view only) for status. Starting
-and stopping are only in the CLI, never on the page.
+The page is bound to 127.0.0.1 on purpose. The question box and the model controls have no
+login, so it is not opened to the office LAN; the office uses Grafana (view only) for status.
+Two guards stop other web pages in the same browser from using it: every request must name
+this console's own host (no DNS rebinding), and every POST must carry a token that changes each
+time the console starts and only the console's own page knows.
 
 ## Commands
 

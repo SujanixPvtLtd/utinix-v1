@@ -6,18 +6,24 @@
 Runs in the backend venv (for PyYAML). Reads model ports and aliases from the Forge catalogue,
 so this file never disagrees with what runs. No user text is logged or stored anywhere: the
 server writes no access log, and questions go straight to the model and back (I-1).
-Bound to 127.0.0.1: the question box reaches the raw model with no login, so it is not for
-the office LAN. The page is read-only apart from asking; starting and stopping is the CLI's job.
+Bound to 127.0.0.1: the question box and the model controls have no login, so the page is not
+for the office LAN. Model start, stop and switch run deploy/cortex/run-local.sh (the same checks
+as the CLI, memory floor included), one action at a time. Every request must name this host
+(no DNS rebinding) and every POST must carry the page's per-start token (no cross-site requests).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hmac
 import json
 import os
+import secrets
 import socket
+import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -25,7 +31,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -41,6 +47,13 @@ MAX_QUESTION = 4000
 PLAYBOOK = (
     "https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.md"
 )
+RUN_LOCAL = ROOT / "deploy" / "cortex" / "run-local.sh"
+FORGE_STATE = (
+    Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".local/state") / "utinix-forge"
+)
+# A fresh secret per console start. Only a page served by this console knows it, so another
+# site open in the same browser cannot start or stop models through it.
+TOKEN = secrets.token_urlsafe(32)
 CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
 
 
@@ -147,6 +160,121 @@ def status() -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=16) as pool:
         rows = list(pool.map(probe, services()))
     return {"services": rows, "memory": memory(), "checked": time.strftime("%H:%M:%S")}
+
+
+def _pid_alive(name: str) -> bool:
+    """True if run-local.sh's pid file for NAME points at a live vLLM process (pids are reused)."""
+    try:
+        pid = int((FORGE_STATE / f"{name}.pid").read_text().strip())
+        return b"vllm" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
+def models() -> list[dict[str, Any]]:
+    """Every Forge server with its state: running, starting (process up, not healthy), stopped."""
+    servers = catalogue()["servers"]
+    rows = [
+        {
+            "group": "",
+            "name": name,
+            "model": spec["model"].split("/")[-1],
+            "kind": spec.get("kind"),
+            "candidate": bool(spec.get("candidate")),
+            "memory_limit_gib": spec["memory_limit_gib"],
+            "port": spec["port"] + OFFSET,
+            "probe": "/health",
+        }
+        for name, spec in servers.items()
+    ]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        checked = list(pool.map(probe, rows))
+    for row in checked:
+        row["state"] = (
+            "running" if row["up"] else "starting" if _pid_alive(row["name"]) else "stopped"
+        )
+        for key in ("group", "probe", "detail", "up"):
+            row.pop(key)
+    return checked
+
+
+class ModelJobs:
+    """Start, stop or switch a model through run-local.sh, one action at a time.
+
+    One at a time because vLLM measures free memory while it loads: two loads at once race,
+    and the memory-floor check in run-local.sh would see stale numbers.
+    """
+
+    MAX_LINES = 40
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.job: dict[str, Any] | None = None
+
+    def view(self) -> dict[str, Any] | None:
+        with self._lock:
+            return None if self.job is None else {**self.job, "lines": list(self.job["lines"])}
+
+    def submit(self, action: str, name: str) -> dict[str, Any]:
+        """Raise ValueError for a bad request, RuntimeError while another action runs."""
+        servers = catalogue()["servers"]
+        if name not in servers:
+            raise ValueError(f"unknown server {name!r}")
+        if action == "start":
+            steps = [["start", name]]
+        elif action == "stop":
+            steps = [["stop", name]]
+        elif action == "switch":
+            if not servers[name].get("candidate"):
+                raise ValueError("switch is for candidates; use start for production servers")
+            others = [n for n, s in servers.items() if s.get("candidate") and n != name]
+            steps = [["stop", *others], ["start", name]]
+        else:
+            raise ValueError(f"unknown action {action!r}")
+        with self._lock:
+            if self.job is not None and self.job["state"] == "running":
+                raise RuntimeError(f"busy: {self.job['action']} {self.job['name']}")
+            self.job = {
+                "action": action,
+                "name": name,
+                "state": "running",
+                "started": time.time(),
+                "seconds": 0,
+                "lines": [],
+            }
+        threading.Thread(target=self._run, args=(steps,), daemon=True).start()
+        return self.view() or {}
+
+    def _say(self, line: str) -> None:
+        with self._lock:
+            if self.job is not None:
+                self.job["lines"] = [*self.job["lines"], line][-self.MAX_LINES :]
+
+    def _run(self, steps: list[list[str]]) -> None:
+        ok = True
+        for argv in steps:
+            # Fixed script, arguments checked against the catalogue above; no shell.
+            proc = subprocess.Popen(  # noqa: S603 - argv is the repo script plus catalogue names
+                [str(RUN_LOCAL), *argv],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                text=True,
+            )
+            for line in proc.stdout or ():
+                self._say(line.rstrip())
+            if proc.wait() != 0:
+                ok = False
+                break
+        with self._lock:
+            if self.job is None:
+                return
+            self.job["state"] = "done" if ok else "failed"
+            self.job["seconds"] = round(time.time() - self.job["started"])
+
+
+JOBS = ModelJobs()
 
 
 def chat_aliases() -> dict[str, dict[str, Any]]:
@@ -426,9 +554,38 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _host_ok(self) -> bool:
+        """Only this console's own address: a rebound DNS name pointing here is refused."""
+        hosts = {f"{h}:{CONSOLE_PORT}" for h in (CONSOLE_ADDR, "127.0.0.1", "localhost")}
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host", "") in hosts and (
+            origin is None or origin in {f"http://{h}" for h in hosts}
+        )
+
+    def _post_ok(self) -> bool:
+        token = self.headers.get("X-Console-Token", "")
+        return self._host_ok() and hmac.compare_digest(token.encode(), TOKEN.encode())
+
+    def _body(self, limit: int) -> dict[str, Any] | None:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > limit:
+            self._json({"error": "too long"}, 413)
+            return None
+        try:
+            data = json.loads(self.rfile.read(length))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            self._json({"error": "send a JSON object"}, 400)
+            return None
+        return cast(dict[str, Any], data)
+
     def do_GET(self) -> None:
+        if not self._host_ok():
+            self._json({"error": "wrong host"}, 403)
+            return
         if self.path == "/":
-            body = PAGE.read_bytes()
+            body = PAGE.read_bytes().replace(b"__CONSOLE_TOKEN__", TOKEN.encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Security-Policy", CSP)
@@ -442,30 +599,40 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/aliases":
             self._json(
                 {
-                    k: {"thinking": bool(v.get("thinking")), "max_tokens": v.get("max_tokens")}
+                    k: {
+                        "thinking": bool(v.get("thinking")),
+                        "max_tokens": v.get("max_tokens"),
+                        "port": v["port"],
+                        "candidate": bool(v.get("candidate")),
+                    }
                     for k, v in chat_aliases().items()
                 }
             )
+        elif self.path == "/api/models":
+            self._json({"models": models(), "job": JOBS.view(), "memory": memory()})
         else:
             self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
+        if not self._post_ok():
+            self._json({"error": "forbidden: use the console page"}, 403)
+            return
         if self.path == "/api/selftest":
             self._json(selftest())
+            return
+        if self.path == "/api/models":
+            self._model_action()
             return
         if self.path != "/api/ask":
             self._json({"error": "not found"}, 404)
             return
-        length = int(self.headers.get("Content-Length", "0"))
-        if length > MAX_QUESTION * 4 + 200:
-            self._json({"error": "too long"}, 413)
+        req = self._body(MAX_QUESTION * 4 + 200)
+        if req is None:
             return
-        try:
-            req = json.loads(self.rfile.read(length))
-            alias, question = str(req["alias"]), str(req["question"])
-        except (ValueError, KeyError, TypeError):
+        if not isinstance(req.get("alias"), str) or not isinstance(req.get("question"), str):
             self._json({"error": "send {alias, question}"}, 400)
             return
+        alias, question = req["alias"], req["question"]
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.send_header("Cache-Control", "no-store")
@@ -473,6 +640,20 @@ class Handler(BaseHTTPRequestHandler):
         for event in ask(alias, question):
             self.wfile.write((json.dumps(event) + "\n").encode())
             self.wfile.flush()
+
+    def _model_action(self) -> None:
+        req = self._body(500)
+        if req is None:
+            return
+        try:
+            job = JOBS.submit(str(req.get("action")), str(req.get("name")))
+        except ValueError as exc:
+            self._json({"error": str(exc)}, 400)
+            return
+        except RuntimeError as exc:
+            self._json({"error": str(exc)}, 409)
+            return
+        self._json(job, 202)
 
 
 def _required_down(data: dict[str, Any]) -> list[str]:
