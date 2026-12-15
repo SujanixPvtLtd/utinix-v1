@@ -14,7 +14,7 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | 0003 | k3s with `--cluster-init` on Spark A | Due P0 | Bedrock (Lourdu Raju) |
 | 0004 | Reason model and memory budget | Due P0 | Cortex + Forge (Lourdu Raju) |
 | 0005 | bge-m3 vs Qwen3-Embedding | Due P0 | Lens (Narashimha) + Vault (Indra) |
-| 0006 | Retrieval function and fail-closed rules | Due P0 | Vault (Indra) |
+| [0006](0006-retrieval-function-and-fail-closed-rules.md) | Retrieval function and fail-closed rules | Proposed | Vault (Indra) |
 | 0007 | Masking at ingress with no unmask | Due P0 | Shield + Proof (Kartick) |
 | 0008 | Gate numbers and one config value | Due P0 | Shield + Proof (Kartick) |
 | 0009 | Judge model (different family, pinned by hash) | Due P0 | Shield + Proof (Kartick) |
