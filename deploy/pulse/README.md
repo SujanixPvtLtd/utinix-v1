@@ -62,8 +62,8 @@ checks they match). It must never hold text, names or numbers that identify a pe
 
 SLOs (P0): 99.5% of answers succeed; 99% show the first word within 1.5 s. Burn-rate alerts
 page at 14.4x budget spend (1 h, confirmed over 5 m) and warn at 6x (6 h, confirmed 30 m).
-No outbound channel is wired yet: alerts show in Grafana and Alertmanager. Pick one (email,
-Telegram, SMS gateway) and add a receiver in `alertmanager.yml`.
+Alerts show in Grafana and Alertmanager, and go out by email once this machine is set up
+for it ([alert-email](#alert-email)). Watchdog never emails.
 
 ### answers-failing
 `AnswerErrorBudgetBurnFast/Slow`. Models dashboard, "Failed model calls by outcome".
@@ -109,6 +109,34 @@ files and the collector catches up from its checkpoint.
 
 ### Watchdog
 Always firing by design. If it is missing from Alertmanager, alerting itself is broken.
+
+### alert-email
+Every alert except Watchdog is emailed through the utility's SMTP relay, firing and resolved,
+grouped by alert name. Emails carry the alert name, severity, summary, a runbook link and the
+Grafana link: names and numbers only, never user content (I-1).
+
+Set up once per machine by a human (the settings and password never go in the repo):
+
+```bash
+mkdir -p ~/.config/utinix && chmod 700 ~/.config/utinix
+cat > ~/.config/utinix/alerting.env <<'END'
+UTINIX_SMTP_SMARTHOST=<relay host>:587
+UTINIX_SMTP_FROM=<sender address the relay allows>
+UTINIX_ALERT_EMAIL_TO=<on-call address>, <second address>
+UTINIX_SMTP_USERNAME=<login, or delete this line if the relay needs none>
+END
+# Only if the relay needs a login: type the password, then Ctrl-D (it is not echoed).
+(umask 077; read -rs p; printf '%s\n' "$p" > ~/.config/utinix/smtp-password)
+make pulse-up          # prints "alerts: email to N recipient(s) via ..."
+make pulse-alert-test  # a test email arrives within about a minute
+```
+
+`make pulse-up` renders the config Alertmanager runs (`utinix.pulse.alerting`) into
+`$UTINIX_STATE_DIR/alertmanager-config`; with no settings file it is the repo copy and nothing
+leaves the box. Alertmanager reads the password file itself, mounted read-only; the rendered
+config holds only its path. The relay must use STARTTLS (set `UTINIX_SMTP_REQUIRE_TLS=false`
+only for a relay on this machine). Wrong settings stop `make pulse-up` with the reason.
+No email arriving: `docker logs utinix-pulse-alertmanager-1 | grep -i notify`.
 
 ## CERT-In (I-11)
 

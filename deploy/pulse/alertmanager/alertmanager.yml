@@ -1,5 +1,7 @@
-# Alerts are visible in Grafana and at 127.0.0.1:19093. No outbound channel is wired yet:
-# choose one (email, Telegram, SMS gateway) and add a receiver; until then nothing leaves the box.
+# The repo copy sends nothing off the box: alerts show in Grafana and at 127.0.0.1:19093.
+# `make pulse-up` renders the copy Alertmanager reads (utinix.pulse.alerting): if this machine has
+# ~/.config/utinix/alerting.env, the default receiver becomes `email` through the utility's SMTP
+# relay. Settings and the password stay outside the repo. See deploy/pulse/README.md#alert-email.
 route:
   receiver: local
   group_by: [alertname, severity]
@@ -10,6 +12,8 @@ route:
     - matchers: [alertname="Watchdog"]
       receiver: local
       repeat_interval: 1h
+    - matchers: [severity="none"]
+      receiver: local
 
 receivers:
   - name: local

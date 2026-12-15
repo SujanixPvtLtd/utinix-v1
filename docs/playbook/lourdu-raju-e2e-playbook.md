@@ -113,9 +113,12 @@ sudo ufw allow from 192.168.0.0/24 to any port 13000 proto tcp comment 'Grafana 
 commands in [timesyncd-utinix.conf](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/deploy/pulse/timesyncd-utinix.conf),
 then check that `timedatectl show-timesync -p ServerName` names a NIC or NPL server.
 
-**Step 3. Choose the alert channel.** Email through the utility's SMTP relay is recommended.
-Telegram sends alert names to a foreign cloud, so only use it if the CISO agrees. SMS needs a
-DLT-registered gateway.
+**Step 3. Turn on alert email.** Chosen: email through the utility's SMTP relay (Telegram
+would send alert names to a foreign cloud; SMS needs a DLT-registered gateway). The code is
+built and tested; I get the relay host, sender address and recipients from IT, put them in
+`~/.config/utinix/alerting.env` (and the password, if any, in its own file) as the
+[Pulse runbook](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/deploy/pulse/README.md#alert-email)
+shows, then run `make pulse-up` and `make pulse-alert-test`.
 
 - **Done when:** a colleague's laptop opens the dashboards, ServerName is a NIC or NPL server, and a test alert reaches a person.
 

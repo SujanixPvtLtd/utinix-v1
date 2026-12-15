@@ -80,4 +80,5 @@ Done: ADR 0010 (Langfuse off the serving box, not before masking), the logger wi
 allowlist and the canary test, the Compose stack.
 
 1. Audit row schema and the hash-chain spec, reviewed by Rajesh and Indra.
-2. Pick an outbound alert channel and add a receiver in `deploy/pulse/alertmanager.yml`.
+2. Alert email: built (`utinix.pulse.alerting`, `make pulse-alert-test`). A human puts the
+   relay settings on the Spark; see `deploy/pulse/README.md#alert-email`.

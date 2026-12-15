@@ -47,9 +47,13 @@ services:
       - --web.listen-address=127.0.0.1:19093
       - --cluster.listen-address=
     mem_limit: 128m
+    # Runs as the Spark user so it can read the SMTP password file (mode 600) that a human owns.
+    user: "${UTINIX_UID:-1000}:${UTINIX_GID:-1000}"
     volumes:
-      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - alertmanager-data:/alertmanager
+      # make pulse-up mounts the rendered copy (email added if set up); compose alone, the repo copy.
+      - ${UTINIX_ALERTMANAGER_DIR:-./alertmanager}:/etc/alertmanager:ro
+      - ${UTINIX_SMTP_PASSWORD_MOUNT:-/dev/null}:/run/secrets/smtp-password:ro
+      - ${UTINIX_STATE_DIR:?set UTINIX_STATE_DIR}/alertmanager:/alertmanager
 
   loki:
     <<: *base
@@ -109,7 +113,6 @@ services:
 
 volumes:
   prometheus-data:
-  alertmanager-data:
   loki-data:
   tempo-data:
   grafana-data:
