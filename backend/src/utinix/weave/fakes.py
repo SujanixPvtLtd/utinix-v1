@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, Lane, LaneDecision
 from utinix.weave.internal.verification import verify_citations
@@ -77,3 +78,25 @@ class FakeLaneClassifier:
     def classify(self, query: str) -> LaneDecision:
         self.queries.append(query)
         return self.decision
+
+
+@dataclass(slots=True)
+class FakeClock:
+    """Deterministic clock for tests.
+
+    Starts at ``start``; ``advance`` moves it forward. ``now`` is a pure
+    function of the current state, so an event stream re-played against a
+    FakeClock seeded to the same start produces byte-identical timestamps.
+    """
+
+    start: datetime
+    _current: datetime = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._current = self.start
+
+    def now(self) -> datetime:
+        return self._current
+
+    def advance(self, delta: timedelta) -> None:
+        self._current = self._current + delta
