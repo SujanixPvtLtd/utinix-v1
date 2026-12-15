@@ -20,4 +20,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | 0009 | Judge model (different family, pinned by hash) | Due P0 | Shield + Proof (Kartick) |
 | 0010 | Langfuse off the serving box | Due P0 | Pulse (Lourdu Raju, Indra) |
 | 0011 | Identity: Keycloak, OIDC + PKCE, BFF session cookie | Due P0 | Keystone (Rajesh) |
-| 0012 | Conduit as an in-process module (no LiteLLM) | Due P0 | Conduit (Dasharatha) |
+| [0012](0012-conduit-in-process-module.md) | Conduit as an in-process module (no LiteLLM) | Proposed | Conduit (Dasharatha) |
