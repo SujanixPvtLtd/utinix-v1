@@ -16,6 +16,7 @@ gate, the permission-leak suite and the invariant tests pass.
 | You are… | Read |
 |---|---|
 | New to the project | [docs/README.md](docs/README.md), then the three [plans](docs/plans/) |
+| Joining a layer team | [docs/GUIDE.md](docs/GUIDE.md), then your layer's `README.md` |
 | Writing code (human or AI agent) | [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Changing an API or event | [contracts/README.md](contracts/README.md) |
 | Making a technical decision | [docs/adr/README.md](docs/adr/README.md) |
