@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 pytestmark = pytest.mark.integration
 
-MANAGED_SCHEMAS = ("knowledge",)
+MANAGED_SCHEMAS = ("knowledge", "ops")
 PRIVACY_CLASS = re.compile(r"^(PUB|ORG|PER|CPI|RST|AUD)\b")
 ORG = uuid.uuid4()
 
