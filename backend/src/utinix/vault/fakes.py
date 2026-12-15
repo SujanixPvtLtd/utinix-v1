@@ -17,10 +17,12 @@ from uuid import UUID
 
 from utinix.vault.ports import (
     RRF_K,
+    AuditEvent,
     GatewayRequestRow,
     NewChunk,
     RetrievalScope,
     RetrievedChunk,
+    ToolCall,
     require_aware,
     validate_new_chunks,
 )
@@ -170,3 +172,23 @@ class FakeGatewayRequestRepository:
         ):
             raise ValueError("duplicate request log row")  # the table's primary key
         self.rows.append(record)
+
+
+@dataclass
+class FakeAuditRepository:
+    """Implements `AuditRepository`. Validation lives in `AuditEvent` and `ToolCall`, so the
+    fake rejects exactly what the adapter rejects before reaching the database."""
+
+    events: list[AuditEvent] = field(default_factory=list[AuditEvent])
+    tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
+    broken: bool = False
+
+    async def record(self, event: AuditEvent) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.events.append(event)
+
+    async def record_tool_call(self, call: ToolCall) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.tool_calls.append(call)
