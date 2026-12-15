@@ -17,6 +17,7 @@ from uuid import UUID
 
 from utinix.vault.ports import (
     RRF_K,
+    GatewayRequestRow,
     NewChunk,
     RetrievalScope,
     RetrievedChunk,
@@ -150,3 +151,22 @@ class FakeChunkRepository:
         ]
         self._current[document_id] = (version, effective_from)
         return version
+
+
+@dataclass
+class FakeGatewayRequestRepository:
+    """Implements `GatewayRequestRepository`. Set `broken = True` to simulate a storage error."""
+
+    rows: list[GatewayRequestRow] = field(default_factory=list[GatewayRequestRow])
+    broken: bool = False
+
+    async def write(self, record: GatewayRequestRow) -> None:
+        require_aware(record.started_at)
+        if self.broken:
+            raise ConnectionError("request log store down")
+        if any(
+            r.request_id == record.request_id and r.started_at == record.started_at
+            for r in self.rows
+        ):
+            raise ValueError("duplicate request log row")  # the table's primary key
+        self.rows.append(record)

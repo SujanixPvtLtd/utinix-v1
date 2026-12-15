@@ -95,3 +95,48 @@ def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) ->
     for chunk in chunks:
         if not chunk.audience or any(not g or "," in g for g in chunk.audience):
             raise ValueError("audience must be non-empty group names without commas")
+
+
+class GatewayRequestRow(Protocol):
+    """What Vault stores per gateway request (AD-GW-10). Numbers, enums and an HMAC; no content.
+
+    Structural, so `conduit.ports.GatewayRequestRecord` fits without Vault importing Conduit
+    (Vault sits below Conduit). The table's columns are kept in step with it by a test.
+    """
+
+    @property
+    def request_id(self) -> UUID: ...
+    @property
+    def started_at(self) -> datetime: ...
+    @property
+    def route(self) -> str: ...
+    @property
+    def alias(self) -> str: ...
+    @property
+    def model(self) -> str | None: ...
+    @property
+    def user_hmac(self) -> str: ...
+    @property
+    def department(self) -> str | None: ...
+    @property
+    def reserved_tokens(self) -> int: ...
+    @property
+    def prompt_tokens(self) -> int: ...
+    @property
+    def completion_tokens(self) -> int: ...
+    @property
+    def latency_ms(self) -> int: ...
+    @property
+    def first_token_ms(self) -> int | None: ...
+    @property
+    def outcome(self) -> str: ...
+
+
+class GatewayRequestRepository(Protocol):
+    """Conduit's `GatewayRequestSink`: appends one row per request (runs as `utinix_api`).
+
+    Rows are append-only. A naive `started_at` raises `ValueError` before any query; storage
+    errors raise, and Conduit decides what to do (it logs and keeps serving).
+    """
+
+    async def write(self, record: GatewayRequestRow) -> None: ...

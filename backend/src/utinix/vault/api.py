@@ -5,11 +5,14 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import uuid
+
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from utinix.vault.internal.chunks import PostgresChunkRepository
+from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
 from utinix.vault.internal.retrieval import PostgresRetrieval
-from utinix.vault.ports import ChunkRepository, RetrievalPort
+from utinix.vault.ports import ChunkRepository, GatewayRequestRepository, RetrievalPort
 
 
 def create_engine(database_url: str) -> AsyncEngine:
@@ -24,3 +27,10 @@ def create_retrieval(engine: AsyncEngine) -> RetrievalPort:
 def create_chunk_repository(engine: AsyncEngine) -> ChunkRepository:
     """For Lens and Relay workers. The engine's user must be in `utinix_worker`."""
     return PostgresChunkRepository(engine)
+
+
+def create_gateway_request_repository(
+    engine: AsyncEngine, org_id: uuid.UUID
+) -> GatewayRequestRepository:
+    """Conduit's request-log sink. The engine's user must be in `utinix_api`."""
+    return PostgresGatewayRequestRepository(engine, org_id)
