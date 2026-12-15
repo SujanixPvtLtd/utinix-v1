@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, FastAPI
 
 from utinix import __version__
+from utinix.pulse import PulseSettings, TelemetryMiddleware, configure
 
 health = APIRouter()
 
@@ -29,12 +30,24 @@ def create_app() -> FastAPI:
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
+        # FastAPI >= 0.16x has built-in OpenTelemetry that records raw URLs and duplicates
+        # Pulse's request span. Pulse owns telemetry (I-1), so the native layer is off.
+        telemetry={
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+            "auto_configure": False,
+        },
     )
     app.include_router(health)
+    app.add_middleware(TelemetryMiddleware)
     return app
 
 
 def main() -> None:
     import uvicorn  # noqa: PLC0415 - only needed when run as a script
 
-    uvicorn.run(create_app(), host="127.0.0.1", port=8000)
+    configure(PulseSettings.from_env("utinix-api", __version__))
+    # log_config=None keeps Pulse's logging; the access log would print query strings.
+    uvicorn.run(create_app(), host="127.0.0.1", port=8000, log_config=None, access_log=False)
