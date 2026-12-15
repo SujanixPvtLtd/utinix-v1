@@ -129,3 +129,75 @@ def test_api_cannot_rename_the_org(conn: Connection) -> None:
     act_as(conn, org, new_user(conn, org), ["platform_admin"])
     with pytest.raises(ProgrammingError, match="permission denied"):
         conn.execute(text("UPDATE identity.org SET name = 'x'"))
+
+
+def test_nobody_changes_the_release_gate_through_the_api(conn: Connection) -> None:
+    org = new_org(conn)
+    act_as(conn, org, new_user(conn, org), ["platform_admin"])
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        conn.execute(text("UPDATE identity.org SET release_gate_pct = 0"))
+
+
+def test_member_cannot_join_a_group(conn: Connection) -> None:
+    org = new_org(conn)
+    member = new_user(conn, org)
+    hr = conn.execute(
+        text("INSERT INTO identity.user_group (org_id, name, source) VALUES (:o, 'HR-CO', 'local') "
+             "RETURNING id"),
+        {"o": org},
+    ).scalar_one()  # fmt: skip
+    act_as(conn, org, member, ["member"])
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        conn.execute(
+            text("INSERT INTO identity.group_member (org_id, group_id, user_id, source) "
+                 "VALUES (:o, :g, :u, 'local')"),
+            {"o": org, "g": hr, "u": member},
+        )  # fmt: skip
+
+
+def test_directory_sync_writes_memberships(conn: Connection) -> None:
+    org = new_org(conn)
+    user = new_user(conn, org)
+    act_as(conn, org, user, ["directory_sync"])
+    group = conn.execute(
+        text("INSERT INTO identity.user_group (org_id, name, source, external_id) "
+             "VALUES (:o, 'VIG', 'idp', 'g-1') RETURNING id"),
+        {"o": org},
+    ).scalar_one()  # fmt: skip
+    conn.execute(
+        text("INSERT INTO identity.group_member (org_id, group_id, user_id, source) "
+             "VALUES (:o, :g, :u, 'idp')"),
+        {"o": org, "g": group, "u": user},
+    )  # fmt: skip
+
+
+def test_references_stay_inside_one_org(conn: Connection) -> None:
+    org_a, org_b = new_org(conn), new_org(conn)
+    user_a, user_b = new_user(conn, org_a), new_user(conn, org_b)
+    group_b = conn.execute(
+        text("INSERT INTO identity.user_group (org_id, name, source) VALUES (:o, 'VIG', 'local') "
+             "RETURNING id"),
+        {"o": org_b},
+    ).scalar_one()  # fmt: skip
+    conn.execute(text("SAVEPOINT s"))
+    with pytest.raises(IntegrityError):
+        conn.execute(
+            text("INSERT INTO identity.group_member (org_id, group_id, user_id, source) "
+                 "VALUES (:a, :g, :u, 'local')"),
+            {"a": org_a, "g": group_b, "u": user_a},
+        )  # fmt: skip
+    conn.execute(text("ROLLBACK TO SAVEPOINT s"))
+    with pytest.raises(IntegrityError):
+        grant(conn, org_a, user_b, user_a, "auditor")
+
+
+def test_only_a_platform_admin_grants_admin_roles(conn: Connection) -> None:
+    org = new_org(conn)
+    security, platform, target = new_user(conn, org), new_user(conn, org), new_user(conn, org)
+    conn.execute(text("SAVEPOINT s"))
+    act_as(conn, org, security, ["security_admin"])
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        grant(conn, org, target, security, "platform_admin")
+    conn.execute(text("ROLLBACK TO SAVEPOINT s"))
+    act_as(conn, org, platform, ["platform_admin"])
+    grant(conn, org, target, platform, "security_admin")

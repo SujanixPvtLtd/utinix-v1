@@ -2,6 +2,16 @@
 
 Keystone writes these from SSO login and directory sync (AD-US-28); admin roles are seeded
 (AD-US-17). Names and emails are PER; nothing here is ever logged (I-1).
+
+Who may write (request context roles, set by Vault from Keystone's verified session):
+- users, departments, groups and memberships: `directory_sync` (Keystone's SSO login and
+  directory sync; a context role, never assignable) or a platform or security admin.
+  Membership decides which documents a user can retrieve (I-5), so it is not self-service.
+- role grants: a platform admin grants any role; a security admin grants the others; nobody
+  grants to themselves.
+- `org.release_gate_pct` and the other org settings: no API write. They are policy values and
+  change only by applying an approved ChangeRequest (I-9), in the governance migration.
+Every reference stays inside one org: foreign keys carry `org_id`.
 """
 
 from __future__ import annotations
@@ -38,7 +48,8 @@ CREATE TABLE identity.department (
     org_id uuid NOT NULL REFERENCES identity.org (id),
     code text NOT NULL CHECK (code ~ '^[A-Za-z0-9][A-Za-z0-9_-]{{0,39}}$'),
     name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
-    UNIQUE (org_id, code)
+    UNIQUE (org_id, code),
+    UNIQUE (org_id, id)
 );
 CREATE TABLE identity.app_user (
     id uuid PRIMARY KEY DEFAULT ops.uuid7(),
@@ -46,12 +57,14 @@ CREATE TABLE identity.app_user (
     idp_subject text NOT NULL CHECK (length(idp_subject) BETWEEN 1 AND 255),
     display_name text NOT NULL CHECK (length(display_name) BETWEEN 1 AND 200),
     email text CHECK (email ~ '^[^@\\s]+@[^@\\s]+$'),
-    department_id uuid REFERENCES identity.department (id),
+    department_id uuid,
     status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'left')),
     last_seen_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (org_id, idp_subject)
+    UNIQUE (org_id, idp_subject),
+    UNIQUE (org_id, id),
+    FOREIGN KEY (org_id, department_id) REFERENCES identity.department (org_id, id)
 );
 CREATE TABLE identity.user_group (
     id uuid PRIMARY KEY DEFAULT ops.uuid7(),
@@ -61,30 +74,35 @@ CREATE TABLE identity.user_group (
     external_id text CHECK (length(external_id) BETWEEN 1 AND 255),
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (org_id, name),
+    UNIQUE (org_id, id),
     CHECK (source = 'local' OR external_id IS NOT NULL)
 );
 CREATE UNIQUE INDEX user_group_external ON identity.user_group (org_id, external_id)
     WHERE external_id IS NOT NULL;
 CREATE TABLE identity.group_member (
     org_id uuid NOT NULL REFERENCES identity.org (id),
-    group_id uuid NOT NULL REFERENCES identity.user_group (id) ON DELETE CASCADE,
-    user_id uuid NOT NULL REFERENCES identity.app_user (id) ON DELETE CASCADE,
+    group_id uuid NOT NULL,
+    user_id uuid NOT NULL,
     source text NOT NULL CHECK (source IN ('idp', 'local')),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (group_id, user_id)
+    PRIMARY KEY (group_id, user_id),
+    FOREIGN KEY (org_id, group_id) REFERENCES identity.user_group (org_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, user_id) REFERENCES identity.app_user (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX group_member_user ON identity.group_member (user_id);
 CREATE TABLE identity.role_assignment (
     id uuid PRIMARY KEY DEFAULT ops.uuid7(),
     org_id uuid NOT NULL REFERENCES identity.org (id),
-    user_id uuid NOT NULL REFERENCES identity.app_user (id) ON DELETE CASCADE,
+    user_id uuid NOT NULL,
     role text NOT NULL CHECK (role IN ({_ROLE_LIST})),
-    granted_by uuid REFERENCES identity.app_user (id),
+    granted_by uuid,
     granted_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz,
     UNIQUE (user_id, role),
     CHECK (granted_by IS NULL OR granted_by <> user_id),
-    CHECK (expires_at IS NULL OR expires_at > granted_at)
+    CHECK (expires_at IS NULL OR expires_at > granted_at),
+    FOREIGN KEY (org_id, user_id) REFERENCES identity.app_user (org_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, granted_by) REFERENCES identity.app_user (org_id, id)
 );
 CREATE TRIGGER org_updated_at BEFORE UPDATE ON identity.org
     FOR EACH ROW EXECUTE FUNCTION ops.set_updated_at();
@@ -151,9 +169,17 @@ COMMENTS: dict[str, dict[str, str]] = {
 }
 
 ORG = "org_id = (SELECT ops.current_org())"
+DIRECTORY_WRITER = (
+    "((SELECT ops.has_role('directory_sync')) OR (SELECT ops.has_role('platform_admin')) "
+    "OR (SELECT ops.has_role('security_admin')))"
+)
+# A platform admin manages any role; a security admin every role but the two admin roles.
+ROLE_MANAGER = (
+    "((SELECT ops.has_role('platform_admin')) OR ((SELECT ops.has_role('security_admin')) "
+    "AND role NOT IN ('platform_admin', 'security_admin')))"
+)
 GRANTER = (
-    "((SELECT ops.has_role('platform_admin')) OR (SELECT ops.has_role('security_admin'))) "
-    "AND granted_by = (SELECT ops.current_user_id()) "
+    f"{ROLE_MANAGER} AND granted_by = (SELECT ops.current_user_id()) "  # noqa: S608 - constant SQL
     "AND user_id IS DISTINCT FROM (SELECT ops.current_user_id())"
 )
 
@@ -176,7 +202,7 @@ def upgrade() -> None:
     )
     op.execute("GRANT INSERT, DELETE ON identity.group_member TO utinix_api")
     op.execute("GRANT INSERT, DELETE ON identity.role_assignment TO utinix_api")
-    op.execute("GRANT UPDATE (release_gate_pct) ON identity.org TO utinix_api")
+    # No UPDATE on identity.org: its settings are policy values (I-9), see the docstring.
 
     for table in COMMENTS:
         op.execute(f"ALTER TABLE identity.{table} ENABLE ROW LEVEL SECURITY")
@@ -187,8 +213,11 @@ def upgrade() -> None:
     )
     for table in ("department", "app_user", "user_group", "group_member"):
         op.execute(
-            f"CREATE POLICY {table}_org ON identity.{table} TO utinix_api "
-            f"USING ({ORG}) WITH CHECK ({ORG})"
+            f"CREATE POLICY {table}_read ON identity.{table} FOR SELECT TO utinix_api USING ({ORG})"
+        )
+        op.execute(
+            f"CREATE POLICY {table}_write ON identity.{table} TO utinix_api "
+            f"USING ({ORG} AND {DIRECTORY_WRITER}) WITH CHECK ({ORG} AND {DIRECTORY_WRITER})"
         )
     op.execute(
         "CREATE POLICY role_read ON identity.role_assignment FOR SELECT TO utinix_api "
@@ -200,8 +229,7 @@ def upgrade() -> None:
     )
     op.execute(
         "CREATE POLICY role_revoke ON identity.role_assignment FOR DELETE TO utinix_api USING "
-        f"({ORG} AND ((SELECT ops.has_role('platform_admin')) "
-        "OR (SELECT ops.has_role('security_admin'))))"
+        f"({ORG} AND {ROLE_MANAGER})"
     )
 
 

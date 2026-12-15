@@ -60,6 +60,10 @@ CREATE FUNCTION ops.has_role(p_role text) RETURNS boolean LANGUAGE sql STABLE AS
 CREATE FUNCTION ops.acquire_lease(p_name text, p_holder text, p_ttl interval)
 RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
+    IF ops.current_org() IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'acquire_lease: set the request context (org) first';
+    END IF;
     INSERT INTO ops.job_lease AS l (org_id, name, holder, expires_at)
     VALUES (ops.current_org(), p_name, p_holder, clock_timestamp() + p_ttl)
     ON CONFLICT (org_id, name) DO UPDATE
@@ -155,7 +159,13 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON ops.feature_flag TO {APP_ROLES}")
     op.execute(f"GRANT SELECT, INSERT, UPDATE ON ops.job_lease TO {APP_ROLES}")
     op.execute(f"GRANT INSERT ON ops.outbox TO {APP_ROLES}")
-    op.execute("GRANT SELECT, UPDATE ON ops.outbox TO utinix_worker")  # the relay drains it
+    # The relay drains it: it may read every org's pending rows and mark delivery, but never
+    # change what an event says, which org it belongs to or where it goes (ADR 0013).
+    op.execute("GRANT SELECT ON ops.outbox TO utinix_worker")
+    op.execute(
+        "GRANT UPDATE (sent_at, attempts, available_at, last_error_code) ON ops.outbox "
+        "TO utinix_worker"
+    )
 
     for table in COMMENTS:
         op.execute(f"ALTER TABLE ops.{table} ENABLE ROW LEVEL SECURITY")
