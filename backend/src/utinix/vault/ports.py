@@ -58,3 +58,40 @@ def require_aware(as_of: datetime) -> None:
     """Reject naive datetimes: the as-of time decides which version is in force."""
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ValueError("as_of must be timezone-aware")
+
+
+@dataclass(frozen=True, slots=True)
+class NewChunk:
+    """One chunk of a version being published. `content` must already be masked (I-6)."""
+
+    content: str
+    embedding: Sequence[float]
+    audience: frozenset[str]
+    clause_key: str | None = None
+
+
+class ChunkRepository(Protocol):
+    """The write path for Lens and Relay (runs as `utinix_worker`).
+
+    `publish_version` is atomic: it closes the validity of the current version, its chunks and
+    its clauses at `effective_from` and opens the new version from that instant, so retrieval
+    never sees two current versions or none. Errors raise; writers must know they failed.
+    """
+
+    async def publish_version(
+        self,
+        org_id: UUID,
+        document_id: UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+    ) -> UUID: ...
+
+
+def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) -> None:
+    """Reject input that would create unreachable or over-shared chunks."""
+    require_aware(effective_from)
+    if not chunks:
+        raise ValueError("a version needs at least one chunk")
+    for chunk in chunks:
+        if not chunk.audience or any(not g or "," in g for g in chunk.audience):
+            raise ValueError("audience must be non-empty group names without commas")
