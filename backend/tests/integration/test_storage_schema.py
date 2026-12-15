@@ -69,7 +69,7 @@ def test_unscanned_object_cannot_leave_quarantine(conn: Connection) -> None:
 
 def test_worker_marks_clean_and_the_verdict_is_final(conn: Connection) -> None:
     obj = upload(conn, ORG_A)
-    act_as(conn, "utinix_worker", ORG_A)
+    act_as(conn, "utinix_worker", ORG_A, ["scanner"])
     conn.execute(
         text(
             "UPDATE storage.stored_object SET scan_status = 'clean', scanned_at = now(), "
@@ -118,3 +118,50 @@ def test_other_orgs_objects_are_invisible(conn: Connection) -> None:
     act_as(conn, "utinix_worker", ORG_B)
     orgs = conn.execute(text("SELECT DISTINCT org_id FROM storage.stored_object")).scalars().all()
     assert orgs == [ORG_B]
+
+
+def test_only_the_scanner_records_a_verdict(conn: Connection) -> None:
+    obj = upload(conn, ORG_A)
+    act_as(conn, "utinix_worker", ORG_A)
+    with pytest.raises(DBAPIError, match="only the scanner"):
+        conn.execute(
+            text("UPDATE storage.stored_object SET scan_status = 'clean', scanned_at = now() "
+                 "WHERE id = :i"),
+            {"i": obj},
+        )  # fmt: skip
+
+
+def test_other_workers_cannot_register_clean_originals(conn: Connection) -> None:
+    act_as(conn, "utinix_worker", ORG_A)
+    with pytest.raises(ProgrammingError, match="row-level security"):
+        upload(conn, ORG_A, b="ut-user-files", st="clean")
+
+
+def test_shared_bytes_are_kept_while_any_org_uses_or_holds_them(conn: Connection) -> None:
+    sha = hashlib.sha256(b"same circular").hexdigest()
+    key = f"sha256/{sha[:2]}/{sha[2:4]}/{sha}"
+    held = upload(conn, ORG_A, k=key, s=sha)
+    other = upload(conn, ORG_B, k=key, s=sha)
+    conn.execute(
+        text("UPDATE storage.stored_object SET legal_hold = true WHERE id = :i"), {"i": held}
+    )
+    conn.execute(
+        text("UPDATE storage.stored_object SET deleted_at = now() WHERE id = :i"), {"i": other}
+    )
+
+    def releasable() -> bool:
+        return conn.execute(
+            text("SELECT storage.bytes_releasable('ut-quarantine', :k)"), {"k": key}
+        ).scalar_one()
+
+    act_as(conn, "utinix_worker", ORG_B)
+    assert releasable() is False  # org A's row is on hold, though org B cannot see it
+    conn.execute(text("RESET ROLE"))
+    conn.execute(
+        text(
+            "UPDATE storage.stored_object SET legal_hold = false, deleted_at = now() WHERE id = :i"
+        ),
+        {"i": held},
+    )
+    act_as(conn, "utinix_worker", ORG_B)
+    assert releasable() is True
