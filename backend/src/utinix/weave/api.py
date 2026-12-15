@@ -50,20 +50,25 @@ class EvidenceChunk:
     """A retrieved chunk the model may cite.
 
     ``score`` is the post-rerank score from Lens; the sufficiency gate
-    (POL-KN-04, default threshold 0.45) refuses before generation when the
-    top retrieved score is below the threshold. The remaining metadata
-    fields carry the provenance required by the SSE ``citation`` event
-    (``document_version_id``, ``clause_id``, ``title``, ``page`` — see
-    ``contracts/sse/events.schema.json``). They default to empty for unit
-    tests that only care about text/score; Lens sets them in production.
+    (POL-KN-04, default threshold 0.45) refuses before generation when
+    the top retrieved score is below the threshold. A chunk with no score
+    counts as insufficient (fail-closed).
+
+    The provenance fields (``document_version_id``, ``clause_id``,
+    ``title``, ``doc_id``, ``page``) are required; they are what the SSE
+    ``citation`` event ships to the viewer (see
+    ``contracts/sse/events.schema.json``). Vault's retriever sets all of
+    them. Non-empty for the three string fields is enforced at emit time.
+    ``page`` and ``score`` are allowed to be ``None`` (circulars have no
+    page; dev fixtures may skip rerank).
     """
 
     chunk_id: str
     text: str
-    document_version_id: str = ""
-    clause_id: str = ""
-    title: str = ""
-    doc_id: str = ""
+    document_version_id: str
+    clause_id: str
+    title: str
+    doc_id: str
     page: int | None = None
     score: float | None = None
 
@@ -81,17 +86,16 @@ class Citation:
 class GenToken:
     """One slice yielded by ``Generator.stream`` during generation.
 
-    ``text`` kind delivers one span of the answer text for a ``text.delta``
-    SSE event. ``citation_hint`` carries a model-proposed citation to buffer
-    (invariant I-4: never emitted until verify). ``done`` closes the stream;
-    the FSM then calls ``Generator.parse`` on the accumulated buffer.
+    ``text`` carries a span of the raw model output (still in the
+    quote-then-answer JSON shape at this stage). ``done`` closes the
+    stream; the FSM then calls ``Generator.parse`` on the accumulated
+    buffer. Citations never ride a ``GenToken`` — they come from the
+    verified ``Answered.quotes`` after parse (I-4; no mid-stream
+    footnote the verifier hasn't seen).
     """
 
-    kind: Literal["text", "citation_hint", "done"]
+    kind: Literal["text", "done"]
     delta: str = ""
-    ref: int | None = None
-    chunk_id: str | None = None
-    quote: str | None = None
 
 
 # ---- quote-then-answer structured output contract (design §5.4) ----

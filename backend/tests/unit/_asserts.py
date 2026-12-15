@@ -106,6 +106,7 @@ def good_chunk(
         document_version_id="doc-v1",
         clause_id="clause-1",
         title="Maternity Leave Policy",
+        doc_id="doc-maternity",
         page=1,
         score=score,
     )
@@ -142,15 +143,14 @@ def refused_output(
     )
 
 
-def tokens_for(
-    answer: str, *, ref: int = 1, chunk_id: str = "c1", quote: str = ""
-) -> list[GenToken]:
-    """Emit a text token stream followed by a citation hint and a done token."""
-    out: list[GenToken] = [GenToken(kind="text", delta=answer)]
-    if quote:
-        out.append(GenToken(kind="citation_hint", ref=ref, chunk_id=chunk_id, quote=quote))
-    out.append(GenToken(kind="done"))
-    return out
+def tokens_for(answer: str) -> list[GenToken]:
+    """Emit a text token stream followed by a done token.
+
+    The FSM ignores the exact byte sequence and only acts on the parsed
+    output, so one text chunk is enough for most tests. Pass multiple by
+    splitting the string beforehand.
+    """
+    return [GenToken(kind="text", delta=answer), GenToken(kind="done")]
 
 
 def policy_classifier(as_of: str | None = None) -> FakeLaneClassifier:

@@ -1,4 +1,4 @@
-"""Unit tests for WeaveEvent discriminated union + EventEmitter + CitationBuffer."""
+"""Unit tests for the WeaveEvent discriminated union and the EventEmitter."""
 
 from __future__ import annotations
 
@@ -11,11 +11,9 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from utinix.weave.api import EvidenceChunk, RefusalType
+from utinix.weave.api import RefusalType
 from utinix.weave.fakes import FakeClock
 from utinix.weave.internal.events import (
-    CitationBuffer,
-    CitationEvent,
     EventEmitter,
     MessageCompleted,
     MessageStarted,
@@ -79,39 +77,6 @@ def test_citation_event_requires_document_metadata() -> None:
             page=4,
             quote="180 days",
         )
-
-
-def test_citation_buffer_commit_normalizes_quote() -> None:
-    emitter = _emitter()
-    buffer = CitationBuffer()
-    buffer.add(ref=1, chunk_id="c1", quote="180 days for eligible staff")
-
-    evidence = EvidenceChunk(
-        chunk_id="c1",
-        text="Maternity leave is 180 days for eligible staff.",
-        document_version_id="hr-v3",
-        clause_id="§4.1",
-        title="HR Policy v3",
-        doc_id="doc_hr3",
-        page=4,
-    )
-    events = buffer.commit({evidence.chunk_id: evidence}, emitter)
-
-    assert len(events) == 1
-    cite = events[0]
-    assert isinstance(cite, CitationEvent)
-    assert cite.quote == "180 days for eligible staff"
-    assert cite.clause_id == "§4.1"
-    assert cite.document_version_id == "hr-v3"
-
-
-def test_citation_buffer_drop_emits_nothing() -> None:
-    emitter = _emitter()
-    buffer = CitationBuffer()
-    buffer.add(ref=1, chunk_id="c1", quote="x")
-    buffer.drop()
-
-    assert buffer.commit({}, emitter) == []
 
 
 def test_message_completed_carries_refusal_type_on_refuse() -> None:

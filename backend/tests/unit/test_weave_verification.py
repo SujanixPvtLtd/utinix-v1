@@ -12,6 +12,17 @@ from utinix.weave.api import (
 )
 
 
+def _chunk(chunk_id: str = "c1", text: str = "") -> EvidenceChunk:
+    return EvidenceChunk(
+        chunk_id=chunk_id,
+        text=text,
+        document_version_id="doc-v1",
+        clause_id="clause-1",
+        title="Test Policy",
+        doc_id="doc-test",
+    )
+
+
 def test_evidence_chunk_carries_citation_metadata() -> None:
     chunk = EvidenceChunk(
         chunk_id="c1",
@@ -31,9 +42,7 @@ def test_evidence_chunk_carries_citation_metadata() -> None:
 
 
 def test_verify_citations_accepts_exact_quote() -> None:
-    evidence = [
-        EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")
-    ]
+    evidence = [_chunk(text="Maternity leave is 180 days for eligible staff.")]
     citations = [Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff")]
 
     result = verify_citations(citations, evidence)
@@ -43,7 +52,7 @@ def test_verify_citations_accepts_exact_quote() -> None:
 
 
 def test_verify_citations_rejects_quote_not_in_chunk() -> None:
-    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days.")]
+    evidence = [_chunk(text="Maternity leave is 180 days.")]
     citations = [Citation(ref=1, chunk_id="c1", quote="90 days")]
 
     result = verify_citations(citations, evidence)
@@ -54,7 +63,7 @@ def test_verify_citations_rejects_quote_not_in_chunk() -> None:
 
 
 def test_verify_citations_rejects_missing_chunk_fail_closed() -> None:
-    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days.")]
+    evidence = [_chunk(text="Maternity leave is 180 days.")]
     citations = [Citation(ref=1, chunk_id="missing", quote="180 days")]
 
     result = verify_citations(citations, evidence)
@@ -79,7 +88,7 @@ def test_decide_answer_refuses_when_no_permitted_evidence() -> None:
 
 def test_decide_answer_refuses_when_not_found() -> None:
     answer = GroundedAnswer(answer="It is 180 days.", citations=())
-    evidence = [EvidenceChunk(chunk_id="c1", text="Unrelated text.")]
+    evidence = [_chunk(text="Unrelated text.")]
 
     decision = decide_answer(
         answer=answer,
@@ -97,7 +106,7 @@ def test_verify_citations_accepts_bom_in_chunk() -> None:
 
     result = verify_citations(
         [Citation(ref=1, chunk_id="c1", quote=BOM_QUOTE)],
-        [EvidenceChunk(chunk_id="c1", text=BOM_CHUNK)],
+        [_chunk(text=BOM_CHUNK)],
     )
     assert result.ok is True
 
@@ -107,7 +116,7 @@ def test_verify_citations_accepts_nbsp_in_chunk() -> None:
 
     result = verify_citations(
         [Citation(ref=1, chunk_id="c1", quote=NBSP_QUOTE)],
-        [EvidenceChunk(chunk_id="c1", text=NBSP_CHUNK)],
+        [_chunk(text=NBSP_CHUNK)],
     )
     assert result.ok is True
 
@@ -117,7 +126,7 @@ def test_verify_citations_accepts_curly_quotes_in_chunk() -> None:
 
     result = verify_citations(
         [Citation(ref=1, chunk_id="c1", quote=CURLY_QUOTE)],
-        [EvidenceChunk(chunk_id="c1", text=CURLY_CHUNK)],
+        [_chunk(text=CURLY_CHUNK)],
     )
     assert result.ok is True
 
@@ -127,15 +136,13 @@ def test_verify_citations_accepts_endash_in_chunk() -> None:
 
     result = verify_citations(
         [Citation(ref=1, chunk_id="c1", quote=ENDASH_QUOTE)],
-        [EvidenceChunk(chunk_id="c1", text=ENDASH_CHUNK)],
+        [_chunk(text=ENDASH_CHUNK)],
     )
     assert result.ok is True
 
 
 def test_decide_answer_answers_only_with_verified_citation() -> None:
-    evidence = [
-        EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")
-    ]
+    evidence = [_chunk(text="Maternity leave is 180 days for eligible staff.")]
     answer = GroundedAnswer(
         answer="Eligible staff get 180 days of maternity leave. [1]",
         citations=(Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff"),),

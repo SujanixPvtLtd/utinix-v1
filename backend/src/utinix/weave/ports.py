@@ -50,8 +50,12 @@ class Retriever(Protocol):
     """Returns evidence chunks the caller is allowed to see.
 
     Permission filtering is enforced by the Vault implementation (I-5) —
-    Weave passes the identity (user_hash, groups) and the scope (collections)
-    through, never decides.
+    Weave passes the identity (``user_hash``, ``groups``) and the scope
+    (``collections``) through, never decides. Identity is required, not
+    defaulted: an identity-less call is a bug the type checker must
+    catch before runtime (I-2). ``as_of`` stays ``str`` for WK1 and will
+    align with Vault's aware-datetime signature in WK2 (see
+    ``docs/adr/0018-weave-event-contract.md`` for the migration note).
     """
 
     async def retrieve(  # noqa: PLR0913 - explicit args for identity (I-2) + scope (I-5)
@@ -59,10 +63,10 @@ class Retriever(Protocol):
         *,
         query: str,
         lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
         as_of: str | None = None,
-        user_hash: bytes = b"",
-        groups: frozenset[str] = frozenset(),
-        collections: frozenset[str] = frozenset(),
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]: ...
 

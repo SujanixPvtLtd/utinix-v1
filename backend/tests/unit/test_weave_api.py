@@ -27,12 +27,7 @@ async def test_run_chat_answer_is_exported_from_package_root() -> None:
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=FakeGenerator(
-            token_batches=[
-                tokens_for(
-                    "Eligible staff get 180 days.",
-                    quote="180 days for eligible staff",
-                )
-            ],
+            token_batches=[tokens_for("Eligible staff get 180 days.")],
             outputs=[good_output()],
         ),
     )

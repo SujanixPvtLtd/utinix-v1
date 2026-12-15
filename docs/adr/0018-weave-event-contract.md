@@ -1,4 +1,4 @@
-# 0003. Weave event contract
+# 0018. Weave event contract
 
 - Status: Accepted
 - Date: 2026-12-15

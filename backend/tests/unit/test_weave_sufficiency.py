@@ -12,7 +12,7 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
-from utinix.weave.api import EvidenceChunk, Lane
+from utinix.weave.api import Lane
 from utinix.weave.fakes import FakeGenerator, FakeRetriever
 from utinix.weave.internal.fsm import DEFAULT_SUFFICIENCY_THRESHOLD, run_chat_answer
 
@@ -41,7 +41,7 @@ async def test_sufficiency_answers_at_threshold() -> None:
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk(score=0.45)]),
         generator=FakeGenerator(
-            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            token_batches=[tokens_for("ok")],
             outputs=[good_output()],
         ),
     )
@@ -53,14 +53,14 @@ async def test_sufficiency_answers_at_threshold() -> None:
 
 async def test_sufficiency_uses_max_score_across_chunks() -> None:
     chunks = [
-        EvidenceChunk(chunk_id="c0", text="Unrelated text.", score=0.1),
+        good_chunk(chunk_id="c0", text="Unrelated text.", score=0.1),
         good_chunk(score=0.9),
     ]
     ports = make_ports(
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=chunks),
         generator=FakeGenerator(
-            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            token_batches=[tokens_for("ok")],
             outputs=[good_output()],
         ),
     )
@@ -75,7 +75,7 @@ async def test_sufficiency_configurable_threshold() -> None:
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk(score=0.3)]),
         generator=FakeGenerator(
-            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            token_batches=[tokens_for("ok")],
             outputs=[good_output()],
         ),
     )

@@ -1,18 +1,17 @@
-"""WeaveEvent discriminated union + EventEmitter + CitationBuffer.
+"""WeaveEvent discriminated union + EventEmitter.
 
 The 12 variants mirror ``contracts/sse/events.schema.json`` field-for-field;
 ``api.chat`` serializes each with ``model_dump(mode="json")`` and ships it
 through ``sse_starlette.EventSourceResponse``.
 
-The CitationBuffer is the server-side half of invariant I-4: draft
-citations from the generator are held until ``QuoteVerifier.verify``
-succeeds, then emitted as ``citation`` events. If verification fails
-the buffer is dropped — no unverified footnote ever reaches the wire.
+The FSM holds every generated token (text + citation) in a local buffer
+until ``QuoteVerifier.verify`` passes, then emits the whole batch (text,
+then citation events). On a verify fail nothing from that attempt
+reaches the wire (invariant I-4).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated, Literal
@@ -20,8 +19,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from utinix.weave.api import EvidenceChunk, RefusalType
-from utinix.weave.internal.verification import normalize_for_verify
+from utinix.weave.api import RefusalType
 from utinix.weave.ports import Clock
 
 _StrictModel = ConfigDict(extra="forbid", strict=True, frozen=True)
@@ -242,48 +240,3 @@ class EventEmitter:
         return ErrorEvent(
             seq=seq, message_id=self.message_id, ts=ts, code=code, retry_after_s=retry_after_s
         )
-
-
-@dataclass(slots=True)
-class _DraftCitation:
-    ref: int
-    chunk_id: str
-    quote: str
-
-
-def _empty_drafts() -> list[_DraftCitation]:
-    return []
-
-
-@dataclass(slots=True)
-class CitationBuffer:
-    """Holds model-proposed citations until verify succeeds (invariant I-4)."""
-
-    _drafts: list[_DraftCitation] = field(default_factory=_empty_drafts)
-
-    def add(self, *, ref: int, chunk_id: str, quote: str) -> None:
-        self._drafts.append(_DraftCitation(ref=ref, chunk_id=chunk_id, quote=quote))
-
-    def drop(self) -> None:
-        self._drafts.clear()
-
-    def commit(
-        self, evidence_by_id: Mapping[str, EvidenceChunk], emitter: EventEmitter
-    ) -> list[CitationEvent]:
-        events: list[CitationEvent] = []
-        for draft in self._drafts:
-            chunk = evidence_by_id.get(draft.chunk_id)
-            if chunk is None:
-                continue
-            events.append(
-                emitter.citation(
-                    ref=draft.ref,
-                    document_version_id=chunk.document_version_id,
-                    clause_id=chunk.clause_id,
-                    title=chunk.title,
-                    page=chunk.page,
-                    quote=normalize_for_verify(draft.quote),
-                )
-            )
-        self._drafts.clear()
-        return events

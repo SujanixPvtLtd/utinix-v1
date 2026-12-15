@@ -42,7 +42,7 @@ Spec-implied inputs or failure modes that no task's happy-path test exercises, i
 - Create: `backend/tests/unit/test_weave_events.py` — unit tests for the emitter.
 - Create: `backend/tests/unit/test_weave_fsm.py` — async FSM behavior (cancellation, buffer-then-commit, regenerate, refusals).
 - Create: `backend/tests/unit/fixtures/unicode_quotes.py` — the 4 per-trap fixtures.
-- Create: `docs/adr/0003-weave-event-contract.md`.
+- Create: `docs/adr/0018-weave-event-contract.md`.
 - Modify: `backend/src/utinix/weave/api.py` — async `run_chat_answer`, `WeavePorts`, `ChatAnswerRequest`, `WeaveRunOptions`. The old sync `run_grounded_answer` is removed.
 - Modify: `backend/src/utinix/weave/ports.py` — async `Retriever.retrieve`, `Generator.stream` + `Generator.parse`, `LaneClassifier.classify` async, `QuoteVerifier.verify` async, add `Clock` protocol, extend `Retriever.retrieve` with `collections` / `groups` / `user_hash`.
 - Modify: `backend/src/utinix/weave/api.py` — extend `EvidenceChunk` with `document_version_id`, `clause_id`, `title`, `page`, `doc_id`.
@@ -58,7 +58,7 @@ Spec-implied inputs or failure modes that no task's happy-path test exercises, i
 
 **Files:**
 - Modify: `backend/pyproject.toml`
-- Create: `docs/adr/0003-weave-event-contract.md`
+- Create: `docs/adr/0018-weave-event-contract.md`
 
 **Interfaces:**
 - Produces: `structlog` + `sse-starlette` become importable.
@@ -78,12 +78,12 @@ Expected: `uv.lock` updates; `uv run python -c "import structlog, sse_starlette;
 
 - [ ] **Step 3: Write ADR-0003 `Weave event contract`**
 
-Create `docs/adr/0003-weave-event-contract.md` following the template at `docs/adr/0000-template.md`. Status: Accepted. Date: 2026-12-15. Owner: Madhan. Content covers: the 12-event SSE union is authoritative; Weave produces `AsyncIterator[WeaveEvent]`; `seq` is per-connection monotonic; `message_id = run_id` for agent runs; `citation` events buffered until verify; `thinking.delta` off by default and droppable. One "Alternatives considered" row ("Hand-rolled per-event channel without a schema" — rejected; schema-first per contracts/README.md). One "Switch trigger" line.
+Create `docs/adr/0018-weave-event-contract.md` following the template at `docs/adr/0000-template.md`. Status: Accepted. Date: 2026-12-15. Owner: Madhan. Content covers: the 12-event SSE union is authoritative; Weave produces `AsyncIterator[WeaveEvent]`; `seq` is per-connection monotonic; `message_id = run_id` for agent runs; `citation` events buffered until verify; `thinking.delta` off by default and droppable. One "Alternatives considered" row ("Hand-rolled per-event channel without a schema" — rejected; schema-first per contracts/README.md). One "Switch trigger" line.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add backend/pyproject.toml backend/uv.lock docs/adr/0003-weave-event-contract.md
+git add backend/pyproject.toml backend/uv.lock docs/adr/0018-weave-event-contract.md
 git commit -m "chore(weave): add structlog + sse-starlette deps; ADR-0003 event contract"
 ```
 

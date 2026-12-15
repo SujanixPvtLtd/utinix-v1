@@ -75,10 +75,10 @@ class FakeRetriever:
         *,
         query: str,
         lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
         as_of: str | None = None,
-        user_hash: bytes = b"",
-        groups: frozenset[str] = frozenset(),
-        collections: frozenset[str] = frozenset(),
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
         del query, lane, as_of, user_hash, groups, collections, limit

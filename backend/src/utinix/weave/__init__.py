@@ -46,6 +46,10 @@ from utinix.weave.internal.events import (
     ToolStarted,
     WeaveEvent,
 )
+
+# CitationBuffer was removed with the FSM rewrite (see ADR 0018): the FSM
+# now emits citations directly from the verified Answered.quotes, so a
+# separate hint buffer is no longer needed.
 from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
 
 __all__ = [

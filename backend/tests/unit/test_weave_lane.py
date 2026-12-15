@@ -27,7 +27,7 @@ async def test_classifier_drives_policy_lane_and_as_of() -> None:
         classifier=classifier,
         retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=FakeGenerator(
-            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            token_batches=[tokens_for("ok")],
             outputs=[good_output()],
         ),
     )
@@ -75,7 +75,7 @@ async def test_explicit_lane_override_skips_classifier() -> None:
         classifier=classifier,
         retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=FakeGenerator(
-            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
+            token_batches=[tokens_for("ok")],
             outputs=[good_output()],
         ),
     )

@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, field
-from typing import cast
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
@@ -22,10 +22,15 @@ from tests.unit._asserts import (
     tokens_for,
 )
 from utinix.weave.api import (
+    Answered,
+    Citation,
     EvidenceChunk,
     GenToken,
     Lane,
     LaneDecision,
+    ModelOutput,
+    Quote,
+    VerificationResult,
     WeavePorts,
 )
 from utinix.weave.fakes import (
@@ -37,55 +42,48 @@ from utinix.weave.fakes import (
 )
 from utinix.weave.internal.events import (
     CitationEvent,
+    ErrorEvent,
     MessageCompleted,
-    MessageStopped,
     TextDelta,
     WeaveEvent,
 )
-from utinix.weave.internal.fsm import run_chat_answer
+from utinix.weave.internal.fsm import PortFailure, run_chat_answer
 
 pytestmark = pytest.mark.asyncio
 
 
-async def test_fsm_cancel_mid_generation_emits_message_stopped() -> None:
-    """Cancellation inside the FSM yields message.stopped{user} and re-raises.
+# ---- invariant I-4: text is never on the wire before verify -------------
 
-    Uses ``agen.athrow(CancelledError)`` to deliver the cancel the way an
-    asyncio task cancel reaches an async generator — into its current
-    await point — so the FSM's ``except CancelledError`` runs.
-    """
-    tokens: list[GenToken] = [GenToken(kind="text", delta=f"t{i}") for i in range(50)]
-    tokens.append(GenToken(kind="done"))
 
+async def test_fsm_no_text_delta_before_verify() -> None:
+    """``text.delta`` and ``citation`` must sit AFTER verify, not during stream."""
     ports = make_ports(
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk()]),
-        generator=FakeGenerator(token_batches=[tokens], outputs=[good_output()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict": ...}')],
+            outputs=[good_output()],
+        ),
     )
     req = make_request(lane_override=Lane.POLICY)
 
-    agen = cast(
-        "AsyncGenerator[WeaveEvent, None]",
-        run_chat_answer(request=req, ports=ports),
-    )
-    events: list[WeaveEvent] = []
-    # Pump until we have at least three text.delta events.
-    while sum(1 for e in events if isinstance(e, TextDelta)) < 3:
-        events.append(await agen.__anext__())
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
-    stopped_event = await agen.athrow(asyncio.CancelledError)
-    assert isinstance(stopped_event, MessageStopped)
-    assert stopped_event.reason == "user"
-    events.append(stopped_event)
-
-    with pytest.raises((asyncio.CancelledError, StopAsyncIteration)):
-        await agen.__anext__()
+    text_indices = [i for i, e in enumerate(events) if isinstance(e, TextDelta)]
+    citation_indices = [i for i, e in enumerate(events) if isinstance(e, CitationEvent)]
+    completed_idx = next(i for i, e in enumerate(events) if isinstance(e, MessageCompleted))
+    assert text_indices, "text.delta must be emitted"
+    assert text_indices[0] > 0, "text.delta must sit after message.started"
+    assert all(i < completed_idx for i in text_indices + citation_indices)
+    # text.delta contains the parsed answer, not the raw buffer (which was JSON-shaped).
+    joined_text = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert joined_text == "Eligible staff get 180 days of maternity leave."
 
 
-async def test_fsm_regenerate_once_then_refuse_on_second_invalid() -> None:
-    """Two failing verify attempts → not_found refuse, zero citation events."""
+async def test_fsm_no_text_emitted_on_failed_attempt() -> None:
+    """A failed verify attempt produces no text.delta and no citation."""
     generator = FakeGenerator(
-        token_batches=[tokens_for("first", quote="90 days"), tokens_for("second", quote="90 days")],
+        token_batches=[tokens_for("attempt one"), tokens_for("attempt two")],
         outputs=[bad_output(), bad_output()],
     )
     ports = make_ports(
@@ -99,16 +97,195 @@ async def test_fsm_regenerate_once_then_refuse_on_second_invalid() -> None:
 
     assert_refused(events, "not_found")
     assert generator.parse_calls == 2
+    assert not [e for e in events if isinstance(e, TextDelta)]
     assert not [e for e in events if isinstance(e, CitationEvent)]
 
 
-async def test_fsm_regenerate_then_answer() -> None:
-    """First output fails verify, second succeeds; exactly one citation event emitted."""
+# ---- cancellation: re-raise without yielding ---------------------------
+
+
+async def test_fsm_cancel_reraises_without_yielding() -> None:
+    """``athrow(CancelledError)`` must re-raise; no stopped event comes from the FSM."""
+    tokens: list[GenToken] = [GenToken(kind="text", delta=f"t{i}") for i in range(50)]
+    tokens.append(GenToken(kind="done"))
+
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(token_batches=[tokens], outputs=[good_output()]),
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    agen = cast(
+        "AsyncGenerator[WeaveEvent]",
+        run_chat_answer(request=req, ports=ports),
+    )
+    # Drain at least the started event so the generator is suspended inside its body.
+    _ = await agen.__anext__()
+
+    with pytest.raises(asyncio.CancelledError):
+        await agen.athrow(asyncio.CancelledError)
+
+
+# ---- port failure: error + completed{refused} --------------------------
+
+
+@dataclass(slots=True)
+class _FailingRetriever:
+    async def retrieve(  # noqa: PLR0913 - matches Retriever port signature
+        self,
+        *,
+        query: str,
+        lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
+        as_of: str | None = None,
+        limit: int = 20,
+    ) -> Sequence[EvidenceChunk]:
+        del query, lane, as_of, user_hash, groups, collections, limit
+        from utinix.weave.api import RefusalType  # noqa: PLC0415
+
+        raise PortFailure(
+            code="retriever_unavailable",
+            refusal_type=RefusalType.NOT_FOUND,
+            retry_after_s=3,
+        )
+
+
+async def test_fsm_port_failure_emits_error_then_completed_refused() -> None:
+    """A port that raises PortFailure gets one error event + completed{refused}."""
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=_FailingRetriever(),
+        generator=FakeGenerator(),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    errors = [e for e in events if isinstance(e, ErrorEvent)]
+    assert len(errors) == 1
+    assert errors[0].code == "retriever_unavailable"
+    assert errors[0].retry_after_s == 3
+    assert_refused(events, "not_found")
+
+
+# ---- refs/quotes length mismatch: fail verify, not silent drop ----------
+
+
+def _answered_with_ref_quote_mismatch() -> ModelOutput:
+    """Answered verdict with three refs but only one quote."""
+    return ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[Quote(chunk_id="c1", text="180 days for eligible staff")],
+            answer="Eligible staff get 180 days.",
+            refs=[1, 2, 3],
+        )
+    )
+
+
+async def test_fsm_refs_quotes_mismatch_counts_as_verify_fail() -> None:
+    """Extra refs with no quote must regenerate, not ship with unverified refs."""
     generator = FakeGenerator(
-        token_batches=[
-            tokens_for("first", quote="90 days"),
-            tokens_for("Eligible staff get 180 days.", quote="180 days for eligible staff"),
-        ],
+        token_batches=[tokens_for("one"), tokens_for("two")],
+        outputs=[_answered_with_ref_quote_mismatch(), _answered_with_ref_quote_mismatch()],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 2  # the mismatch forced a regenerate
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+# ---- sufficiency gate: fail-closed when any chunk has no score ----------
+
+
+async def test_fsm_sufficiency_fail_closed_on_missing_score() -> None:
+    """``score=None`` on any chunk refuses before generation (fail-closed)."""
+    chunks = [good_chunk(chunk_id="c1", score=None)]
+    generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=chunks),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 0
+
+
+# ---- citations: emit the original chunk span, not the normalised quote --
+
+
+async def test_fsm_citation_emits_original_chunk_span() -> None:
+    """``citation.quote`` is the substring of ``chunk.text`` that matched."""
+    nbsp_chunk = good_chunk(text="Maternity leave is 180 days.")
+    # The model's quote uses regular spaces; the verifier passes via NFC
+    # fold; the emitted citation carries the NBSP-bearing original.
+    quote_model_sent = "180 days"
+
+    @dataclass(slots=True)
+    class _StaticVerifier:
+        async def verify(
+            self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
+        ) -> VerificationResult:
+            del citations, evidence
+            return VerificationResult(ok=True)
+
+    class _SingleQuote:
+        def __init__(self, quote: str) -> None:
+            self._quote = quote
+
+        def __call__(self) -> ModelOutput:
+            return ModelOutput(
+                verdict=Answered(
+                    kind="answered",
+                    quotes=[Quote(chunk_id="c1", text=self._quote)],
+                    answer="Answer.",
+                    refs=[1],
+                )
+            )
+
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[nbsp_chunk]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for("x")], outputs=[_SingleQuote(quote_model_sent)()]
+        ),
+        verifier=_StaticVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    citations = [e for e in events if isinstance(e, CitationEvent)]
+    assert len(citations) == 1
+    # NBSP survives in the emitted span (direct substring of chunk.text).
+    assert " " in citations[0].quote
+
+
+# ---- regenerate-then-answer and seq monotonicity ------------------------
+
+
+async def test_fsm_regenerate_then_answer() -> None:
+    """First output fails verify, second succeeds; exactly one citation emitted."""
+    generator = FakeGenerator(
+        token_batches=[tokens_for("first"), tokens_for("second")],
         outputs=[bad_output(), good_output()],
     )
     ports = make_ports(
@@ -127,31 +304,12 @@ async def test_fsm_regenerate_then_answer() -> None:
     assert citations[0].ref == 1
 
 
-async def test_fsm_skips_sufficiency_when_no_scores() -> None:
-    """A chunk with ``score=None`` must not fall through the sufficiency gate."""
-    ports = make_ports(
-        classifier=policy_classifier(),
-        retriever=FakeRetriever(chunks=[good_chunk(score=None)]),
-        generator=FakeGenerator(
-            token_batches=[tokens_for("ok", quote="180 days for eligible staff")],
-            outputs=[good_output()],
-        ),
-    )
-    req = make_request(lane_override=Lane.POLICY)
-
-    events = [e async for e in run_chat_answer(request=req, ports=ports)]
-
-    assert_answered(events)
-
-
 def _no_chunks() -> list[EvidenceChunk]:
     return []
 
 
 @dataclass(slots=True)
 class _YieldingRetriever:
-    """Retriever that yields the event loop between its await points."""
-
     chunks: list[EvidenceChunk] = field(default_factory=_no_chunks)
 
     async def retrieve(  # noqa: PLR0913 - matches Retriever port signature
@@ -159,10 +317,10 @@ class _YieldingRetriever:
         *,
         query: str,
         lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
         as_of: str | None = None,
-        user_hash: bytes = b"",
-        groups: frozenset[str] = frozenset(),
-        collections: frozenset[str] = frozenset(),
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
         del query, lane, as_of, user_hash, groups, collections, limit
@@ -176,10 +334,7 @@ async def test_fsm_seq_monotonic_through_overlap() -> None:
     ports = WeavePorts(
         classifier=policy_classifier(),
         retriever=_YieldingRetriever(chunks=[good_chunk()]),
-        generator=FakeGenerator(
-            token_batches=[tokens_for("abc", quote="180 days for eligible staff")],
-            outputs=[good_output()],
-        ),
+        generator=FakeGenerator(token_batches=[tokens_for("abc")], outputs=[good_output()]),
         verifier=FakeQuoteVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
     )
@@ -193,8 +348,6 @@ async def test_fsm_seq_monotonic_through_overlap() -> None:
 
 @dataclass(slots=True)
 class _CountingRetriever:
-    """Retriever that counts how many times ``retrieve`` is called."""
-
     chunks: list[EvidenceChunk] = field(default_factory=_no_chunks)
     calls: int = 0
 
@@ -203,10 +356,10 @@ class _CountingRetriever:
         *,
         query: str,
         lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
         as_of: str | None = None,
-        user_hash: bytes = b"",
-        groups: frozenset[str] = frozenset(),
-        collections: frozenset[str] = frozenset(),
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
         del query, lane, as_of, user_hash, groups, collections, limit

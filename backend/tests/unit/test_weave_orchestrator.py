@@ -27,12 +27,7 @@ async def test_fsm_returns_verified_answer() -> None:
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk()]),
         generator=FakeGenerator(
-            token_batches=[
-                tokens_for(
-                    "Eligible staff get 180 days.",
-                    quote="180 days for eligible staff",
-                )
-            ],
+            token_batches=[tokens_for("Eligible staff get 180 days.")],
             outputs=[good_output()],
         ),
     )
@@ -46,8 +41,8 @@ async def test_fsm_returns_verified_answer() -> None:
 async def test_fsm_regenerates_once_then_answers() -> None:
     generator = FakeGenerator(
         token_batches=[
-            tokens_for("first", quote="90 days"),
-            tokens_for("second", quote="180 days for eligible staff"),
+            tokens_for("first"),
+            tokens_for("second"),
         ],
         outputs=[bad_output(), good_output()],
     )
@@ -66,7 +61,7 @@ async def test_fsm_regenerates_once_then_answers() -> None:
 
 async def test_fsm_refuses_after_second_invalid_answer() -> None:
     generator = FakeGenerator(
-        token_batches=[tokens_for("a", quote="90 days"), tokens_for("b", quote="90 days")],
+        token_batches=[tokens_for("a"), tokens_for("b")],
         outputs=[bad_output(), bad_output()],
     )
     ports = make_ports(

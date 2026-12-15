@@ -14,8 +14,6 @@ dependencies = [
     "prometheus-client>=0.21",                      # Apache-2.0.
     "pydantic>=2.9",
     "pyyaml>=6.0",    # MIT. Cortex catalogue.
-    "sse-starlette>=2.1",
-    "structlog>=24.4",
     "uvicorn>=0.32",
 ]
 
@@ -68,6 +66,7 @@ ignore = ["PLR2004"]
 "src/utinix/weave/internal/verification.py" = ["RUF001"]
 "tests/unit/fixtures/unicode_quotes.py" = ["RUF001"]
 "tests/unit/test_weave_events.py" = ["RUF001"]
+"tests/unit/test_weave_fsm.py" = ["RUF001"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "requests".msg = "Use httpx, and only inside utinix.cortex or utinix.relay."
