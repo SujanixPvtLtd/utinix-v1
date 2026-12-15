@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 pytestmark = pytest.mark.integration
 
-MANAGED_SCHEMAS = ("knowledge", "ops", "identity", "storage")
+MANAGED_SCHEMAS = ("knowledge", "ops", "identity", "storage", "conversation")
 PRIVACY_CLASS = re.compile(r"^(PUB|ORG|PER|CPI|RST|AUD)\b")
 ORG = uuid.uuid4()
 
@@ -67,8 +67,9 @@ def test_every_column_has_a_privacy_class(conn: Connection) -> None:
             "SELECT c.table_schema, c.table_name, c.column_name, "
             "col_description(format('%I.%I', c.table_schema, c.table_name)::regclass, "
             "c.ordinal_position) FROM information_schema.columns c "
-            "WHERE c.table_schema = ANY(:schemas)"
-        ),
+            "WHERE c.table_schema = ANY(:schemas) AND NOT EXISTS (SELECT 1 FROM pg_inherits i "
+            "WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)"
+        ),  # a partition's columns are described on its parent table
         {"schemas": list(MANAGED_SCHEMAS)},
     ).all()
     assert rows, "no managed tables found; did the migration run?"

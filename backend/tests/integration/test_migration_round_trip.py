@@ -47,7 +47,7 @@ def test_head_to_base_and_back(pg_container: PostgresContainer, migrated_engine:
                 .all()
             )
         engine.dispose()
-        assert {"knowledge", "retrieval", "ops", "identity", "storage"} <= schemas
+        assert {"knowledge", "retrieval", "ops", "identity", "storage", "conversation"} <= schemas
     finally:
         with migrated_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
             c.execute(text("DROP DATABASE IF EXISTS round_trip WITH (FORCE)"))
