@@ -1,55 +1,38 @@
-"""Protocols Weave depends on."""
+"""Protocols Weave depends on.
+
+The async rewrite (WK1 of the top-1% design) replaces the sync Retriever/
+Generator/LaneClassifier/QuoteVerifier Protocols with their async
+equivalents and adds a ``Clock`` port so the FSM never reads wall time
+directly (determinism for WK4 replay).
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
-from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, LaneDecision
+from utinix.weave.api import (
+    Citation,
+    EvidenceChunk,
+    GenToken,
+    Lane,
+    LaneDecision,
+    ModelOutput,
+    VerificationResult,
+)
 
 
 @runtime_checkable
 class Clock(Protocol):
     """Source of wall-clock time.
 
-    The orchestrator must never call ``datetime.now`` directly (so the
-    replay-driven executor in WK4 stays deterministic). Every ``ts`` on an
+    The orchestrator must never call ``datetime.now`` directly so the
+    replay-driven executor in WK4 stays deterministic. Every ``ts`` on an
     emitted ``WeaveEvent`` is sourced from this port.
     """
 
     def now(self) -> datetime: ...
-
-
-@runtime_checkable
-class Retriever(Protocol):
-    """Returns evidence chunks the caller is allowed to see.
-
-    Permission filtering is enforced by the Vault implementation (I-5), not by Weave.
-    """
-
-    def retrieve(self, query: str, *, as_of: str | None = None) -> Sequence[EvidenceChunk]: ...
-
-
-@runtime_checkable
-class Generator(Protocol):
-    """Produces a structured grounded answer candidate."""
-
-    def generate(
-        self,
-        *,
-        query: str,
-        evidence: Sequence[EvidenceChunk],
-        lane: str,
-        as_of: str | None = None,
-    ) -> GroundedAnswer: ...
-
-
-@runtime_checkable
-class QuoteVerifier(Protocol):
-    """Verifies that citations are supported by retrieved evidence."""
-
-    def verify(self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]) -> bool: ...
 
 
 @runtime_checkable
@@ -59,4 +42,58 @@ class LaneClassifier(Protocol):
     Implemented by Cortex using the Swift tier (plan §3.3, §4.4 step 4).
     """
 
-    def classify(self, query: str) -> LaneDecision: ...
+    async def classify(self, query: str) -> LaneDecision: ...
+
+
+@runtime_checkable
+class Retriever(Protocol):
+    """Returns evidence chunks the caller is allowed to see.
+
+    Permission filtering is enforced by the Vault implementation (I-5) —
+    Weave passes the identity (user_hash, groups) and the scope (collections)
+    through, never decides.
+    """
+
+    async def retrieve(
+        self,
+        *,
+        query: str,
+        lane: Lane,
+        as_of: str | None = None,
+        user_hash: bytes = b"",
+        groups: frozenset[str] = frozenset(),
+        collections: frozenset[str] = frozenset(),
+        limit: int = 20,
+    ) -> Sequence[EvidenceChunk]: ...
+
+
+@runtime_checkable
+class Generator(Protocol):
+    """Streams the model's answer (one ``GenToken`` at a time) then parses.
+
+    ``stream`` is an async generator. The FSM accumulates the raw JSON
+    buffer, then calls ``parse`` for a strict Pydantic decode (one
+    regenerate on ``ValidationError``, then typed refusal — design §5.4).
+    """
+
+    def stream(
+        self,
+        *,
+        query: str,
+        evidence: Sequence[EvidenceChunk],
+        lane: Lane,
+        as_of: str | None = None,
+        mode: Literal["chat", "agent"] = "chat",
+        regenerate_hint: str | None = None,
+    ) -> AsyncIterator[GenToken]: ...
+
+    async def parse(self, buffer: str) -> ModelOutput: ...
+
+
+@runtime_checkable
+class QuoteVerifier(Protocol):
+    """Verifies that citations are supported by retrieved evidence."""
+
+    async def verify(
+        self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
+    ) -> VerificationResult: ...
