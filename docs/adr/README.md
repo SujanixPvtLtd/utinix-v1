@@ -20,6 +20,6 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | 0009 | Judge model (different family, pinned by hash) | Due P0 | Shield + Proof (Kartick) |
 | [0010](0010-langfuse-off-the-serving-box.md) | Langfuse off the serving box, and not before masking | Accepted | Pulse (Lourdu Raju, Indra) |
 | 0011 | Identity: Keycloak, OIDC + PKCE, BFF session cookie | Due P0 | Keystone (Rajesh) |
-| 0012 | Conduit as an in-process module (no LiteLLM) | Due P0 | Conduit (Dasharatha) |
+| [0012](0012-conduit-in-process-gateway.md) | Conduit as an in-process module (no LiteLLM) | Proposed | Conduit (Dasharatha) |
 | [0016](0016-vllm-for-all-servers.md) | vLLM 0.33 for all three model servers | Accepted | Cortex + Forge (Lourdu Raju) |
 | [0017](0017-pulse-stack-versions.md) | Pulse stack: Tempo 2.10 and the local Compose stack | Accepted | Pulse (Lourdu Raju, Indra) |
