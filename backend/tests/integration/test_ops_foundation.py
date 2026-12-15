@@ -123,3 +123,32 @@ def test_lease_has_one_holder_until_it_expires(conn: Connection) -> None:
     assert take("worker-1", "1 minute")  # renew
     conn.execute(text("UPDATE ops.job_lease SET expires_at = now() - interval '1 second'"))
     assert take("worker-2", "1 minute")
+
+
+def test_relay_can_mark_delivery_but_not_rewrite_events(conn: Connection) -> None:
+    conn.execute(
+        text("INSERT INTO ops.outbox (org_id, topic, payload) VALUES (:o, 'audit.event', '{}')"),
+        {"o": ORG_A},
+    )
+    as_role(conn, "utinix_worker", ORG_B)
+    marked = conn.execute(
+        text("UPDATE ops.outbox SET sent_at = now(), attempts = attempts + 1 WHERE org_id = :o"),
+        {"o": ORG_A},
+    )
+    assert marked.rowcount == 1
+    rewrites = (
+        "UPDATE ops.outbox SET payload = '{}'",
+        "UPDATE ops.outbox SET org_id = gen_random_uuid()",
+        "UPDATE ops.outbox SET topic = 'x.y'",
+    )
+    for statement in rewrites:
+        conn.execute(text("SAVEPOINT s"))
+        with pytest.raises(ProgrammingError, match="permission denied"):
+            conn.execute(text(statement))
+        conn.execute(text("ROLLBACK TO SAVEPOINT s"))
+
+
+def test_lease_without_an_org_is_a_clear_error(conn: Connection) -> None:
+    conn.execute(text("SET LOCAL ROLE utinix_worker"))
+    with pytest.raises(DBAPIError, match="request context"):
+        conn.execute(text("SELECT ops.acquire_lease('retention.daily', 'w1', interval '1 minute')"))
