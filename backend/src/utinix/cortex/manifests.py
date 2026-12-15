@@ -273,7 +273,7 @@ def render(cat: Catalogue) -> list[Doc]:
         *_model_storage(),
         _network_policy(cat),
     ]
-    for name, server in cat.servers.items():
+    for name, server in cat.production_servers.items():
         docs += [_deployment(cat, name, server), _service(name, server)]
     return docs
 

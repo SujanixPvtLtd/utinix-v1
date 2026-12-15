@@ -188,3 +188,25 @@ def test_rerank_server_must_pin_kv_cache(tmp_path: Path, catalogue_raw: dict[str
     catalogue_raw["servers"]["rerank"].pop("kv_cache_gib")
     with pytest.raises(CatalogueError, match="kv_cache_gib"):
         load_catalogue(_write(tmp_path, catalogue_raw))
+
+
+def test_candidates_are_outside_the_production_budget(catalogue: Catalogue) -> None:
+    candidates = {n for n, s in catalogue.servers.items() if s.candidate}
+    assert candidates == {"gemma-e2b", "gemma-e4b", "granite-h-1b"}
+    assert candidates.isdisjoint(catalogue.production_servers)
+    without = catalogue.model_copy(update={"servers": dict(catalogue.production_servers)})
+    assert check_budget(catalogue) == check_budget(without)
+
+
+def test_no_alias_may_use_a_candidate(tmp_path: Path, catalogue_raw: dict[str, Any]) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["aliases"]["swift"]["server"] = "gemma-e2b"
+    with pytest.raises(CatalogueError, match="candidate"):
+        load_catalogue(_write(tmp_path, data))
+
+
+def test_candidate_limits_are_still_checked(tmp_path: Path, catalogue_raw: dict[str, Any]) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["servers"]["gemma-e4b"]["memory_limit_gib"] = 5
+    with pytest.raises(CatalogueError, match="gemma-e4b: memory limit"):
+        load_catalogue(_write(tmp_path, data))

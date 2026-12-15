@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 
 import pytest
@@ -18,27 +17,6 @@ pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 DENSE = [1.0] + [0.0] * 1023
-API_LOGIN, API_PASSWORD = "test_api_login", "test-only-password"
-
-
-@pytest.fixture(scope="module")
-def api_url(migrated_engine: Engine) -> Iterator[str]:
-    """A login role whose only privileges come from membership in utinix_api."""
-    with migrated_engine.begin() as conn:
-        conn.execute(
-            text(f"CREATE ROLE {API_LOGIN} LOGIN PASSWORD '{API_PASSWORD}' IN ROLE utinix_api")
-        )
-    url = make_url(str(migrated_engine.url)).set(username=API_LOGIN, password=API_PASSWORD)
-    yield url.render_as_string(hide_password=False)
-    with migrated_engine.begin() as conn:
-        conn.execute(text(f"DROP ROLE {API_LOGIN}"))
-
-
-@pytest.fixture
-async def api_engine(api_url: str) -> AsyncIterator[AsyncEngine]:
-    engine = create_engine(api_url)
-    yield engine
-    await engine.dispose()
 
 
 @pytest.fixture

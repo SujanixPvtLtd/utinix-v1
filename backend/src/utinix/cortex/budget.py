@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = [f"{'server':<16}{'model':<40}{'fraction':>9}{'limit GiB':>11}"]
     lines += [
         f"{n:<16}{s.model:<40}{s.gpu_memory_utilization:>9.3f}{s.memory_limit_gib:>11.1f}"
-        for n, s in cat.servers.items()
+        for n, s in cat.production_servers.items()
     ]
     lines += [
         f"{'(' + n + ')':<16}{t.owner[:39]:<40}{t.gpu_fraction:>9.3f}{t.gib:>11.1f}"
@@ -38,6 +38,15 @@ def main(argv: list[str] | None = None) -> int:
         f"committed {report.committed_gib:.1f} GiB of {b.usable_gib}   "
         f"free worst case {report.free_gib:.1f} GiB (floor {b.floor_gib})"
     )
+    candidates = {n: s for n, s in cat.servers.items() if s.candidate}
+    if candidates:
+        lines.append(
+            "candidates (evaluation only, not in the budget; started by name if memory allows)"
+        )
+        lines += [
+            f"  {n:<14}{s.model:<40}{s.gpu_memory_utilization:>9.3f}{s.memory_limit_gib:>11.1f}"
+            for n, s in candidates.items()
+        ]
     sys.stdout.write("\n".join(lines) + "\n")
     for problem in report.problems:
         sys.stderr.write(f"FAIL {problem}\n")

@@ -8,13 +8,21 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import math
+import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from utinix.vault.ports import RRF_K, RetrievalScope, RetrievedChunk, require_aware
+from utinix.vault.ports import (
+    RRF_K,
+    NewChunk,
+    RetrievalScope,
+    RetrievedChunk,
+    require_aware,
+    validate_new_chunks,
+)
 
 Status = Literal["draft", "effective", "superseded", "withdrawn"]
 
@@ -95,3 +103,50 @@ class FakeRetrieval:
             )
             for chunk_id, score in top
         ]
+
+
+@dataclass
+class FakeChunkRepository:
+    """`ChunkRepository` over a `FakeRetrieval`, with the same supersession rules."""
+
+    retrieval: FakeRetrieval
+    documents: dict[UUID, UUID] = field(default_factory=lambda: {})  # document id -> org id
+    _current: dict[UUID, tuple[UUID, datetime]] = field(default_factory=lambda: {})
+
+    async def publish_version(
+        self,
+        org_id: UUID,
+        document_id: UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+    ) -> UUID:
+        validate_new_chunks(chunks, effective_from)
+        if self.documents.get(document_id) != org_id:
+            raise LookupError("document not found for this org")
+        current = self._current.get(document_id)
+        if current is not None:
+            old_version, starts = current
+            if effective_from <= starts:
+                raise ValueError("effective_from must be after the current version starts")
+            self.retrieval.chunks = [
+                replace(c, valid_to=effective_from)
+                if c.document_version_id == old_version and c.valid_to is None
+                else c
+                for c in self.retrieval.chunks
+            ]
+        version = uuid.uuid4()
+        self.retrieval.chunks += [
+            FakeChunk(
+                chunk_id=uuid.uuid4(),
+                org_id=org_id,
+                document_version_id=version,
+                content=c.content,
+                embedding=tuple(c.embedding),
+                audience=c.audience,
+                status="effective",
+                valid_from=effective_from,
+            )
+            for c in chunks
+        ]
+        self._current[document_id] = (version, effective_from)
+        return version
