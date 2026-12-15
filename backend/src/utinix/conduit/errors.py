@@ -17,7 +17,7 @@ from utinix.conduit.ports import GatewayOutcome
 class GatewayError(Exception):
     """Base for every gateway failure."""
 
-    code: ClassVar[str] = "gateway_error"
+    code: str = "gateway_error"  # not a ClassVar, so it satisfies ``GatewayFailure.code``
     http_status: ClassVar[int] = 500
     outcome: ClassVar[GatewayOutcome] = "error"
     message: ClassVar[str] = "The gateway could not complete the request."

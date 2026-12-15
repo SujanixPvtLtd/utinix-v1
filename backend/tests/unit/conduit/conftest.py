@@ -44,6 +44,7 @@ class ScriptedModel:
     texts: list[str] = field(default_factory=lambda: ["Hello ", "there"])
     usage: Usage = field(default_factory=lambda: Usage(prompt_tokens=40, completion_tokens=2))
     finish: bool = True
+    finish_reason: str = "stop"
     fail: CortexError | Exception | None = None
     fail_at: int = 0
     gate: asyncio.Event | None = None
@@ -75,7 +76,7 @@ class ScriptedModel:
                 yield TextDelta(text)
             await self._checkpoint(len(self.texts))
             if self.finish:
-                yield Finished("stop", self.usage, f"fake-{alias.value}")
+                yield Finished(self.finish_reason, self.usage, f"fake-{alias.value}")
         finally:
             self.closed += 1
 

@@ -16,12 +16,21 @@ HMAC_KEY_ENV = "UTINIX_CONDUIT_HMAC_KEY"
 MIN_HMAC_KEY_BYTES = 32
 RETENTION_DAYS: Literal[180] = 180
 
-# Mirrors ``aliases.*.max_tokens`` in deploy/cortex/catalogue.yaml; a unit test fails on drift.
-CATALOGUE_MAX_TOKENS: Mapping[ChatAlias, int] = {
+# These mirror deploy/cortex/catalogue.yaml; unit tests fail on drift.
+CATALOGUE_MAX_TOKENS: Mapping[ChatAlias, int] = {  # aliases.*.max_tokens
     ChatAlias.REASON: 1024,
     ChatAlias.DRAFT: 8192,
     ChatAlias.SWIFT: 256,
 }
+CATALOGUE_THINKING_BUDGET: Mapping[ChatAlias, int] = {  # aliases.*.thinking_budget
+    ChatAlias.DRAFT: 2048,
+}
+CATALOGUE_SERVER: Mapping[ChatAlias, str] = {  # aliases.*.server
+    ChatAlias.REASON: "reason",
+    ChatAlias.DRAFT: "reason",
+    ChatAlias.SWIFT: "reason",
+}
+CATALOGUE_CONTEXT_TOKENS = 32_768  # servers.reason.max_model_len
 
 
 def _general_route() -> Route:
@@ -41,6 +50,13 @@ class GatewayConfig:
     max_output_tokens: Mapping[ChatAlias, int] = field(
         default_factory=lambda: dict(CATALOGUE_MAX_TOKENS)
     )
+    # Cortex refuses a max_tokens at or below an alias's hidden-thinking budget.
+    thinking_budget: Mapping[ChatAlias, int] = field(
+        default_factory=lambda: dict(CATALOGUE_THINKING_BUDGET)
+    )
+    # The circuit breaker is per model server: one dead server fails every alias it serves.
+    alias_server: Mapping[ChatAlias, str] = field(default_factory=lambda: dict(CATALOGUE_SERVER))
+    max_context_tokens: int = CATALOGUE_CONTEXT_TOKENS
     max_concurrent_generations: int = 32
     overload_retry_after_s: int = 2
     max_messages: int = 64
@@ -67,6 +83,13 @@ class GatewayConfig:
             raise ValueError("every routed alias needs a max_output_tokens entry")
         if any(v <= 0 for v in self.max_output_tokens.values()):
             raise ValueError("max_output_tokens values must be positive")
+        if not self.route.aliases <= self.alias_server.keys():
+            raise ValueError("every routed alias needs an alias_server entry")
+        for alias, budget in self.thinking_budget.items():
+            if self.max_output_tokens.get(alias, 0) <= budget:
+                raise ValueError("max_output_tokens must exceed the alias's thinking_budget")
+        if any(self.max_context_tokens <= cap for cap in self.max_output_tokens.values()):
+            raise ValueError("max_context_tokens must exceed every output cap")
         positive = (
             self.max_concurrent_generations,
             self.overload_retry_after_s,

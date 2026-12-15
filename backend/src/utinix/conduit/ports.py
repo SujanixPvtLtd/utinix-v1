@@ -115,6 +115,25 @@ class GatewayRequestSink(Protocol):
 
 
 @runtime_checkable
+class GatewayFailure(Protocol):
+    """What a sibling layer needs from a gateway error, without importing Conduit (ADR 0012).
+
+    Weave and Conduit are independent layers, so Weave cannot import ``GatewayError``. Every
+    ``GatewayError`` satisfies this Protocol; Weave declares the same one in its own ports,
+    checks a caught exception with ``isinstance`` and sends ``sse_error()`` as the SSE ``error``
+    event, re-raising anything else.
+    """
+
+    @property
+    def code(self) -> str: ...
+
+    @property
+    def retry_after_s(self) -> int | None: ...
+
+    def sse_error(self) -> dict[str, object]: ...
+
+
+@runtime_checkable
 class GatewayPort(Protocol):
     """The single front door for chat generation (offered to Weave).
 

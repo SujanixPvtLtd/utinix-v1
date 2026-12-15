@@ -58,7 +58,7 @@ circuit breaker last, just before dispatch (503; the permit is released and toke
 |---|---|
 | `ports.py` | `GatewayPort` (offered); `Caller`, `GatewayPolicyPort`, `GatewayRequestSink`, `Clock` (consumed, until Keystone, Policy and Vault publish theirs); `GatewayRequestRecord` |
 | `errors.py` | `GatewayError` and its subclasses, each with a wire `code`, HTTP status and `retry_after_s` |
-| `config.py` | `GatewayConfig`: route, per-alias output caps, limits; sovereign mode and 180-day retention locked |
+| `config.py` | `GatewayConfig`: route, Cortex's limits mirrored from the catalogue (output caps, thinking budget, server per alias, context window), timeouts; sovereign mode and 180-day retention locked |
 | `fakes.py` | A fake for every port, with production semantics |
 | `api.py` | `Gateway`, the orchestrator; the API layer wires it to Cortex, Policy and Vault |
 | `internal/` | Token buckets, the 32-permit limiter, the circuit breaker, policy limits cache, request-log writer |
@@ -66,7 +66,7 @@ circuit breaker last, just before dispatch (503; the permit is released and toke
 | Code | HTTP | When |
 |---|---|---|
 | `unauthenticated` | 401 | No verified caller |
-| `invalid_request` | 400 | Message count, size or `max_tokens` out of bounds |
+| `invalid_request` | 400 | Message count, size or `max_tokens` out of bounds, `draft` limit within its thinking budget, or prompt beyond the context window |
 | `request_too_large` | 413 | Needs more tokens than the bucket can ever hold |
 | `alias_not_allowed` | 403 | Alias not on the route |
 | `policy_unavailable` | 503 | Policy lookup failed or returned a bad value |
@@ -74,7 +74,7 @@ circuit breaker last, just before dispatch (503; the permit is released and toke
 | `overloaded` | 429 | 32 generations running, or Cortex shed load; has `retry_after_s` |
 | `model_unavailable` | 503 | Circuit open (has `retry_after_s`) or model server down |
 | `model_timeout` | 504 | Cortex deadline or the 330 s backstop passed |
-| `model_bad_output` | 502 | Model answered in the wrong shape |
+| `model_bad_output` | 502 | Model answered in the wrong shape, or cut off or invalid JSON when a schema was asked |
 | `model_error` | 502 | Any other model failure |
 
 ## First tasks

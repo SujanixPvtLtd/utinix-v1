@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any, cast
 
 import anyio
 import pytest
 
 from tests.unit.conduit.conftest import KEY, MakeGateway, ScriptedModel, SlowSink, log_lines
-from utinix.conduit.api import Gateway, estimate_prompt_tokens
+from utinix.conduit.api import Gateway, estimate_prompt_tokens, estimate_text_tokens
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
@@ -37,7 +37,15 @@ from utinix.cortex.errors import (
     ModelTimeout,
     ModelUnavailable,
 )
-from utinix.cortex.ports import ChatAlias, ChatEvent, Finished, Message, TextDelta, Usage
+from utinix.cortex.ports import (
+    ChatAlias,
+    ChatEvent,
+    Finished,
+    Message,
+    OutputSchema,
+    TextDelta,
+    Usage,
+)
 
 USER = FakeCaller("u-1", department="billing")
 MSGS = [Message("user", "hi")]
@@ -52,6 +60,11 @@ async def drain(
     **kw: Any,
 ) -> list[ChatEvent]:
     return [e async for e in gw.stream(caller, alias, messages, **kw)]
+
+
+async def collect_into(stream: AsyncIterator[ChatEvent], seen: list[ChatEvent]) -> None:
+    async for event in stream:
+        seen.append(event)
 
 
 def as_generator(gw: Gateway, **kw: Any) -> AsyncGenerator[ChatEvent]:
@@ -463,16 +476,48 @@ async def test_circuit_opens_after_consecutive_failures_and_recovers(
     assert len(model.calls) == 4
 
 
-async def test_circuit_is_per_alias(make_gateway: MakeGateway, model: ScriptedModel) -> None:
+async def test_circuit_is_per_model_server_not_per_alias(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
     model.fail = ModelTimeout("slow")
-    gw = make_gateway(circuit_failure_threshold=1)
+    gw = make_gateway(
+        circuit_failure_threshold=1,
+        alias_server={ChatAlias.REASON: "a", ChatAlias.DRAFT: "a", ChatAlias.SWIFT: "b"},
+    )
     with pytest.raises(UpstreamTimeout):
         await drain(gw, alias=ChatAlias.REASON)
-    with pytest.raises(CircuitOpen):
-        await drain(gw, alias=ChatAlias.REASON)
 
+    with pytest.raises(CircuitOpen):  # same server: one dead server fails every alias on it
+        await drain(gw, alias=ChatAlias.DRAFT)
     model.fail = None
-    await drain(gw, alias=ChatAlias.SWIFT)
+    await drain(gw, alias=ChatAlias.SWIFT)  # another server is unaffected
+
+
+async def test_by_default_all_chat_aliases_share_the_reason_server_breaker(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    model.fail = ModelUnavailable("down")
+    gw = make_gateway(circuit_failure_threshold=2)
+    with pytest.raises(UpstreamUnavailable):
+        await drain(gw, alias=ChatAlias.REASON)
+    with pytest.raises(UpstreamUnavailable):
+        await drain(gw, alias=ChatAlias.SWIFT)
+
+    with pytest.raises(CircuitOpen):
+        await drain(gw, alias=ChatAlias.DRAFT)
+
+
+async def test_overload_does_not_reset_the_failure_count(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    gw = make_gateway(circuit_failure_threshold=2)
+    for error in (ModelTimeout("slow"), ModelOverloaded("busy"), ModelTimeout("slow")):
+        model.fail = error
+        with pytest.raises(GatewayError):
+            await drain(gw)
+
+    with pytest.raises(CircuitOpen):
+        await drain(gw)
 
 
 async def test_a_denied_request_never_spends_the_half_open_trial(
@@ -640,3 +685,107 @@ async def test_an_unexpected_error_logs_one_request_event_and_one_error_event(
     events = [line["event"] for line in log_lines(pulse_log)]
     assert events.count("conduit.request") == 1
     assert events.count("conduit.unexpected_error") == 1
+
+
+# ------------------------------------------------------------------ PR #35 review (Cortex side)
+
+
+SCHEMA = OutputSchema("answer", {"type": "object"})
+
+
+async def test_structured_output_that_parses_streams_normally(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    model.texts = ['{"answer": ', '"yes"}']
+
+    result = await make_gateway().complete(USER, ChatAlias.REASON, MSGS, output=SCHEMA)
+
+    assert result.text == '{"answer": "yes"}'
+    assert sink.records[0].outcome == "ok"
+
+
+@pytest.mark.parametrize(
+    ("texts", "finish_reason"),
+    [(['{"answer": ', '"ye'], "stop"), (['{"answer": "yes"}'], "length")],
+    ids=["invalid-json", "cut-at-max-tokens"],
+)
+async def test_bad_structured_output_never_reaches_the_caller_as_finished(
+    make_gateway: MakeGateway,
+    model: ScriptedModel,
+    sink: FakeRequestSink,
+    texts: list[str],
+    finish_reason: str,
+) -> None:
+    model.texts, model.finish_reason = texts, finish_reason
+    gw = make_gateway()
+    seen: list[ChatEvent] = []
+
+    with pytest.raises(UpstreamBadOutput):
+        await collect_into(gw.stream(USER, ChatAlias.REASON, MSGS, output=SCHEMA), seen)
+    with pytest.raises(UpstreamBadOutput):
+        await gw.complete(USER, ChatAlias.REASON, MSGS, output=SCHEMA)
+
+    assert not any(isinstance(e, Finished) for e in seen)
+    assert [r.outcome for r in sink.records] == ["bad_output", "bad_output"]
+    assert sink.records[0].prompt_tokens == 40  # Cortex's real usage is still charged
+
+
+async def test_length_without_a_schema_is_a_normal_answer(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    model.finish_reason = "length"
+
+    await drain(make_gateway())
+
+    assert sink.records[0].outcome == "ok"
+
+
+@pytest.mark.parametrize("max_tokens", [1, 2048])
+async def test_draft_limit_at_or_below_its_thinking_budget_is_400(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink, max_tokens: int
+) -> None:
+    with pytest.raises(InvalidRequest):
+        await drain(make_gateway(), alias=ChatAlias.DRAFT, max_tokens=max_tokens)
+
+    assert model.calls == []
+    assert sink.records[0].outcome == "invalid_request"
+
+
+async def test_draft_limit_above_its_thinking_budget_is_sent(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    await drain(make_gateway(), alias=ChatAlias.DRAFT, max_tokens=2049)
+
+    assert model.calls == [(ChatAlias.DRAFT, 2049)]
+
+
+async def test_overload_without_retry_after_from_vllm_falls_back_to_config(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    model.fail = ModelOverloaded("busy", retry_after_s=None)
+
+    with pytest.raises(Overloaded) as info:
+        await drain(make_gateway())
+
+    assert info.value.retry_after_s == 2
+    assert info.value.sse_error() == {"type": "error", "code": "overloaded", "retry_after_s": 2}
+
+
+def test_non_ascii_text_is_estimated_at_one_token_per_character() -> None:
+    assert estimate_text_tokens("abcdef") == 2
+    assert estimate_text_tokens("नमस्ते") == 6
+    assert estimate_text_tokens("ok नमस्ते") == 1 + 6
+
+
+async def test_prompt_beyond_the_context_window_is_400_not_502(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    gw = make_gateway()
+    fits = [Message("user", "अ" * (32_768 - 1024 - 8))]  # fills the window with reason's cap
+    too_long = [Message("user", "अ" * (32_768 - 1024 - 7))]
+
+    await drain(gw, messages=fits)
+    with pytest.raises(InvalidRequest):
+        await drain(gw, messages=too_long)
+
+    assert len(model.calls) == 1

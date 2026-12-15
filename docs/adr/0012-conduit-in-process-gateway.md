@@ -25,20 +25,33 @@ order and denied at the first failing step; every step fails closed:
 | # | Step | On failure |
 |---|---|---|
 | 1 | Verified `Caller` from Keystone (I-2) | 401 `unauthenticated` |
-| 2 | Input limits: 1-64 messages, ≤ 200k characters, `max_tokens` 1..alias cap | 400 `invalid_request` |
+| 2 | Input limits: 1-64 messages, ≤ 200k characters, `max_tokens` 1..alias cap and above the alias's thinking budget (`draft`: 2,048), prompt estimate + output cap within the 32,768-token context | 400 `invalid_request` |
 | 3 | Alias on the route: one route `general` = `reason`, `draft`, `swift` (AD-GW-02) | 403 `alias_not_allowed` |
 | 4 | Limits from policy `gateway.limits` for the department scope, cached 30 s; one shared lookup per scope with a 2 s deadline; any error, timeout or malformed value denies, a stale value is never used | 503 `policy_unavailable` |
 | 5 | Reserve prompt estimate + alias output cap on the user **and** the department token bucket, all or nothing | 429 `rate_limited` + `retry_after_s`; 413 `request_too_large` if it can never fit |
 | 6 | Take one of 32 generation permits without waiting | 429 `overloaded`, `retry_after_s` 2; reserved tokens refunded |
-| 7 | Per-alias circuit breaker: 5 consecutive unavailable/timeout opens it for 30 s, then one half-open trial | 503 `model_unavailable` + `retry_after_s`; permit released, tokens refunded |
+| 7 | Circuit breaker per model server (`reason`, `draft` and `swift` share the `reason` server): 5 consecutive unavailable/timeout opens it for 30 s, then one half-open trial | 503 `model_unavailable` + `retry_after_s`; permit released, tokens refunded |
 | 8 | Stream from Cortex with a 330 s backstop (above Cortex's longest deadline, `draft` 300 s) | mapped Cortex error, below |
 | 9 | Always, in `finally`, before any `await`: release the permit, settle tokens, report the breaker, emit the `conduit.request` log event and span. Then close the Cortex stream and write the request-log row from its own task (5 s deadline) | never changes the caller's outcome |
 
 The breaker is checked last, just before dispatch. If it were earlier and admitted its single
 half-open trial, a later denial (policy, tokens, permits) would waste that trial and delay recovery
-by a full cooldown. Only `unavailable` and `timeout` count as failures. `ok`, `bad_output` and
-`overloaded` count as success, because the server answered. `cancelled` and `error` are neutral:
-they free a half-open trial slot at once, and a trial that never reports expires after one cooldown.
+by a full cooldown. It is keyed by model server, not alias: one dead server fails every alias it
+serves, so it trips after 5 failures, not 5 per alias. Only `unavailable` and `timeout` count as
+failures; `ok` and `bad_output` count as success, because the server answered. `overloaded`,
+`cancelled` and `error` are neutral: they neither count nor reset the failure count, so alternating
+timeouts and 503s still trip it, and they free a half-open trial slot at once. A trial that never
+reports expires after one cooldown.
+
+When the caller passes an output schema, the answer is checked before `Finished` is passed on, as
+Cortex's own `complete()` does: a `length` finish or text that is not valid JSON becomes 502
+`model_bad_output`, so a caller never receives a finished stream holding half a JSON object.
+
+Cortex's limits are mirrored in `GatewayConfig` (output caps, `draft`'s thinking budget, the server
+behind each alias, the 32,768-token context) and pinned to `deploy/cortex/catalogue.yaml` by unit
+tests, so requests Cortex or vLLM would refuse get a 400 here instead of a 502 from upstream. The
+prompt estimate counts ASCII at 3 characters per token and every other character as a token, since
+Devanagari runs about 1-2 characters per token in Qwen's tokenizer.
 
 Step 9 does its bookkeeping before the first `await` because FastAPI runs on anyio, whose
 cancellation is level-triggered: once a client disconnects, every later `await` in that request is
@@ -60,7 +73,8 @@ It is written for denied requests too. The `conduit.request` log event and trace
 Pulse's content filter and attribute allowlist.
 
 Cortex errors map to: `ModelTimeout` → 504 `model_timeout`; `ModelUnavailable` → 503
-`model_unavailable`; `ModelOverloaded` → 429 `overloaded` with its `retry_after_s`;
+`model_unavailable`; `ModelOverloaded` → 429 `overloaded` with its `retry_after_s`, or the
+configured 2 s when vLLM sends no `Retry-After` (it does not on 429/503);
 `InvalidModelOutput` → 502 `model_bad_output`; anything else → 502 `model_error`. Error messages
 are constants and the SSE `error` event carries only `code` and `retry_after_s`.
 
@@ -70,6 +84,23 @@ enforced by the `GatewayConfig` type (one admissible value each), not by a switc
 Keystone's `Principal`, the Policy port and Vault's `GatewayRequestRepository` have not landed.
 Conduit declares the minimum it needs as Protocols (`Caller`, `GatewayPolicyPort`,
 `GatewayRequestSink`); the owners' types satisfy them structurally. Fakes are in `conduit/fakes.py`.
+
+**Errors across the layer wall (to confirm with Weave).** Weave and Conduit are independent layers,
+so Weave cannot import `GatewayError`. Two paths, both without new imports:
+
+- *Before the first event* (admission failures): the API layer, which may import Conduit, maps
+  `GatewayError.http_status` to the HTTP response.
+- *Mid-stream:* Weave declares the `GatewayFailure` Protocol from `conduit/ports.py` in its own
+  ports (as it does for `GatewayPort`), checks a caught exception with `isinstance`, sends
+  `sse_error()` with its own `seq`, `message_id` and `ts`, and re-raises anything else.
+
+Moving the error types into `utinix.contracts` would also work, but that package belongs to the
+leads; it is the fallback if the structural route proves awkward in Weave.
+
+**Open decision (with Policy).** Callers without a department share one `department:unassigned`
+bucket, so one heavy user there can rate-limit the others. It stays shared for now, because it fails
+closed: their total stays bounded. The alternatives are to skip the department bucket for them, or to
+key it per user. Policy decides, and the outcome is recorded here.
 
 ## Alternatives considered
 

@@ -24,6 +24,7 @@ from utinix.conduit.errors import (
     UpstreamTimeout,
     UpstreamUnavailable,
 )
+from utinix.conduit.ports import GatewayFailure
 
 SSE_SCHEMA = Path(__file__).resolve().parents[4] / "contracts" / "sse" / "events.schema.json"
 
@@ -69,3 +70,11 @@ def test_sse_error_event_matches_the_contract(err: GatewayError) -> None:
     assert [e.message for e in errors] == []
     assert event["code"] == err.code
     assert ("retry_after_s" in event) == (err.retry_after_s is not None)
+
+
+@pytest.mark.parametrize("cls", list(WIRE))
+def test_every_error_crosses_the_layer_wall_structurally(cls: type[GatewayError]) -> None:
+    err: GatewayFailure = cls(retry_after_s=3)
+
+    assert isinstance(err, GatewayFailure)
+    assert err.sse_error()["code"] == err.code

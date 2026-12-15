@@ -14,10 +14,10 @@ open it.
 |---|---|
 | **What** | A module inside the API process, not a service. It checks who is calling, applies quotas, routes to a model alias and logs the request. No LiteLLM ([ADR 0002](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0002-licence-policy.md)); the decision is [ADR 0012](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0012-conduit-in-process-gateway.md). |
 | **Where** | `backend/src/utinix/conduit/`, running on Spark A, 192.168.0.127, in front of the vLLM `reason` server (aliases `reason`, `draft`, `swift`). |
-| **Limits** | 32 generations at once (matches vLLM `max_num_seqs`), the rest get 429 at once · per-user and per-department token buckets · circuit breaker per alias (5 failures, 30 s) · policy cached 30 s with a 2 s deadline. |
+| **Limits** | 32 generations at once (matches vLLM `max_num_seqs`), the rest get 429 at once · per-user and per-department token buckets · circuit breaker per model server (5 failures, 30 s) · policy cached 30 s with a 2 s deadline. |
 | **Code** | About 1,500 lines of Python, standard library only. 217 Conduit tests; CI green on [PR #35](https://github.com/SujanixPvtLtd/utinix-v1/pull/35). |
 | **Monitoring** | Grafana for the office: **http://192.168.0.127:13000** (view without login). Conduit logs `conduit.request` and a span per request; gateway metrics are Stage 8. |
-| **Status** | Stages 0-3 done. Stage 4 needs three actions from me. Stages 5-9 are next. |
+| **Status** | Stages 0-3 done. Stage 4 needs four actions from me. Stages 5-9 are next. |
 
 ## Who waits on me, and who I wait on
 
@@ -56,7 +56,7 @@ open it.
 | # | Step | Denied with |
 |---|---|---|
 | 1 | Verified caller from Keystone (I-2) | 401 `unauthenticated` |
-| 2 | Input limits: 1-64 messages, ≤ 200k characters, `max_tokens` up to the alias cap | 400 `invalid_request` |
+| 2 | Input limits: 1-64 messages, ≤ 200k characters, `max_tokens` up to the alias cap (and above `draft`'s thinking budget), prompt within the context window | 400 `invalid_request` |
 | 3 | Alias on the `general` route | 403 `alias_not_allowed` |
 | 4 | `gateway.limits` from Policy, per department | 503 `policy_unavailable` |
 | 5 | Tokens from the user and the department bucket, both or neither | 429 `rate_limited`, or 413 `request_too_large` if it can never fit |
@@ -83,6 +83,13 @@ open it.
         - a float `max_tokens` was accepted;
         - one error was logged twice;
         - the fake accepted a blank user id.
+- **Then the Cortex-side review on PR #35 by Lourdu Raju, all fixed:**
+    - A cut-off or invalid JSON answer to a schema request came back as `ok`. It is now `bad_output`, and the caller never gets a `Finished` for it.
+    - `draft` with `max_tokens` ≤ 2,048 (its thinking budget) and prompts beyond the 32,768-token context surfaced as 502. Both are now a 400 at admission, with Cortex's limits pinned to the catalogue by tests.
+    - vLLM sends no `Retry-After`, so "retry in N s" was missing. It now falls back to 2 s.
+    - The breaker is per model server, not per alias, and `overloaded` no longer resets its count.
+    - Hindi and other non-ASCII text counts 1 character per token, so it is no longer under-reserved.
+    - Errors cross the Weave wall structurally (`GatewayFailure`). This needs Madhan's OK (Stage 4).
 - **Done when:** every finding has a fix and a regression test. **Proof:** each regression test fails when its fix is reverted (mutation check); CI green on PR #35.
 
 ## Stage 4 · Get PR #35 merged · MY ACTIONS NEEDED
@@ -93,7 +100,9 @@ open it.
 
 **Step 2.** Ask a lead for the `size/large-ok` label (about 1,500 source lines, 1,900 test lines).
 
-**Step 3.** Get a review from a code owner who is not me, then squash-merge.
+**Step 3.** Ask Madhan to confirm how Weave receives gateway errors: the `GatewayFailure` Protocol, mirrored in Weave's ports (ADR 0012, "Errors across the layer wall").
+
+**Step 4.** Get a review from a code owner who is not me, then squash-merge.
 
 - **Done when:** PR #35 is on main and `make ci` is green there.
 
@@ -133,7 +142,7 @@ open it.
 
 - **Who:** me with Lourdu Raju and Indra (metrics live in Pulse's code).
 - **What I do:**
-    - **Metrics:** requests by alias and outcome; generations in flight out of 32; circuit state per alias; reserved versus charged tokens.
+    - **Metrics:** requests by alias and outcome; generations in flight out of 32; circuit state per server; reserved versus charged tokens.
     - **Dashboard:** a Gateway panel in Grafana.
     - **Alerts:** 429s above an agreed share for 10 minutes; any circuit open; token drift above 15% for a week (the [ADR 0012](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0012-conduit-in-process-gateway.md) trigger to revisit the estimator).
 - **Done when:** someone in the office can see on Grafana, without asking me, why a user got "busy".

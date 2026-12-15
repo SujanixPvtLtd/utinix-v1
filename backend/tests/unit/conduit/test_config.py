@@ -8,7 +8,14 @@ from typing import Any
 import pytest
 import yaml
 
-from utinix.conduit.config import CATALOGUE_MAX_TOKENS, HMAC_KEY_ENV, GatewayConfig
+from utinix.conduit.config import (
+    CATALOGUE_CONTEXT_TOKENS,
+    CATALOGUE_MAX_TOKENS,
+    CATALOGUE_SERVER,
+    CATALOGUE_THINKING_BUDGET,
+    HMAC_KEY_ENV,
+    GatewayConfig,
+)
 from utinix.conduit.ports import Route
 from utinix.cortex.ports import ChatAlias
 
@@ -26,13 +33,41 @@ def test_defaults_are_the_p0_gateway() -> None:
     assert cfg.retention_days == 180
 
 
+def _catalogue() -> dict[str, Any]:
+    data: dict[str, Any] = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8"))
+    return data
+
+
 def test_output_caps_match_the_cortex_catalogue() -> None:
-    aliases: dict[str, dict[str, Any]] = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8"))[
-        "aliases"
-    ]
+    aliases = _catalogue()["aliases"]
 
     for alias, cap in CATALOGUE_MAX_TOKENS.items():
         assert aliases[alias.value]["max_tokens"] == cap, alias
+
+
+def test_thinking_budgets_match_the_cortex_catalogue() -> None:
+    aliases = _catalogue()["aliases"]
+
+    for alias in ChatAlias:
+        assert aliases[alias.value].get("thinking_budget") == CATALOGUE_THINKING_BUDGET.get(alias)
+
+
+def test_servers_and_context_window_match_the_cortex_catalogue() -> None:
+    cat = _catalogue()
+
+    for alias, server in CATALOGUE_SERVER.items():
+        assert cat["aliases"][alias.value]["server"] == server, alias
+    for server in set(CATALOGUE_SERVER.values()):
+        assert cat["servers"][server]["max_model_len"] == CATALOGUE_CONTEXT_TOKENS
+
+
+def test_cortex_limits_are_cross_checked_at_startup() -> None:
+    with pytest.raises(ValueError, match="thinking_budget"):
+        GatewayConfig(hmac_key=KEY, thinking_budget={ChatAlias.DRAFT: 8192})
+    with pytest.raises(ValueError, match="alias_server"):
+        GatewayConfig(hmac_key=KEY, alias_server={ChatAlias.REASON: "reason"})
+    with pytest.raises(ValueError, match="max_context_tokens"):
+        GatewayConfig(hmac_key=KEY, max_context_tokens=8192)
 
 
 def test_hmac_key_never_appears_in_repr() -> None:

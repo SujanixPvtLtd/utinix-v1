@@ -12,6 +12,7 @@ Owner: Conduit (Dasharatha).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import uuid
@@ -70,15 +71,17 @@ from utinix.pulse import record_span
 
 logger = logging.getLogger(__name__)
 
-# Deliberately pessimistic (real tokenizers average ~4 characters per token): over-reserving is
-# refunded at settlement, under-reserving would let a burst overrun the bucket.
-_CHARS_PER_TOKEN = 3
+# Deliberately pessimistic: over-reserving is refunded at settlement, under-reserving would let a
+# burst overrun the bucket. English averages ~4 characters per token, so 3 is safe; Devanagari and
+# other non-ASCII scripts run ~1-2 characters per token in Qwen's tokenizer, so they count 1 each.
+_ASCII_CHARS_PER_TOKEN = 3
 _MESSAGE_OVERHEAD_TOKENS = 8
 _UNKNOWN_ALIAS = "unknown"
 UNEXPECTED_EVENT = "conduit.unexpected_error"
 
 _BREAKER_FAILURES: frozenset[GatewayOutcome] = frozenset({"unavailable", "timeout"})
-_BREAKER_SUCCESSES: frozenset[GatewayOutcome] = frozenset({"ok", "bad_output", "overloaded"})
+# ``overloaded`` is neither: the server is up but shedding, and must not reset a failure count.
+_BREAKER_SUCCESSES: frozenset[GatewayOutcome] = frozenset({"ok", "bad_output"})
 # The server may have processed the prompt even though no usage came back.
 _PROCESSED: frozenset[GatewayOutcome] = frozenset({"ok", "cancelled", "timeout"})
 # Faults worth a red span; denials and client disconnects are the gateway working as designed.
@@ -87,12 +90,21 @@ _FAULTS: frozenset[GatewayOutcome] = frozenset(
 )
 
 
-def _text_tokens(chars: int) -> int:
-    return math.ceil(chars / _CHARS_PER_TOKEN)
+def _ascii_chars(text: str) -> int:
+    return len(text.encode("ascii", "ignore"))
+
+
+def _tokens(ascii_chars: int, other_chars: int) -> int:
+    return math.ceil(ascii_chars / _ASCII_CHARS_PER_TOKEN) + other_chars
+
+
+def estimate_text_tokens(text: str) -> int:
+    ascii_chars = _ascii_chars(text)
+    return _tokens(ascii_chars, len(text) - ascii_chars)
 
 
 def estimate_prompt_tokens(messages: Sequence[Message]) -> int:
-    return sum(_text_tokens(len(m.content)) + _MESSAGE_OVERHEAD_TOKENS for m in messages)
+    return sum(estimate_text_tokens(m.content) + _MESSAGE_OVERHEAD_TOKENS for m in messages)
 
 
 def _verified_user(caller: object) -> str | None:
@@ -109,13 +121,15 @@ def _known_alias(alias: object) -> ChatAlias | None:
     return alias if isinstance(alias, ChatAlias) else None
 
 
-def _from_cortex(exc: CortexError) -> GatewayError:
+def _from_cortex(exc: CortexError, default_retry_s: int) -> GatewayError:
     if isinstance(exc, ModelTimeout):
         return UpstreamTimeout()
     if isinstance(exc, ModelUnavailable):
         return UpstreamUnavailable()
     if isinstance(exc, ModelOverloaded):
-        return Overloaded(retry_after_s=exc.retry_after_s)
+        # vLLM sends no Retry-After on 429/503, but the UI needs one to say "retry in N s".
+        retry = exc.retry_after_s if exc.retry_after_s is not None else default_retry_s
+        return Overloaded(retry_after_s=retry)
     if isinstance(exc, InvalidModelOutput):
         return UpstreamBadOutput()
     return UpstreamError()
@@ -135,7 +149,9 @@ class _Attempt:
     dispatched: bool = False
     output_cap: int = 0
     prompt_estimate: int = 0
-    streamed_chars: int = 0
+    streamed_ascii: int = 0
+    streamed_other: int = 0
+    structured_text: list[str] | None = None  # kept only when an output schema must be checked
     first_token_ms: int | None = None
     finished: Finished | None = None
     outcome: GatewayOutcome = "error"
@@ -150,10 +166,11 @@ class _Attempt:
         f = self.finished
         if f is not None and f.usage.prompt_tokens > 0:
             return f.usage.prompt_tokens, f.usage.completion_tokens
-        processed = self.streamed_chars > 0 or self.outcome in _PROCESSED
+        streamed = _tokens(self.streamed_ascii, self.streamed_other)
+        processed = streamed > 0 or self.outcome in _PROCESSED
         if self.dispatched and processed:
             # Never bill past the cap Cortex enforced, however long the streamed text looks.
-            return self.prompt_estimate, min(_text_tokens(self.streamed_chars), self.output_cap)
+            return self.prompt_estimate, min(streamed, self.output_cap)
         return 0, 0
 
 
@@ -216,6 +233,8 @@ class Gateway:
         upstream: AsyncIterator[ChatEvent] | None = None
         try:
             alias_ok, output_cap = await self._admit(attempt, alias, messages, max_tokens)
+            if output is not None:
+                attempt.structured_text = []
             attempt.dispatched = True
             upstream = self._model.stream(alias_ok, messages, output=output, max_tokens=output_cap)
             # One deadline checked around each upstream step; a cancel scope must never be held
@@ -228,6 +247,8 @@ class Gateway:
                     except StopAsyncIteration:
                         break
                 self._observe(attempt, event)
+                if isinstance(event, Finished):
+                    _check_structured(attempt, event)
                 yield event
             if attempt.finished is None:
                 raise UpstreamBadOutput
@@ -290,13 +311,15 @@ class Gateway:
         if known is None:
             raise InvalidRequest
         output_cap = attempt.output_cap = self._check_request(known, messages, max_tokens)
-        limits = await self._limits.get(attempt.department)
         attempt.prompt_estimate = estimate_prompt_tokens(messages)
+        if attempt.prompt_estimate + output_cap > self._config.max_context_tokens:
+            raise InvalidRequest  # vLLM would answer 400 and Cortex would surface a bare error
+        limits = await self._limits.get(attempt.department)
         attempt.reservation = self._reserve(attempt, limits, attempt.prompt_estimate + output_cap)
         attempt.permit = self._permits.try_acquire()
         if attempt.permit is None:
             raise Overloaded(retry_after_s=self._config.overload_retry_after_s)
-        wait = self._breaker.before_call(known.value)
+        wait = self._breaker.before_call(self._config.alias_server[known])
         if wait is not None:
             raise CircuitOpen(retry_after_s=wait)
         return known, output_cap
@@ -305,7 +328,11 @@ class Gateway:
         if isinstance(event, TextDelta):
             if attempt.first_token_ms is None:
                 attempt.first_token_ms = self._elapsed_ms(attempt)
-            attempt.streamed_chars += len(event.text)
+            ascii_chars = _ascii_chars(event.text)
+            attempt.streamed_ascii += ascii_chars
+            attempt.streamed_other += len(event.text) - ascii_chars
+            if attempt.structured_text is not None:
+                attempt.structured_text.append(event.text)
         else:
             attempt.finished = event
 
@@ -314,7 +341,7 @@ class Gateway:
         if isinstance(exc, GatewayError):
             mapped = exc
         elif isinstance(exc, CortexError):
-            mapped = _from_cortex(exc)
+            mapped = _from_cortex(exc, self._config.overload_retry_after_s)
         elif isinstance(exc, TimeoutError):
             mapped = UpstreamTimeout()
         else:
@@ -336,11 +363,13 @@ class Gateway:
         if alias not in cfg.route.aliases:
             raise AliasNotAllowed
         cap = cfg.max_output_tokens[alias]
-        if max_tokens is None:
-            return cap
-        if type(max_tokens) is not int or not 1 <= max_tokens <= cap:
-            raise InvalidRequest
-        return max_tokens
+        if max_tokens is not None:
+            if type(max_tokens) is not int or not 1 <= max_tokens <= cap:
+                raise InvalidRequest
+            cap = max_tokens
+        if cap <= cfg.thinking_budget.get(alias, 0):
+            raise InvalidRequest  # hidden thinking would use every token; Cortex refuses it
+        return cap
 
     def _reserve(self, attempt: _Attempt, limits: GatewayLimits, tokens: int) -> Reservation:
         result = self._buckets.try_reserve(
@@ -363,12 +392,13 @@ class Gateway:
         if attempt.reservation is not None:
             self._buckets.settle(attempt.reservation, sum(attempt.usage()))
         if attempt.dispatched and attempt.alias is not None:
+            server = self._config.alias_server[attempt.alias]
             if attempt.outcome in _BREAKER_FAILURES:
-                self._breaker.on_failure(attempt.alias.value)
+                self._breaker.on_failure(server)
             elif attempt.outcome in _BREAKER_SUCCESSES:
-                self._breaker.on_success(attempt.alias.value)
+                self._breaker.on_success(server)
             else:
-                self._breaker.release_trial(attempt.alias.value)
+                self._breaker.release_trial(server)
 
     def _spawn(self, work: Coroutine[Any, Any, bool]) -> asyncio.Task[bool]:
         task = asyncio.get_running_loop().create_task(work)
@@ -415,6 +445,22 @@ class Gateway:
         return max(0, round((self._clock.monotonic() - attempt.started) * 1000))
 
 
+def _check_structured(attempt: _Attempt, finished: Finished) -> None:
+    """With an output schema, a cut-off or unparsable answer is bad output, never ``ok``.
+
+    Checked before ``Finished`` reaches the caller, so a caller never sees a finished stream
+    for half a JSON object. Mirrors Cortex's own ``complete()`` checks.
+    """
+    if attempt.structured_text is None:
+        return
+    if finished.finish_reason == "length":
+        raise UpstreamBadOutput
+    try:
+        json.loads("".join(attempt.structured_text))
+    except json.JSONDecodeError as exc:
+        raise UpstreamBadOutput from exc
+
+
 async def _close_quietly(upstream: AsyncGenerator[ChatEvent]) -> None:
     """Close Cortex's stream so the model server stops generating for a client that left."""
     try:
@@ -423,4 +469,4 @@ async def _close_quietly(upstream: AsyncGenerator[ChatEvent]) -> None:
         logger.exception("conduit.upstream_close_failed", extra={"error.type": type(exc).__name__})
 
 
-__all__ = ["Gateway", "estimate_prompt_tokens"]
+__all__ = ["Gateway", "estimate_prompt_tokens", "estimate_text_tokens"]
