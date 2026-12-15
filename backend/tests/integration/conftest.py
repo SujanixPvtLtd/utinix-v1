@@ -16,8 +16,8 @@ from alembic.config import Config
 from sqlalchemy import Engine, create_engine
 from testcontainers.community.postgres import PostgresContainer
 
-# Pin to the major version CNPG runs in production; bump together with deploy/.
-PG_IMAGE = os.environ.get("UTINIX_TEST_PG_IMAGE", "pgvector/pgvector:0.8.1-pg17")
+# pgvector 0.8.7 on Postgres 17, as pinned in plan 03 section 3; bump together with deploy/.
+PG_IMAGE = os.environ.get("UTINIX_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg17")
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
