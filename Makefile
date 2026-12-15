@@ -23,7 +23,7 @@ setup: ## Install backend venv, web deps and git hooks
 
 # ------------------------------------------------------------------ the PR pipeline
 .PHONY: ci
-ci: lint typecheck walls test web-ci ## Full PR pipeline (what the runner enforces)
+ci: lint typecheck walls test forge-check web-ci ## Full PR pipeline (what the runner enforces)
 
 .PHONY: lint
 lint: ## ruff lint + format check
@@ -55,6 +55,21 @@ web-ci: ## Web typecheck, lint and build
 	$(PNPM) typecheck
 	$(PNPM) lint
 	$(PNPM) build
+
+# ------------------------------------------------------------------ forge (model servers)
+CATALOGUE := deploy/cortex/catalogue.yaml
+
+.PHONY: forge-check
+forge-check: ## Validate the model catalogue and the single-Spark memory budget
+	$(UV) run python -m utinix.cortex.budget ../$(CATALOGUE)
+
+.PHONY: forge-render
+forge-render: ## Render Forge k3s manifests from the catalogue to stdout
+	@$(UV) run python -m utinix.cortex.manifests ../$(CATALOGUE)
+
+.PHONY: forge-smoke
+forge-smoke: ## Smoke + latency check against running model servers (see deploy/cortex/README.md)
+	$(UV) run python -m utinix.cortex.bench ../$(CATALOGUE)
 
 # ------------------------------------------------------------------ fixes and dev
 .PHONY: fmt
