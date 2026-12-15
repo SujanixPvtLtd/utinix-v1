@@ -5,15 +5,31 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer
+from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, Lane, LaneDecision
 from utinix.weave.internal.verification import verify_citations
+
+
+def _empty_chunks() -> list[EvidenceChunk]:
+    return []
+
+
+def _empty_answers() -> list[GroundedAnswer]:
+    return []
+
+
+def _empty_queries() -> list[str]:
+    return []
+
+
+def _default_lane_decision() -> LaneDecision:
+    return LaneDecision(lane=Lane.POLICY)
 
 
 @dataclass(slots=True)
 class FakeRetriever:
     """Returns preconfigured evidence chunks."""
 
-    chunks: list[EvidenceChunk] = field(default_factory=list)
+    chunks: list[EvidenceChunk] = field(default_factory=_empty_chunks)
 
     def retrieve(self, query: str, *, as_of: str | None = None) -> Sequence[EvidenceChunk]:
         del query, as_of
@@ -24,7 +40,7 @@ class FakeRetriever:
 class FakeGenerator:
     """Returns preconfigured answers in sequence."""
 
-    answers: list[GroundedAnswer] = field(default_factory=list)
+    answers: list[GroundedAnswer] = field(default_factory=_empty_answers)
     calls: int = 0
 
     def generate(
@@ -47,7 +63,17 @@ class FakeGenerator:
 class FakeQuoteVerifier:
     """Delegates to the real deterministic verifier."""
 
-    def verify(
-        self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
-    ) -> bool:
+    def verify(self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]) -> bool:
         return verify_citations(citations, evidence).ok
+
+
+@dataclass(slots=True)
+class FakeLaneClassifier:
+    """Returns a preconfigured lane decision; records the queries it saw."""
+
+    decision: LaneDecision = field(default_factory=_default_lane_decision)
+    queries: list[str] = field(default_factory=_empty_queries)
+
+    def classify(self, query: str) -> LaneDecision:
+        self.queries.append(query)
+        return self.decision

@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
-from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, RefusalType, decide_answer, verify_citations
+from utinix.weave.api import (
+    Citation,
+    EvidenceChunk,
+    GroundedAnswer,
+    RefusalType,
+    decide_answer,
+    verify_citations,
+)
 
 
 def test_verify_citations_accepts_exact_quote() -> None:
-    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")]
+    evidence = [
+        EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")
+    ]
     citations = [Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff")]
 
     result = verify_citations(citations, evidence)
@@ -66,7 +75,9 @@ def test_decide_answer_refuses_when_not_found() -> None:
 
 
 def test_decide_answer_answers_only_with_verified_citation() -> None:
-    evidence = [EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")]
+    evidence = [
+        EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")
+    ]
     answer = GroundedAnswer(
         answer="Eligible staff get 180 days of maternity leave. [1]",
         citations=(Citation(ref=1, chunk_id="c1", quote="180 days for eligible staff"),),

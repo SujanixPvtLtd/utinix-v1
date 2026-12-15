@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
-from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer
+from utinix.weave.api import Citation, EvidenceChunk, GroundedAnswer, LaneDecision
 
 
+@runtime_checkable
 class Retriever(Protocol):
     """Returns evidence chunks the caller is allowed to see.
 
@@ -17,6 +18,7 @@ class Retriever(Protocol):
     def retrieve(self, query: str, *, as_of: str | None = None) -> Sequence[EvidenceChunk]: ...
 
 
+@runtime_checkable
 class Generator(Protocol):
     """Produces a structured grounded answer candidate."""
 
@@ -30,9 +32,18 @@ class Generator(Protocol):
     ) -> GroundedAnswer: ...
 
 
+@runtime_checkable
 class QuoteVerifier(Protocol):
     """Verifies that citations are supported by retrieved evidence."""
 
-    def verify(
-        self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
-    ) -> bool: ...
+    def verify(self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]) -> bool: ...
+
+
+@runtime_checkable
+class LaneClassifier(Protocol):
+    """Classifies a query into a lane and extracts any as-of cue.
+
+    Implemented by Cortex using the Swift tier (plan §3.3, §4.4 step 4).
+    """
+
+    def classify(self, query: str) -> LaneDecision: ...

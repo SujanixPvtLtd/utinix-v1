@@ -7,7 +7,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from utinix.weave.api import Citation, Decision, EvidenceChunk, GroundedAnswer, RefusalType, VerificationResult
+from utinix.weave.api import (
+    Citation,
+    Decision,
+    EvidenceChunk,
+    GroundedAnswer,
+    RefusalType,
+    VerificationResult,
+)
 
 OUT_OF_SCOPE_LANES = frozenset({"out_of_scope", "chit_chat"})
 
@@ -58,13 +65,13 @@ def decide_answer(
 
     if not has_permitted_evidence or not evidence:
         # Caller indicates access was denied, or retrieval returned nothing usable.
-        refusal = (
-            RefusalType.NOT_PERMITTED if not has_permitted_evidence else RefusalType.NOT_FOUND
-        )
+        refusal = RefusalType.NOT_PERMITTED if not has_permitted_evidence else RefusalType.NOT_FOUND
         return Decision(outcome="refused", refusal_type=refusal, reason="no_evidence")
 
     if not answer.answer.strip():
-        return Decision(outcome="refused", refusal_type=RefusalType.NOT_FOUND, reason="empty_answer")
+        return Decision(
+            outcome="refused", refusal_type=RefusalType.NOT_FOUND, reason="empty_answer"
+        )
 
     verification = verify_citations(answer.citations, evidence)
     if not verification.ok:
