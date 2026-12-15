@@ -1,0 +1,27 @@
+# Repository labels. Applied with: gh label create --force (see docs/runbooks/repo-settings.md).
+- { name: "type/feature", color: "1f6feb", description: "Builds a catalogue feature ID" }
+- { name: "type/bug", color: "d73a4a", description: "Behaviour differs from acceptance criteria" }
+- { name: "type/adr", color: "8250df", description: "Architecture decision record" }
+- { name: "type/chore", color: "c5def5", description: "Tooling, deps, housekeeping" }
+- { name: "breaking", color: "b60205", description: "Breaking contract change; needs an ADR" }
+- { name: "size/large-ok", color: "fbca04", description: "Lead-approved PR above 400 lines" }
+- { name: "invariant", color: "b60205", description: "Touches an I-1…I-11 invariant" }
+- { name: "phase/P0", color: "0e8a16", description: "Thin production slice" }
+- { name: "phase/P1", color: "0e8a16", description: "Core workspace and quality pilot" }
+- { name: "phase/P2", color: "0e8a16", description: "Self-service, analytics, GA" }
+- { name: "phase/P3", color: "0e8a16", description: "Agents and HA" }
+- { name: "phase/P4", color: "0e8a16", description: "Full parity, air-gapped" }
+- { name: "phase/P5", color: "0e8a16", description: "Sovereign cloud" }
+- { name: "area/converse-chat", color: "ededed", description: "Chat SPA" }
+- { name: "area/converse-admin", color: "ededed", description: "Admin SPA" }
+- { name: "area/weave", color: "ededed", description: "Answer engine" }
+- { name: "area/lens", color: "ededed", description: "Parsing and chunking" }
+- { name: "area/vault", color: "ededed", description: "Store and retrieval function" }
+- { name: "area/cortex-forge", color: "ededed", description: "Models and serving" }
+- { name: "area/conduit", color: "ededed", description: "AI gateway" }
+- { name: "area/keystone", color: "ededed", description: "Identity" }
+- { name: "area/shield-proof", color: "ededed", description: "Guardrails and evals" }
+- { name: "area/pulse", color: "ededed", description: "Observability and audit" }
+- { name: "area/bedrock", color: "ededed", description: "Platform" }
+- { name: "area/relay", color: "ededed", description: "Connectors" }
+- { name: "area/contracts", color: "ededed", description: "OpenAPI, SSE, blocks, policy schemas" }

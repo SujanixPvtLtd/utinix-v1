@@ -1,0 +1,129 @@
+[project]
+name = "utinix"
+version = "0.0.0"
+description = "Utinix AI backend: one modular monolith with api and worker entrypoints"
+readme = "AGENTS.md"
+requires-python = ">=3.13,<3.14"
+license = { text = "Proprietary" }
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.9",
+    "uvicorn>=0.32",
+]
+
+[project.scripts]
+utinix-api = "utinix.api.app:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "pyright>=1.1.390",
+    "import-linter>=2.1",
+    "httpx>=0.28",
+    "jsonschema>=4.23",
+    "pyyaml>=6.0",
+    "openapi-spec-validator>=0.7",
+    "types-pyyaml>=6.0",
+    "types-jsonschema>=4.23",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/utinix"]
+
+[tool.uv]
+required-version = ">=0.5"
+
+# ------------------------------------------------------------------ ruff
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "UP", "B", "C4", "SIM", "RUF", "PL", "PT", "ASYNC", "DTZ",
+    "S",    # bandit: security
+    "BLE",  # blind except: no error masking (BLE001)
+    "T20",  # no print
+    "TID",  # banned APIs
+    "ERA",  # no commented-out code
+]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"requests".msg = "Use httpx, and only inside utinix.cortex or utinix.relay."
+"logging.basicConfig".msg = "Logging is configured once, in utinix.pulse."
+
+# ------------------------------------------------------------------ pyright (the type gate)
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+pythonVersion = "3.13"
+venvPath = "."
+venv = ".venv"
+reportUnnecessaryTypeIgnoreComment = "error"
+
+# ------------------------------------------------------------------ pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: needs Docker via Testcontainers; never a live database",
+    "leak: cross-group permission leak probes (hard gate: zero leaks)",
+]
+
+# ------------------------------------------------------------------ import-linter: module walls
+# From the implementation plan, section 4.2. CI fails on any violation.
+[tool.importlinter]
+root_package = "utinix"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "Layers import downward only: interfaces > application > domain > foundation"
+type = "layers"
+layers = [
+    "utinix.api",
+    "utinix.weave | utinix.agents | utinix.conduit | utinix.proof_runtime | utinix.notify",
+    "utinix.shield : utinix.lens : utinix.relay : utinix.cortex : utinix.keystone : utinix.policy : utinix.audit",
+    "utinix.vault : utinix.pulse : utinix.config : utinix.contracts",
+]
+
+[[tool.importlinter.contracts]]
+id = "domain-independence"
+name = "Domain siblings talk only through typed ports"
+type = "independence"
+modules = [
+    "utinix.shield",
+    "utinix.lens",
+    "utinix.relay",
+    "utinix.cortex",
+    "utinix.keystone",
+]
+
+[[tool.importlinter.contracts]]
+id = "vault-internal"
+name = "Nothing outside vault imports vault internals"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.lens",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
+    "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["utinix.vault.internal"]
+
+# Two more walls are added by their owners when the dependency first arrives (see backend/AGENTS.md):
+#   - only utinix.vault may import sqlalchemy / psycopg        (Vault, Indra)
+#   - only utinix.cortex and utinix.relay may import httpx     (Cortex, Lourdu Raju)

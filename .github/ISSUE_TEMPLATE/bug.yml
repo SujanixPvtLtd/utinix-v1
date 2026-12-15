@@ -1,0 +1,28 @@
+name: Bug
+description: Something does not behave as its acceptance criteria say
+title: "bug(<layer>): <summary>"
+labels: ["type/bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste real personal data (Aadhaar, phone, consumer numbers) or secrets. Use synthetic values."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what should have happened
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations: { required: true }
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: ["Sev-1: data exposure or outage", "Sev-2: degraded quality or latency", "Sev-3: other"]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Bundle digest or commit

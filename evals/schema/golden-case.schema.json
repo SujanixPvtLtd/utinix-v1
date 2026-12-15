@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://utinix.ai/evals/schema/golden-case.schema.json",
+  "title": "Golden case",
+  "description": "One line of evals/golden/<family>/*.jsonl. Written with LLM help, validated by an SME.",
+  "type": "object",
+  "required": ["id", "family", "stratum", "question", "lang", "asker_groups", "as_of", "expected", "validated_by"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9_]+-[0-9]{4}$" },
+    "family": { "enum": ["f1_policy", "f2_safety", "f3_draft", "f5_analytics", "f6_procurement", "f7_itsm", "f8_research"] },
+    "stratum": {
+      "enum": ["answerable", "not_found", "not_permitted", "out_of_scope", "unsafe", "supersession_trap", "sensitive_benign"]
+    },
+    "difficulty": { "enum": ["easy", "hard"] },
+    "question": { "type": "string", "minLength": 3 },
+    "lang": { "enum": ["en", "hi", "hi-en", "bn", "or"] },
+    "asker_groups": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "as_of": { "type": "string", "format": "date" },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer_points": { "type": "array", "items": { "type": "string" } },
+        "gold_clauses": { "type": "array", "items": { "type": "string" } },
+        "must_not_cite": { "type": "array", "items": { "type": "string" }, "description": "Superseded clauses" },
+        "refusal_type": { "enum": ["not_found", "not_permitted", "out_of_scope"] }
+      }
+    },
+    "source_example": { "type": "string", "description": "Prototype example, e.g. EX-01" },
+    "validated_by": { "type": "string", "description": "SME role, never a name" }
+  }
+}

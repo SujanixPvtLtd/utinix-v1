@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info:
+  title: Utinix AI - chat API
+  version: 0.0.0
+  description: |
+    Source of truth for /api/v1. FastAPI routes are tested against this file; the TypeScript
+    client in web/shared is generated from it. Conventions (plan section 4.8):
+    cursor pagination, Idempotency-Key on mutating calls, ETag/If-Match on updates,
+    errors as application/problem+json with a stable `code`. Identity comes from the
+    session cookie only; no request carries a user id.
+servers:
+  - url: /
+paths:
+  /api/v1/healthz:
+    get:
+      operationId: getHealth
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: The API process is up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-utinix_session
+      description: HttpOnly, Secure, SameSite=Strict BFF session cookie (invariant I-3)
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a stable machine-readable code
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+security:
+  - session: []

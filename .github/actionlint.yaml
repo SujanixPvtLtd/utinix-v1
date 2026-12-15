@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # The self-hosted runner on Spark B (192.168.0.32). Never register a runner on Spark A.
+  labels:
+    - spark-b

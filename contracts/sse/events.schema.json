@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://utinix.ai/contracts/sse/events.schema.json",
+  "title": "SSE event union for POST /api/v1/chats/{id}/messages",
+  "description": "Twelve event types (plan section 4.8). Every event carries seq, message_id and ts. Streams resume from Last-Event-ID (= seq) using a 5-minute server replay buffer. thinking.delta is a summary only, never raw chain of thought. The UI never renders model-supplied HTML.",
+  "oneOf": [
+    { "$ref": "#/$defs/message.started" },
+    { "$ref": "#/$defs/message.completed" },
+    { "$ref": "#/$defs/message.stopped" },
+    { "$ref": "#/$defs/error" },
+    { "$ref": "#/$defs/thinking.delta" },
+    { "$ref": "#/$defs/text.delta" },
+    { "$ref": "#/$defs/block" },
+    { "$ref": "#/$defs/citation" },
+    { "$ref": "#/$defs/tool.started" },
+    { "$ref": "#/$defs/tool.finished" },
+    { "$ref": "#/$defs/research.step" },
+    { "$ref": "#/$defs/heartbeat" }
+  ],
+  "$defs": {
+    "envelope": {
+      "type": "object",
+      "required": ["type", "seq", "message_id", "ts"],
+      "properties": {
+        "type": { "type": "string" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "message_id": { "type": "string", "minLength": 1 },
+        "ts": { "type": "string", "format": "date-time" }
+      }
+    },
+    "refusal_type": { "enum": ["not_found", "not_permitted", "out_of_scope"] },
+
+    "message.started": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "message.started" },
+        "model_alias": { "type": "string" },
+        "assistant_id": { "type": ["string", "null"] }
+      },
+      "required": ["model_alias"],
+      "unevaluatedProperties": false
+    },
+    "message.completed": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "message.completed" },
+        "outcome": { "enum": ["answered", "partial", "refused"] },
+        "refusal_type": { "$ref": "#/$defs/refusal_type" },
+        "usage": {
+          "type": "object",
+          "properties": {
+            "input_tokens": { "type": "integer", "minimum": 0 },
+            "output_tokens": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["outcome"],
+      "unevaluatedProperties": false
+    },
+    "message.stopped": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "message.stopped" },
+        "reason": { "enum": ["user", "timeout", "kill_switch"] }
+      },
+      "required": ["reason"],
+      "unevaluatedProperties": false
+    },
+    "error": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "type": "string" },
+        "retry_after_s": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["code"],
+      "unevaluatedProperties": false
+    },
+    "thinking.delta": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "thinking.delta" },
+        "summary": { "type": "string" }
+      },
+      "required": ["summary"],
+      "unevaluatedProperties": false
+    },
+    "text.delta": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "text.delta" },
+        "text": { "type": "string" }
+      },
+      "required": ["text"],
+      "unevaluatedProperties": false
+    },
+    "block": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "block" },
+        "block_type": { "type": "string", "description": "One of the 29 types in contracts/blocks/; unknown types render a safe fallback (MR-37)" },
+        "block": { "type": "object" }
+      },
+      "required": ["block_type", "block"],
+      "unevaluatedProperties": false
+    },
+    "citation": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "citation" },
+        "ref": { "type": "integer", "minimum": 1 },
+        "document_version_id": { "type": "string" },
+        "clause_id": { "type": "string" },
+        "title": { "type": "string" },
+        "page": { "type": ["integer", "null"], "minimum": 1 },
+        "quote": { "type": "string", "description": "Exact span of the cited chunk, verified before emission (invariant I-4)" }
+      },
+      "required": ["ref", "document_version_id", "clause_id", "title", "quote"],
+      "unevaluatedProperties": false
+    },
+    "tool.started": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "tool.started" },
+        "call_id": { "type": "string" },
+        "tool": { "type": "string" },
+        "label": { "type": "string" }
+      },
+      "required": ["call_id", "tool", "label"],
+      "unevaluatedProperties": false
+    },
+    "tool.finished": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "tool.finished" },
+        "call_id": { "type": "string" },
+        "status": { "enum": ["ok", "denied", "failed"] }
+      },
+      "required": ["call_id", "status"],
+      "unevaluatedProperties": false
+    },
+    "research.step": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": {
+        "type": { "const": "research.step" },
+        "step": { "type": "integer", "minimum": 1 },
+        "label": { "type": "string" }
+      },
+      "required": ["step", "label"],
+      "unevaluatedProperties": false
+    },
+    "heartbeat": {
+      "allOf": [{ "$ref": "#/$defs/envelope" }],
+      "properties": { "type": { "const": "heartbeat" } },
+      "unevaluatedProperties": false,
+      "description": "Sent every 15 s while the stream is idle"
+    }
+  }
+}

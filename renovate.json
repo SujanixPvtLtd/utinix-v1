@@ -1,0 +1,29 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits",
+    ":semanticCommitScope(deps)"
+  ],
+  "timezone": "Asia/Kolkata",
+  "schedule": ["before 9am on monday"],
+  "minimumReleaseAge": "7 days",
+  "labels": ["type/chore"],
+  "vulnerabilityAlerts": { "minimumReleaseAge": null, "labels": ["type/chore", "invariant"] },
+  "packageRules": [
+    { "matchManagers": ["github-actions"], "groupName": "github actions" },
+    { "matchManagers": ["pep621"], "matchDepTypes": ["dependency-groups"], "groupName": "backend dev tools" },
+    { "matchManagers": ["npm"], "matchDepTypes": ["devDependencies"], "groupName": "web dev tools" },
+    {
+      "description": "typescript-eslint does not support TypeScript 7 yet; hold at 6.x",
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<7"
+    },
+    {
+      "description": "Never auto-adopt LiteLLM (two 2026 supply-chain compromises; plan section Conduit)",
+      "matchPackageNames": ["litellm"],
+      "enabled": false
+    }
+  ]
+}

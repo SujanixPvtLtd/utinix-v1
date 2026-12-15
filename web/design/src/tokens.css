@@ -1,0 +1,16 @@
+/* Design tokens. Frozen per phase: changes need both Converse owners and a lead (CODEOWNERS).
+   Values are placeholders until the design direction is decided (open decision 8, Plan v1).
+   Fonts are self-hosted (Noto) - never load from Google Fonts (chat DNR-103). */
+:root {
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif;
+  --color-bg: #ffffff;
+  --color-fg: #1a1a1a;
+  --color-accent: #8c2f2f;
+  --radius-md: 8px;
+}
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}

@@ -1,0 +1,7 @@
+packages:
+  - chat
+  - admin
+  - shared
+  - design
+minimumReleaseAgeExclude:
+  - msw@3.0.11

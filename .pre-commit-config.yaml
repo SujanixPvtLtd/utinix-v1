@@ -1,0 +1,46 @@
+# Fast local checks. CI runs the full `make ci`; these catch the cheap mistakes before a push.
+# Install: make setup (or: uvx pre-commit install --hook-type pre-commit --hook-type commit-msg)
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+        exclude: ^docs/plans/
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: detect-private-key
+      - id: no-commit-to-branch
+        args: [--branch, main]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (backend)
+        entry: uv --directory backend run ruff check --fix
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: ruff-format
+        name: ruff format (backend)
+        entry: uv --directory backend run ruff format
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: conventional-commit
+        name: conventional commit message
+        entry: >-
+          bash -c 'grep -qE "^(feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .{1,72}$"
+          "$1" || { echo "Commit title must be a Conventional Commit, e.g. feat(weave): quote verifier"; exit 1; }' --
+        language: system
+        stages: [commit-msg]

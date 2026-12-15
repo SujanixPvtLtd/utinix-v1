@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.woff2 binary
+# Generated files: collapsed in PR diffs and excluded from the 400-line PR budget
+web/shared/src/api/generated/** linguist-generated=true
+backend/src/utinix/contracts/generated/** linguist-generated=true
+pnpm-lock.yaml linguist-generated=true
+backend/uv.lock linguist-generated=true
+evals/recorded/** linguist-generated=true

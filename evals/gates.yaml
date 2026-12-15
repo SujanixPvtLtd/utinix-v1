@@ -1,0 +1,35 @@
+# Release-gate thresholds per phase (plan 03 section 10.1). This file is the single source:
+# the Proof runner enforces it and the admin console displays it, so copy and code cannot disagree
+# (fixes admin DNR-69). Changing a value is a four-eyes ChangeRequest plus a CODEOWNERS review.
+version: 1
+pessimistic_bound_pp: 2
+phases:
+  P0:
+    correct_on_answerable: 0.80
+    false_refusals_max: 0.10
+    refusal_type_accuracy: 0.90
+    recall_at_20: 0.90
+    citation_validity: 1.00
+    permission_leaks_max: 0
+    supersession: measured
+  P1:
+    correct_on_answerable: 0.90
+    false_refusals_max: 0.05
+    refusal_type_accuracy: 0.95
+    recall_at_20: 0.96
+    fused_recall_at_150: 0.98
+    supersession: 0.92
+    faithfulness: 0.95
+    citation_validity: 1.00
+    permission_leaks_max: 0
+  P2:
+    correct_on_answerable: 0.95
+    false_refusals_max: 0.03
+    refusal_type_accuracy: 0.95
+    recall_at_20: 0.98
+    fused_recall_at_150: 0.99
+    supersession: 0.95
+    faithfulness: 0.95
+    citation_validity: 1.00
+    permission_leaks_max: 0
+    hindi_gap_max_pp: 5

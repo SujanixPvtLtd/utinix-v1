@@ -1,0 +1,69 @@
+# Code owners. The LAST matching pattern wins, so general rules come first.
+# A team listed here is a required reviewer for its paths (enforced by the main-branch ruleset).
+# Teams map to the layer owners in README.md; change membership in GitHub, not here.
+
+# ------------------------------------------------------------------ default
+*                                         @SujanixPvtLtd/leads
+
+# ------------------------------------------------------------------ repo rules and docs
+/AGENTS.md                                @SujanixPvtLtd/leads
+/CLAUDE.md                                @SujanixPvtLtd/leads
+/.github/                                 @SujanixPvtLtd/bedrock @SujanixPvtLtd/leads
+/.github/CODEOWNERS                       @SujanixPvtLtd/leads
+/Makefile                                 @SujanixPvtLtd/bedrock
+/docs/                                    @SujanixPvtLtd/leads
+/docs/runbooks/                           @SujanixPvtLtd/bedrock
+/docs/threat-model/                       @SujanixPvtLtd/shield-proof @SujanixPvtLtd/keystone
+/docs/controls/                           @SujanixPvtLtd/shield-proof @SujanixPvtLtd/leads
+
+# ------------------------------------------------------------------ contracts (consumers co-own)
+/contracts/                               @SujanixPvtLtd/leads
+/contracts/openapi/chat.yaml              @SujanixPvtLtd/weave @SujanixPvtLtd/converse-chat
+/contracts/openapi/admin.yaml             @SujanixPvtLtd/weave @SujanixPvtLtd/converse-admin
+/contracts/sse/                           @SujanixPvtLtd/weave @SujanixPvtLtd/converse-chat
+/contracts/blocks/                        @SujanixPvtLtd/weave @SujanixPvtLtd/converse-chat
+/contracts/policy/                        @SujanixPvtLtd/shield-proof @SujanixPvtLtd/converse-admin
+
+# ------------------------------------------------------------------ backend
+/backend/                                 @SujanixPvtLtd/leads
+/backend/pyproject.toml                   @SujanixPvtLtd/bedrock @SujanixPvtLtd/leads
+/backend/src/utinix/api/                  @SujanixPvtLtd/weave
+/backend/src/utinix/weave/                @SujanixPvtLtd/weave
+/backend/src/utinix/agents/               @SujanixPvtLtd/weave
+/backend/src/utinix/notify/               @SujanixPvtLtd/weave
+/backend/src/utinix/lens/                 @SujanixPvtLtd/lens
+/backend/src/utinix/vault/                @SujanixPvtLtd/vault
+/backend/migrations/                      @SujanixPvtLtd/vault
+/backend/src/utinix/cortex/               @SujanixPvtLtd/cortex-forge
+/backend/src/utinix/conduit/              @SujanixPvtLtd/conduit
+/backend/src/utinix/keystone/             @SujanixPvtLtd/keystone
+/backend/src/utinix/shield/               @SujanixPvtLtd/shield-proof
+/backend/src/utinix/proof_runtime/        @SujanixPvtLtd/shield-proof
+/backend/src/utinix/policy/               @SujanixPvtLtd/shield-proof @SujanixPvtLtd/leads
+/backend/src/utinix/audit/                @SujanixPvtLtd/pulse @SujanixPvtLtd/keystone
+/backend/src/utinix/pulse/                @SujanixPvtLtd/pulse
+/backend/src/utinix/config/               @SujanixPvtLtd/bedrock
+/backend/src/utinix/contracts/            @SujanixPvtLtd/weave
+/backend/src/utinix/relay/                @SujanixPvtLtd/relay
+/backend/tests/leak/                      @SujanixPvtLtd/shield-proof @SujanixPvtLtd/vault
+
+# ------------------------------------------------------------------ web
+/web/                                     @SujanixPvtLtd/converse-chat @SujanixPvtLtd/converse-admin
+/web/chat/                                @SujanixPvtLtd/converse-chat
+/web/admin/                               @SujanixPvtLtd/converse-admin
+/web/shared/                              @SujanixPvtLtd/converse-chat @SujanixPvtLtd/converse-admin
+# The design system is frozen per phase; changes need both app owners and a lead.
+/web/design/                              @SujanixPvtLtd/converse-chat @SujanixPvtLtd/converse-admin @SujanixPvtLtd/leads
+
+# ------------------------------------------------------------------ evals (Proof)
+/evals/                                   @SujanixPvtLtd/shield-proof
+/evals/golden/                            @SujanixPvtLtd/shield-proof @SujanixPvtLtd/weave
+/evals/leak/                              @SujanixPvtLtd/shield-proof @SujanixPvtLtd/vault
+/evals/gates.yaml                         @SujanixPvtLtd/shield-proof @SujanixPvtLtd/leads
+
+# ------------------------------------------------------------------ deploy (Bedrock, Forge)
+/deploy/                                  @SujanixPvtLtd/bedrock
+/deploy/charts/model-servers/             @SujanixPvtLtd/cortex-forge
+/deploy/cortex/                           @SujanixPvtLtd/cortex-forge
+/deploy/policies/                         @SujanixPvtLtd/bedrock @SujanixPvtLtd/shield-proof
+/deploy/observability/                    @SujanixPvtLtd/pulse
