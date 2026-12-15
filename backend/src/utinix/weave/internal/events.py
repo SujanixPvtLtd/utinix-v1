@@ -1,0 +1,289 @@
+"""WeaveEvent discriminated union + EventEmitter + CitationBuffer.
+
+The 12 variants mirror ``contracts/sse/events.schema.json`` field-for-field;
+``api.chat`` serializes each with ``model_dump(mode="json")`` and ships it
+through ``sse_starlette.EventSourceResponse``.
+
+The CitationBuffer is the server-side half of invariant I-4: draft
+citations from the generator are held until ``QuoteVerifier.verify``
+succeeds, then emitted as ``citation`` events. If verification fails
+the buffer is dropped — no unverified footnote ever reaches the wire.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from utinix.weave.api import EvidenceChunk, RefusalType
+from utinix.weave.internal.verification import normalize_for_verify
+from utinix.weave.ports import Clock
+
+_StrictModel = ConfigDict(extra="forbid", strict=True, frozen=True)
+_NonEmpty = Annotated[str, StringConstraints(min_length=1)]
+
+
+class _Envelope(BaseModel):
+    """Fields on every SSE event (contracts/sse/events.schema.json envelope)."""
+
+    model_config = _StrictModel
+
+    seq: int = Field(ge=0)
+    message_id: UUID
+    ts: datetime
+
+
+class MessageStarted(_Envelope):
+    type: Literal["message.started"] = "message.started"
+    model_alias: _NonEmpty
+    assistant_id: str | None = None
+
+
+class MessageCompleted(_Envelope):
+    type: Literal["message.completed"] = "message.completed"
+    outcome: Literal["answered", "partial", "refused"]
+    refusal_type: Literal["not_found", "not_permitted", "out_of_scope"] | None = None
+    usage: dict[str, int] | None = None
+
+
+class MessageStopped(_Envelope):
+    type: Literal["message.stopped"] = "message.stopped"
+    reason: Literal["user", "timeout", "kill_switch"]
+
+
+class ErrorEvent(_Envelope):
+    type: Literal["error"] = "error"
+    code: _NonEmpty
+    retry_after_s: int | None = Field(default=None, ge=0)
+
+
+class ThinkingDelta(_Envelope):
+    type: Literal["thinking.delta"] = "thinking.delta"
+    summary: str
+
+
+class TextDelta(_Envelope):
+    type: Literal["text.delta"] = "text.delta"
+    text: str
+
+
+class BlockEvent(_Envelope):
+    type: Literal["block"] = "block"
+    block_type: _NonEmpty
+    block: dict[str, object]
+
+
+class CitationEvent(_Envelope):
+    type: Literal["citation"] = "citation"
+    ref: int = Field(ge=1)
+    document_version_id: _NonEmpty
+    clause_id: _NonEmpty
+    title: _NonEmpty
+    page: int | None = Field(default=None, ge=1)
+    quote: _NonEmpty
+
+
+class ToolStarted(_Envelope):
+    type: Literal["tool.started"] = "tool.started"
+    call_id: _NonEmpty
+    tool: _NonEmpty
+    label: _NonEmpty
+
+
+class ToolFinished(_Envelope):
+    type: Literal["tool.finished"] = "tool.finished"
+    call_id: _NonEmpty
+    status: Literal["ok", "denied", "failed"]
+
+
+class ResearchStep(_Envelope):
+    type: Literal["research.step"] = "research.step"
+    step: int = Field(ge=1)
+    label: _NonEmpty
+
+
+class Heartbeat(_Envelope):
+    type: Literal["heartbeat"] = "heartbeat"
+
+
+WeaveEvent = Annotated[
+    MessageStarted
+    | MessageCompleted
+    | MessageStopped
+    | ErrorEvent
+    | ThinkingDelta
+    | TextDelta
+    | BlockEvent
+    | CitationEvent
+    | ToolStarted
+    | ToolFinished
+    | ResearchStep
+    | Heartbeat,
+    Field(discriminator="type"),
+]
+
+
+@dataclass(slots=True)
+class EventEmitter:
+    """Produces WeaveEvents with monotonically increasing ``seq`` and clock-sourced ``ts``.
+
+    One emitter per run. Instantiate inside the FSM after resolving
+    ``message_id``; pass the clock from WeavePorts so timestamps are
+    deterministic in tests.
+    """
+
+    message_id: UUID
+    clock: Clock
+    _seq: int = field(init=False, default=0)
+
+    def _next(self) -> tuple[int, datetime]:
+        seq = self._seq
+        self._seq += 1
+        return seq, self.clock.now()
+
+    def started(self, *, model_alias: str, assistant_id: str | None) -> MessageStarted:
+        seq, ts = self._next()
+        return MessageStarted(
+            seq=seq,
+            message_id=self.message_id,
+            ts=ts,
+            model_alias=model_alias,
+            assistant_id=assistant_id,
+        )
+
+    def thinking_delta(self, summary: str) -> ThinkingDelta:
+        seq, ts = self._next()
+        return ThinkingDelta(seq=seq, message_id=self.message_id, ts=ts, summary=summary)
+
+    def text_delta(self, text: str) -> TextDelta:
+        seq, ts = self._next()
+        return TextDelta(seq=seq, message_id=self.message_id, ts=ts, text=text)
+
+    def research_step(self, *, step: int, label: str) -> ResearchStep:
+        seq, ts = self._next()
+        return ResearchStep(seq=seq, message_id=self.message_id, ts=ts, step=step, label=label)
+
+    def tool_started(self, *, call_id: str, tool: str, label: str) -> ToolStarted:
+        seq, ts = self._next()
+        return ToolStarted(
+            seq=seq,
+            message_id=self.message_id,
+            ts=ts,
+            call_id=call_id,
+            tool=tool,
+            label=label,
+        )
+
+    def tool_finished(
+        self, *, call_id: str, status: Literal["ok", "denied", "failed"]
+    ) -> ToolFinished:
+        seq, ts = self._next()
+        return ToolFinished(
+            seq=seq, message_id=self.message_id, ts=ts, call_id=call_id, status=status
+        )
+
+    def citation(
+        self,
+        *,
+        ref: int,
+        document_version_id: str,
+        clause_id: str,
+        title: str,
+        page: int | None,
+        quote: str,
+    ) -> CitationEvent:
+        seq, ts = self._next()
+        return CitationEvent(
+            seq=seq,
+            message_id=self.message_id,
+            ts=ts,
+            ref=ref,
+            document_version_id=document_version_id,
+            clause_id=clause_id,
+            title=title,
+            page=page,
+            quote=quote,
+        )
+
+    def heartbeat(self) -> Heartbeat:
+        seq, ts = self._next()
+        return Heartbeat(seq=seq, message_id=self.message_id, ts=ts)
+
+    def message_completed(
+        self,
+        *,
+        outcome: Literal["answered", "partial", "refused"],
+        refusal_type: RefusalType | None,
+        usage: dict[str, int] | None,
+    ) -> MessageCompleted:
+        seq, ts = self._next()
+        return MessageCompleted(
+            seq=seq,
+            message_id=self.message_id,
+            ts=ts,
+            outcome=outcome,
+            refusal_type=refusal_type.value if refusal_type is not None else None,  # type: ignore[arg-type]
+            usage=usage,
+        )
+
+    def message_stopped(
+        self, *, reason: Literal["user", "timeout", "kill_switch"]
+    ) -> MessageStopped:
+        seq, ts = self._next()
+        return MessageStopped(seq=seq, message_id=self.message_id, ts=ts, reason=reason)
+
+    def error(self, *, code: str, retry_after_s: int | None = None) -> ErrorEvent:
+        seq, ts = self._next()
+        return ErrorEvent(
+            seq=seq, message_id=self.message_id, ts=ts, code=code, retry_after_s=retry_after_s
+        )
+
+
+@dataclass(slots=True)
+class _DraftCitation:
+    ref: int
+    chunk_id: str
+    quote: str
+
+
+def _empty_drafts() -> list[_DraftCitation]:
+    return []
+
+
+@dataclass(slots=True)
+class CitationBuffer:
+    """Holds model-proposed citations until verify succeeds (invariant I-4)."""
+
+    _drafts: list[_DraftCitation] = field(default_factory=_empty_drafts)
+
+    def add(self, *, ref: int, chunk_id: str, quote: str) -> None:
+        self._drafts.append(_DraftCitation(ref=ref, chunk_id=chunk_id, quote=quote))
+
+    def drop(self) -> None:
+        self._drafts.clear()
+
+    def commit(
+        self, evidence_by_id: Mapping[str, EvidenceChunk], emitter: EventEmitter
+    ) -> list[CitationEvent]:
+        events: list[CitationEvent] = []
+        for draft in self._drafts:
+            chunk = evidence_by_id.get(draft.chunk_id)
+            if chunk is None:
+                continue
+            events.append(
+                emitter.citation(
+                    ref=draft.ref,
+                    document_version_id=chunk.document_version_id,
+                    clause_id=chunk.clause_id,
+                    title=chunk.title,
+                    page=chunk.page,
+                    quote=normalize_for_verify(draft.quote),
+                )
+            )
+        self._drafts.clear()
+        return events
