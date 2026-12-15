@@ -7,6 +7,7 @@ sufficiency checks, typed refusals, and the top-level
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -15,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 if TYPE_CHECKING:
+    from utinix.weave.internal.events import WeaveEvent
     from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
 
 
@@ -238,6 +240,26 @@ def verify_citations(
     from utinix.weave.internal.verification import verify_citations as _verify  # noqa: PLC0415
 
     return _verify(tuple(citations), tuple(evidence))
+
+
+def run_chat_answer(
+    *, request: ChatAnswerRequest, ports: object
+) -> AsyncIterator["WeaveEvent"]:
+    """Run one chat answer and stream its events.
+
+    Thin public wrapper over ``utinix.weave.internal.fsm.run_chat_answer``:
+    validates that ``ports`` is a ``WeavePorts`` (prevents a mis-wired
+    composition root from reaching the FSM) and delegates. Returning the
+    async generator (rather than ``yield from``-ing inside this function)
+    keeps the wrapper synchronous-returning — the generator still runs
+    lazily on first ``__anext__``.
+    """
+    if not isinstance(ports, WeavePorts):
+        msg = "ports must be a WeavePorts instance"
+        raise TypeError(msg)
+    from utinix.weave.internal.fsm import run_chat_answer as _run  # noqa: PLC0415
+
+    return _run(request=request, ports=ports)
 
 
 def decide_answer(
