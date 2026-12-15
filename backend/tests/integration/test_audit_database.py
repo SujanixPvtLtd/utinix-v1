@@ -1,4 +1,4 @@
-"""Database utinix_audit: hash-chained, append-only audit events (AD-MO-05, I-11)."""
+"""Database utinix_audit: hash-chained, append-only audit events (AD-MO-05, CO-10, I-11)."""
 
 from __future__ import annotations
 
@@ -155,8 +155,25 @@ def test_a_removed_tail_is_found(conn: Connection) -> None:
     assert verify(conn, org) == 3
 
 
+def test_tool_calls_are_append_only(conn: Connection) -> None:
+    org = uuid.uuid4()
+    as_role(conn, "utinix_audit_writer", org)
+    conn.execute(
+        text("INSERT INTO audit.tool_call_audit (org_id, run_id, tool, args_sha256, outcome, "
+             "latency_ms) VALUES (:o, :r, 'billing.lookup', :h, 'success', 85)"),
+        {"o": org, "r": uuid.uuid4(), "h": "a" * 64},
+    )  # fmt: skip
+    conn.execute(text("SAVEPOINT s"))
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        conn.execute(text("DELETE FROM audit.tool_call_audit"))
+    conn.execute(text("ROLLBACK TO SAVEPOINT s"))
+    conn.execute(text("RESET ROLE"))
+    with pytest.raises(DBAPIError, match="append-only"):
+        conn.execute(text("DELETE FROM audit.tool_call_audit"))
+
+
 def test_audit_migrations_round_trip(audit_engine: Engine) -> None:
     _upgrade(audit_engine, "base")
     _upgrade(audit_engine, "head")
     with audit_engine.connect() as c:
-        assert c.execute(text("SELECT to_regclass('audit.audit_event')")).scalar_one()
+        assert c.execute(text("SELECT to_regclass('audit.tool_call_audit')")).scalar_one()
