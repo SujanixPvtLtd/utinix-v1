@@ -57,6 +57,38 @@ Server logs: `$XDG_RUNTIME_DIR/utinix-forge/<server>.log`. To start or restart o
    note p50/p95 and tok/s.
 4. Proof gate run on Spark A this phase (on staging once Spark B is in use).
 
+## Candidates (evaluation only)
+
+Small models we are trying as a fast lane for `swift` and a standby for `reason`. They are in
+`catalogue.yaml` with `candidate: true`: no alias can use them, `forge-up` and the manifests
+skip them, and they sit outside the production budget. `run-local.sh` starts one only by name
+and only if the box stays above the 30 GiB floor.
+
+```bash
+cli/utinix models start gemma-e2b      # or gemma-e4b, granite-h-1b
+cli/utinix bench gemma-e2b             # same prompt, 256 tokens, 1 / 8 / 32 users
+cli/utinix compare                     # 4 utility questions (one in Hindi) vs swift
+cli/utinix models stop gemma-e2b
+```
+
+Measured on Spark A, 15 Dec 2026, vLLM 0.33, BF16, next to the running production models:
+
+| Server | Model (Apache 2.0) | Memory (weights + KV) | First word, 1 user | tok/s, 1 user | tok/s total, 32 users | Answers (4 questions) |
+|---|---|---|---|---|---|---|
+| reason (today) | Qwen3.6-35B-A3B NVFP4 | ~33 GiB | 59 ms | 75 | 620 | baseline |
+| gemma-e2b | Gemma 4 E2B | 9.0 + 2 GiB | 31 ms | 38 | 1,190 | matched swift on all 4 |
+| granite-h-1b | Granite 4.0-H-1B | 2.7 + 1 GiB | 27 ms | 60 | 1,359 | echoed the rewrite; weak Hindi |
+| gemma-e4b | Gemma 4 E4B | 14.3 + 2 GiB | 55 ms | 20 | 702 | matched reason on all 4 |
+
+Read with care:
+- One user is slower than `reason` for every candidate: on this box speed follows the bytes
+  read per word, and `reason` reads only ~3B parameters in 4-bit.
+- Many users is where the small ones win (Gemma E2B and Granite: about 2x the total).
+- vLLM uses its Triton attention fallback for Gemma 4 on GB10 (no FlashInfer kernels for
+  it on sm_121), so Gemma may get faster with a later vLLM. FP8 weights were not tried yet.
+- Four questions are a smoke test, not a quality verdict: Proof decides before any candidate
+  answers users.
+
 ## When it breaks
 
 | Symptom | Check | Fix |

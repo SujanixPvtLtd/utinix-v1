@@ -23,7 +23,7 @@ def _container(deploy: dict[str, Any]) -> dict[str, Any]:
 
 def test_one_deployment_and_service_per_server(catalogue: Catalogue) -> None:
     docs = render(catalogue)
-    names = {f"forge-{n}" for n in catalogue.servers}
+    names = {f"forge-{n}" for n in catalogue.production_servers}
     assert {d["metadata"]["name"] for d in _by_kind(docs, "Deployment")} == names
     assert {d["metadata"]["name"] for d in _by_kind(docs, "Service")} == names
 
@@ -123,3 +123,9 @@ def test_json_mode_forbids_free_whitespace(catalogue: Catalogue) -> None:
     args = vllm_args("reason", catalogue.servers["reason"])
     i = args.index("--structured-outputs-config")
     assert '"disable_any_whitespace":true' in args[i + 1]
+
+
+def test_candidates_are_never_rendered(catalogue: Catalogue) -> None:
+    names = {d["metadata"]["name"] for d in render(catalogue) if d["kind"] == "Deployment"}
+    assert not any(n.endswith(("gemma-e2b", "gemma-e4b", "granite-h-1b")) for n in names)
+    assert len(names) == len(catalogue.production_servers)

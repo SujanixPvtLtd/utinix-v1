@@ -127,7 +127,7 @@ class VLLMCortex:
     async def ready(self) -> dict[str, bool]:
         """Health of every server. A server warming up (first ~25 s JIT) reports False."""
         out: dict[str, bool] = {}
-        for name in self._cat.servers:
+        for name in self._cat.production_servers:  # candidates are not Cortex's
             try:
                 r = await self._http.get(f"{self._cat.base_url(name)}/health", timeout=2.0)
                 out[name] = r.status_code == 200

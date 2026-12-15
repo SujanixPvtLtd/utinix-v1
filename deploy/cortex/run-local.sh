@@ -2,8 +2,8 @@
 # Run Forge's model servers as local processes, with the exact vLLM args production renders
 # from catalogue.yaml, on 127.0.0.1 and port + 10000. For smoke tests and benchmarks before k3s.
 #
-#   deploy/cortex/run-local.sh start [server ...]   # default: every server in the catalogue
-#   deploy/cortex/run-local.sh stop                  # waits until every server has exited
+#   deploy/cortex/run-local.sh start [server ...]   # default: every server except candidates
+#   deploy/cortex/run-local.sh stop [server ...]     # default: all; waits until each has exited
 #   deploy/cortex/run-local.sh status
 #   eval "$(deploy/cortex/run-local.sh env)"         # export UTINIX_CORTEX_URL_* for the client
 #   make forge-up / make forge-down / make forge-smoke
@@ -24,7 +24,7 @@ STOP_TIMEOUT_S=120     # vLLM drains in-flight requests for --shutdown-timeout (
 
 render() { uv --directory "$ROOT/backend" run --quiet python -m utinix.cortex.manifests "$CATALOGUE" "$@"; }
 servers() { uv --directory "$ROOT/backend" run --quiet python -c \
-  "import sys;from utinix.cortex.catalogue import load_catalogue as l;c=l(sys.argv[1]);[print(n,s.port,s.memory_limit_gib) for n,s in c.servers.items()]" "$CATALOGUE"; }
+  "import sys;from utinix.cortex.catalogue import load_catalogue as l;c=l(sys.argv[1]);[print(n,s.port,s.memory_limit_gib,int(s.candidate)) for n,s in c.servers.items()]" "$CATALOGUE"; }
 
 avail_gib() { awk '/MemAvailable/ {printf "%d", $2/1048576}' /proc/meminfo; }
 
@@ -57,10 +57,12 @@ env_name() { local n="${1^^}"; echo "${n//-/_}"; }
 
 start() {
   mkdir -p "$STATE" && chmod 700 "$STATE"
-  local want=("$@") name port limit list
+  local want=("$@") name port limit candidate list
   list="$(servers)"   # fails loudly on a bad catalogue (a <(...) substitution would hide it)
-  while read -r name port limit; do
+  while read -r name port limit candidate; do
     if ((${#want[@]})) && [[ ! " ${want[*]} " =~ " $name " ]]; then continue; fi
+    # Candidates (evaluation only) start only when named: run-local.sh start gemma-e2b
+    if ((! ${#want[@]})) && [[ "$candidate" == 1 ]]; then continue; fi
     if running "$name"; then
       # Still wait: loading the next server while this one profiles memory would race.
       echo "$name already running"; wait_healthy "$name" "$((port + OFFSET))"; continue
@@ -78,7 +80,15 @@ start() {
     VLLM_USE_FLASHINFER_SAMPLER=0 \
       setsid nohup "$VLLM_VENV/bin/vllm" "$@" --host 127.0.0.1 --port "$((port + OFFSET))" \
       >"$STATE/$name.log" 2>&1 &
-    echo $! >"$STATE/$name.pid"
+    local child=$!
+    echo "$child" >"$STATE/$name.pid"
+    # Until setsid/nohup exec vLLM, the child's command line is still this script's, so
+    # `running` would wrongly report an exit. Wait for the exec (or for the child to die).
+    for _ in $(seq 1 20); do
+      running "$name" && break
+      kill -0 "$child" 2>/dev/null || break
+      sleep 0.5
+    done
     # Start one at a time: vLLM profiles free memory at load, and two loads at once race.
     wait_healthy "$name" "$((port + OFFSET))"
   done <<<"$list"
@@ -102,7 +112,11 @@ stop_one() {
 }
 
 stop() {
-  local f
+  local f name
+  if (($#)); then
+    for name in "$@"; do stop_one "$name"; done
+    return
+  fi
   for f in "$STATE"/*.pid; do
     [[ -e "$f" ]] || continue
     stop_one "$(basename "$f" .pid)"
@@ -110,9 +124,9 @@ stop() {
 }
 
 status() {
-  local name port limit list
+  local name port limit candidate list
   list="$(servers)"
-  while read -r name port limit; do
+  while read -r name port limit candidate; do
     if running "$name"; then
       local h; h="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$((port + OFFSET))/health" || true)"
       echo "$name  pid $(cat "$STATE/$name.pid")  127.0.0.1:$((port + OFFSET))  health ${h:-none}"
@@ -124,16 +138,16 @@ status() {
 }
 
 env_lines() {
-  local name port limit list
+  local name port limit candidate list
   list="$(servers)"
-  while read -r name port limit; do
+  while read -r name port limit candidate; do
     echo "export UTINIX_CORTEX_URL_$(env_name "$name")=http://127.0.0.1:$((port + OFFSET))"
   done <<<"$list"
 }
 
 case "${1:-}" in
   start) shift; start "$@" ;;
-  stop) stop ;;
+  stop) shift; stop "$@" ;;
   status) status ;;
   env) env_lines ;;
   *) sed -n '2,12p' "$0"; exit 2 ;;

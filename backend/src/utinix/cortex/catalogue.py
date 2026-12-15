@@ -78,6 +78,9 @@ class Server(_Strict):
     reasoning_parser: str | None = None
     hf_overrides: dict[str, Any] | None = None
     args: list[str] = Field(default_factory=list[str])
+    # Evaluation only: no alias may point at it, forge-up and the manifests skip it, and it is
+    # outside the production budget. run-local.sh starts it by name, only if memory allows.
+    candidate: bool = False
 
     @field_validator("revision")
     @classmethod
@@ -148,6 +151,8 @@ class Catalogue(_Strict):
             chat_alias = server.kind is ServerKind.CHAT
             if chat_alias and alias.first_token_timeout_s > alias.total_timeout_s:
                 raise ValueError(f"alias {name!r}: first_token_timeout_s exceeds total_timeout_s")
+            if server.candidate:
+                raise ValueError(f"alias {name!r} points at candidate server {alias.server!r}")
             if alias.thinking and not server.reasoning_parser:
                 # Without a parser, hidden reasoning streams as visible content to the user.
                 raise ValueError(f"thinking alias {name!r} needs reasoning_parser on its server")
@@ -161,6 +166,11 @@ class Catalogue(_Strict):
         if len(ports) != len(set(ports)):
             raise ValueError("two servers share a port")
         return self
+
+    @property
+    def production_servers(self) -> dict[str, Server]:
+        """Servers that run in production: everything except evaluation candidates."""
+        return {n: s for n, s in self.servers.items() if not s.candidate}
 
     def server_for(self, alias: str) -> tuple[str, Server, Alias]:
         a = self.aliases.get(alias)
@@ -192,12 +202,12 @@ def check_budget(cat: Catalogue) -> BudgetReport:
     """The deploy gate: refuse any catalogue that could take the box below the memory floor."""
     b = cat.budget
     problems: list[str] = []
-    fraction_sum = sum(s.gpu_memory_utilization for s in cat.servers.values()) + sum(
+    fraction_sum = sum(s.gpu_memory_utilization for s in cat.production_servers.values()) + sum(
         t.gpu_fraction for t in b.tenants.values()
     )
     if fraction_sum > b.max_fraction_sum + 1e-9:
         problems.append(f"vLLM fractions sum to {fraction_sum:.3f} > {b.max_fraction_sum}")
-    for name, s in cat.servers.items():
+    for name, s in cat.servers.items():  # candidates too: their own limits must still add up
         needed = s.gpu_memory_utilization * b.gpu_total_gib + PROCESS_OVERHEAD_GIB
         if s.memory_limit_gib < needed:
             problems.append(
@@ -209,7 +219,7 @@ def check_budget(cat: Catalogue) -> BudgetReport:
             and s.kv_cache_gib >= s.gpu_memory_utilization * b.gpu_total_gib
         ):
             problems.append(f"{name}: kv_cache_gib {s.kv_cache_gib} leaves nothing for weights")
-    committed = sum(s.memory_limit_gib for s in cat.servers.values()) + sum(
+    committed = sum(s.memory_limit_gib for s in cat.production_servers.values()) + sum(
         t.gib for t in b.tenants.values()
     )
     free = b.usable_gib - committed

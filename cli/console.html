@@ -116,7 +116,7 @@ async function refresh() {
   const rows = $("rows"); rows.replaceChildren();
   let group = null, up = 0, total = 0;
   for (const s of data.services) {
-    const optional = s.name.includes("smoke only");
+    const optional = s.optional;
     if (!optional) { total++; if (s.up) up++; }
     if (s.group !== group) {
       group = s.group;

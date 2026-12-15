@@ -60,14 +60,19 @@ def services() -> list[dict[str, Any]]:
     cat = catalogue()
     models = [
         {
-            "group": "Forge models",
+            "group": "Forge candidates (start by name)"
+            if spec.get("candidate")
+            else "Forge models",
             "name": f"{name} ({spec['model'].split('/')[-1]})",
             "owner": "Lourdu (Forge)",
             "port": spec["port"] + OFFSET,
             "probe": "/health",
             "url": None,
+            "optional": bool(spec.get("candidate")),
         }
-        for name, spec in cat["servers"].items()
+        for name, spec in sorted(
+            cat["servers"].items(), key=lambda kv: bool(kv[1].get("candidate"))
+        )
     ]
     local = "http://127.0.0.1"
     rest = [
@@ -93,7 +98,10 @@ def services() -> list[dict[str, Any]]:
         ("Console", "this console", "Lourdu", CONSOLE_PORT, "/api/ping", f"{local}:{CONSOLE_PORT}"),
     ]
     keys = ("group", "name", "owner", "port", "probe", "url")
-    return models + [dict(zip(keys, row, strict=True)) for row in rest]
+    rows: list[dict[str, Any]] = [dict(zip(keys, row, strict=True)) for row in rest]
+    for row in rows:
+        row["optional"] = "smoke only" in str(row["name"])
+    return models + rows
 
 
 def probe(svc: dict[str, Any]) -> dict[str, Any]:
@@ -142,8 +150,9 @@ def status() -> dict[str, Any]:
 
 
 def chat_aliases() -> dict[str, dict[str, Any]]:
+    """Cortex chat aliases, plus each candidate server under its own name (plain settings)."""
     cat = catalogue()
-    return {
+    targets = {
         name: {
             **alias,
             "served": alias["server"],
@@ -152,6 +161,19 @@ def chat_aliases() -> dict[str, dict[str, Any]]:
         for name, alias in cat["aliases"].items()
         if cat["servers"][alias["server"]].get("kind") == "chat"
     }
+    for name, spec in cat["servers"].items():
+        if spec.get("candidate") and spec.get("kind") == "chat":
+            targets[name] = {
+                "server": name,
+                "served": name,
+                "port": spec["port"] + OFFSET,
+                "thinking": False,
+                "max_tokens": 1024,
+                "temperature": 0.1,
+                "total_timeout_s": 120,
+                "candidate": True,
+            }
+    return targets
 
 
 def _post(port: int, path: str, body: dict[str, Any], timeout: float) -> Any:
@@ -290,6 +312,105 @@ def selftest() -> list[dict[str, Any]]:
     return checks
 
 
+BENCH_PROMPT = (
+    "A consumer writes: my electricity bill doubled this month although my usage was normal. "
+    "Explain to a customer-care agent, step by step, what to check: the meter reading, the "
+    "tariff slab, arrears, estimated billing and possible meter faults."
+)
+
+
+def _timed_stream(
+    target: dict[str, Any], prompt: str, max_tokens: int, fixed: bool
+) -> dict[str, Any]:
+    """One streamed request. fixed=True forces exactly max_tokens (ignore_eos), for fair speed."""
+    body: dict[str, Any] = {
+        "model": target["served"],
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "chat_template_kwargs": {"enable_thinking": False},
+        "max_tokens": max_tokens,
+        "temperature": 0.0,
+    }
+    if fixed:
+        body["ignore_eos"] = True
+    start = time.perf_counter()
+    first: float | None = None
+    tokens, text = 0, list[str]()
+    with _post(target["port"], "/v1/chat/completions", body, 300) as resp:
+        for raw in resp:
+            line = raw.decode().strip()
+            if not line.startswith("data:") or line == "data: [DONE]":
+                continue
+            chunk = json.loads(line[5:])
+            if chunk.get("usage"):
+                tokens = chunk["usage"].get("completion_tokens", tokens)
+            for choice in chunk.get("choices", []):
+                piece = choice.get("delta", {}).get("content")
+                if piece:
+                    first = first or time.perf_counter()
+                    text.append(piece)
+    end = time.perf_counter()
+    first = first or end
+    decode_s = end - first
+    return {
+        "ttft_ms": (first - start) * 1000,
+        "tokens": tokens,
+        "tok_s": (tokens - 1) / decode_s if tokens > 1 and decode_s > 0 else 0.0,
+        "wall_s": end - start,
+        "text": "".join(text),
+    }
+
+
+def _pct(values: list[float], q: float) -> float:
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, round(q * (len(ordered) - 1)))]
+
+
+def bench(name: str, users: list[int], max_tokens: int = 256) -> list[dict[str, Any]]:
+    """Same prompt, same answer length, N users at once: first word, per-user and total tok/s."""
+    target = chat_aliases()[name]
+    _timed_stream(target, BENCH_PROMPT, 16, fixed=True)  # warm-up: graphs and caches
+    rows: list[dict[str, Any]] = []
+
+    def one(_: int) -> dict[str, Any]:
+        return _timed_stream(target, BENCH_PROMPT, max_tokens, True)
+
+    for n in users:
+        start = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=n) as pool:
+            runs = list(pool.map(one, range(n)))
+        wall = time.perf_counter() - start
+        ttft = [r["ttft_ms"] for r in runs]
+        rows.append(
+            {
+                "users": n,
+                "ttft_p50_ms": round(_pct(ttft, 0.5)),
+                "ttft_p95_ms": round(_pct(ttft, 0.95)),
+                "per_user_tok_s": round(_pct([r["tok_s"] for r in runs], 0.5), 1),
+                "total_tok_s": round(sum(r["tokens"] for r in runs) / wall, 1),
+            }
+        )
+    return rows
+
+
+COMPARE = [
+    (
+        "classify",
+        "Classify this message into exactly one of: billing, outage, new_connection, "
+        "meter_fault, other. Reply with the label only.\nMessage: There is no power in our street "
+        "since 6 am.",
+    ),
+    (
+        "rewrite",
+        "Rewrite as a short search query, nothing else: what is the penalty if someone "
+        "tampers with a domestic electricity meter under the supply code",
+    ),
+    ("hindi", "बिजली का बिल अचानक ज़्यादा आने के तीन सामान्य कारण एक-एक पंक्ति में बताइए।"),
+    ("explain", "In two sentences, explain power factor to a new utility clerk."),
+]
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "utinix-console"
 
@@ -355,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _required_down(data: dict[str, Any]) -> list[str]:
-    return [r["name"] for r in data["services"] if not r["up"] and "smoke only" not in r["name"]]
+    return [r["name"] for r in data["services"] if not r["up"] and not r["optional"]]
 
 
 def _print_status(wait_s: int = 0) -> int:
@@ -384,6 +505,74 @@ def _print_status(wait_s: int = 0) -> int:
     return 1 if _required_down(data) else 0
 
 
+def _cmd_serve(_: argparse.Namespace) -> int:
+    server = ThreadingHTTPServer((CONSOLE_ADDR, CONSOLE_PORT), Handler)
+    out(f"utinix console on http://{CONSOLE_ADDR}:{CONSOLE_PORT}")
+    server.serve_forever()
+    return 0
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    return _print_status(args.wait)
+
+
+def _cmd_test(_: argparse.Namespace) -> int:
+    code = _print_status()
+    out("\nmodel checks")
+    for c in selftest():
+        out(f"  {'ok  ' if c['ok'] else 'FAIL'}  {c['check']:<16} {c['ms']:>8} ms  {c['detail']}")
+        code = code or (0 if c["ok"] else 1)
+    return code
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    out(f"{args.target}: {args.tokens} tokens per answer, same prompt, temperature 0")
+    out(f"{'users':>6} {'first word p50':>15} {'p95':>8} {'tok/s per user':>15} {'total':>8}")
+    for r in bench(args.target, [int(u) for u in args.users.split(",")], args.tokens):
+        out(
+            f"{r['users']:>6} {r['ttft_p50_ms']:>12} ms {r['ttft_p95_ms']:>5} ms "
+            f"{r['per_user_tok_s']:>15} {r['total_tok_s']:>8}"
+        )
+    return 0
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    up = {s["port"] for s in status()["services"] if s["up"]}
+    targets = chat_aliases()
+    names = args.targets or ["swift"] + [n for n, t in targets.items() if t.get("candidate")]
+    names = [n for n in names if targets[n]["port"] in up]
+    for label, prompt in COMPARE:
+        out(f"\n== {label}: {prompt.splitlines()[-1][:90]}")
+        for name in names:
+            r = _timed_stream(targets[name], prompt, 160, fixed=False)
+            answer = " ".join(r["text"].split())[:300]
+            out(f"  {name:<13} {r['ttft_ms']:>5.0f} ms  {answer}")
+    return 0
+
+
+def _cmd_urls(_: argparse.Namespace) -> int:
+    for row in services():
+        if row["url"]:
+            out(f"{row['name']:<28} {row['url']}")
+    out(f"{'playbook':<28} {PLAYBOOK}")
+    return 0
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    for event in ask(args.alias, " ".join(args.question)):
+        if event["t"] == "token":
+            out(event["v"], end="")
+        elif event["t"] == "error":
+            out(f"error: {event['v']}", err=True)
+            return 1
+        else:
+            out(
+                f"\n\n[{event['alias']}] first word {event['first_word_ms']} ms, "
+                f"{event['tokens']} tokens in {event['total_ms']} ms ({event['tok_per_s']} tok/s)"
+            )
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="console.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -392,49 +581,27 @@ def main() -> int:
     p_status.add_argument("--wait", type=int, default=0, help="seconds to wait for all to be up")
     sub.add_parser("test")
     sub.add_parser("urls")
+    p_bench = sub.add_parser("bench")
+    p_bench.add_argument("target", help="alias (reason, swift) or candidate server name")
+    p_bench.add_argument("--users", default="1,8,32")
+    p_bench.add_argument("--tokens", type=int, default=256)
+    p_cmp = sub.add_parser("compare")
+    p_cmp.add_argument("targets", nargs="*", help="default: swift and every running candidate")
     p_ask = sub.add_parser("ask")
     p_ask.add_argument("-a", "--alias", default="reason")
     p_ask.add_argument("question", nargs="+")
     args = parser.parse_args()
 
-    if args.cmd == "serve":
-        server = ThreadingHTTPServer((CONSOLE_ADDR, CONSOLE_PORT), Handler)
-        out(f"utinix console on http://{CONSOLE_ADDR}:{CONSOLE_PORT}")
-        server.serve_forever()
-    if args.cmd == "status":
-        return _print_status(args.wait)
-    if args.cmd == "test":
-        code = _print_status()
-        out("\nmodel checks")
-        for c in selftest():
-            out(
-                f"  {'ok  ' if c['ok'] else 'FAIL'}  {c['check']:<16} {c['ms']:>8} ms  "
-                f"{c['detail']}"
-            )
-            code = code or (0 if c["ok"] else 1)
-        return code
-    if args.cmd == "urls":
-        for row in services():
-            if row["url"]:
-                out(f"{row['name']:<28} {row['url']}")
-        out(f"{'playbook':<28} {PLAYBOOK}")
-        return 0
-    if args.cmd == "ask":
-        for event in ask(args.alias, " ".join(args.question)):
-            if event["t"] == "token":
-                sys.stdout.write(event["v"])
-                sys.stdout.flush()
-            elif event["t"] == "error":
-                out(f"error: {event['v']}", err=True)
-                return 1
-            else:
-                out(
-                    f"\n\n[{event['alias']}] first word {event['first_word_ms']} ms, "
-                    f"{event['tokens']} tokens in {event['total_ms']} ms "
-                    f"({event['tok_per_s']} tok/s)"
-                )
-        return 0
-    return 2
+    commands = {
+        "serve": _cmd_serve,
+        "status": _cmd_status,
+        "test": _cmd_test,
+        "bench": _cmd_bench,
+        "compare": _cmd_compare,
+        "urls": _cmd_urls,
+        "ask": _cmd_ask,
+    }
+    return commands[args.cmd](args)
 
 
 if __name__ == "__main__":

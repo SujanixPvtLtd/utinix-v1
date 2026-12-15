@@ -41,8 +41,11 @@ and stopping are only in the CLI, never on the page.
 |---|---|
 | `up` / `down` | everything, in order (`down` also stops Pulse) |
 | `status` / `test` / `urls` | ports and URLs; `test` adds the model checks |
-| `ask [-a reason\|draft\|swift] TEXT` | ask from the terminal, streamed |
+| `ask [-a NAME] TEXT` | ask from the terminal, streamed (an alias or a candidate name) |
+| `bench NAME [--users 1,8,32]` | speed: first word, tok/s per user and in total |
+| `compare [NAME ...]` | the same 4 utility questions (one in Hindi) side by side |
 | `models up\|down\|restart\|status\|smoke\|check\|logs NAME` | `make forge-*`; `smoke` is the full benchmark |
+| `models start\|stop NAME ...` | one server, e.g. a candidate (`gemma-e2b`, `gemma-e4b`, `granite-h-1b`) |
 | `pulse up\|down\|status\|check\|alert-test\|logs NAME` | `make pulse-*` and container logs |
 | `api start\|stop\|restart\|status\|logs` | `make dev-api` in the background |
 | `console start\|stop\|restart\|status\|open\|logs` | this page |
