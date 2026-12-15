@@ -385,3 +385,64 @@ async def test_fsm_out_of_scope_refuses_without_retrieval() -> None:
     assert_refused(events, "out_of_scope")
     assert counting.calls == 0
     assert isinstance(events[-1], MessageCompleted)
+
+
+# ---- gateway errors cross the wall by shape (ADR 0012) -------------------
+
+
+class _Overloaded(Exception):
+    """Shaped like Conduit's GatewayError; Weave never imports Conduit."""
+
+    code = "overloaded"
+
+    def __init__(self) -> None:
+        super().__init__("overloaded")
+        self.retry_after_s: int | None = 2
+
+    def sse_error(self) -> dict[str, object]:
+        return {"type": "error", "code": self.code, "retry_after_s": self.retry_after_s}
+
+
+@dataclass(slots=True)
+class _OverloadedGenerator:
+    def stream(self, **_: object) -> AsyncGenerator[GenToken]:
+        raise _Overloaded
+
+    async def parse(self, buffer: str) -> ModelOutput:
+        raise AssertionError(buffer)
+
+
+async def test_fsm_gateway_failure_becomes_error_event() -> None:
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=cast("FakeGenerator", _OverloadedGenerator()),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+    )
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+    errors = [e for e in events if isinstance(e, ErrorEvent)]
+    assert [(e.code, e.retry_after_s) for e in errors] == [("overloaded", 2)]
+    completed = events[-1]
+    assert isinstance(completed, MessageCompleted)
+    assert (completed.outcome, completed.refusal_type) == ("refused", None)
+
+
+async def test_fsm_other_errors_are_reraised() -> None:
+    @dataclass(slots=True)
+    class _Broken:
+        def stream(self, **_: object) -> AsyncGenerator[GenToken]:
+            raise KeyError("bug")
+
+        async def parse(self, buffer: str) -> ModelOutput:
+            raise AssertionError(buffer)
+
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=cast("FakeGenerator", _Broken()),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+    )
+    with pytest.raises(KeyError):
+        _ = [e async for e in run_chat_answer(request=make_request(), ports=ports)]

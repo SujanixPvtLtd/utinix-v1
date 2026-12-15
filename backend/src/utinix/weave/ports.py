@@ -24,6 +24,24 @@ from utinix.weave.api import (
 
 
 @runtime_checkable
+class GatewayFailure(Protocol):
+    """A gateway error, recognised without importing Conduit (ADR 0012).
+
+    Mirrors ``utinix.conduit.ports.GatewayFailure``: every Conduit ``GatewayError``
+    satisfies it. The FSM checks a caught exception with ``isinstance``, sends ``code`` and
+    ``retry_after_s`` in its own ``error`` event, and re-raises anything else.
+    """
+
+    @property
+    def code(self) -> str: ...
+
+    @property
+    def retry_after_s(self) -> int | None: ...
+
+    def sse_error(self) -> dict[str, object]: ...
+
+
+@runtime_checkable
 class Clock(Protocol):
     """Source of wall-clock time.
 

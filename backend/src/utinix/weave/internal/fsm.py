@@ -26,8 +26,8 @@ State flow:
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
 
 from pydantic import ValidationError
 
@@ -44,6 +44,7 @@ from utinix.weave.api import (
 )
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.verification import normalize_for_verify
+from utinix.weave.ports import GatewayFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
@@ -53,20 +54,22 @@ OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CH
 _MAX_ATTEMPTS = 2
 
 
-@dataclass(frozen=True, slots=True)
 class PortFailure(Exception):
-    """A port call (retrieve, generate, verify) failed in a bounded way.
+    """A Weave port call (classify, retrieve, generate, verify) failed in a bounded way.
 
-    Raised by the FSM's thin port-call wrappers so one ``except`` at the
-    top catches every path-ending port error and turns it into an
-    ``error`` event followed by ``message.completed{refused}``. External
-    layers (Conduit) raise their own typed failures; the FSM re-raises
-    those as ``PortFailure`` to keep the SSE contract cohesive.
+    The FSM turns it into one ``error`` event followed by ``message.completed{refused}``.
+    Conduit's own errors are recognised structurally through ``GatewayFailure`` instead
+    (ADR 0012), so Weave never imports Conduit. A plain class, not a frozen dataclass:
+    ``contextlib`` assigns ``__traceback__`` on exceptions that pass through it.
     """
 
-    code: str
-    refusal_type: RefusalType
-    retry_after_s: int | None = None
+    def __init__(
+        self, *, code: str, refusal_type: RefusalType | None, retry_after_s: int | None = None
+    ) -> None:
+        super().__init__(code)
+        self.code = code
+        self.refusal_type = refusal_type
+        self.retry_after_s = retry_after_s
 
 
 async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the module
@@ -168,37 +171,35 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     regenerate_hint = "verify_failed"
                     continue
 
-                # verify.ok: everything that reaches the wire does so now,
-                # in order (text, then one citation per verified Citation,
-                # then message.completed).
+                # verify.ok: resolve every cited chunk first, so nothing reaches the wire
+                # unless all of it can (text, then one citation each, then completed).
+                evidence_by_id = {c.chunk_id: c for c in evidence}
+                cited = [(c, evidence_by_id.get(c.chunk_id)) for c in citations]
+                if any(chunk is None for _, chunk in cited):
+                    # verify.ok promised each chunk_id exists; a verifier bug lands here.
+                    regenerate_hint = "verifier_bug"
+                    continue
+
                 answer_text = verdict.answer
                 if answer_text:
                     yield emitter.text_delta(answer_text)
-
-                evidence_by_id = {c.chunk_id: c for c in evidence}
-                for citation in citations:
-                    chunk = evidence_by_id.get(citation.chunk_id)
-                    if chunk is None:
-                        # verify.ok promised each chunk_id exists; this is a
-                        # defensive check for a future verifier bug.
-                        regenerate_hint = "verifier_bug"
-                        break
+                for citation, chunk in cited:
+                    if chunk is None:  # narrowed above; keeps the type checker honest
+                        continue
                     yield emitter.citation(
                         ref=citation.ref,
                         document_version_id=chunk.document_version_id,
                         clause_id=chunk.clause_id,
                         title=chunk.title,
                         page=chunk.page,
-                        quote=_original_span(chunk.text, citation.quote),
+                        quote=original_span(chunk.text, citation.quote),
                     )
-                else:
-                    yield emitter.message_completed(
-                        outcome="answered",
-                        refusal_type=None,
-                        usage={"input_tokens": 0, "output_tokens": len(answer_text)},
-                    )
-                    return
-                # hit the break above → fall through to regenerate
+                yield emitter.message_completed(
+                    outcome="answered",
+                    refusal_type=None,
+                    usage={"input_tokens": 0, "output_tokens": len(answer_text)},
+                )
+                return
 
             # Both attempts failed verify / parse.
             yield emitter.message_completed(
@@ -206,13 +207,17 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 refusal_type=RefusalType.NOT_FOUND,
                 usage=None,
             )
-        except PortFailure as pf:
-            yield emitter.error(code=pf.code, retry_after_s=pf.retry_after_s)
-            yield emitter.message_completed(
-                outcome="refused",
-                refusal_type=pf.refusal_type,
-                usage=None,
-            )
+        except Exception as exc:
+            # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
+            # one error event, then completed{refused}. Anything else is a bug: re-raise.
+            if isinstance(exc, PortFailure):
+                refusal: RefusalType | None = exc.refusal_type
+            elif isinstance(exc, GatewayFailure):
+                refusal = None  # the gateway was busy or down; the error code says which
+            else:
+                raise
+            yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
+            yield emitter.message_completed(outcome="refused", refusal_type=refusal, usage=None)
     except asyncio.CancelledError:
         # Do NOT yield here: a yield turns the cancel into a value and the
         # caller may never send another __anext__. api.chat is responsible
@@ -263,31 +268,32 @@ def _citations_from(verdict: Answered) -> tuple[Citation, ...] | None:
     )
 
 
-def _original_span(chunk_text: str, quote: str) -> str:
-    """Return the substring of ``chunk_text`` whose normalisation equals ``quote``.
+def original_span(chunk_text: str, quote: str) -> str:
+    """Return the span of ``chunk_text`` whose normalisation equals the normalised ``quote``.
 
-    The contract says ``citation.quote`` is the exact span of the cited
-    chunk so a viewer can highlight by direct match. The verifier's
-    normalisation (NFC, curly quotes, dashes, whitespace) lets a model
-    quote survive cosmetic differences; mapping back to the original
-    span keeps the wire format faithful.
-
-    Falls back to the model's quote when no substring scan of
-    ``chunk_text`` normalises to it (should not happen when verify
-    passed; defensive guard only).
+    The contract says ``citation.quote`` is the exact span of the cited chunk, so a viewer can
+    highlight it by direct match. One linear pass maps each character of the normalised chunk
+    back to its index in ``chunk_text``. The mapping is exact when the chunk is already NFC
+    (Lens stores NFC); otherwise, and when no span matches, the model's quote is returned.
     """
     target = normalize_for_verify(quote)
-    if not target:
+    if not target or not unicodedata.is_normalized("NFC", chunk_text):
         return quote
-    normalised = normalize_for_verify(chunk_text)
-    if target not in normalised:
+    chars: list[str] = []
+    index: list[int] = []
+    for i, ch in enumerate(chunk_text):
+        if ch == "\ufeff":
+            continue
+        if ch.isspace():
+            if chars and chars[-1] != " ":
+                chars.append(" ")
+                index.append(i)
+            continue
+        chars.append(normalize_for_verify(ch) or ch)
+        index.append(i)
+    normalised = "".join(chars)
+    start = normalised.find(target)
+    if start < 0 or len(normalised) != len(index):
         return quote
-    # Scan windows of chunk_text by length-at-most-target+slack; linear
-    # scan is fine (chunks are small, called once per cited quote).
-    span_len = len(quote)
-    best_len = min(len(chunk_text), max(span_len * 2, len(target) + 32))
-    for start in range(len(chunk_text)):
-        for end in range(start + 1, min(len(chunk_text), start + best_len) + 1):
-            if normalize_for_verify(chunk_text[start:end]) == target:
-                return chunk_text[start:end]
-    return quote
+    end = start + len(target) - 1
+    return chunk_text[index[start] : index[end] + 1]
