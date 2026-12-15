@@ -23,3 +23,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | 0012 | Conduit as an in-process module (no LiteLLM) | Due P0 | Conduit (Dasharatha) |
 | [0013](0013-databases-schemas-and-roles.md) | Databases, schemas and roles | Proposed | Vault (Indra) |
 | [0014](0014-object-storage-for-files-and-artifacts.md) | Object storage for uploaded files and artifacts | Proposed | Vault (Indra) + Bedrock |
+| [0015](0015-sujanix-fleet-console.md) | Sujanix fleet console (super-admin portal) | Proposed (new scope) | Pulse (Lourdu Raju, Indra) |
