@@ -42,11 +42,20 @@ class EvidenceChunk:
 
     ``score`` is the post-rerank score from Lens; the sufficiency gate
     (POL-KN-04, default threshold 0.45) refuses before generation when the
-    top retrieved score is below the threshold.
+    top retrieved score is below the threshold. The remaining metadata
+    fields carry the provenance required by the SSE ``citation`` event
+    (``document_version_id``, ``clause_id``, ``title``, ``page`` — see
+    ``contracts/sse/events.schema.json``). They default to empty for unit
+    tests that only care about text/score; Lens sets them in production.
     """
 
     chunk_id: str
     text: str
+    document_version_id: str = ""
+    clause_id: str = ""
+    title: str = ""
+    doc_id: str = ""
+    page: int | None = None
     score: float | None = None
 
 

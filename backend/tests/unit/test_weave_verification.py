@@ -12,6 +12,24 @@ from utinix.weave.api import (
 )
 
 
+def test_evidence_chunk_carries_citation_metadata() -> None:
+    chunk = EvidenceChunk(
+        chunk_id="c1",
+        text="Maternity leave is 180 days.",
+        document_version_id="hr-v3",
+        clause_id="§4.1",
+        title="HR Policy v3",
+        doc_id="doc_hr3",
+        page=4,
+        score=0.72,
+    )
+    assert chunk.document_version_id == "hr-v3"
+    assert chunk.clause_id == "§4.1"
+    assert chunk.title == "HR Policy v3"
+    assert chunk.doc_id == "doc_hr3"
+    assert chunk.page == 4
+
+
 def test_verify_citations_accepts_exact_quote() -> None:
     evidence = [
         EvidenceChunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff.")
