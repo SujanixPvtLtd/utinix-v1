@@ -77,6 +77,7 @@ async def test_stream_yields_visible_text_and_drops_reasoning(
     assert body["stream"] is True
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert body["max_tokens"] == catalogue.aliases["reason"].max_tokens
+    assert "thinking_token_budget" not in body
 
     (call,) = recorder.calls
     assert call.outcome == "ok"
@@ -94,6 +95,7 @@ async def test_draft_alias_turns_thinking_on_and_caps_max_tokens(catalogue: Cata
     await make(catalogue, handler).complete(ChatAlias.DRAFT, MSGS, max_tokens=10**9)
     assert seen[0]["chat_template_kwargs"] == {"enable_thinking": True}
     assert seen[0]["max_tokens"] == catalogue.aliases["draft"].max_tokens
+    assert seen[0]["thinking_token_budget"] == catalogue.aliases["draft"].thinking_budget
 
 
 async def test_structured_output_sends_json_schema_and_validates(catalogue: Catalogue) -> None:

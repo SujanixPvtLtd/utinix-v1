@@ -68,8 +68,40 @@ forge-render: ## Render Forge k3s manifests from the catalogue to stdout
 	@$(UV) run python -m utinix.cortex.manifests ../$(CATALOGUE)
 
 .PHONY: forge-smoke
-forge-smoke: ## Smoke + latency check against running model servers (see deploy/cortex/README.md)
-	$(UV) run python -m utinix.cortex.bench ../$(CATALOGUE)
+forge-smoke: ## Smoke + latency check against running model servers; reports to Pulse if it is up
+	UTINIX_METRICS_PORT=19465 UTINIX_OTLP_ENDPOINT=http://127.0.0.1:14318 \
+	  $(UV) run python -m utinix.cortex.bench ../$(CATALOGUE)
+
+# ------------------------------------------------------------------ pulse (observability)
+export UTINIX_LOG_DIR   ?= $(HOME)/.local/state/utinix/logs
+export UTINIX_STATE_DIR ?= $(HOME)/.local/state/utinix/pulse
+PULSE    := docker compose -f deploy/pulse/compose.yaml
+DOCKER1  := docker run --rm
+PROMTOOL := $(DOCKER1) --entrypoint promtool --volume $(CURDIR)/deploy/pulse/prometheus:/p:ro \
+            --workdir /p/tests prom/prometheus:v3.17.0
+OTELCOL  := $(DOCKER1) --volume $(CURDIR)/deploy/pulse/otelcol.yaml:/c.yaml:ro \
+            otel/opentelemetry-collector-contrib:0.167.0
+
+.PHONY: pulse-check
+pulse-check: ## Validate Prometheus config, alert rules (unit-tested) and the collector config
+	$(PROMTOOL) check config /p/prometheus.yml
+	$(PROMTOOL) check rules /p/rules/utinix.yml
+	$(PROMTOOL) test rules utinix_test.yml
+	$(OTELCOL) validate --config=/c.yaml
+
+.PHONY: pulse-up
+pulse-up: ## Start the local Pulse stack (Grafana on 127.0.0.1:13000)
+	mkdir -p $(UTINIX_LOG_DIR) $(UTINIX_STATE_DIR)/otelcol
+	UTINIX_UID=$$(id -u) UTINIX_GID=$$(id -g) $(PULSE) up -d --wait
+
+.PHONY: pulse-down
+pulse-down: ## Stop the Pulse stack (data volumes are kept)
+	$(PULSE) down
+
+.PHONY: pulse-status
+pulse-status: ## Container state and Prometheus target health
+	$(PULSE) ps
+	@curl -s 127.0.0.1:19090/api/v1/targets | $(UV) run python -m utinix.pulse.targets
 
 # ------------------------------------------------------------------ fixes and dev
 .PHONY: fmt
@@ -78,8 +110,8 @@ fmt: ## Auto-format and auto-fix
 	$(UV) run ruff format .
 
 .PHONY: dev-api
-dev-api: ## Run the API on :8000 with reload
-	$(UV) run uvicorn utinix.api.app:create_app --factory --reload --port 8000
+dev-api: ## Run the API on :8000 with Pulse (metrics on 127.0.0.1:19464, traces to the collector)
+	UTINIX_METRICS_PORT=19464 UTINIX_OTLP_ENDPOINT=http://127.0.0.1:14318 $(UV) run utinix-api
 
 .PHONY: mock-api
 mock-api: ## Prism mock of the chat contract on :4010 for web work before endpoints land

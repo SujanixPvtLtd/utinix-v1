@@ -1,0 +1,21 @@
+# Alerts are visible in Grafana and at 127.0.0.1:19093. No outbound channel is wired yet:
+# choose one (email, Telegram, SMS gateway) and add a receiver; until then nothing leaves the box.
+route:
+  receiver: local
+  group_by: [alertname, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [alertname="Watchdog"]
+      receiver: local
+      repeat_interval: 1h
+
+receivers:
+  - name: local
+
+inhibit_rules:
+  - source_matchers: [alertname="MemoryFloorCritical"]
+    target_matchers: [alertname="MemoryFloorWarning"]
+  - source_matchers: [alertname="ModelServerDown"]
+    target_matchers: [alertname=~"AnswerErrorBudgetBurn.*|FirstTokenSlowBurn.*"]

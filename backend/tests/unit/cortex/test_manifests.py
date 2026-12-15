@@ -117,3 +117,9 @@ def test_kv_cache_is_pinned_in_bytes(catalogue: Catalogue) -> None:
     assert server.kv_cache_gib is not None
     args = vllm_args("reason", server)
     assert int(args[args.index("--kv-cache-memory-bytes") + 1]) == int(server.kv_cache_gib * 2**30)
+
+
+def test_json_mode_forbids_free_whitespace(catalogue: Catalogue) -> None:
+    args = vllm_args("reason", catalogue.servers["reason"])
+    i = args.index("--structured-outputs-config")
+    assert '"disable_any_whitespace":true' in args[i + 1]

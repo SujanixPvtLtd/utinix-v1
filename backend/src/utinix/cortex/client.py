@@ -36,7 +36,6 @@ from utinix.cortex.ports import (
     ChatResult,
     Finished,
     Message,
-    NullObserver,
     Outcome,
     OutputSchema,
     RerankHit,
@@ -44,6 +43,7 @@ from utinix.cortex.ports import (
     Usage,
     Vector,
 )
+from utinix.cortex.telemetry import PulseObserver
 
 _QWEN3_RERANK_PREFIX = (
     "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query "
@@ -99,7 +99,7 @@ class VLLMCortex:
             limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
         )
         self._owns_http = http is None
-        self._observer = observer or NullObserver()
+        self._observer = observer or PulseObserver()
 
     async def aclose(self) -> None:
         if self._owns_http:
@@ -145,6 +145,8 @@ class VLLMCortex:
             "stream_options": {"include_usage": True},
             "chat_template_kwargs": {"enable_thinking": cfg.thinking},
         }
+        if cfg.thinking and cfg.thinking_budget is not None:
+            body["thinking_token_budget"] = cfg.thinking_budget
         limit = max_tokens if max_tokens is not None else cfg.max_tokens
         if limit is not None:
             body["max_tokens"] = min(limit, cfg.max_tokens) if cfg.max_tokens else limit

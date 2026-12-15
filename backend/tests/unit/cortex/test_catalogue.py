@@ -150,3 +150,19 @@ def test_kv_cache_larger_than_fraction_is_refused(
     data["servers"]["reason"]["kv_cache_gib"] = 50
     with pytest.raises(CatalogueError, match="kv_cache_gib"):
         load_catalogue(_write(tmp_path, data))
+
+
+def test_thinking_alias_must_cap_thinking(tmp_path: Path, catalogue_raw: dict[str, Any]) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    del data["aliases"]["draft"]["thinking_budget"]
+    with pytest.raises(CatalogueError, match="thinking_budget"):
+        load_catalogue(_write(tmp_path, data))
+
+
+def test_thinking_budget_must_leave_room_for_answer(
+    tmp_path: Path, catalogue_raw: dict[str, Any]
+) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["aliases"]["draft"]["thinking_budget"] = data["aliases"]["draft"]["max_tokens"]
+    with pytest.raises(CatalogueError, match="leave room"):
+        load_catalogue(_write(tmp_path, data))

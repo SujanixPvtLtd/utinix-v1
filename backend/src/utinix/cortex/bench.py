@@ -16,10 +16,13 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from utinix import __version__
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.errors import CortexError
 from utinix.cortex.ports import CallRecord, ChatAlias, Message, OutputSchema
+from utinix.cortex.telemetry import PulseObserver
+from utinix.pulse import PulseSettings, configure, flush, span
 
 QUESTION = "What is the penalty for meter tampering for a domestic consumer?"
 PASSAGES = [
@@ -64,11 +67,15 @@ FILE_SCHEMA = OutputSchema(
 
 
 class _Calls:
+    """Keeps records for the report and forwards them to Pulse like production does."""
+
     def __init__(self) -> None:
         self.records: list[CallRecord] = []
+        self._pulse = PulseObserver()
 
     def record(self, call: CallRecord) -> None:
         self.records.append(call)
+        self._pulse.record(call)
 
 
 def _pct(values: list[float], q: float) -> float:
@@ -84,7 +91,8 @@ async def _timed(
     times: list[float] = []
     for _ in range(runs):
         t = time.perf_counter()
-        await fn()
+        with span("bench.request"):  # stands in for the HTTP request span a real call sits in
+            await fn()
         times.append((time.perf_counter() - t) * 1000)
     out.append(f"{label:<34} p50 {_pct(times, 50):8.1f} ms   p95 {_pct(times, 95):8.1f} ms")
     return times
@@ -181,7 +189,13 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) != 1:
         sys.stderr.write("usage: python -m utinix.cortex.bench <catalogue.yaml>\n")
         return 2
-    return asyncio.run(run(args[0]))
+    settings = PulseSettings.from_env("utinix-bench", __version__)
+    configure(settings)
+    code = asyncio.run(run(args[0]))
+    flush()
+    if settings.metrics_port:
+        time.sleep(20)  # let Prometheus scrape the final values of this short-lived process
+    return code
 
 
 if __name__ == "__main__":

@@ -94,6 +94,8 @@ class Alias(_Strict):
     temperature: float | None = Field(default=None, ge=0, le=2)
     top_p: float | None = Field(default=None, gt=0, le=1)
     thinking: bool = False
+    # Hidden thinking counts against max_tokens; without a cap a long think cuts the answer.
+    thinking_budget: int | None = Field(default=None, gt=0)
     # embedding
     query_instruction: str | None = None
     # reranking
@@ -102,6 +104,15 @@ class Alias(_Strict):
     # deadlines
     first_token_timeout_s: float = Field(default=15.0, gt=0)
     total_timeout_s: float = Field(default=60.0, gt=0)
+
+    @model_validator(mode="after")
+    def _budget_leaves_room(self) -> Self:
+        if self.thinking and self.thinking_budget is None:
+            raise ValueError("a thinking alias must set thinking_budget")
+        budget, limit = self.thinking_budget, self.max_tokens
+        if budget is not None and limit is not None and budget >= limit:
+            raise ValueError("thinking_budget must leave room for the answer in max_tokens")
+        return self
 
 
 class Catalogue(_Strict):

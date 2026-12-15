@@ -38,13 +38,16 @@ servers:
     max_model_len: 32768
     max_num_seqs: 32               # matches Conduit's 32-generation cap; beyond it, 429
     kv_cache_gib: 10.5             # measured: weights 19.4 + activations 1.9 + graphs 1.3 + KV
-    reasoning_parser: qwen3        # thinking goes to a separate field Cortex drops
+    reasoning_parser: qwen3        # thinking goes to a separate field Cortex drops; also enables
+                                   # the per-request thinking_token_budget
     args:
       - --enable-prefix-caching    # shared system prompt is read once, not per request
       - --enable-chunked-prefill   # long prompts do not stall streaming answers
       - --max-num-batched-tokens
       - "8192"
       - --language-model-only      # P0 is text only; drop this flag to enable images (P1)
+      - --structured-outputs-config  # JSON mode: no free whitespace. Measured: with it allowed,
+      - '{"backend":"xgrammar","disable_any_whitespace":true}'  # 2 of 10 drafts ran on spaces
 
   embed:
     kind: embed
@@ -86,6 +89,7 @@ aliases:
   draft:    # letters, tables, files: quality over the first second
     server: reason
     thinking: true
+    thinking_budget: 2048          # measured: unbounded thinking once used all 8192 tokens
     max_tokens: 8192
     temperature: 0.5
     first_token_timeout_s: 120   # hidden thinking comes before the first visible word

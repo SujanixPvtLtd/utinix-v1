@@ -8,6 +8,10 @@ license = { text = "Proprietary" }
 dependencies = [
     "fastapi>=0.115",
     "httpx>=0.28",    # BSD-3-Clause. Only utinix.cortex and utinix.relay may import it.
+    "opentelemetry-api>=1.30",                      # Apache-2.0. Only utinix.pulse imports these.
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
+    "opentelemetry-sdk>=1.30",
+    "prometheus-client>=0.21",                      # Apache-2.0.
     "pydantic>=2.9",
     "pyyaml>=6.0",    # MIT. Cortex catalogue.
     "uvicorn>=0.32",
@@ -135,6 +139,19 @@ source_modules = [
     "utinix.pulse", "utinix.config", "utinix.contracts",
 ]
 forbidden_modules = ["httpx"]
+
+[[tool.importlinter.contracts]]
+id = "telemetry-only-pulse"
+name = "Only pulse talks to OpenTelemetry and Prometheus; other layers use utinix.pulse"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.lens",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy", "utinix.audit",
+    "utinix.vault", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["opentelemetry", "prometheus_client"]
+allow_indirect_imports = true  # going through utinix.pulse is the point
 
 # One more wall is added by its owner when the dependency first arrives (see backend/AGENTS.md):
 #   - only utinix.vault may import sqlalchemy / psycopg        (Vault, Indra)
