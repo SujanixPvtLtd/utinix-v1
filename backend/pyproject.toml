@@ -8,6 +8,8 @@ license = { text = "Proprietary" }
 dependencies = [
     "fastapi>=0.115",
     "pydantic>=2.9",
+    "sse-starlette>=2.1",
+    "structlog>=24.4",
     "uvicorn>=0.32",
 ]
 
