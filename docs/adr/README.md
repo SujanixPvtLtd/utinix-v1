@@ -21,3 +21,5 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | 0010 | Langfuse off the serving box | Due P0 | Pulse (Lourdu Raju, Indra) |
 | 0011 | Identity: Keycloak, OIDC + PKCE, BFF session cookie | Due P0 | Keystone (Rajesh) |
 | 0012 | Conduit as an in-process module (no LiteLLM) | Due P0 | Conduit (Dasharatha) |
+| [0013](0013-databases-schemas-and-roles.md) | Databases, schemas and roles | Proposed | Vault (Indra) |
+| [0014](0014-object-storage-for-files-and-artifacts.md) | Object storage for uploaded files and artifacts | Proposed | Vault (Indra) + Bedrock |
