@@ -25,6 +25,7 @@ from utinix.vault import api as vault
 PG_IMAGE = os.environ.get("UTINIX_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg17")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 API_LOGIN, API_PASSWORD = "test_api_login", "test-only-password"
+WORKER_LOGIN = "test_worker_login"
 
 
 def pytest_asyncio_loop_factories(
@@ -71,5 +72,27 @@ def api_url(migrated_engine: Engine) -> Iterator[str]:
 @pytest.fixture
 async def api_engine(api_url: str) -> AsyncIterator[AsyncEngine]:
     engine = vault.create_engine(api_url)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def worker_url(migrated_engine: Engine) -> Iterator[str]:
+    """A login role whose only privileges come from membership in utinix_worker."""
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text(
+                f"CREATE ROLE {WORKER_LOGIN} LOGIN PASSWORD '{API_PASSWORD}' IN ROLE utinix_worker"
+            )
+        )
+    url = make_url(str(migrated_engine.url)).set(username=WORKER_LOGIN, password=API_PASSWORD)
+    yield url.render_as_string(hide_password=False)
+    with migrated_engine.begin() as conn:
+        conn.execute(text(f"DROP ROLE {WORKER_LOGIN}"))
+
+
+@pytest.fixture
+async def worker_engine(worker_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = vault.create_engine(worker_url)
     yield engine
     await engine.dispose()
