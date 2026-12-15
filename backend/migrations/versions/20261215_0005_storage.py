@@ -3,6 +3,15 @@
 Keys are content-addressed (`sha256/aa/bb/<sha256>`) and carry no names or owners; those live
 here. The API registers an upload in quarantine; only the scan worker marks it clean or
 blocked. A legal hold (set by a security admin) stops deletion.
+
+Bytes are shared: one key can back rows in several orgs (ADR 0014, "stored once"). A row's
+`deleted_at` means the row no longer uses the bytes. Before deleting the bytes themselves, the
+BlobStore must call `storage.bytes_releasable(bucket, key)`, which looks across every org and
+is false while any row still uses them or holds them under a legal hold.
+
+Only the scanner (context role `scanner`) records a verdict or registers a clean original;
+other workers register uploads in quarantine, or rebuildable `ut-derived` and `ut-artifacts`
+files they produce themselves.
 """
 
 from __future__ import annotations
@@ -65,6 +74,10 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = '23514',
             MESSAGE = 'stored_object: org, hash, size, key and creation time are immutable';
     END IF;
+    IF NEW.scan_status <> OLD.scan_status AND NOT ops.has_role('scanner') THEN
+        RAISE EXCEPTION USING ERRCODE = '42501',
+            MESSAGE = 'stored_object: only the scanner records a verdict';
+    END IF;
     IF OLD.scan_status <> 'pending' AND NEW.scan_status <> OLD.scan_status THEN
         RAISE EXCEPTION USING ERRCODE = '23514',
             MESSAGE = 'stored_object: a scan verdict is final';
@@ -73,7 +86,19 @@ BEGIN
 END $$;
 CREATE TRIGGER stored_object_keep_identity BEFORE UPDATE ON storage.stored_object
     FOR EACH ROW EXECUTE FUNCTION storage.keep_identity();
+CREATE INDEX stored_object_key ON storage.stored_object (bucket, object_key);
 """
+
+# True when no row in any org still uses these bytes or holds them; checked before deleting.
+RELEASE_CHECK = """
+CREATE FUNCTION storage.bytes_releasable(p_bucket text, p_key text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT NOT EXISTS (SELECT 1 FROM storage.stored_object o
+                        WHERE o.bucket = p_bucket AND o.object_key = p_key
+                          AND (o.deleted_at IS NULL OR o.legal_hold)) $$;
+"""
+
+GUARD = "utinix_storage_guard"  # owns bytes_releasable; sees key and status of every org's rows
 
 COMMENTS = {
     "id": "ORG: UUIDv7 identifier",
@@ -93,7 +118,7 @@ COMMENTS = {
     "legal_hold": "AUD: true while a legal hold exists; deletion is refused",
     "created_at": "AUD: upload time",
     "scanned_at": "AUD: time of the scan verdict",
-    "deleted_at": "AUD: time the bytes were deleted from object storage",
+    "deleted_at": "AUD: time this row stopped using the bytes (see bytes_releasable)",
 }
 
 ORG = "org_id = (SELECT ops.current_org())"
@@ -104,10 +129,15 @@ def upgrade() -> None:
     op.execute("COMMENT ON SCHEMA storage IS 'Vault: metadata for object storage (ADR 0014)'")
     op.execute("REVOKE ALL ON SCHEMA storage FROM PUBLIC")
     op.execute(TABLE)
+    op.execute(RELEASE_CHECK)
     for column, comment in COMMENTS.items():
         quoted = comment.replace("'", "''")
         op.execute(f"COMMENT ON COLUMN storage.stored_object.{column} IS '{quoted}'")
 
+    op.execute(
+        f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{GUARD}') "  # noqa: S608 - constant role name
+        f"THEN CREATE ROLE {GUARD} NOLOGIN; END IF; END $$"
+    )
     op.execute("REVOKE EXECUTE ON FUNCTION storage.keep_identity() FROM PUBLIC")
     op.execute("GRANT USAGE ON SCHEMA storage TO utinix_api, utinix_worker")
     op.execute("GRANT SELECT, INSERT ON storage.stored_object TO utinix_api, utinix_worker")
@@ -129,7 +159,9 @@ def upgrade() -> None:
     )
     op.execute(
         "CREATE POLICY object_worker_insert ON storage.stored_object FOR INSERT "
-        f"TO utinix_worker WITH CHECK ({ORG})"
+        f"TO utinix_worker WITH CHECK ({ORG} AND ("
+        "(bucket = 'ut-quarantine' AND scan_status = 'pending') "
+        "OR bucket IN ('ut-derived', 'ut-artifacts') OR (SELECT ops.has_role('scanner'))))"
     )
     op.execute(
         "CREATE POLICY object_worker_update ON storage.stored_object FOR UPDATE "
@@ -139,6 +171,20 @@ def upgrade() -> None:
         "CREATE POLICY object_legal_hold ON storage.stored_object FOR UPDATE TO utinix_api "
         f"USING ({ORG} AND (SELECT ops.has_role('security_admin'))) WITH CHECK ({ORG})"
     )
+
+    # The release check reads only bucket, key, deleted_at and legal_hold, across orgs.
+    op.execute(f"GRANT USAGE ON SCHEMA storage TO {GUARD}")
+    op.execute(
+        f"GRANT SELECT (bucket, object_key, deleted_at, legal_hold) ON storage.stored_object "
+        f"TO {GUARD}"
+    )
+    op.execute(
+        f"CREATE POLICY object_release_check ON storage.stored_object FOR SELECT TO {GUARD} "
+        "USING (true)"
+    )
+    op.execute(f"ALTER FUNCTION storage.bytes_releasable(text, text) OWNER TO {GUARD}")
+    op.execute("REVOKE ALL ON FUNCTION storage.bytes_releasable(text, text) FROM PUBLIC")
+    op.execute("GRANT EXECUTE ON FUNCTION storage.bytes_releasable(text, text) TO utinix_worker")
 
 
 def downgrade() -> None:
