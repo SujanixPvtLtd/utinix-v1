@@ -15,6 +15,11 @@ dependencies = [
     "pydantic>=2.9",
     "pyyaml>=6.0",    # MIT. Cortex catalogue.
     "uvicorn>=0.32",
+    # Vault only (import wall below). Licences: SQLAlchemy MIT, Alembic MIT,
+    # psycopg LGPL-3.0 (unmodified library; plan 03 section 3 stack default).
+    "sqlalchemy[asyncio]>=2.0.36",
+    "psycopg[binary]>=3.2.3",
+    "alembic>=1.16",
 ]
 
 [project.scripts]
@@ -31,6 +36,7 @@ dev = [
     "openapi-spec-validator>=0.7",
     "types-pyyaml>=6.0",
     "types-jsonschema>=4.23",
+    "testcontainers[postgres]>=4.9",  # Apache-2.0; integration tests only
 ]
 
 [build-system]
@@ -158,5 +164,14 @@ source_modules = [
 forbidden_modules = ["opentelemetry", "prometheus_client"]
 allow_indirect_imports = true  # going through utinix.pulse is the point
 
-# One more wall is added by its owner when the dependency first arrives (see backend/AGENTS.md):
-#   - only utinix.vault may import sqlalchemy / psycopg        (Vault, Indra)
+[[tool.importlinter.contracts]]
+id = "vault-owns-the-driver"
+name = "Only vault imports the database driver, the ORM and Alembic"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.lens",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
+    "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["sqlalchemy", "psycopg", "alembic"]
