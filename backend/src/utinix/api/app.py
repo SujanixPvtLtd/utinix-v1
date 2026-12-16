@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, FastAPI
 
 from utinix import __version__
-from utinix.pulse import PulseSettings, TelemetryMiddleware, configure
+from utinix.api.chat import router as chat_router
+from utinix.api.wiring import ChatServices
+from utinix.pulse import TelemetryMiddleware
 
 health = APIRouter()
 
@@ -22,7 +24,7 @@ async def get_admin_health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
-def create_app() -> FastAPI:
+def create_app(chat: ChatServices | None = None) -> FastAPI:
     app = FastAPI(
         title="Utinix AI",
         version=__version__,
@@ -41,13 +43,7 @@ def create_app() -> FastAPI:
         },
     )
     app.include_router(health)
+    app.include_router(chat_router)
+    app.state.chat = chat  # None: the chat endpoint answers 503
     app.add_middleware(TelemetryMiddleware)
     return app
-
-
-def main() -> None:
-    import uvicorn  # noqa: PLC0415 - only needed when run as a script
-
-    configure(PulseSettings.from_env("utinix-api", __version__))
-    # log_config=None keeps Pulse's logging; the access log would print query strings.
-    uvicorn.run(create_app(), host="127.0.0.1", port=8000, log_config=None, access_log=False)
