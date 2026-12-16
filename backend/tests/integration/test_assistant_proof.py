@@ -63,11 +63,14 @@ def seed(conn: Connection, passed: bool) -> tuple[uuid.UUID, uuid.UUID]:
     return version, check
 
 
-def change_request(conn: Connection, applied: bool) -> uuid.UUID:
+def change_request(
+    conn: Connection, applied: bool, version: uuid.UUID, kind: str = "assistant_promotion"
+) -> uuid.UUID:
     act(conn, "utinix_api", OWNER, ["assistant_owner"])
     cr = scalar(conn, "INSERT INTO governance.change_request (org_id, kind, target_ref, diff, "
-        "proposer_id, reason, required) VALUES (:o, 'assistant_promotion', 'assistant.hr', "
-        "'{\"after\": 1}', :u, 'Promote v1', :req) RETURNING id", o=ORG, u=OWNER,
+        "proposer_id, reason, required) VALUES (:o, :k, 'assistant.hr', "
+        ":d, :u, 'Promote v1', :req) RETURNING id", o=ORG, u=OWNER, k=kind,
+        d=json.dumps({"after": str(version)}),
         req=json.dumps([{"role": "platform_admin", "count": 1}]))  # fmt: skip
     if applied:
         act(conn, "utinix_api", OTHER, ["platform_admin"])
@@ -89,7 +92,7 @@ def release(conn: Connection, version: uuid.UUID, check: uuid.UUID, cr: uuid.UUI
 
 def test_release_with_passing_check_and_applied_change(conn: Connection) -> None:
     version, check = seed(conn, passed=True)
-    release(conn, version, check, change_request(conn, applied=True))
+    release(conn, version, check, change_request(conn, applied=True, version=version))
     released = conn.execute(
         text("SELECT released_at FROM assistant.assistant_version WHERE id = :v"), {"v": version}
     ).scalar_one()
@@ -98,21 +101,21 @@ def test_release_with_passing_check_and_applied_change(conn: Connection) -> None
 
 def test_failed_gate_blocks_release(conn: Connection) -> None:
     version, check = seed(conn, passed=False)
-    cr = change_request(conn, applied=True)
+    cr = change_request(conn, applied=True, version=version)
     with pytest.raises(DBAPIError, match="passing release check"):
         release(conn, version, check, cr)
 
 
 def test_unapplied_change_request_blocks_release(conn: Connection) -> None:
     version, check = seed(conn, passed=True)
-    cr = change_request(conn, applied=False)
+    cr = change_request(conn, applied=False, version=version)
     with pytest.raises(DBAPIError, match="applied change request"):
         release(conn, version, check, cr)
 
 
 def test_released_version_is_immutable(conn: Connection) -> None:
     version, check = seed(conn, passed=True)
-    release(conn, version, check, change_request(conn, applied=True))
+    release(conn, version, check, change_request(conn, applied=True, version=version))
     with pytest.raises(DBAPIError, match="immutable"):
         conn.execute(
             text("UPDATE assistant.assistant_version SET config = '{}' WHERE id = :v"),
@@ -136,3 +139,13 @@ def test_members_see_only_published_assistants(conn: Connection) -> None:
     act(conn, "utinix_api", OTHER, ["member"])
     assert scalar(conn, "SELECT count(*) FROM assistant.assistant") == 0
     assert scalar(conn, "SELECT count(*) FROM assistant.eval_run") == 0
+
+
+@pytest.mark.parametrize("kind", ["assistant_promotion", "release_gate"])
+def test_an_unrelated_applied_change_does_not_release(conn: Connection, kind: str) -> None:
+    version, check = seed(conn, passed=True)
+    other_version = uuid.uuid4()  # approval for another version, or another kind of change
+    target = version if kind == "release_gate" else other_version
+    cr = change_request(conn, applied=True, version=target, kind=kind)
+    with pytest.raises(DBAPIError, match="applied change request"):
+        release(conn, version, check, cr)

@@ -133,3 +133,34 @@ def test_admin_cannot_approve_in_a_role_they_do_not_hold(conn: Connection) -> No
                  "approver_id, role, decision) VALUES (:c, :o, :u, 'platform_admin', 'approve')"),
             {"c": cr, "o": ORG, "u": APPROVER},
         )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "required",
+    [
+        [{"role": "platform_admin", "count": 0}],
+        [{"role": "member", "count": 1}],
+        [{"role": "platform_admin"}],
+        [],
+    ],
+)
+def test_proposer_cannot_waive_the_approvals(conn: Connection, required: object) -> None:
+    as_user(conn, PROPOSER, ["platform_admin"])
+    with pytest.raises(DBAPIError, match="check constraint"):
+        conn.execute(
+            text("INSERT INTO governance.change_request (org_id, kind, target_ref, diff, "
+                 "proposer_id, reason, required) VALUES (:o, 'release_gate', "
+                 "'proof.release_gate_pct', '{\"after\": 0}', :p, 'x', :r)"),
+            {"o": ORG, "p": PROPOSER, "r": json.dumps(required)},
+        )  # fmt: skip
+
+
+def test_a_closed_request_is_never_reopened(conn: Connection) -> None:
+    cr = propose(conn)
+    conn.execute(
+        text("UPDATE governance.change_request SET status = 'rejected' WHERE id = :c"), {"c": cr}
+    )
+    reopened = conn.execute(
+        text("UPDATE governance.change_request SET status = 'pending' WHERE id = :c"), {"c": cr}
+    )
+    assert reopened.rowcount == 0
