@@ -27,6 +27,13 @@ CREATE TABLE audit.tool_call_audit (
 ) PARTITION BY RANGE (at);
 CREATE TABLE audit.tool_call_audit_default PARTITION OF audit.tool_call_audit DEFAULT;
 CREATE INDEX tool_call_audit_run ON audit.tool_call_audit (org_id, run_id, at);
+CREATE FUNCTION audit.check_row_time() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM audit.check_event_time(NEW.at);
+    RETURN NEW;
+END $$;
+CREATE TRIGGER tool_call_time BEFORE INSERT ON audit.tool_call_audit
+    FOR EACH ROW EXECUTE FUNCTION audit.check_row_time();
 CREATE TRIGGER tool_call_append_only BEFORE UPDATE OR DELETE ON audit.tool_call_audit
     FOR EACH ROW EXECUTE FUNCTION audit.refuse_change();
 CREATE TRIGGER tool_call_no_truncate BEFORE TRUNCATE ON audit.tool_call_audit
@@ -81,3 +88,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     _swap_allow_list(NEW_LIST, OLD_LIST)
     op.execute("DROP TABLE audit.tool_call_audit")
+    op.execute("DROP FUNCTION audit.check_row_time()")

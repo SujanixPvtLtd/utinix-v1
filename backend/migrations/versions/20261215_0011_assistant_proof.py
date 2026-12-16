@@ -95,7 +95,8 @@ ALTER TABLE assistant.assistant_version ADD FOREIGN KEY (release_check_id)
 CREATE TRIGGER assistant_updated_at BEFORE UPDATE ON assistant.assistant
     FOR EACH ROW EXECUTE FUNCTION ops.set_updated_at();
 
--- AD-AS-11: released only with a passing check for this very version and an applied ChangeRequest.
+-- AD-AS-11: released only with a passing check for this very version and an applied
+-- ChangeRequest of kind 'assistant_promotion' whose diff.after is this version's id.
 CREATE FUNCTION assistant.guard_release() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status = 'released' AND OLD.status IS DISTINCT FROM 'released' THEN
@@ -103,7 +104,9 @@ BEGIN
             SELECT 1 FROM assistant.release_check rc
               JOIN governance.change_request cr ON cr.id = rc.change_request_id
              WHERE rc.id = NEW.release_check_id AND rc.assistant_version_id = NEW.id
-               AND rc.passed AND cr.status = 'applied') THEN
+               AND rc.passed AND cr.status = 'applied' AND cr.org_id = NEW.org_id
+               -- the approval is for promoting this very version, not any applied change
+               AND cr.kind = 'assistant_promotion' AND cr.diff->>'after' = NEW.id::text) THEN
             RAISE EXCEPTION USING ERRCODE = '42501',
                 MESSAGE = 'release needs a passing release check and an applied change request';
         END IF;
