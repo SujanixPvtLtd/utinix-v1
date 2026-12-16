@@ -33,15 +33,17 @@ from utinix.api.dev_identity import Principal
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import ChatAlias, Message, OutputSchema, TextDelta
 from utinix.cortex.ports import EmbedderPort, RerankerPort
-from utinix.vault.ports import RetrievalPort, RetrievalScope
+from utinix.vault.ports import AuditEvent, AuditRepository, RetrievalPort, RetrievalScope
 from utinix.weave import (
     Answered,
+    AuditSink,
     Citation,
     EvidenceChunk,
     GenToken,
     Lane,
     LaneDecision,
     ModelOutput,
+    RefusalType,
     VerificationResult,
     WeavePorts,
     verify_citations,
@@ -384,12 +386,104 @@ class WeaveQuoteVerifier:
         return verify_citations(list(citations), list(evidence))
 
 
+@dataclass
+class VaultAuditSink:
+    """Weave ``AuditSink`` -> Vault ``AuditRepository`` (CO-10, I-11).
+
+    One AuditEvent per FSM transition, bound to a per-request ``org_id`` and
+    ``request_id``. Values stay in the audit-safe shape (codes, ids, ints) — the
+    user's query never reaches here (I-1). An ``AuditRepository.record`` that
+    raises is logged and swallowed: a lost audit row must not abort the answer
+    the user is already watching stream in (P0 trade-off; a PR-#55 gap row).
+    """
+
+    repo: AuditRepository
+    org_id: UUID
+    request_id: UUID
+
+    async def record_started(self, *, chat_id: UUID, message_id: UUID, actor_hmac: str) -> None:
+        await self._record(
+            action="chat.answer.started",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={"chat_id": str(chat_id)},
+        )
+
+    async def record_answered(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        quote_count: int,
+        output_tokens: int,
+    ) -> None:
+        await self._record(
+            action="chat.answer.answered",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "quote_count": quote_count,
+                "output_tokens": output_tokens,
+            },
+        )
+
+    async def record_refused(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        refusal_type: RefusalType,
+    ) -> None:
+        await self._record(
+            action="chat.answer.refused",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "refusal_type": refusal_type.value,
+            },
+        )
+
+    async def _record(
+        self,
+        *,
+        action: str,
+        actor_hmac: str,
+        object_id: str,
+        details: Mapping[str, str | int | bool | None],
+    ) -> None:
+        try:
+            event = AuditEvent(
+                org_id=self.org_id,
+                action=action,
+                object_type="chat.message",
+                outcome="success",
+                actor_kind="user",
+                actor_hmac=actor_hmac,
+                object_id=object_id,
+                request_id=self.request_id,
+                details=details,
+            )
+            await self.repo.record(event)
+        except Exception:  # noqa: BLE001 - audit must never abort the answer (I-11 P0 trade-off)
+            _log.exception("audit_record_failed", extra={"utinix.audit.action": action})
+
+
 # ---------------------------------------------------------------------------- per-request bundle
 
 
 @dataclass
 class ChatServices:
-    """Everything the chat endpoint needs, built once at startup by ``utinix_server.main``."""
+    """Everything the chat endpoint needs, built once at startup by ``utinix_server.main``.
+
+    ``audit`` is optional only in tests that build a ``ChatServices`` without Vault; a real
+    deployment must supply the ``AuditRepository`` that writes to ``utinix_audit`` (I-11).
+    When it is ``None``, ``ports_for`` falls back to a drop-everything sink and logs once per
+    request so the gap is visible in Pulse.
+    """
 
     principal: Principal | None
     gateway: GatewayPort
@@ -398,6 +492,7 @@ class ChatServices:
     reranker: RerankerPort
     sources: SourceLookup
     hmac_key: bytes = field(repr=False)
+    audit: AuditRepository | None = None
     clock: Clock = field(default_factory=UtcClock)
 
     def caller_for(self, principal: Principal) -> Caller:
@@ -406,8 +501,24 @@ class ChatServices:
     def user_hash(self, principal: Principal) -> bytes:
         return hmac.new(self.hmac_key, principal.user_id.encode(), hashlib.sha256).digest()
 
-    def ports_for(self, principal: Principal) -> WeavePorts:
+    def actor_hmac(self, principal: Principal) -> str:
+        """URL-safe base64 of the keyed hash of ``user_id`` — AuditEvent's ``actor_hmac`` (I-1)."""
+        import base64  # noqa: PLC0415
+
+        return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
+
+    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
         caller = self.caller_for(principal)
+        audit_sink: AuditSink
+        if self.audit is not None:
+            audit_sink = VaultAuditSink(
+                repo=self.audit, org_id=principal.org_id, request_id=request_id
+            )
+        else:
+            from utinix.weave.fakes import NoopAuditSink  # noqa: PLC0415
+
+            _log.warning("chat.audit_sink.missing", extra={"utinix.request_id": str(request_id)})
+            audit_sink = NoopAuditSink()
         return WeavePorts(
             classifier=GatewayLaneClassifier(self.gateway, caller),
             retriever=VaultRetriever(
@@ -421,4 +532,5 @@ class ChatServices:
             generator=GatewayGenerator(self.gateway, caller),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
+            audit=audit_sink,
         )

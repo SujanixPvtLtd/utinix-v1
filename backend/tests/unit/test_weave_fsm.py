@@ -34,6 +34,7 @@ from utinix.weave.api import (
     WeavePorts,
 )
 from utinix.weave.fakes import (
+    FakeAuditSink,
     FakeClock,
     FakeGenerator,
     FakeLaneClassifier,
@@ -161,6 +162,7 @@ async def test_fsm_port_failure_emits_error_then_completed_refused() -> None:
         generator=FakeGenerator(),
         verifier=FakeQuoteVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
     )
     req = make_request(lane_override=Lane.POLICY)
 
@@ -268,6 +270,7 @@ async def test_fsm_citation_emits_original_chunk_span() -> None:
         ),
         verifier=_StaticVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
     )
     req = make_request(lane_override=Lane.POLICY)
 
@@ -337,6 +340,7 @@ async def test_fsm_seq_monotonic_through_overlap() -> None:
         generator=FakeGenerator(token_batches=[tokens_for("abc")], outputs=[good_output()]),
         verifier=FakeQuoteVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
     )
     req = make_request(lane_override=Lane.POLICY)
 
@@ -377,6 +381,7 @@ async def test_fsm_out_of_scope_refuses_without_retrieval() -> None:
         generator=FakeGenerator(),
         verifier=FakeQuoteVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
     )
     req = make_request()
 
@@ -419,6 +424,7 @@ async def test_fsm_gateway_failure_becomes_error_event() -> None:
         generator=cast("FakeGenerator", _OverloadedGenerator()),
         verifier=FakeQuoteVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
     )
     events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
     errors = [e for e in events if isinstance(e, ErrorEvent)]
@@ -443,6 +449,7 @@ async def test_fsm_other_errors_are_reraised() -> None:
         generator=cast("FakeGenerator", _Broken()),
         verifier=FakeQuoteVerifier(),
         clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
     )
     with pytest.raises(KeyError):
         _ = [e async for e in run_chat_answer(request=make_request(), ports=ports)]

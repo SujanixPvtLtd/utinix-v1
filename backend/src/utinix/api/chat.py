@@ -75,15 +75,19 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     except (ValueError, ValidationError):
         return problem(400, "invalid_request", "The chat id or the message is not valid")
 
+    message_id = uuid4()
     answer = ChatAnswerRequest(
-        message_id=uuid4(),
+        message_id=message_id,
         chat_id=chat,
         thread_id=chat,
         query=body.content,
         user_hash=services.user_hash(principal),
+        actor_hmac=services.actor_hmac(principal),
         groups=principal.groups,
     )
-    events = run_chat_answer(request=answer, ports=services.ports_for(principal))
+    events = run_chat_answer(
+        request=answer, ports=services.ports_for(principal, request_id=message_id)
+    )
     return StreamingResponse(
         _frames(events),
         media_type="text/event-stream",
