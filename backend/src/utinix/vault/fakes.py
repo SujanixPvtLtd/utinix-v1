@@ -11,19 +11,26 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
+from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
     RRF_K,
+    AssistantReply,
     AuditEvent,
+    ChatSummary,
     GatewayRequestRow,
+    MessageRef,
     NewChunk,
+    Requester,
     RetrievalScope,
     RetrievedChunk,
+    StoredMessage,
     ToolCall,
     require_aware,
+    require_masked,
     validate_new_chunks,
 )
 
@@ -192,3 +199,103 @@ class FakeAuditRepository:
         if self.broken:
             raise ConnectionError("audit store down")
         self.tool_calls.append(call)
+
+
+@dataclass
+class _FakeChat:
+    owner: Requester
+    title: MaskedText | None
+    pinned: bool = False
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    deleted: bool = False
+    messages: list[StoredMessage] = field(default_factory=list[StoredMessage])
+
+
+@dataclass
+class FakeConversations:
+    """Implements `ChatRepository` and `MessageRepository` in memory, with the adapter's rules:
+    only `MaskedText`, a user sees only their own chats, refusals need a reason."""
+
+    chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
+    ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
+
+    def _chat(self, who: Requester, chat_id: UUID) -> _FakeChat:
+        chat = self.chats.get(chat_id)
+        if chat is None or chat.owner != who or chat.deleted:
+            raise LookupError("chat not found for this user")
+        return chat
+
+    async def create(self, who: Requester, title: MaskedText | None = None) -> UUID:
+        if title is not None:
+            require_masked(title, "chat title")
+        chat_id = uuid.uuid4()
+        self.chats[chat_id] = _FakeChat(who, title)
+        return chat_id
+
+    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
+        mine = [(i, c) for i, c in self.chats.items() if c.owner == who and not c.deleted]
+        mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)
+        return [ChatSummary(i, c.title, c.pinned, c.updated_at) for i, c in mine[:limit]]
+
+    async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
+        require_masked(title, "chat title")
+        return self._set(who, chat_id, title=title)
+
+    async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool:
+        return self._set(who, chat_id, pinned=pinned)
+
+    async def delete(self, who: Requester, chat_id: UUID) -> bool:
+        return self._set(who, chat_id, deleted=True)
+
+    def _set(self, who: Requester, chat_id: UUID, **changes: object) -> bool:
+        try:
+            chat = self._chat(who, chat_id)
+        except LookupError:
+            return False
+        for name, value in changes.items():
+            setattr(chat, name, value)
+        return True
+
+    async def add_user_message(
+        self, who: Requester, chat_id: UUID, text: MaskedText, request_id: UUID | None = None
+    ) -> MessageRef:
+        require_masked(text, "message text")
+        return self._append(who, chat_id, StoredMessage(self._ref(), "user", text, None, None, ()))
+
+    async def add_reply(
+        self, who: Requester, chat_id: UUID, reply: AssistantReply, request_id: UUID | None = None
+    ) -> MessageRef:
+        stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
+                               reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+        return self._append(who, chat_id, stored)
+
+    async def history(self, who: Requester, chat_id: UUID, limit: int = 200) -> list[StoredMessage]:
+        try:
+            return self._chat(who, chat_id).messages[:limit]
+        except LookupError:
+            return []
+
+    async def rate(
+        self,
+        who: Requester,
+        message: MessageRef,
+        rating: Literal["up", "down"],
+        reason: str | None = None,
+        comment: MaskedText | None = None,
+    ) -> None:
+        if comment is not None:
+            require_masked(comment, "feedback comment")
+        mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
+        if message not in mine:
+            raise LookupError("message not found for this user")
+        self.ratings[(message.id, who.user_id)] = rating
+
+    @staticmethod
+    def _ref() -> MessageRef:
+        return MessageRef(uuid.uuid4(), datetime.now(UTC))
+
+    def _append(self, who: Requester, chat_id: UUID, message: StoredMessage) -> MessageRef:
+        chat = self._chat(who, chat_id)
+        chat.messages.append(message)
+        chat.updated_at = message.ref.created_at
+        return message.ref
