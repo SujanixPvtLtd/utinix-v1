@@ -85,6 +85,19 @@
         "status": "Pending review",
         "person": "Priya Sen"
       }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
+      }
     ]
   },
   "bill": {
@@ -166,6 +179,19 @@
         "note": "Nov 2 · Published v2",
         "status": "Live",
         "person": "Rina Mondal"
+      }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
       }
     ]
   },
@@ -249,6 +275,19 @@
         "status": "Live",
         "person": "Tapas Dutta"
       }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
+      }
     ]
   },
   "tender": {
@@ -331,6 +370,19 @@
         "status": "Pending review",
         "person": "Vikram Rao"
       }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
+      }
     ]
   },
   "outage": {
@@ -412,6 +464,19 @@
         "note": "Dec 8 · New collection",
         "status": "Pending review",
         "person": "Tapas Dutta"
+      }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
       }
     ]
   },
@@ -496,6 +561,19 @@
         "status": "Live",
         "person": "Meera Pillai"
       }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
+      }
     ]
   },
   "hr": {
@@ -579,6 +657,19 @@
         "status": "Live",
         "person": "Imran Sheikh"
       }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
+      }
     ]
   },
   "itsd": {
@@ -660,6 +751,19 @@
         "note": "Dec 10 · Published v9",
         "status": "Live",
         "person": "Arjun Kumar"
+      }
+    ],
+    "instructions": "Answer only from the knowledge base. Do not invent refunds or commitments. Escalate billing disputes to a supervisor.",
+    "usedByAgents": [
+      {
+        "id": "ag1",
+        "agent": "Arrears follow-up",
+        "status": "Active"
+      },
+      {
+        "id": "ag2",
+        "agent": "Exception queue triage",
+        "status": "Active"
       }
     ]
   }

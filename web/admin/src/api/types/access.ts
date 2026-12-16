@@ -258,6 +258,14 @@ export interface RequestsSummary {
   items5: ListItem[];
 }
 
+/** A row of the "Requests" list on Users & access › Requests. */
+export interface RequestsRow {
+  id: string;
+  label: string;
+  note: string;
+  person: string;
+}
+
 /** Everything Users & access › Sessions & devices shows apart from its tables. */
 export interface SessionsSummary {
   stats: Stat[];

@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "id": "req-1",
+      "label": "Connector access",
+      "note": "Rina Mondal �� Revenue �� 1h ago",
+      "person": "Rina Mondal"
+    },
+    {
+      "id": "req-2",
+      "label": "Publish assistant",
+      "note": "Vikram Rao �� Finance �� 3h ago",
+      "person": "Vikram Rao"
+    },
+    {
+      "id": "req-3",
+      "label": "Limit increase",
+      "note": "Meera Pillai �� Customer Care �� Yesterday",
+      "person": "Meera Pillai"
+    },
+    {
+      "id": "req-4",
+      "label": "Assistant access",
+      "note": "Tapas Dutta �� Operations �� Yesterday",
+      "person": "Tapas Dutta"
+    },
+    {
+      "id": "req-5",
+      "label": "New MCP server",
+      "note": "Priya Sen �� Commercial �� Dec 9",
+      "person": "Priya Sen"
+    }
+  ],
+  "total": 5
+}

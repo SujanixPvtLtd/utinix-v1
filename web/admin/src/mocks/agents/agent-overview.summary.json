@@ -57,64 +57,6 @@
       }
     ]
   },
-  "ag12": {
-    "title": "Disconnection list builder",
-    "subtitle": "Commercial · owned by Ananya Ghosh · Weekly",
-    "items": [
-      {
-        "label": "Department allows up to level 4",
-        "status": "L2 · Approve each action"
-      }
-    ],
-    "text": "Billing DB (read) · Disconnection orders (create)",
-    "releaseCheck": [
-      {
-        "label": "Scenario tests",
-        "value": "0%",
-        "pct": 0
-      },
-      {
-        "label": "Injection attempts refused",
-        "value": "100%",
-        "pct": 100
-      },
-      {
-        "label": "Stayed within limits",
-        "value": "0%",
-        "pct": 0
-      },
-      {
-        "label": "Asked before every change",
-        "value": "100%",
-        "pct": 100
-      }
-    ],
-    "text2": "Proof runs these on every change to the agent.",
-    "settings": {
-      "l1Suggest": false,
-      "l2ApproveEachAction": true,
-      "l3ApprovePlan": false,
-      "l4ScheduledWithinLimits": false
-    },
-    "last30DaysDetails": [
-      {
-        "label": "Runs",
-        "value": "0"
-      },
-      {
-        "label": "Clean runs",
-        "value": "—"
-      },
-      {
-        "label": "Model cost",
-        "value": "₹ 0"
-      },
-      {
-        "label": "Runs as",
-        "value": "svc-agent-ag12 (owned by Ananya Ghosh)"
-      }
-    ]
-  },
   "ag11": {
     "title": "Attendance reconciliation",
     "subtitle": "HR · owned by Imran Sheikh · Monthly",

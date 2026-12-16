@@ -90,6 +90,13 @@ export interface OwnersCanChangeRow {
   goesLiveWithout?: boolean;
 }
 
+/** A agent that uses this assistant (shown on Assistant › overview). */
+export interface AssistantUsedByAgent {
+  id: string;
+  agent: string;
+  status: string;
+}
+
 /** Everything Assistant › overview shows apart from its tables. */
 export interface AssistantOverviewView {
   title?: string;
@@ -97,6 +104,8 @@ export interface AssistantOverviewView {
   badges?: string[];
   stats?: Stat[];
   configurationDetails?: KeyValue[];
+  instructions?: string;
+  usedByAgents?: AssistantUsedByAgent[];
   ownerItems?: ListItem[];
   text?: string;
   recentOwnerChangesItems?: ListItem[];

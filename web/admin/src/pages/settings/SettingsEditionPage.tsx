@@ -5,6 +5,7 @@ import * as api from "../../api/endpoints/settings";
 import { useApiQuery } from "../../api/hooks";
 import {
   ActionButton,
+  CapabilityGate,
   Columns,
   Inline,
   KeyValues,
@@ -53,8 +54,12 @@ export default function SettingsEditionPage() {
             <Panel>
               <KeyValues items={d.detailsDetails} />
               <Inline>
-                <ActionButton ep={api.contactSupport} label={"Contact support"} />
-                <ActionButton ep={api.askAboutSovereign} label={"Ask about Sovereign"} />
+                <CapabilityGate capability={"CONTACT_SUPPORT"}>
+                  <ActionButton ep={api.contactSupport} label={"Contact support"} />
+                </CapabilityGate>
+                <CapabilityGate capability={"ASK_ABOUT_SOVEREIGN"}>
+                  <ActionButton ep={api.askAboutSovereign} label={"Ask about Sovereign"} />
+                </CapabilityGate>
               </Inline>
             </Panel>
           </>

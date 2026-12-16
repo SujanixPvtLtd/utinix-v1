@@ -1,5 +1,5 @@
 // Guardrails › Maturity (/guardrails/maturity).
-// Data: guardrails.getMaturitySummary, guardrails.updateMaturitySettings.
+// Data: guardrails.getMaturitySummary.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
 import * as api from "../../api/endpoints/guardrails";
 import { useApiQuery } from "../../api/hooks";
@@ -28,20 +28,21 @@ export default function GuardrailsMaturityPage() {
             <PageHeader
               title={"Guardrail maturity"}
               subtitle={
-                "Five levels from absent to adaptive. A utility should not put AI in front of staff or consumers below level 3."
+                "Five levels from absent to adaptive. A utility should not put AI in front of staff or consumers below level 3. Read-only until the four-eyes ChangeRequest flow exists (I-9)."
               }
             />
             <MaturityLevels levels={d.maturityLevels} />
             <Split>
               <Section dense>
                 <Panel title={"Self-assessment"}>
-                  <Text muted>{"Tick what is true today. Updated live."}</Text>
+                  <Text muted>{"Indicative status only. Self-assessment values cannot be changed until an approved ChangeRequest flow exists."}</Text>
                   <SettingRow label={"Every request passes input and output checks in code"}>
                     <SettingCheck
                       ep={api.updateMaturitySettings}
                       field="everyRequestPassesInput"
                       value={d.settings.everyRequestPassesInput}
                       label={"Every request passes input and output checks in code"}
+                      disabled
                     />
                   </SettingRow>
                   <SettingRow label={"Indian identifiers are masked in prompts, answers and logs"}>
@@ -50,6 +51,7 @@ export default function GuardrailsMaturityPage() {
                       field="indianIdentifiersMaskedPrompts"
                       value={d.settings.indianIdentifiersMaskedPrompts}
                       label={"Indian identifiers are masked in prompts, answers and logs"}
+                      disabled
                     />
                   </SettingRow>
                   <SettingRow label={"Tools run as the signed-in person; writes need approval"}>
@@ -58,6 +60,7 @@ export default function GuardrailsMaturityPage() {
                       field="toolsRunSignedPerson"
                       value={d.settings.toolsRunSignedPerson}
                       label={"Tools run as the signed-in person; writes need approval"}
+                      disabled
                     />
                   </SettingRow>
                   <SettingRow label={"Every decision is logged with rule and version"}>
@@ -66,6 +69,7 @@ export default function GuardrailsMaturityPage() {
                       field="everyDecisionLoggedRule"
                       value={d.settings.everyDecisionLoggedRule}
                       label={"Every decision is logged with rule and version"}
+                      disabled
                     />
                   </SettingRow>
                   <SettingRow label={"Red-team suites run before every change"}>
@@ -74,6 +78,7 @@ export default function GuardrailsMaturityPage() {
                       field="redTeamSuitesRun"
                       value={d.settings.redTeamSuitesRun}
                       label={"Red-team suites run before every change"}
+                      disabled
                     />
                   </SettingRow>
                   <SettingRow label={"Drift and new threats feed back into rules monthly"}>
@@ -82,6 +87,7 @@ export default function GuardrailsMaturityPage() {
                       field="driftNewThreatsFeed"
                       value={d.settings.driftNewThreatsFeed}
                       label={"Drift and new threats feed back into rules monthly"}
+                      disabled
                     />
                   </SettingRow>
                   <Callout>

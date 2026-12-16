@@ -8,6 +8,8 @@ import type { UserHistoryRow } from "../../api/types/access";
 import type { Column } from "../../components";
 import {
   ActionButton,
+  CapabilityGate,
+  ConfirmButton,
   Crumbs,
   DataTable,
   ItemList,
@@ -39,9 +41,15 @@ export default function UserHistoryPage() {
               subtitle={d.subtitle}
               actions={
                 <>
-                  <ActionButton ep={api.signOutEverywhere5} params={{ userId: id }} label={"Sign out everywhere"} />
-                  <ActionButton ep={api.suspend5} params={{ userId: id }} label={"Suspend"} variant="danger" />
-                  <ActionButton ep={api.extendAccount3} params={{ userId: id }} label={"Extend account"} />
+                  <CapabilityGate capability={"SIGN_OUT_EVERYWHERE"}>
+                    <ConfirmButton ep={api.signOutEverywhere5} params={{ userId: id }} label={"Sign out everywhere"} variant="danger" confirm={"Sign out of every device for this user?"} />
+                  </CapabilityGate>
+                  <CapabilityGate capability={"SUSPEND_USER"}>
+                    <ConfirmButton ep={api.suspend5} params={{ userId: id }} label={"Suspend"} variant="danger" confirm={"Suspend this account?"} />
+                  </CapabilityGate>
+                  <CapabilityGate capability={"EXTEND_ACCOUNT"}>
+                    <ActionButton ep={api.extendAccount3} params={{ userId: id }} label={"Extend account"} />
+                  </CapabilityGate>
                 </>
               }
             />

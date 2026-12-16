@@ -43,12 +43,27 @@ export function defineEndpoint<R, B = undefined, P extends Record<string, string
   return meta;
 }
 
+export interface CallEndpointArgs<B, P extends Record<string, string>> {
+  params?: P;
+  body?: B;
+  query?: QueryParams;
+  /** Capture the ETag from a successful GET response into the cache. */
+  captureEtag?: boolean;
+  /** Send If-Match from the cache on mutating requests. */
+  useEtag?: boolean;
+  /** Cache key override for ETag lookup/storage. Defaults to the request path. */
+  etagKey?: string;
+}
+
 export function callEndpoint<R, B, P extends Record<string, string>>(
   ep: Endpoint<R, B, P>,
-  args: { params?: P; body?: B; query?: QueryParams } = {},
+  args: CallEndpointArgs<B, P> = {},
 ): Promise<R> {
   return apiFetch<R>(ep.method, buildPath(ep.path, args.params ?? {}), {
     ...(args.query ? { query: args.query } : {}),
     ...(args.body !== undefined ? { body: args.body } : {}),
+    ...(args.captureEtag !== undefined ? { captureEtag: args.captureEtag } : {}),
+    ...(args.useEtag !== undefined ? { useEtag: args.useEtag } : {}),
+    ...(args.etagKey !== undefined ? { etagKey: args.etagKey } : {}),
   });
 }

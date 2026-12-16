@@ -3,5 +3,8 @@ packages:
   - admin
   - shared
   - design
+# msw is kept for local demo mock builds only (VITE_API_MOCKS). It must never ship in a production
+# bundle (see the CI dist/ check). Exemption recorded 2026-12-16; review for removal by 2027-06-16
+# once the admin layers replace the mock server.
 minimumReleaseAgeExclude:
   - msw@3.0.11

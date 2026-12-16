@@ -49,7 +49,7 @@ export default function AccessCreatePage() {
                 <Text muted>{"."}</Text>
               </Inline>
               <Panel>
-                <SettingCheck ep={api.updateCreateSettings} field="option" value={d.settings.option} label={"Option"} />
+                <SettingCheck ep={api.updateCreateSettings} field="option" value={d.settings.option} label={"Allow a local account for this person"} />
                 <Inline>
                   <Text bold>{"Staff without an office account"}</Text>
                   <Text muted>
@@ -62,7 +62,7 @@ export default function AccessCreatePage() {
                   ep={api.updateCreateSettings}
                   field="option2"
                   value={d.settings.option2}
-                  label={"Option"}
+                  label={"Contract or outsourced staff"}
                 />
                 <Inline>
                   <Text bold>{"Contract or outsourced staff"}</Text>
@@ -78,7 +78,7 @@ export default function AccessCreatePage() {
                   ep={api.updateCreateSettings}
                   field="option3"
                   value={d.settings.option3}
-                  label={"Option"}
+                  label={"Consultant or re-engaged officer"}
                 />
                 <Inline>
                   <Text bold>{"Consultant or re-engaged officer"}</Text>

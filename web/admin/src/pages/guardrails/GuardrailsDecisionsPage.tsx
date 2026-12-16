@@ -1,19 +1,28 @@
 // Guardrails › Decision log (/guardrails/decisions).
-// Data: guardrails.getDecisionsSummary, guardrails.updateDecisionsSettings, guardrails.listDecisions, guardrails.exportAction.
+// Data: guardrails.getDecisionsSummary, guardrails.listDecisions, guardrails.exportAction.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
 import * as api from "../../api/endpoints/guardrails";
 import { useApiQuery } from "../../api/hooks";
-import type { DecisionsRow } from "../../api/types/guardrails";
+import type { ListResponse } from "../../api/types/common";
+import type { DecisionsRow, DecisionsSummary } from "../../api/types/guardrails";
 import type { Column } from "../../components";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   ActionButton,
+  CapabilityGate,
   DataTable,
+  Inline,
+  Loading,
+  LoadError,
   Loadable,
   PageHeader,
   RichCell,
   Section,
+  SegmentFilter,
   SettingInput,
   SettingRow,
+  Text,
 } from "../../components";
 
 const colsDecisions: Column<DecisionsRow>[] = [
@@ -29,32 +38,66 @@ const colsDecisions: Column<DecisionsRow>[] = [
 export default function GuardrailsDecisionsPage() {
   const summary = useApiQuery(api.getDecisionsSummary);
   const qDecisions = useApiQuery(api.listDecisions);
+  const [decisionFilter, setDecisionFilter] = useState<string>("");
+
   return (
     <Section>
       <Loadable query={summary}>
-        {(d) => (
+        {(d: DecisionsSummary) => (
           <>
             <PageHeader
               title={"Decision log"}
               subtitle={
-                "Every guardrail decision with its reason, rule version and request ID. Kept 180 days in India."
+                "Every guardrail decision with its reason, rule version and request ID. Kept 180 days in India. Read-only until the four-eyes ChangeRequest flow exists (I-9)."
               }
               actions={
                 <>
-                  <ActionButton ep={api.exportAction} label={"Export"} />
+                  <CapabilityGate capability={"EXPORT"}>
+                    <ActionButton ep={api.exportAction} label={"Export"} />
+                  </CapabilityGate>
                 </>
               }
             />
-            <SettingRow label={"All Pass Redact Retry Block"}>
+            <Inline>
+              <SegmentFilter
+                options={["All", "Pass", "Redact", "Retry", "Block"]}
+                label={"Decision filter"}
+                value={decisionFilter || "All"}
+                onChange={(v) => { setDecisionFilter(v === "All" ? "" : v); }}
+              />
+            </Inline>
+            <SettingRow label={"Filter decisions"} note={"Read-only until the ChangeRequest flow exists."}>
               <SettingInput
                 ep={api.updateDecisionsSettings}
                 field="passRedactRetryBlock"
                 value={d.settings.passRedactRetryBlock}
-                label={"All Pass Redact Retry Block"}
+                label={"Filter decisions"}
                 placeholder={"Search request ID, assistant or reason"}
+                disabled
               />
             </SettingRow>
-            <DataTable query={qDecisions} columns={colsDecisions} />
+            <Text muted>
+              {"Guardrail decision settings cannot be changed from this page until an approved four-eyes ChangeRequest flow exists."}
+            </Text>
+            {qDecisions.isPending ? (
+              <Loading />
+            ) : qDecisions.isError ? (
+              <LoadError error={qDecisions.error} />
+            ) : (
+              <DataTable
+                query={
+                  {
+                    data: {
+                      items: decisionFilter
+                        ? qDecisions.data.items.filter((r) => r.decision === decisionFilter)
+                        : qDecisions.data.items,
+                      total: qDecisions.data.items.length,
+                    },
+                  } as unknown as UseQueryResult<ListResponse<DecisionsRow>>
+                }
+                columns={colsDecisions}
+              />
+            )}
           </>
         )}
       </Loadable>

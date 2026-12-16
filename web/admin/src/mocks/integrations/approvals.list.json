@@ -1,0 +1,37 @@
+{
+  "items": [
+    {
+      "id": "appr-1",
+      "title": "Save circular to e-Office",
+      "requestedBy": "Ananya Ghosh",
+      "through": "Letter and Circular Drafter",
+      "detail": "Circular COM/2026/119 draft v2 into Commercial / Outgoing",
+      "status": "Pending"
+    },
+    {
+      "id": "appr-2",
+      "title": "Send SMS to consumer",
+      "requestedBy": "Meera Pillai",
+      "through": "Call-Centre Assist",
+      "detail": "Your complaint 88412 is registered. A lineman will visit by 6 pm.",
+      "status": "Pending"
+    },
+    {
+      "id": "appr-3",
+      "title": "Create ticket",
+      "requestedBy": "Rina Mondal",
+      "through": "IT Service Desk",
+      "detail": "P3 VPN access for field tablet TAB-2231",
+      "status": "Pending"
+    },
+    {
+      "id": "appr-4",
+      "title": "Post bill adjustment request",
+      "requestedBy": "Priya Sen",
+      "through": "Bill Explainer",
+      "detail": "Consumer CN-token ₹ 1,240 arrears in 3 instalments",
+      "status": "Pending"
+    }
+  ],
+  "total": 4
+}

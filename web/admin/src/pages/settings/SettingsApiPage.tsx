@@ -7,6 +7,7 @@ import type { ApiRow } from "../../api/types/settings";
 import type { Column } from "../../components";
 import {
   ActionButton,
+  CapabilityGate,
   CodeBlock,
   DataTable,
   KeyValues,
@@ -44,7 +45,9 @@ export default function SettingsApiPage() {
               <KeyValues items={d.adminApiDetails} />
             </Panel>
             <DataTable query={qApi} columns={colsApi} />
-            <ActionButton ep={api.addWebhook} label={"Add webhook"} />
+            <CapabilityGate capability={"WEBHOOK"}>
+              <ActionButton ep={api.addWebhook} label={"Add webhook"} />
+            </CapabilityGate>
           </>
         )}
       </Loadable>

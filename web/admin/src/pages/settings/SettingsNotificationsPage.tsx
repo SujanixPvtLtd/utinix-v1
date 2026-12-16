@@ -5,7 +5,7 @@ import * as api from "../../api/endpoints/settings";
 import { useApiQuery } from "../../api/hooks";
 import type { NotificationsRow } from "../../api/types/settings";
 import type { Column } from "../../components";
-import { ActionButton, DataTable, PageHeader, RichCell, Section, SettingCheck } from "../../components";
+import { ActionButton, CapabilityGate, DataTable, PageHeader, RichCell, Section, SettingCheck } from "../../components";
 
 const colsNotifications: Column<NotificationsRow>[] = [
   { label: "Event", width: "52%", render: (r) => <RichCell text={r.event} /> },
@@ -41,7 +41,9 @@ export default function SettingsNotificationsPage() {
     <Section>
       <PageHeader title={"Notifications"} subtitle={"Where admin alerts go."} />
       <DataTable query={qNotifications} columns={colsNotifications} />
-      <ActionButton ep={api.save2} label={"Save"} variant="primary" />
+      <CapabilityGate capability={"SAVE_NOTIFICATIONS"}>
+        <ActionButton ep={api.save2} label={"Save"} variant="primary" />
+      </CapabilityGate>
     </Section>
   );
 }

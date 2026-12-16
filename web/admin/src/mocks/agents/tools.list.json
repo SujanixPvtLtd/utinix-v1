@@ -65,14 +65,6 @@
       "level4": "Save"
     },
     {
-      "id": "disconnection-orders",
-      "system": "Disconnection orders",
-      "level1": "Blocked",
-      "level2": "Blocked",
-      "level3": "Blocked",
-      "level4": "Blocked"
-    },
-    {
       "id": "payments",
       "system": "Payments",
       "level1": "Blocked",
@@ -89,5 +81,5 @@
       "level4": "No route"
     }
   ],
-  "total": 11
+  "total": 10
 }

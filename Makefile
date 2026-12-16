@@ -51,10 +51,14 @@ leak: ## Cross-group permission leak suite (gate: zero leaks)
 	$(UV) run pytest -m leak
 
 .PHONY: web-ci
-web-ci: ## Web typecheck, lint and build
+web-ci: ## Web typecheck, lint and build (mock code must never reach a production bundle)
 	$(PNPM) typecheck
 	$(PNPM) lint
 	$(PNPM) build
+	@if find dist -type f \( -iname "*msw*" -o -iname "*mock*" -o -iname "*mockserviceworker*" \) | grep -q .; then \
+	  echo "ERROR: dist/ contains mock artifacts (msw / mockServiceWorker / mock JSON); refusing to ship mocks" >&2; \
+	  exit 1; \
+	fi
 
 # ------------------------------------------------------------------ forge (model servers)
 CATALOGUE := deploy/cortex/catalogue.yaml

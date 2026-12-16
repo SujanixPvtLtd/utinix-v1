@@ -8,6 +8,7 @@ import type { Column } from "../../components";
 import {
   ActionButton,
   Callout,
+  CapabilityGate,
   Columns,
   DataTable,
   Field,
@@ -75,7 +76,9 @@ export default function SettingsBrandingPage() {
                       label={"Disclaimer under every answer"}
                     />
                   </Field>
-                  <ActionButton ep={api.saveBranding} label={"Save branding"} variant="primary" />
+                  <CapabilityGate capability={"SAVE_BRANDING"}>
+                    <ActionButton ep={api.saveBranding} label={"Save branding"} variant="primary" />
+                  </CapabilityGate>
                 </Panel>
               </Section>
               <Section dense>
@@ -91,7 +94,9 @@ export default function SettingsBrandingPage() {
             <Heading
               aside={
                 <>
-                  <ActionButton ep={api.createBanner} label={"New banner"} variant="primary" />
+                  <CapabilityGate capability={"CREATE_BRANDING"}>
+                    <ActionButton ep={api.createBanner} label={"New banner"} variant="primary" />
+                  </CapabilityGate>
                 </>
               }
             >

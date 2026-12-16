@@ -29,6 +29,7 @@ import type {
   SessionsSummary,
   SigninSettings,
   SigninSummary,
+  RequestsRow,
   TemplatesSummary,
   TesterSettings,
   TesterSummary,
@@ -754,27 +755,41 @@ export const getRequestsSummary = defineEndpoint<RequestsSummary>({
   usedBy: ["/access/requests"],
 });
 
-export const decline = defineEndpoint<ActionResult, ActionRequest>({
+export const listRequests = defineEndpoint<ListResponse<RequestsRow>>({
+  id: "access.listRequests",
+  method: "GET",
+  path: "/admin/v1/access/requests",
+  layer: "keystone",
+  kind: "list",
+  summary: 'Rows of the "Requests" table on Users & access › Requests.',
+  response: "ListResponse<RequestsRow>",
+  mock: "access/requests.list.json",
+  usedBy: ["/access/requests"],
+});
+
+export const decline = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
   id: "access.decline",
   method: "POST",
-  path: "/admin/v1/access/requests/actions/decline",
+  path: "/admin/v1/access/requests/{id}/actions/decline",
   layer: "keystone",
   kind: "action",
   summary: '"Decline" on Users & access › Requests.',
   response: "ActionResult",
   request: "ActionRequest",
+  pathParams: ["id"],
   usedBy: ["/access/requests"],
 });
 
-export const approve = defineEndpoint<ActionResult, ActionRequest>({
+export const approve = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
   id: "access.approve",
   method: "POST",
-  path: "/admin/v1/access/requests/actions/approve",
+  path: "/admin/v1/access/requests/{id}/actions/approve",
   layer: "keystone",
   kind: "action",
   summary: '"Approve" on Users & access › Requests.',
   response: "ActionResult",
   request: "ActionRequest",
+  pathParams: ["id"],
   usedBy: ["/access/requests"],
 });
 

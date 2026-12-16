@@ -7,6 +7,7 @@ import type { LegalHoldsRow, PersonalDataRequestsDpdpRow, RetentionRow } from ".
 import type { Column } from "../../components";
 import {
   ActionButton,
+  CapabilityGate,
   Columns,
   DataTable,
   Field,
@@ -23,6 +24,28 @@ import {
   Text,
 } from "../../components";
 
+/** Options per retention row. Audit logs stay at 180 days minimum (CERT-In); they are read-only here
+ *  until the four-eyes ChangeRequest flow exists (I-9). Other rows keep their own typed options so no
+ *  row can be set below its own minimum by free text. */
+function retentionOptions(r: RetentionRow): string[] {
+  switch (r.id) {
+    case "audit-log-guardrail-decisions":
+      return ["180 days", "1 year", "2 years", "7 years"];
+    case "archived-chats":
+      return ["1 year", "2 years", "7 years"];
+    case "active-chats":
+      return ["30 days", "Archive after 90 days", "1 year"];
+    case "uploaded-files-chats":
+      return ["30 days", "90 days", "1 year"];
+    case "traces-request-log":
+      return ["30 days", "90 days", "180 days"];
+    case "scheduled-task-results":
+      return ["30 days", "90 days", "1 year"];
+    default:
+      return [r.keep];
+  }
+}
+
 const colsRetention: Column<RetentionRow>[] = [
   { label: "Data", width: "34%", render: (r) => <RichCell text={r.data} bold /> },
   {
@@ -35,7 +58,8 @@ const colsRetention: Column<RetentionRow>[] = [
         field="keep"
         value={r.keep}
         label={"Keep for"}
-        options={["Archive after 90 days", "30 days", "1 year"]}
+        options={retentionOptions(r)}
+        disabled
       />
     ),
   },
@@ -77,12 +101,22 @@ export default function SettingsDataPage() {
                 </>
               }
             />
-            <Heading>{"Retention"}</Heading>
+            <Heading
+              aside={
+                <Text muted>
+                  {"Retention values are read-only until the four-eyes ChangeRequest flow exists (I-9). Audit logs are kept at least 180 days (CERT-In)."}
+                </Text>
+              }
+            >
+              {"Retention"}
+            </Heading>
             <DataTable query={qRetention} columns={colsRetention} />
             <Heading
               aside={
                 <>
-                  <ActionButton ep={api.createHold} label={"New hold"} />
+                  <CapabilityGate capability={"HOLD"}>
+                    <ActionButton ep={api.createHold} label={"New hold"} />
+                  </CapabilityGate>
                 </>
               }
             >
@@ -98,6 +132,7 @@ export default function SettingsDataPage() {
                     value={d.settings.peopleGroup}
                     label={"People or group"}
                     placeholder={"e.g. Procurement-CO"}
+                    disabled
                   />
                 </Field>
                 <Field label={"Keywords"}>
@@ -107,6 +142,7 @@ export default function SettingsDataPage() {
                     value={d.settings.keywords}
                     label={"Keywords"}
                     placeholder={"e.g. TD-77"}
+                    disabled
                   />
                 </Field>
                 <Field label={"Dates"}>
@@ -116,6 +152,7 @@ export default function SettingsDataPage() {
                     value={d.settings.dates}
                     label={"Dates"}
                     options={["Last 90 days", "Last 180 days"]}
+                    disabled
                   />
                 </Field>
               </Columns>
@@ -123,12 +160,16 @@ export default function SettingsDataPage() {
                 <Text muted>
                   {"Searches chats, files and tool calls. Needs two approvers; every search is logged."}
                 </Text>
-                <ActionButton ep={api.requestSearch} label={"Request search"} variant="primary" />
+                <CapabilityGate capability={"SEARCH"}>
+                  <ActionButton ep={api.requestSearch} label={"Request search"} variant="primary" />
+                </CapabilityGate>
               </Inline>
             </Panel>
             <Heading>{"Personal data requests (DPDP)"}</Heading>
             <DataTable query={qPersonalDataRequestsDpdp} columns={colsPersonalDataRequestsDpdp} />
-            <ActionButton ep={api.erasePersonData} label={"Erase a person’s data"} variant="danger" />
+            <CapabilityGate capability={"ERASE"}>
+              <ActionButton ep={api.erasePersonData} label={"Erase a person’s data"} variant="danger" />
+            </CapabilityGate>
           </>
         )}
       </Loadable>

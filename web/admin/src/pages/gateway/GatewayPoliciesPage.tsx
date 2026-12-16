@@ -1,5 +1,5 @@
 // AI gateway › Gateway policies (/gateway/policies).
-// Data: gateway.getPoliciesSummary, gateway.updatePoliciesSettings.
+// Data: gateway.getPoliciesSummary.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery } from "../../api/hooks";
@@ -13,6 +13,7 @@ import {
   SettingRow,
   SettingSelect,
   SettingSwitch,
+  Text,
 } from "../../components";
 
 export default function GatewayPoliciesPage() {
@@ -24,72 +25,79 @@ export default function GatewayPoliciesPage() {
           <>
             <PageHeader
               title={"Gateway policies"}
-              subtitle={"Limits and rules applied to every call, whichever app sends it."}
+              subtitle={"Limits and rules applied to every call, whichever app sends it. Read-only until the four-eyes ChangeRequest flow exists (I-9)."}
             />
             <Panel>
               <ItemList items={d.items} />
-              <SettingRow label={"Per-user rate limit"} note={"Requests per minute"}>
+              <SettingRow label={"Per-user rate limit"} note={"Requests per minute. Read-only until the ChangeRequest flow exists."}>
                 <SettingInput
                   ep={api.updatePoliciesSettings}
                   field="perUserRateLimit"
                   value={d.settings.perUserRateLimit}
                   label={"Per-user rate limit"}
+                  disabled
                 />
               </SettingRow>
-              <SettingRow label={"Maximum tokens per request"}>
+              <SettingRow label={"Maximum tokens per request"} note={"Read-only until the ChangeRequest flow exists."}>
                 <SettingInput
                   ep={api.updatePoliciesSettings}
                   field="maximumTokensPerRequest"
                   value={d.settings.maximumTokensPerRequest}
                   label={"Maximum tokens per request"}
+                  disabled
                 />
               </SettingRow>
-              <SettingRow label={"Store prompts in the request log"} note={"Masked by Shield before storage"}>
+              <SettingRow label={"Store prompts in the request log"} note={"Masked by Shield before storage. Read-only until the ChangeRequest flow exists."}>
                 <SettingSelect
                   ep={api.updatePoliciesSettings}
                   field="storePromptsRequestLog"
                   value={d.settings.storePromptsRequestLog}
                   label={"Store prompts in the request log"}
                   options={["Masked", "Metadata only", "Off"]}
+                  disabled
                 />
               </SettingRow>
-              <SettingRow label={"Keep request log for"} note={"CERT-In requires at least 180 days"}>
+              <SettingRow label={"Keep request log for"} note={"CERT-In requires at least 180 days. Read-only until the ChangeRequest flow exists."}>
                 <SettingSelect
                   ep={api.updatePoliciesSettings}
                   field="keepRequestLog"
                   value={d.settings.keepRequestLog}
                   label={"Keep request log for"}
                   options={["180 days", "1 year", "2 years"]}
+                  disabled
                 />
               </SettingRow>
-              <SettingRow label={"Block requests from unknown apps"} note={"Only apps with a key may call the gateway"}>
+              <SettingRow label={"Block requests from unknown apps"} note={"Only apps with a key may call the gateway. Read-only until the ChangeRequest flow exists."}>
                 <SettingSwitch
                   ep={api.updatePoliciesSettings}
                   field="blockRequestsUnknownApps"
                   value={d.settings.blockRequestsUnknownApps}
                   label={"Block requests from unknown apps"}
+                  disabled
                 />
               </SettingRow>
-              <SettingRow label={"IP allowlist"} note={"Only these internal ranges may reach the gateway"}>
+              <SettingRow label={"IP allowlist"} note={"Only these internal ranges may reach the gateway. Read-only until the ChangeRequest flow exists."}>
                 <SettingInput
                   ep={api.updatePoliciesSettings}
                   field="ipAllowlist"
                   value={d.settings.ipAllowlist}
                   label={"IP allowlist"}
+                  disabled
                 />
               </SettingRow>
-              <SettingRow label={"Maximum request size"} note={"Protects the gateway from runaway payloads"}>
+              <SettingRow label={"Maximum request size"} note={"Protects the gateway from runaway payloads. Read-only until the ChangeRequest flow exists."}>
                 <SettingSelect
                   ep={api.updatePoliciesSettings}
                   field="maximumRequestSize"
                   value={d.settings.maximumRequestSize}
                   label={"Maximum request size"}
                   options={["10 MB", "25 MB", "50 MB"]}
+                  disabled
                 />
               </SettingRow>
               <SettingRow
                 label={"Default guardrail profile for API apps"}
-                note={"Apps can be given a stricter profile on their key"}
+                note={"Apps can be given a stricter profile on their key. Read-only until the ChangeRequest flow exists."}
               >
                 <SettingSelect
                   ep={api.updatePoliciesSettings}
@@ -97,8 +105,12 @@ export default function GatewayPoliciesPage() {
                   value={d.settings.defaultGuardrailProfileApi}
                   label={"Default guardrail profile for API apps"}
                   options={["Standard (staff)", "Strict (consumer-facing)"]}
+                  disabled
                 />
               </SettingRow>
+              <Text muted>
+                {"Policy values cannot be changed from this page until an approved four-eyes ChangeRequest flow exists. Gateway policy changes are coordinated through Shield and Conduit."}
+              </Text>
             </Panel>
           </>
         )}

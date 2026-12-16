@@ -7,14 +7,26 @@ import { App } from "./App";
 import { NotifyProvider } from "./components";
 import { ColorModeProvider } from "./layout/colorMode";
 
+declare const __UTINIX_API_MOCKS__: boolean | undefined;
+
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing from index.html");
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
+function shouldRetry(failureCount: number, error: unknown): boolean {
+  if (failureCount >= 1) return false;
+  if (error && typeof error === "object" && "status" in error) {
+    const status = (error as { status?: unknown }).status;
+    if (status === 401 || status === 403 || status === 404) return false;
+  }
+  return true;
+}
 
-// Mocks are on in development unless VITE_API_MOCKS=false; production builds use the real API
-// unless built with VITE_API_MOCKS=true (for demos).
-const useMocks = import.meta.env.VITE_API_MOCKS === "true" || (import.meta.env.DEV && import.meta.env.VITE_API_MOCKS !== "false");
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetry } },
+});
+
+// Flag is computed once in vite.config.ts and injected as __UTINIX_API_MOCKS__.
+const useMocks = typeof __UTINIX_API_MOCKS__ === "boolean" ? __UTINIX_API_MOCKS__ : false;
 
 async function start() {
   if (useMocks) {

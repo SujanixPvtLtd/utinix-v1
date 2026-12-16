@@ -131,19 +131,7 @@
       "runs30d": "0",
       "cleanRuns": "—",
       "status": "Draft"
-    },
-    {
-      "id": "ag12",
-      "to": "/agent/ag12",
-      "agent": "Disconnection list builder",
-      "agentNote": "Weekly",
-      "department": "Commercial",
-      "owner": "Ananya Ghosh",
-      "autonomy": "L2 · Approve each action",
-      "runs30d": "0",
-      "cleanRuns": "—",
-      "status": "Blocked"
     }
   ],
-  "total": 12
+  "total": 11
 }

@@ -6,7 +6,6 @@ import { useApiQuery } from "../../api/hooks";
 import type { HighestLevelPerDepartmentRow, PolicyRow } from "../../api/types/agents";
 import type { Column } from "../../components";
 import {
-  ActionButton,
   Columns,
   DataTable,
   Heading,
@@ -16,7 +15,6 @@ import {
   Panel,
   RichCell,
   Section,
-  SettingCheck,
   SettingInput,
   SettingRow,
   Text,
@@ -30,58 +28,10 @@ const colsPolicy: Column<PolicyRow>[] = [
 
 const colsHighestLevelPerDepartment: Column<HighestLevelPerDepartmentRow>[] = [
   { label: "Department", width: "28%", render: (r) => <RichCell text={r.department} /> },
-  {
-    label: "L1",
-    align: "right",
-    render: (r) => (
-      <SettingCheck
-        ep={api.updateHighestLevelPerDepartment}
-        params={{ id: r.id }}
-        field="l1"
-        value={r.l1}
-        label={"L1"}
-      />
-    ),
-  },
-  {
-    label: "L2",
-    align: "right",
-    render: (r) => (
-      <SettingCheck
-        ep={api.updateHighestLevelPerDepartment}
-        params={{ id: r.id }}
-        field="l2"
-        value={r.l2}
-        label={"L2"}
-      />
-    ),
-  },
-  {
-    label: "L3",
-    align: "right",
-    render: (r) => (
-      <SettingCheck
-        ep={api.updateHighestLevelPerDepartment}
-        params={{ id: r.id }}
-        field="l3"
-        value={r.l3}
-        label={"L3"}
-      />
-    ),
-  },
-  {
-    label: "L4",
-    align: "right",
-    render: (r) => (
-      <SettingCheck
-        ep={api.updateHighestLevelPerDepartment}
-        params={{ id: r.id }}
-        field="l4"
-        value={r.l4}
-        label={"L4"}
-      />
-    ),
-  },
+  { label: "L1", align: "right", render: (r) => <RichCell status={r.l1 ? "On" : "Off"} /> },
+  { label: "L2", align: "right", render: (r) => <RichCell status={r.l2 ? "On" : "Off"} /> },
+  { label: "L3", align: "right", render: (r) => <RichCell status={r.l3 ? "On" : "Off"} /> },
+  { label: "L4", align: "right", render: (r) => <RichCell status={r.l4 ? "On" : "Off"} /> },
 ];
 
 export default function AgentsPolicyPage() {
@@ -100,7 +50,7 @@ export default function AgentsPolicyPage() {
               }
               actions={
                 <>
-                  <ActionButton ep={api.savePolicy} label={"Save policy"} variant="primary" />
+                  {/* Save policy is read-only until the four-eyes ChangeRequest flow exists (I-9). */}
                 </>
               }
             />
@@ -109,26 +59,28 @@ export default function AgentsPolicyPage() {
             <DataTable query={qHighestLevelPerDepartment} columns={colsHighestLevelPerDepartment} />
             <Columns cols={2}>
               <Panel title={"Default limits per run"}>
-                <SettingRow label={"Steps"} note={"Run stops when reached"}>
-                  <SettingInput ep={api.updatePolicySettings} field="steps" value={d.settings.steps} label={"Steps"} />
+                <SettingRow label={"Steps"} note={"Run stops when reached. Read-only until the ChangeRequest flow exists."}>
+                  <SettingInput ep={api.updatePolicySettings} field="steps" value={d.settings.steps} label={"Steps"} disabled />
                 </SettingRow>
-                <SettingRow label={"Time"} note={"Minutes of work"}>
-                  <SettingInput ep={api.updatePolicySettings} field="time" value={d.settings.time} label={"Time"} />
+                <SettingRow label={"Time"} note={"Minutes of work. Read-only until the ChangeRequest flow exists."}>
+                  <SettingInput ep={api.updatePolicySettings} field="time" value={d.settings.time} label={"Time"} disabled />
                 </SettingRow>
-                <SettingRow label={"Model cost"} note={"₹ per run, from the department budget"}>
+                <SettingRow label={"Model cost"} note={"₹ per run, from the department budget. Read-only until the ChangeRequest flow exists."}>
                   <SettingInput
                     ep={api.updatePolicySettings}
                     field="modelCost"
                     value={d.settings.modelCost}
                     label={"Model cost"}
+                    disabled
                   />
                 </SettingRow>
-                <SettingRow label={"Records changed"} note={"Above this, a second approver is needed"}>
+                <SettingRow label={"Records changed"} note={"Above this, a second approver is needed. Read-only until the ChangeRequest flow exists."}>
                   <SettingInput
                     ep={api.updatePolicySettings}
                     field="recordsChanged"
                     value={d.settings.recordsChanged}
                     label={"Records changed"}
+                    disabled
                   />
                 </SettingRow>
               </Panel>

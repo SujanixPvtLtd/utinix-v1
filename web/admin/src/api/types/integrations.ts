@@ -2,6 +2,16 @@
 // Request and response shapes for the Integrations endpoints (layer: relay).
 import type { Stat, ListItem } from "./common";
 
+/** A row of the "Approval queue" table on Integrations › Approval queue. */
+export interface ApprovalsRow {
+  id: string;
+  title: string;
+  requestedBy: string;
+  through: string;
+  detail: string;
+  status: string;
+}
+
 /** Everything Integrations › Installed shows apart from its tables. */
 export interface InstalledSummary {
   stats: Stat[];

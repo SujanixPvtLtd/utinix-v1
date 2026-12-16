@@ -1,8 +1,6 @@
 import Autocomplete from "@mui/material/Autocomplete";
-import Avatar from "@mui/material/Avatar";
 import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
-import Chip from "@mui/material/Chip";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import List from "@mui/material/List";
@@ -10,7 +8,6 @@ import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import ListSubheader from "@mui/material/ListSubheader";
-import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -22,9 +19,8 @@ import { Icon } from "../components/Icon";
 import { detailSection, navSections, type NavSection } from "../config/navigation";
 import { useColorMode } from "./colorMode";
 
-// Signed-in person. Replaced by the session endpoint once Keystone serves it.
-const me = { name: "Arjun Kumar", short: "AK", role: "Platform admin", color: ["#4FBAB1", "#17403E"] as const };
-
+// Signed-in identity comes from the verified session via Keystone (I-2). Nothing is shown here
+// until Keystone serves it; no hard-coded user appears in a production build.
 const RAIL = 72;
 const PANEL = 248;
 
@@ -81,7 +77,6 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
         <Typography variant="body2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
           <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "success.main" }} />All systems normal
         </Typography>
-        <Typography variant="caption" color="text.secondary">Primary DC, India · mock data</Typography>
       </Box>
     </Box>
   );
@@ -91,7 +86,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("md"));
   const [open, setOpen] = useState(false);
-  const [env, setEnv] = useState("Production");
   const { mode, toggle } = useColorMode();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -166,19 +160,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             renderInput={(params) => <TextField {...params} placeholder="Search the console…" slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, "aria-label": "Search the console" } }} />}
           />
           <Box sx={{ flex: 1 }} />
-          <TextField select size="small" value={env} onChange={(e) => { setEnv(e.target.value); }} sx={{ display: { xs: "none", sm: "block" }, minWidth: 140 }} slotProps={{ htmlInput: { "aria-label": "Environment" } }}>
-            {["Production", "Staging", "Development"].map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
-          </TextField>
-          <Chip icon={<Icon name="lock" fontSize="small" />} label="Sovereign mode" variant="outlined" size="small" sx={{ display: { xs: "none", lg: "flex" } }} />
           <Tooltip title={mode === "dark" ? "Light mode" : "Dark mode"}>
             <IconButton aria-label="Toggle dark mode" onClick={toggle}><Icon name={mode === "dark" ? "sun" : "moon"} fontSize="small" /></IconButton>
           </Tooltip>
           <IconButton aria-label="Open alerts" component={RouterLink} to="/monitoring/alerts">
             <Badge color="primary" variant="dot"><Icon name="bell" fontSize="small" /></Badge>
           </IconButton>
-          <Tooltip title={`${me.name} · ${me.role}`}>
-            <Avatar sx={{ width: 34, height: 34, fontSize: 13, fontWeight: 700, bgcolor: me.color[0], color: me.color[1] }}>{me.short}</Avatar>
-          </Tooltip>
         </Box>
         <Box component="main" id="content" tabIndex={-1} sx={{ flex: 1, p: { xs: 2, md: 3.5 }, maxWidth: 1440, width: "100%", mx: "auto", outline: "none" }}>
           {children}

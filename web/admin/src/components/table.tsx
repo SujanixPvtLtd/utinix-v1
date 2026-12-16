@@ -108,9 +108,13 @@ export interface RichCellProps {
   code?: boolean;
 }
 
+function isSafeLink(to: string | undefined): to is string {
+  return typeof to === "string" && to.startsWith("/") && !to.startsWith("//");
+}
+
 /** One table cell: text with an optional note, chip, tags, avatar, link, meter, level or trend. */
 export function RichCell({ text, note, status, tags, person, to, pct, level, trend, bold = false, code = false }: RichCellProps) {
-  const main = text === undefined || text === "" ? null : to
+  const main = text === undefined || text === "" ? null : isSafeLink(to)
     ? <Link component={RouterLink} to={to} underline="hover" sx={{ fontWeight: bold ? 700 : undefined }}>{text}</Link>
     : <Box component={code ? "code" : "span"} sx={{ fontWeight: bold ? 700 : undefined, ...(code ? { fontFamily: "ui-monospace, monospace", fontSize: 12.5 } : {}) }}>{text}</Box>;
   return (

@@ -143,11 +143,15 @@ export function KeyValues({ items }: { items: KeyValue[] | undefined }) {
   );
 }
 
+function isSafeLink(to: string | undefined): to is string {
+  return typeof to === "string" && to.startsWith("/") && !to.startsWith("//");
+}
+
 export function ItemList({ items }: { items: ListItem[] | undefined }) {
   return (
     <Stack spacing={1}>
       {(items ?? []).map((it, i) => {
-        const label: ReactNode = it.to ? <Link component={RouterLink} to={it.to} underline="hover">{it.label}</Link> : it.label;
+        const label: ReactNode = isSafeLink(it.to) ? <Link component={RouterLink} to={it.to} underline="hover">{it.label}</Link> : it.label;
         return (
           <Stack key={i} direction="row" spacing={1} sx={{ alignItems: "center", fontSize: 14 }}>
             {it.health ? <HealthDot tone={it.health} /> : null}

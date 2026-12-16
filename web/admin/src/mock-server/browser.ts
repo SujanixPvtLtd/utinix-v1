@@ -1,16 +1,15 @@
 // Starts the mock API. Loaded only when VITE_API_MOCKS is on (see main.tsx).
-// Normally Mock Service Worker intercepts real fetch calls, so they show in the browser's Network
-// tab. Where a service worker cannot register (some embedded browsers, private modes), the same
-// handlers answer in-process instead.
-import { getResponse } from "msw";
+// Mocks are for local development/demo only. They must never answer real /admin calls in production.
 import { setupWorker } from "msw/browser";
-import { setTransport } from "../api/client";
 import { handlers } from "./handlers";
 
+function isLocalHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
+}
+
 export async function startMockServer() {
-  try {
-    await setupWorker(...handlers).start({ onUnhandledFrame: "bypass", quiet: true });
-  } catch {
-    setTransport(async (request) => (await getResponse(handlers, request)) ?? fetch(request));
+  if (typeof window === "undefined" || !isLocalHost(window.location.hostname)) {
+    throw new Error("Mock API is only allowed on localhost. Build without VITE_API_MOCKS for real environments.");
   }
+  await setupWorker(...handlers).start({ onUnhandledFrame: "bypass", quiet: true });
 }

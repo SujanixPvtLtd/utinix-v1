@@ -3,6 +3,7 @@
 import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
+  ApprovalsRow,
   ApprovalsSummary,
   AutomationRow,
   AutomationSummary,
@@ -63,27 +64,41 @@ export const getApprovalsSummary = defineEndpoint<ApprovalsSummary>({
   usedBy: ["/integrations/approvals"],
 });
 
-export const reject = defineEndpoint<ActionResult, ActionRequest>({
+export const listApprovals = defineEndpoint<ListResponse<ApprovalsRow>>({
+  id: "integrations.listApprovals",
+  method: "GET",
+  path: "/admin/v1/integrations/approvals",
+  layer: "relay",
+  kind: "list",
+  summary: 'Rows of the "Approval queue" table on Integrations › Approval queue.',
+  response: "ListResponse<ApprovalsRow>",
+  mock: "integrations/approvals.list.json",
+  usedBy: ["/integrations/approvals"],
+});
+
+export const reject = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
   id: "integrations.reject",
   method: "POST",
-  path: "/admin/v1/integrations/approvals/actions/reject",
+  path: "/admin/v1/integrations/approvals/{id}/actions/reject",
   layer: "relay",
   kind: "action",
   summary: '"Reject" on Integrations › Approval queue.',
   response: "ActionResult",
   request: "ActionRequest",
+  pathParams: ["id"],
   usedBy: ["/integrations/approvals"],
 });
 
-export const approve = defineEndpoint<ActionResult, ActionRequest>({
+export const approve = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
   id: "integrations.approve",
   method: "POST",
-  path: "/admin/v1/integrations/approvals/actions/approve",
+  path: "/admin/v1/integrations/approvals/{id}/actions/approve",
   layer: "relay",
   kind: "action",
   summary: '"Approve" on Integrations › Approval queue.',
   response: "ActionResult",
   request: "ActionRequest",
+  pathParams: ["id"],
   usedBy: ["/integrations/approvals"],
 });
 

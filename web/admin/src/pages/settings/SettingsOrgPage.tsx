@@ -5,6 +5,7 @@ import * as api from "../../api/endpoints/settings";
 import { useApiQuery } from "../../api/hooks";
 import {
   ActionButton,
+  CapabilityGate,
   Columns,
   Field,
   Loadable,
@@ -62,7 +63,9 @@ export default function SettingsOrgPage() {
                 </Field>
               </Columns>
               <Text muted>{"Organisation logo"}</Text>
-              <ActionButton ep={api.save} label={"Save"} variant="primary" />
+              <CapabilityGate capability={"SAVE_SETTINGS"}>
+                <ActionButton ep={api.save} label={"Save"} variant="primary" />
+              </CapabilityGate>
             </Panel>
           </>
         )}

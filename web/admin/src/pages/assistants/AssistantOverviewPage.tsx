@@ -3,9 +3,11 @@
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
 import { useParams } from "react-router";
 import * as api from "../../api/endpoints/assistants";
-import { useApiQuery } from "../../api/hooks";
+import { useApiMutation, useApiQuery } from "../../api/hooks";
+import type { AssistantUsedByAgent } from "../../api/types/assistants";
 import {
   ActionButton,
+  CapabilityGate,
   Columns,
   Crumbs,
   Inline,
@@ -17,8 +19,8 @@ import {
   PageHeader,
   PageTabs,
   Panel,
-  SearchBox,
   Section,
+  SettingInput,
   StatGrid,
   Tags,
   Text,
@@ -27,6 +29,7 @@ import {
 export default function AssistantOverviewPage() {
   const { id = "" } = useParams();
   const summary = useApiQuery(api.getAssistantOverview, { assistantId: id });
+  const saveDraft = useApiMutation(api.saveDraft, { assistantId: id });
   return (
     <Section>
       <Crumbs items={[{ label: "Assistants", to: "/assistants" }]} />
@@ -55,18 +58,35 @@ export default function AssistantOverviewPage() {
                 <KeyValues items={d.configurationDetails} />
               </Panel>
               <Panel title={"Instructions"}>
-                <SearchBox placeholder={"Assistant instructions"} />
-                <ActionButton ep={api.saveDraft} params={{ assistantId: id }} label={"Save draft"} variant="primary" />
+                <SettingInput
+                  ep={api.saveDraft}
+                  params={{ assistantId: id }}
+                  field="instructions"
+                  value={d.instructions ?? ""}
+                  label={"Assistant instructions"}
+                  multiline
+                  disabled={saveDraft.isPending}
+                />
+                <CapabilityGate capability={"SAVE_DRAFT"}>
+                  <ActionButton
+                    ep={api.saveDraft}
+                    params={{ assistantId: id }}
+                    body={{ instructions: d.instructions ?? "" }}
+                    label={"Save draft"}
+                    variant="primary"
+                    disabled={saveDraft.isPending || !d.instructions}
+                  />
+                </CapabilityGate>
               </Panel>
             </Columns>
             <Columns cols={2}>
               <Panel title={"Used by agents"}>
-                <NavLink to={"/agent/ag1"}>{"Arrears follow-upActive"}</NavLink>
-                <NavLink to={"/agent/ag2"}>{"Exception queue triageActive"}</NavLink>
-                <NavLink to={"/agent/ag3"}>{"Zero-consumption checkActive"}</NavLink>
-                <NavLink to={"/agent/ag4"}>{"Monthly MIS packActive"}</NavLink>
-                <NavLink to={"/agent/ag12"}>{"Disconnection list builderBlocked"}</NavLink>
-                <NavButton to={`/agents/${id}istry`} label={"Agent registry"} />
+                {(d.usedByAgents ?? []).map((a: AssistantUsedByAgent) => (
+                  <NavLink key={a.id} to={`/agent/${a.id}`}>
+                    {`${a.agent}${a.status ? " " + a.status : ""}`}
+                  </NavLink>
+                ))}
+                <NavButton to={"/agents/registry"} label={"Agent registry"} />
               </Panel>
               <Panel title={"Watch it"}>
                 <NavLink to={"/monitoring/usage"}>{"Usage and cost"}</NavLink>
@@ -81,7 +101,9 @@ export default function AssistantOverviewPage() {
                 title={"Owner"}
                 aside={
                   <>
-                    <ActionButton ep={api.changeOwner} params={{ assistantId: id }} label={"Change owner"} />
+                    <CapabilityGate capability={"CHANGE_OWNER"}>
+                      <ActionButton ep={api.changeOwner} params={{ assistantId: id }} label={"Change owner"} />
+                    </CapabilityGate>
                   </>
                 }
               >
