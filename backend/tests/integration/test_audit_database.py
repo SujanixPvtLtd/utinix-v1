@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from alembic import command
@@ -170,6 +171,53 @@ def test_tool_calls_are_append_only(conn: Connection) -> None:
     conn.execute(text("RESET ROLE"))
     with pytest.raises(DBAPIError, match="append-only"):
         conn.execute(text("DELETE FROM audit.tool_call_audit"))
+
+
+def test_retention_drops_old_months_and_the_chain_still_verifies(conn: Connection) -> None:
+    org = uuid.uuid4()
+    old = datetime.now(UTC).date().replace(day=1) - timedelta(days=800)
+    conn.execute(text("SELECT audit.ensure_month_partitions('audit.audit_event', :d, 1)"),
+                 {"d": old})  # fmt: skip
+    # Writers may only date events within 30 days, so seed an old first link as the owner, with
+    # the hash the database itself computes, and point the chain head at it.
+    conn.execute(text("SET LOCAL session_replication_role = replica"))
+    conn.execute(
+        text("INSERT INTO audit.audit_event (org_id, at, seq, actor_kind, action, object_type, "
+             "outcome, prev_hash) VALUES (:o, :at, 1, 'system', 'retention.test', 'partition', "
+             "'success', repeat('0', 64))"),
+        {"o": org, "at": old},
+    )  # fmt: skip
+    conn.execute(
+        text("UPDATE audit.audit_event e SET hash = audit.event_hash(e) WHERE org_id = :o"),
+        {"o": org},
+    )
+    conn.execute(text("INSERT INTO audit.chain_head (org_id, seq, hash) SELECT org_id, seq, hash "
+                      "FROM audit.audit_event WHERE org_id = :o"), {"o": org})  # fmt: skip
+    conn.execute(text("SET LOCAL session_replication_role = origin"))
+    as_role(conn, "utinix_audit_writer", org)
+    write(conn, org)
+    write(conn, org)
+    conn.execute(text("RESET ROLE"))
+    conn.execute(text("SET LOCAL ROLE utinix_audit_retention"))
+    conn.execute(text("SAVEPOINT s"))
+    with pytest.raises(DBAPIError, match="180-day floor"):
+        conn.execute(text("SELECT audit.drop_month_partitions_before('audit.audit_event', "
+                          "current_date)"))  # fmt: skip
+    conn.execute(text("ROLLBACK TO SAVEPOINT s"))
+    dropped = conn.execute(
+        text("SELECT audit.drop_month_partitions_before('audit.audit_event', current_date - 365)")
+    ).scalar_one()
+    assert dropped >= 1
+    as_role(conn, "utinix_auditor", org)
+    seqs = conn.execute(text("SELECT seq FROM audit.audit_event ORDER BY seq")).scalars().all()
+    assert seqs == [2, 3]  # seq 1 left with its month
+    assert verify(conn, org) is None  # the kept chain links to the retention anchor
+    conn.execute(text("RESET ROLE"))
+    conn.execute(text("SET LOCAL session_replication_role = replica"))
+    conn.execute(text("DELETE FROM audit.audit_event WHERE org_id = :o AND seq = 2"), {"o": org})
+    conn.execute(text("SET LOCAL session_replication_role = origin"))
+    as_role(conn, "utinix_auditor", org)
+    assert verify(conn, org) == 2  # a deletion outside retention is still found
 
 
 def test_audit_migrations_round_trip(audit_engine: Engine) -> None:
