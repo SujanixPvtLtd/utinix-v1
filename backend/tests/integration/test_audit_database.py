@@ -177,3 +177,40 @@ def test_audit_migrations_round_trip(audit_engine: Engine) -> None:
     _upgrade(audit_engine, "head")
     with audit_engine.connect() as c:
         assert c.execute(text("SELECT to_regclass('audit.tool_call_audit')")).scalar_one()
+
+
+def test_auditors_see_and_verify_only_their_own_org(conn: Connection) -> None:
+    mine, other = uuid.uuid4(), uuid.uuid4()
+    as_role(conn, "utinix_audit_writer", other)
+    write(conn, other)
+    conn.execute(text("RESET ROLE"))
+    as_role(conn, "utinix_auditor", mine)
+    heads = conn.execute(text("SELECT count(*) FROM audit.chain_head")).scalar_one()
+    assert heads == 0
+    with pytest.raises(DBAPIError, match="only for your own org"):
+        verify(conn, other)
+
+
+@pytest.mark.parametrize("shift", ["-31 days", "1 day"])
+def test_event_time_stays_near_the_clock(conn: Connection, shift: str) -> None:
+    org = uuid.uuid4()
+    as_role(conn, "utinix_audit_writer", org)
+    with pytest.raises(DBAPIError, match="within the last 30 days"):
+        conn.execute(
+            text("INSERT INTO audit.audit_event (org_id, at, actor_kind, action, object_type, "
+                 "outcome) VALUES (:o, now() + CAST(:shift AS interval), 'system', 'job.ran', "
+                 "'job', 'success')"),
+            {"o": org, "shift": shift},
+        )  # fmt: skip
+
+
+def test_tool_call_time_stays_near_the_clock(conn: Connection) -> None:
+    org = uuid.uuid4()
+    as_role(conn, "utinix_audit_writer", org)
+    with pytest.raises(DBAPIError, match="within the last 30 days"):
+        conn.execute(
+            text("INSERT INTO audit.tool_call_audit (org_id, at, run_id, tool, args_sha256, "
+                 "outcome, latency_ms) VALUES (:o, now() - interval '1 year', :r, 'search.docs', "
+                 ":h, 'success', 5)"),
+            {"o": org, "r": uuid.uuid4(), "h": "0" * 64},
+        )  # fmt: skip
