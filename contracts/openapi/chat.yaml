@@ -1,28 +1,887 @@
 openapi: 3.1.0
 info:
-  title: Utinix AI - chat API
-  version: 0.0.0
+  title: Utinix AI — chat API
+  version: 0.1.0-draft
   description: |
     Source of truth for /api/v1. FastAPI routes are tested against this file; the TypeScript
     client in web/shared is generated from it. Conventions (plan section 4.8):
     cursor pagination, Idempotency-Key on mutating calls, ETag/If-Match on updates,
     errors as application/problem+json with a stable `code`. Identity comes from the
-    session cookie only; no request carries a user id.
+    session cookie only; no request carries a user id (invariants I-2, I-3).
+
+    Status: DRAFT. This file expands /healthz to the full chat surface derived from
+    utinix-mockups/utinix-chat and docs/plans/04-chat-api-inventory.md. Weave (Madhan)
+    owns reconciliation with contracts/sse/events.schema.json and contracts/blocks/.
 servers:
   - url: /
+
+tags:
+  - name: me
+  - name: workspace
+  - name: chats
+  - name: messages
+  - name: projects
+  - name: artifacts
+  - name: assistants
+  - name: agents
+  - name: scheduled
+  - name: connectors
+  - name: knowledge
+  - name: tasks
+  - name: sources
+  - name: notifications
+  - name: search
+  - name: uploads
+  - name: health
+
 paths:
   /api/v1/healthz:
     get:
+      tags: [health]
       operationId: getHealth
       summary: Liveness probe
       security: []
       responses:
-        "200":
-          description: The API process is up
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Health"
+        "200": { description: up, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+
+  # ----- me --------------------------------------------------------------
+  /api/v1/me:
+    get:
+      tags: [me]
+      operationId: getMe
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } } }
+  /api/v1/me/profile:
+    patch:
+      tags: [me]
+      operationId: patchMeProfile
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProfilePatch' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } } }
+  /api/v1/me/appearance:
+    get:
+      tags: [me]
+      operationId: getMeAppearance
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Appearance' } } } } }
+    patch:
+      tags: [me]
+      operationId: patchMeAppearance
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Appearance' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Appearance' } } } } }
+  /api/v1/me/notifications:
+    get:
+      tags: [me]
+      operationId: getMeNotifications
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPrefs' } } } } }
+    patch:
+      tags: [me]
+      operationId: patchMeNotifications
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPrefs' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/NotificationPrefs' } } } } }
+  /api/v1/me/usage:
+    get:
+      tags: [me]
+      operationId: getMeUsage
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Usage' } } } } }
+  /api/v1/me/limits:request:
+    post:
+      tags: [me]
+      operationId: requestMeLimit
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LimitRequest' } } } }
+      responses: { "202": { description: queued } }
+  /api/v1/me/memory:
+    get:
+      tags: [me]
+      operationId: listMemory
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Memory' } } } } } }
+    post:
+      tags: [me]
+      operationId: addMemory
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Memory' } } } } }
+  /api/v1/me/memory/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    patch:
+      tags: [me]
+      operationId: patchMemory
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Memory' } } } } }
+    delete:
+      tags: [me]
+      operationId: deleteMemory
+      responses: { "204": { description: deleted } }
+  /api/v1/me/memory:clear:
+    post:
+      tags: [me]
+      operationId: clearMemory
+      responses: { "204": { description: cleared } }
+  /api/v1/me/styles:
+    get:
+      tags: [me]
+      operationId: listStyles
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Style' } } } } } }
+    post:
+      tags: [me]
+      operationId: addStyle
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StyleCreate' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Style' } } } } }
+  /api/v1/me/styles/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    patch:
+      tags: [me]
+      operationId: patchStyle
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StyleCreate' } } } }
+      responses: { "200": { description: ok } }
+    delete:
+      tags: [me]
+      operationId: deleteStyle
+      responses: { "204": { description: deleted } }
+  /api/v1/me/styles/{id}:default:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    patch:
+      tags: [me]
+      operationId: defaultStyle
+      responses: { "200": { description: ok } }
+  /api/v1/me/prompts:
+    get:
+      tags: [me]
+      operationId: listPrompts
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SavedPrompt' } } } } } }
+    post:
+      tags: [me]
+      operationId: addPrompt
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, body], properties: { name: { type: string }, body: { type: string } } } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/SavedPrompt' } } } } }
+  /api/v1/me/prompts/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    delete:
+      tags: [me]
+      operationId: deletePrompt
+      responses: { "204": { description: deleted } }
+  /api/v1/me/export:
+    post:
+      tags: [me]
+      operationId: exportMe
+      responses: { "202": { description: queued, content: { application/json: { schema: { $ref: '#/components/schemas/JobRef' } } } } }
+  /api/v1/me/chats:deleteAll:
+    post:
+      tags: [me]
+      operationId: deleteAllMyChats
+      responses: { "202": { description: queued, content: { application/json: { schema: { $ref: '#/components/schemas/JobRef' } } } } }
+
+  # ----- workspace ------------------------------------------------------
+  /api/v1/workspaces:
+    get:
+      tags: [workspace]
+      operationId: listWorkspaces
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Workspace' } } } } } }
+  /api/v1/workspaces/{ws}:switch:
+    parameters: [{ name: ws, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [workspace]
+      operationId: switchWorkspace
+      responses: { "204": { description: switched } }
+  /api/v1/workspaces/{ws}/suggestions:
+    parameters: [{ name: ws, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [workspace]
+      operationId: getWorkspaceSuggestions
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Suggestions' } } } } }
+  /api/v1/workspaces/{ws}/banners:
+    parameters: [{ name: ws, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [workspace]
+      operationId: getWorkspaceBanners
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Banner' } } } } } }
+  /api/v1/capabilities:
+    get:
+      tags: [workspace]
+      operationId: getCapabilities
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Capabilities' } } } } }
+  /api/v1/models:
+    get:
+      tags: [workspace]
+      operationId: listModels
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Model' } } } } } }
+
+  # ----- chats ----------------------------------------------------------
+  /api/v1/chats:
+    get:
+      tags: [chats]
+      operationId: listChats
+      parameters:
+        - { name: tab, in: query, schema: { type: string, enum: [active, archived] } }
+        - { name: starred, in: query, schema: { type: boolean } }
+        - { name: project, in: query, schema: { type: string, enum: [in, out, all] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPage' } } } } }
+  /api/v1/chats/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [chats]
+      operationId: getChat
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Chat' } } } } }
+    patch:
+      tags: [chats]
+      operationId: patchChat
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPatch' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } } }
+    delete:
+      tags: [chats]
+      operationId: deleteChat
+      responses: { "204": { description: deleted } }
+  /api/v1/chats/{id}:archive:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [chats]
+      operationId: archiveChat
+      responses: { "204": { description: archived } }
+  /api/v1/chats/{id}:restore:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [chats]
+      operationId: restoreChat
+      responses: { "204": { description: restored } }
+  /api/v1/chats/{id}:share:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [chats]
+      operationId: shareChat
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ShareRequest' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ShareResult' } } } } }
+  /api/v1/chats/{id}:export:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [chats]
+      operationId: exportChat
+      parameters: [{ name: fmt, in: query, schema: { type: string, enum: [md, pdf] } }]
+      responses: { "200": { description: ok, content: { application/octet-stream: { schema: { type: string, format: binary } } } } }
+  /api/v1/chats:bulkMove:
+    post:
+      tags: [chats]
+      operationId: bulkMoveChats
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string } }, projectId: { type: string, nullable: true } } } } } }
+      responses: { "204": { description: moved } }
+  /api/v1/chats:bulkDelete:
+    post:
+      tags: [chats]
+      operationId: bulkDeleteChats
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string } } } } } } }
+      responses: { "204": { description: deleted } }
+
+  # ----- messages (SSE stream) -----------------------------------------
+  /api/v1/chats/{id}/messages:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [messages]
+      operationId: sendMessage
+      description: |
+        Returns a text/event-stream. Event union is defined in contracts/sse/events.schema.json.
+        Client resumes by setting Last-Event-ID to the last seen `seq`.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SendMessage' } } } }
+      responses:
+        "200": { description: SSE stream, content: { text/event-stream: { schema: { type: string } } } }
+  /api/v1/messages/{mid}:stop:
+    parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [messages]
+      operationId: stopMessage
+      responses: { "204": { description: stopped } }
+  /api/v1/messages/{mid}:
+    parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [messages]
+      operationId: editUserMessage
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/messages/{mid}:retry:
+    parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [messages]
+      operationId: retryMessage
+      responses: { "200": { description: ok } }
+  /api/v1/messages/{mid}:feedback:
+    parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [messages]
+      operationId: submitFeedback
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Feedback' } } } }
+      responses: { "204": { description: ok } }
+  /api/v1/messages/{mid}/actions/{idx}:approve:
+    parameters:
+      - { name: mid, in: path, required: true, schema: { type: string } }
+      - { name: idx, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [messages]
+      operationId: approveAction
+      requestBody: { required: false, content: { application/json: { schema: { $ref: '#/components/schemas/ActionApproval' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ActionResult' } } } } }
+  /api/v1/messages/{mid}/actions/{idx}:cancel:
+    parameters:
+      - { name: mid, in: path, required: true, schema: { type: string } }
+      - { name: idx, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [messages]
+      operationId: cancelAction
+      responses: { "204": { description: cancelled } }
+  /api/v1/messages/{mid}/actions/{idx}:
+    parameters:
+      - { name: mid, in: path, required: true, schema: { type: string } }
+      - { name: idx, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [messages]
+      operationId: patchAction
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { fields: { type: array, items: { type: array, items: { type: string } } } } } } } }
+      responses: { "200": { description: ok } }
+
+  # ----- projects ------------------------------------------------------
+  /api/v1/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      parameters:
+        - { name: tab, in: query, schema: { type: string, enum: [mine, shared, archived] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectPage' } } } } }
+    post:
+      tags: [projects]
+      operationId: createProject
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectCreate' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } } }
+  /api/v1/projects/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [projects]
+      operationId: getProject
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } } }
+    patch:
+      tags: [projects]
+      operationId: patchProject
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectPatch' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } } }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      responses: { "204": { description: deleted } }
+  /api/v1/projects/{id}:archive:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [projects]
+      operationId: archiveProject
+      responses: { "204": { description: archived } }
+  /api/v1/projects/{id}/files:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [projects]
+      operationId: listProjectFiles
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ProjectFile' } } } } } }
+    post:
+      tags: [projects]
+      operationId: addProjectFile
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectFile' } } } } }
+  /api/v1/projects/{id}/files/{fileId}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: fileId, in: path, required: true, schema: { type: string } }]
+    delete:
+      tags: [projects]
+      operationId: deleteProjectFile
+      responses: { "204": { description: deleted } }
+  /api/v1/projects/{id}/files:sync:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [projects]
+      operationId: syncProjectFiles
+      responses: { "202": { description: queued } }
+  /api/v1/projects/{id}/members:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [projects]
+      operationId: listProjectMembers
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ProjectMember' } } } } } }
+    post:
+      tags: [projects]
+      operationId: addProjectMember
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProjectMemberInvite' } } } }
+      responses: { "204": { description: ok } }
+  /api/v1/projects/{id}/members/{uid}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: uid, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [projects]
+      operationId: patchProjectMember
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [role], properties: { role: { type: string, enum: [owner, editor, chatter] } } } } } }
+      responses: { "200": { description: ok } }
+    delete:
+      tags: [projects]
+      operationId: removeProjectMember
+      responses: { "204": { description: removed } }
+  /api/v1/projects/{id}/activity:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [projects]
+      operationId: getProjectActivity
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ActivityItem' } } } } } }
+
+  # ----- artifacts -----------------------------------------------------
+  /api/v1/artifacts:
+    get:
+      tags: [artifacts]
+      operationId: listArtifacts
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string, enum: [mine, shared, published] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ArtifactPage' } } } } }
+  /api/v1/artifacts/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [artifacts]
+      operationId: getArtifact
+      parameters: [{ name: version, in: query, schema: { type: integer } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Artifact' } } } } }
+  /api/v1/artifacts/{id}/versions:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [artifacts]
+      operationId: listArtifactVersions
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ArtifactVersion' } } } } } }
+  /api/v1/artifacts/{id}:publish:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [artifacts]
+      operationId: publishArtifact
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PublishRequest' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ShareResult' } } } } }
+  /api/v1/artifacts/{id}:share:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [artifacts]
+      operationId: shareArtifact
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ShareRequest' } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ShareResult' } } } } }
+  /api/v1/artifacts/{id}/comments:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [artifacts]
+      operationId: listArtifactComments
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Comment' } } } } } }
+    post:
+      tags: [artifacts]
+      operationId: addArtifactComment
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [body], properties: { body: { type: string } } } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Comment' } } } } }
+  /api/v1/artifacts/{id}/download:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [artifacts]
+      operationId: downloadArtifact
+      parameters: [{ name: fmt, in: query, schema: { type: string, enum: [md, sql, xlsx, docx] } }]
+      responses: { "200": { description: ok, content: { application/octet-stream: { schema: { type: string, format: binary } } } } }
+
+  # ----- assistants ----------------------------------------------------
+  /api/v1/assistants:
+    get:
+      tags: [assistants]
+      operationId: listAssistants
+      parameters:
+        - { name: dept, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string, enum: [all, mine, owned] } }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantPage' } } } } }
+    post:
+      tags: [assistants]
+      operationId: createAssistant
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantCreate' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Assistant' } } } } }
+  /api/v1/assistants/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [assistants]
+      operationId: getAssistant
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Assistant' } } } } }
+    patch:
+      tags: [assistants]
+      operationId: patchAssistant
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/assistants/{id}:publish:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [assistants]
+      operationId: publishAssistant
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { comment: { type: string } } } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/PublishResult' } } } } }
+  /api/v1/assistants/{id}:discardDraft:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [assistants]
+      operationId: discardAssistantDraft
+      responses: { "204": { description: discarded } }
+  /api/v1/assistants/{id}:tryAsDraft:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [assistants]
+      operationId: tryAssistantDraft
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object, properties: { chatId: { type: string } } } } } } }
+  /api/v1/assistants/{id}/tests:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [assistants]
+      operationId: listAssistantTests
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AssistantTest' } } } } } }
+    post:
+      tags: [assistants]
+      operationId: addAssistantTest
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [question, goodAnswer], properties: { question: { type: string }, goodAnswer: { type: string } } } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantTest' } } } } }
+  /api/v1/assistants/{id}/tests:run:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [assistants]
+      operationId: runAssistantTests
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AssistantTestResult' } } } } } }
+  /api/v1/assistants/{id}/qa:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [assistants]
+      operationId: listAssistantQa
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AssistantQA' } } } } } }
+    post:
+      tags: [assistants]
+      operationId: addAssistantQa
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantQA' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantQA' } } } } }
+  /api/v1/assistants/{id}/docs:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [assistants]
+      operationId: uploadAssistantDoc
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "202": { description: queued, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantDoc' } } } } }
+  /api/v1/assistants/{id}/docs/{did}/ingest/stream:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: did, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [assistants]
+      operationId: streamAssistantIngest
+      responses: { "200": { description: SSE, content: { text/event-stream: { schema: { type: string } } } } }
+  /api/v1/assistants/{id}/collections:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [assistants]
+      operationId: linkAssistantCollection
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [collectionId], properties: { collectionId: { type: string } } } } } }
+      responses: { "204": { description: linked } }
+  /api/v1/assistants/{id}/collections/{cid}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: cid, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [assistants]
+      operationId: patchAssistantCollection
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [on], properties: { on: { type: boolean } } } } } }
+      responses: { "200": { description: ok } }
+    delete:
+      tags: [assistants]
+      operationId: unlinkAssistantCollection
+      responses: { "204": { description: unlinked } }
+  /api/v1/assistants/{id}/tools/{toolKey}:toggle:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: toolKey, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [assistants]
+      operationId: toggleAssistantTool
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [on], properties: { on: { type: boolean } } } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/assistants/{id}/editors:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [assistants]
+      operationId: listAssistantEditors
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/UserRef' } } } } } }
+    post:
+      tags: [assistants]
+      operationId: addAssistantEditor
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [userId], properties: { userId: { type: string } } } } } }
+      responses: { "204": { description: ok } }
+  /api/v1/assistants/{id}/editors/{uid}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: uid, in: path, required: true, schema: { type: string } }]
+    delete:
+      tags: [assistants]
+      operationId: removeAssistantEditor
+      responses: { "204": { description: removed } }
+  /api/v1/assistants/{id}/history:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [assistants]
+      operationId: listAssistantHistory
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AssistantVersion' } } } } } }
+
+  # ----- agents --------------------------------------------------------
+  /api/v1/agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      parameters: [{ $ref: '#/components/parameters/Cursor' }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AgentPage' } } } } }
+    post:
+      tags: [agents]
+      operationId: createAgent
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AgentCreate' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Agent' } } } } }
+  /api/v1/agents/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [agents]
+      operationId: getAgent
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Agent' } } } } }
+    patch:
+      tags: [agents]
+      operationId: patchAgent
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/agents/{id}:run:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [agents]
+      operationId: runAgent
+      parameters: [{ name: test, in: query, schema: { type: boolean } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object, required: [runId], properties: { runId: { type: string } } } } } } }
+  /api/v1/agents/{id}/runs:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [agents]
+      operationId: listAgentRuns
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Run' } } } } } }
+  /api/v1/runs/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [agents]
+      operationId: getRun
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Run' } } } } }
+  /api/v1/runs/{id}/stream:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [agents]
+      operationId: streamRun
+      responses: { "200": { description: SSE, content: { text/event-stream: { schema: { type: string } } } } }
+  /api/v1/runs/{id}:stop:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [agents]
+      operationId: stopRun
+      responses: { "204": { description: stopped } }
+  /api/v1/runs/{id}/steps/{idx}:approve:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: idx, in: path, required: true, schema: { type: integer } }]
+    post:
+      tags: [agents]
+      operationId: approveRunStep
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { overrides: { type: object }, secondApproverId: { type: string } } } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/runs/{id}/steps/{idx}:skip:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: idx, in: path, required: true, schema: { type: integer } }]
+    post:
+      tags: [agents]
+      operationId: skipRunStep
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } } }
+      responses: { "200": { description: ok } }
+
+  # ----- scheduled -----------------------------------------------------
+  /api/v1/scheduled:
+    get:
+      tags: [scheduled]
+      operationId: listScheduled
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ScheduledTask' } } } } } }
+    post:
+      tags: [scheduled]
+      operationId: createScheduled
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduledCreate' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduledTask' } } } } }
+  /api/v1/scheduled/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    patch:
+      tags: [scheduled]
+      operationId: patchScheduled
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses: { "200": { description: ok } }
+    delete:
+      tags: [scheduled]
+      operationId: deleteScheduled
+      responses: { "204": { description: deleted } }
+  /api/v1/scheduled/{id}:toggle:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [scheduled]
+      operationId: toggleScheduled
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [on], properties: { on: { type: boolean } } } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/scheduled/{id}:runNow:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [scheduled]
+      operationId: runScheduledNow
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object, properties: { runId: { type: string }, chatId: { type: string } } } } } } }
+
+  # ----- connectors ----------------------------------------------------
+  /api/v1/connectors:
+    get:
+      tags: [connectors]
+      operationId: listConnectors
+      parameters: [{ name: category, in: query, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Connector' } } } } } }
+    post:
+      tags: [connectors]
+      operationId: createCustomConnector
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CustomConnectorCreate' } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Connector' } } } } }
+  /api/v1/connectors/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [connectors]
+      operationId: getConnector
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Connector' } } } } }
+  /api/v1/connectors/{id}:connect:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [connectors]
+      operationId: connectConnector
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object, required: [redirectUrl, state], properties: { redirectUrl: { type: string }, state: { type: string } } } } } } }
+  /api/v1/connectors/{id}:disconnect:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [connectors]
+      operationId: disconnectConnector
+      responses: { "204": { description: ok } }
+  /api/v1/connectors/{id}:reconnect:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [connectors]
+      operationId: reconnectConnector
+      responses: { "200": { description: ok } }
+  /api/v1/connectors/{id}/tools/{toolKey}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: toolKey, in: path, required: true, schema: { type: string } }]
+    patch:
+      tags: [connectors]
+      operationId: patchConnectorTool
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [policy], properties: { policy: { type: string, enum: [always, ask, blocked] } } } } } }
+      responses: { "200": { description: ok } }
+
+  # ----- knowledge collections ---------------------------------------
+  /api/v1/knowledge:
+    get:
+      tags: [knowledge]
+      operationId: listKnowledge
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } } } } } }
+  /api/v1/knowledge/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [knowledge]
+      operationId: getKnowledge
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } } }
+  /api/v1/knowledge/{id}/search:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [knowledge]
+      operationId: searchKnowledge
+      parameters: [{ name: q, in: query, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeSearchHit' } } } } } }
+  /api/v1/knowledge/{id}/docs:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [knowledge]
+      operationId: addKnowledgeDoc
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "202": { description: queued, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeDoc' } } } } }
+  /api/v1/knowledge/{id}/docs:suggest:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [knowledge]
+      operationId: suggestKnowledgeDoc
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary }, reason: { type: string } } } } } }
+      responses: { "202": { description: queued } }
+  /api/v1/knowledge/{id}/review/{did}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: did, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [knowledge]
+      operationId: reviewKnowledgeDoc
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approve, reject] }, comment: { type: string } } } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/knowledge/{id}:requestAccess:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [knowledge]
+      operationId: requestKnowledgeAccess
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } } }
+      responses: { "202": { description: queued } }
+
+  # ----- tasks ---------------------------------------------------------
+  /api/v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      parameters: [{ name: inbox, in: query, schema: { type: string, enum: [todo, started, done] } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/WorkflowTask' } } } } } }
+  /api/v1/tasks/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [tasks]
+      operationId: getTask
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/WorkflowTask' } } } } }
+  /api/v1/tasks/{id}:decide:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [tasks]
+      operationId: decideTask
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TaskDecision' } } } }
+      responses: { "200": { description: ok } }
+  /api/v1/workflows/forms:
+    get:
+      tags: [tasks]
+      operationId: listWorkflowForms
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/WorkflowForm' } } } } } }
+  /api/v1/workflows/forms/{i}:
+    parameters: [{ name: i, in: path, required: true, schema: { type: integer } }]
+    get:
+      tags: [tasks]
+      operationId: getWorkflowForm
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/WorkflowForm' } } } } }
+    post:
+      tags: [tasks]
+      operationId: startWorkflowForm
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { fields: { type: object }, attachments: { type: array, items: { $ref: '#/components/schemas/FileRef' } } } } } } }
+      responses: { "202": { description: queued, content: { application/json: { schema: { type: object, properties: { runId: { type: string } } } } } } }
+
+  # ----- sources / notifications / search / uploads ------------------
+  /api/v1/sources/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [sources]
+      operationId: getSource
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Source' } } } } }
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      parameters: [{ name: unread, in: query, schema: { type: boolean } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Notification' } } } } } }
+  /api/v1/notifications:readAll:
+    post:
+      tags: [notifications]
+      operationId: readAllNotifications
+      responses: { "204": { description: ok } }
+  /api/v1/search:
+    get:
+      tags: [search]
+      operationId: globalSearch
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: types, in: query, schema: { type: string } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SearchHit' } } } } } }
+  /api/v1/uploads:
+    post:
+      tags: [uploads]
+      operationId: uploadFile
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileRef' } } } } }
+
 components:
   securitySchemes:
     session:
@@ -30,17 +889,28 @@ components:
       in: cookie
       name: __Host-utinix_session
       description: HttpOnly, Secure, SameSite=Strict BFF session cookie (invariant I-3)
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
   schemas:
     Health:
       type: object
       additionalProperties: false
       required: [status, version]
       properties:
-        status:
-          type: string
-          enum: [ok]
-        version:
-          type: string
+        status: { type: string, enum: [ok] }
+        version: { type: string }
     Problem:
       type: object
       description: RFC 9457 problem details with a stable machine-readable code
@@ -51,5 +921,713 @@ components:
         status: { type: integer }
         detail: { type: string }
         code: { type: string }
+    UserRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        avatarUrl: { type: string }
+        dept: { type: string }
+        role: { type: string, enum: [workspace-admin, org-admin, member] }
+    Workspace:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    Me:
+      type: object
+      required: [user, workspaces]
+      properties:
+        user: { $ref: '#/components/schemas/UserRef' }
+        workspaces: { type: array, items: { $ref: '#/components/schemas/Workspace' } }
+        defaults:
+          type: object
+          properties:
+            modelId: { type: string }
+            styleId: { type: string }
+        usage: { $ref: '#/components/schemas/Usage' }
+        flags: { type: object, additionalProperties: true }
+    Profile:
+      type: object
+      properties:
+        nickname: { type: string }
+        dept: { type: string }
+        lang: { type: string }
+        context: { type: string }
+    ProfilePatch:
+      $ref: '#/components/schemas/Profile'
+    Appearance:
+      type: object
+      properties:
+        themePreset: { type: string }
+        fontFamily: { type: string }
+        fontSize: { type: integer }
+        enterToSend: { type: boolean }
+        showThinkingByDefault: { type: boolean }
+    NotificationPrefs:
+      type: object
+      additionalProperties: true
+    Usage:
+      type: object
+      properties:
+        messages: { $ref: '#/components/schemas/UsageCell' }
+        research: { $ref: '#/components/schemas/UsageCell' }
+        files: { $ref: '#/components/schemas/UsageCell' }
+        topAssistantId: { type: string }
+    UsageCell:
+      type: object
+      required: [used, limit]
+      properties:
+        used: { type: integer }
+        limit: { type: integer }
+    LimitRequest:
+      type: object
+      required: [kind, amount, reason]
+      properties:
+        kind: { type: string, enum: [messages, research, model] }
+        amount: { type: integer }
+        reason: { type: string }
+    Memory:
+      type: object
+      required: [id, text, addedAt]
+      properties:
+        id: { type: string }
+        text: { type: string }
+        addedAt: { type: string, format: date-time }
+        source: { type: string, enum: [manual, inferred] }
+    Style:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        desc: { type: string }
+        builtin: { type: boolean }
+    StyleCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        sample: { type: string }
+    SavedPrompt:
+      type: object
+      required: [id, name, body]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        body: { type: string }
+    JobRef:
+      type: object
+      required: [jobId]
+      properties:
+        jobId: { type: string }
+    Suggestions:
+      type: object
+      properties:
+        starters: { type: array, items: { type: object, required: [text], properties: { text: { type: string }, icon: { type: string } } } }
+        recentProjects: { type: array, items: { $ref: '#/components/schemas/ProjectSummary' } }
+        recentArtifacts: { type: array, items: { $ref: '#/components/schemas/ArtifactSummary' } }
+    Banner:
+      type: object
+      required: [id, tone, text]
+      properties:
+        id: { type: string }
+        tone: { type: string, enum: [info, warn, err, success] }
+        text: { type: string }
+        actionHref: { type: string }
+        actionLabel: { type: string }
+    Capabilities:
+      type: object
+      additionalProperties: { type: boolean }
+    Model:
+      type: object
+      required: [id, name, contextLen, enabled]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        desc: { type: string }
+        contextLen: { type: integer }
+        enabled: { type: boolean }
+    ChatSummary:
+      type: object
+      required: [id, title, when, updatedAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        previewText: { type: string }
+        starred: { type: boolean }
+        projectId: { type: string, nullable: true }
+        when: { type: string, enum: [today, yesterday, thisWeek, older] }
+        updatedAt: { type: string, format: date-time }
+        idleDays: { type: integer }
+        assistantId: { type: string }
+        archived:
+          type: object
+          properties:
+            at: { type: string, format: date-time }
+            autoAt: { type: string, format: date-time }
+            auto: { type: boolean }
+    Chat:
+      allOf:
+        - $ref: '#/components/schemas/ChatSummary'
+        - type: object
+          properties:
+            messages: { type: array, items: { $ref: '#/components/schemas/Message' } }
+            artifactsReferenced: { type: array, items: { $ref: '#/components/schemas/ArtifactSummary' } }
+    ChatPatch:
+      type: object
+      properties:
+        title: { type: string }
+        starred: { type: boolean }
+        projectId: { type: string, nullable: true }
+    ChatPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ChatSummary' } }
+        nextCursor: { type: string }
+    Message:
+      type: object
+      required: [id, role, createdAt]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant, system] }
+        createdAt: { type: string, format: date-time }
+        text: { type: string }
+        files: { type: array, items: { $ref: '#/components/schemas/FileRef' } }
+        research: { type: boolean }
+        assistantId: { type: string }
+        modelId: { type: string }
+        styleId: { type: string }
+        blocks: { type: array, items: { $ref: '#/components/schemas/Block' } }
+        followups: { type: array, items: { type: string } }
+        feedback: { type: string, enum: [up, down] }
+        outcome: { type: string, enum: [answered, partial, refused, stopped] }
+        usage:
+          type: object
+          properties:
+            inputTokens: { type: integer }
+            outputTokens: { type: integer }
+    Block:
+      description: Typed render block; full catalogue in contracts/blocks/
+      type: object
+      required: [type]
+      properties:
+        type: { type: string }
+      additionalProperties: true
+    SendMessage:
+      type: object
+      required: [text, modelId]
+      properties:
+        text: { type: string }
+        files: { type: array, items: { $ref: '#/components/schemas/FileRef' } }
+        research: { type: boolean }
+        assistantId: { type: string }
+        modelId: { type: string }
+        styleId: { type: string }
+        connectors: { type: array, items: { type: string } }
+        showThinking: { type: boolean }
+    Feedback:
+      type: object
+      required: [thumb]
+      properties:
+        thumb: { type: string, enum: [up, down] }
+        reasons: { type: array, items: { type: string } }
+        note: { type: string }
+    ActionApproval:
+      type: object
+      properties:
+        fieldOverrides: { type: object, additionalProperties: true }
+        secondApproverId: { type: string }
+    ActionResult:
+      type: object
+      required: [ref, submittedAt]
+      properties:
+        ref: { type: string }
+        submittedAt: { type: string, format: date-time }
+    ShareRequest:
+      type: object
+      properties:
+        scope: { type: string, enum: [invited, workspace, org] }
+        invitees: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+        permission: { type: string, enum: [view, comment, edit] }
+    ShareResult:
+      type: object
+      properties:
+        url: { type: string }
+        shareId: { type: string }
+    ProjectSummary:
+      type: object
+      required: [id, name, color]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        color: { type: string, enum: [pri, sec, ok, warn, err] }
+        desc: { type: string }
+        updatedAt: { type: string, format: date-time }
+    Project:
+      allOf:
+        - $ref: '#/components/schemas/ProjectSummary'
+        - type: object
+          properties:
+            instr: { type: string }
+            members: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+            starred: { type: boolean }
+            capacity: { type: object, properties: { usedPct: { type: number } } }
+            defaults: { type: object, properties: { modelId: { type: string }, styleId: { type: string } } }
+            allowMemberPublish: { type: boolean }
+            files: { type: array, items: { $ref: '#/components/schemas/ProjectFile' } }
+    ProjectCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        desc: { type: string }
+        visibility: { type: string, enum: [invited, workspace] }
+    ProjectPatch:
+      type: object
+      properties:
+        name: { type: string }
+        desc: { type: string }
+        instr: { type: string }
+        defaultModelId: { type: string }
+        allowPublish: { type: boolean }
+    ProjectPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProjectSummary' } }
+        nextCursor: { type: string }
+    ProjectFile:
+      type: object
+      required: [id, name, type, size, addedBy, addedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [PDF, XLS, CSV, DOC, SP, SQL, IMG, TXT] }
+        size: { type: string }
+        addedBy: { type: string }
+        addedAt: { type: string, format: date-time }
+    ProjectMember:
+      type: object
+      required: [user, role]
+      properties:
+        user: { $ref: '#/components/schemas/UserRef' }
+        role: { type: string, enum: [owner, editor, chatter] }
+    ProjectMemberInvite:
+      type: object
+      properties:
+        ids: { type: array, items: { type: string } }
+        groupId: { type: string }
+        role: { type: string, enum: [owner, editor, chatter] }
+    ActivityItem:
+      type: object
+      required: [at, actor, text]
+      properties:
+        at: { type: string, format: date-time }
+        actor: { $ref: '#/components/schemas/UserRef' }
+        text: { type: string }
+    ArtifactSummary:
+      type: object
+      required: [id, type, title]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [Document, Dashboard, Code, Diagram, App, Report] }
+        title: { type: string }
+        updatedAt: { type: string, format: date-time }
+    Artifact:
+      allOf:
+        - $ref: '#/components/schemas/ArtifactSummary'
+        - type: object
+          properties:
+            chatId: { type: string }
+            projectId: { type: string, nullable: true }
+            visibility: { type: string }
+            versions: { type: integer }
+            interactive: { type: boolean }
+            lang: { type: string }
+            html: { type: string }
+            code: { type: string }
+    ArtifactPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ArtifactSummary' } }
+        nextCursor: { type: string }
+    ArtifactVersion:
+      type: object
+      required: [version, at]
+      properties:
+        version: { type: integer }
+        at: { type: string, format: date-time }
+        by: { $ref: '#/components/schemas/UserRef' }
+        note: { type: string }
+    PublishRequest:
+      type: object
+      required: [scope]
+      properties:
+        scope: { type: string, enum: [private, workspace, org] }
+        allowRemix: { type: boolean }
+    Comment:
+      type: object
+      required: [id, by, at, body]
+      properties:
+        id: { type: string }
+        by: { $ref: '#/components/schemas/UserRef' }
+        at: { type: string, format: date-time }
+        body: { type: string }
+    AssistantPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Assistant' } }
+        nextCursor: { type: string }
+    AssistantCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        desc: { type: string }
+        instr: { type: string }
+        starters: { type: array, items: { type: string } }
+        length: { type: string }
+        lang: { type: array, items: { type: string } }
+        collections: { type: array, items: { type: string } }
+        tools: { type: array, items: { type: string } }
+        publishScope: { type: string, enum: [me, request] }
+    Assistant:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        dept: { type: string }
+        icon: { type: string }
+        desc: { type: string }
+        starters: { type: array, items: { type: string } }
+        knowledgeSummary: { type: string }
+        toolsSummary: { type: string }
+        uses: { type: integer }
+        pilot: { type: boolean }
+        staff: { $ref: '#/components/schemas/UserRef' }
+        owner: { $ref: '#/components/schemas/UserRef' }
+        status: { type: string, enum: [live, pilot, private, pendingApproval] }
+        ver: { type: integer }
+        editors: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+        groups: { type: array, items: { type: string } }
+        welcome: { type: string }
+        instr: { type: string }
+        length: { type: string }
+        lang: { type: array, items: { type: string } }
+    AssistantTest:
+      type: object
+      required: [id, question, goodAnswer]
+      properties:
+        id: { type: string }
+        question: { type: string }
+        goodAnswer: { type: string }
+        lastResult: { type: string, enum: [pass, fail, running] }
+    AssistantTestResult:
+      type: object
+      required: [id, result]
+      properties:
+        id: { type: string }
+        result: { type: string, enum: [pass, fail] }
+    AssistantQA:
+      type: object
+      required: [q, a]
+      properties:
+        id: { type: string }
+        q: { type: string }
+        a: { type: string }
+        by: { $ref: '#/components/schemas/UserRef' }
+        draft: { type: boolean }
+    AssistantDoc:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        size: { type: string }
+        pages: { type: integer }
+        status: { type: string, enum: [live, superseded, draft, held, processing] }
+    AssistantVersion:
+      type: object
+      required: [ver, at]
+      properties:
+        ver: { type: integer }
+        at: { type: string, format: date-time }
+        by: { $ref: '#/components/schemas/UserRef' }
+        summary: { type: string }
+        status: { type: string }
+    PublishResult:
+      type: object
+      properties:
+        releaseGate:
+          type: object
+          properties:
+            passPct: { type: number }
+            testsTotal: { type: integer }
+            testsPassed: { type: integer }
+            leaks: { type: integer }
+        liveVersion: { type: integer }
+        pendingAdminItems: { type: array, items: { type: object } }
+    AgentPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Agent' } }
+        nextCursor: { type: string }
+    AgentCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        dept: { type: string }
+        level: { type: integer, enum: [1, 2, 3, 4] }
+        trigger: { type: string }
+        desc: { type: string }
+        tools: { type: array, items: { type: object } }
+        limits:
+          type: object
+          properties:
+            maxSteps: { type: integer }
+            maxMinutes: { type: integer }
+            maxCostINR: { type: number }
+            maxRecords: { type: integer }
+        plan: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        source: { type: string, enum: [template, draft] }
+        goalFreeText: { type: string }
+    Agent:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        dept: { type: string }
+        level: { type: integer, enum: [1, 2, 3, 4] }
+        trigger: { type: string }
+        on: { type: boolean }
+        owner: { $ref: '#/components/schemas/UserRef' }
+        status: { type: string, enum: [active, draft, paused] }
+        desc: { type: string }
+        tools: { type: array, items: { type: object } }
+        limits: { type: object }
+        plan: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        runs: { type: integer }
+        ok: { type: integer }
+        costSavedINR: { type: string }
+    Step:
+      type: object
+      required: [title, kind]
+      properties:
+        title: { type: string }
+        kind: { type: string, enum: [read, check, write, think] }
+        tool: { type: string }
+        out: { type: string }
+        detail: { type: string }
+        state: { type: string, enum: [done, running, waiting, skipped, todo] }
+    Run:
+      type: object
+      required: [id, agentId, startedAt, status]
+      properties:
+        id: { type: string }
+        agentId: { type: string }
+        startedAt: { type: string, format: date-time }
+        startedBy: { $ref: '#/components/schemas/UserRef' }
+        status: { type: string, enum: [running, waitingForYou, completed, stopped, failed] }
+        steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        used:
+          type: object
+          properties:
+            steps: { type: integer }
+            minutes: { type: integer }
+            costINR: { type: number }
+        outputs: { type: array, items: { type: object, properties: { filename: { type: string }, type: { type: string }, detail: { type: string } } } }
+        test: { type: boolean }
+    ScheduledTask:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sched: { type: string }
+        projectId: { type: string }
+        on: { type: boolean }
+        nextAt: { type: string, format: date-time }
+        lastStatus: { type: string, enum: [ok, err] }
+        lastAt: { type: string, format: date-time }
+        prompt: { type: string }
+        notify: { type: array, items: { type: string } }
+    ScheduledCreate:
+      type: object
+      required: [name, prompt, sched]
+      properties:
+        name: { type: string }
+        prompt: { type: string }
+        sched:
+          type: object
+          properties:
+            repeat: { type: string }
+            time: { type: string }
+            tz: { type: string }
+        projectId: { type: string }
+        notify: { type: array, items: { type: string } }
+        modelId: { type: string }
+    Connector:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        shortName: { type: string }
+        category: { type: string, enum: [data, documents, communication, work-tracking, custom-mcp] }
+        status: { type: string, enum: [connected, expired, available] }
+        tone: { type: string }
+        desc: { type: string }
+        custom: { type: boolean }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [tool, policy]
+            properties:
+              tool: { type: string }
+              desc: { type: string }
+              policy: { type: string, enum: [always, ask, blocked, blockedByAdmin] }
+    CustomConnectorCreate:
+      type: object
+      required: [name, mcpUrl]
+      properties:
+        name: { type: string }
+        mcpUrl: { type: string }
+        auth: { type: string, enum: [sso, none] }
+        audience: { type: string }
+    KnowledgeCollection:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        dept: { type: string }
+        owner: { $ref: '#/components/schemas/UserRef' }
+        editors: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+        sensitivity: { type: string, enum: [internal, restricted] }
+        noAccess: { type: boolean }
+        count: { type: integer }
+        quality: { type: array, items: { type: number } }
+        docs: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
+        review: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
+    KnowledgeDoc:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        by: { $ref: '#/components/schemas/UserRef' }
+        effectiveAt: { type: string, format: date-time }
+        status: { type: string, enum: [live, superseded, review, held, rejected, processing] }
+        quality: { type: number }
+        pages: { type: integer }
+        stage: { type: string }
+        reason: { type: string }
+    KnowledgeSearchHit:
+      type: object
+      required: [snippet, docId]
+      properties:
+        snippet: { type: string }
+        docId: { type: string }
+        page: { type: integer }
+        score: { type: number }
+    WorkflowTask:
+      type: object
+      required: [id, kind, title, status]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [approval, input] }
+        title: { type: string }
+        workflowId: { type: string }
+        runId: { type: string }
+        dueAt: { type: string, format: date-time }
+        dueSoon: { type: boolean }
+        fromUserId: { type: string }
+        role: { type: string }
+        summary: { type: string }
+        status: { type: string, enum: [todo, done] }
+        doneAt: { type: string, format: date-time }
+        facts: { type: array, items: { type: array, items: { type: string } } }
+        checks: { type: array, items: { type: array, items: { type: string } } }
+        sampleText: { type: string }
+        choices: { type: array, items: { type: string } }
+        steps: { type: array, items: { type: object } }
+    TaskDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject, sendBack, submit] }
+        comment: { type: string }
+        choice: { type: string }
+        secondApproverId: { type: string }
+    WorkflowForm:
+      type: object
+      required: [i, title]
+      properties:
+        i: { type: integer }
+        title: { type: string }
+        workflowId: { type: string }
+        desc: { type: string }
+        fields: { type: array, items: { type: array, items: { oneOf: [{ type: string }, { type: array, items: { type: string } }] } } }
+        nextSteps: { type: array, items: { type: string } }
+    Source:
+      type: object
+      required: [id, title, kind, via, excerpt, accessOk, retrievedAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        kind: { type: string, enum: [db-table, pdf-project, pdf-attached, sharepoint-doc, knowledge-article] }
+        via: { type: string }
+        excerpt: { type: string }
+        accessOk: { type: boolean }
+        retrievedAt: { type: string, format: date-time }
+        deepLinkUrl: { type: string }
+    Notification:
+      type: object
+      required: [id, at, title]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        title: { type: string }
+        text: { type: string }
+        read: { type: boolean }
+        href: { type: string }
+    SearchHit:
+      type: object
+      required: [id, type, title]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [chat, project, artifact, connector, assistant, agent, knowledge] }
+        title: { type: string }
+        snippet: { type: string }
+        href: { type: string }
+    FileRef:
+      type: object
+      required: [fileId, name, size, kind]
+      properties:
+        fileId: { type: string }
+        name: { type: string }
+        size: { type: integer }
+        kind: { type: string }
+        url: { type: string }
+        pii:
+          type: object
+          properties:
+            held: { type: boolean }
+            reason: { type: string }
+
 security:
   - session: []

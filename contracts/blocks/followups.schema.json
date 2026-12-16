@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/followups.schema.json",
+  "title": "followups block",
+  "description": "Chip row shown below the message. Clicking a chip submits that text as the user's next message.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "items"],
+  "properties": {
+    "type": { "const": "followups" },
+    "items": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 }
+  }
+}

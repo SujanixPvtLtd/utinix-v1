@@ -1,5 +1,25 @@
 {
   "extends": "../tsconfig.base.json",
-  "compilerOptions": { "types": ["vite/client"] },
+  "compilerOptions": {
+    "ignoreDeprecations": "6.0",
+    "types": ["vite/client"],
+    "baseUrl": "src",
+    "paths": {
+      "api/*": ["api/*"],
+      "components/*": ["components/*"],
+      "config/*": ["config/*"],
+      "data/*": ["data/*"],
+      "hooks/*": ["hooks/*"],
+      "layouts/*": ["layouts/*"],
+      "lib/*": ["lib/*"],
+      "mocks/*": ["mocks/*"],
+      "pages/*": ["pages/*"],
+      "providers/*": ["providers/*"],
+      "routes/*": ["routes/*"],
+      "services/*": ["services/*"],
+      "theme/*": ["theme/*"],
+      "types/*": ["types/*"]
+    }
+  },
   "include": ["src", "vite.config.ts"]
 }
