@@ -45,7 +45,7 @@ API_LOGIN = "utinix_dev_api"
 DEV = uuid.uuid5(uuid.NAMESPACE_URL, "https://utinix.ai/dev")
 ORG_ID = uuid.uuid5(DEV, "org")
 USER = "dev-user"
-GROUPS = "billing,field-staff"
+GROUPS = "all-staff,billing,field-staff"
 FORGE_PORT_OFFSET = 10000  # catalogue port 8000 -> local 18000 (cli/console.py OFFSET)
 
 # Made-up sample documents. Each paragraph is one clause and one chunk.
