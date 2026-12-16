@@ -70,6 +70,21 @@ chat() {
   esac
 }
 
+synth() {
+  case "${1:-help}" in
+    up|reset|check|keys) uv --directory "$ROOT/backend" run --quiet python -m utinix_synth "$@" ;;
+    live) shift
+          if pgrep -f "utinix_synth live" >/dev/null; then echo "live feed already running"; return 0; fi
+          setsid nohup uv --directory "$ROOT/backend" run --quiet python -m utinix_synth live "$@" \
+            >"$STATE/synth-live.log" 2>&1 </dev/null &
+          echo "live feed started (log: $STATE/synth-live.log)" ;;
+    live-once) uv --directory "$ROOT/backend" run --quiet python -m utinix_synth live --once ;;
+    live-stop) pkill -f "utinix_synth live" && echo "live feed stopped" || echo "live feed not running" ;;
+    logs) tail -n "${2:-100}" "$STATE/synth-live.log" ;;
+    *) usage ;;
+  esac
+}
+
 console() {
   case "${1:-status}" in
     start) start_bg console "$CONSOLE_PORT" uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" serve
@@ -148,6 +163,12 @@ Chat path (dev only: sample documents, a fixed dev identity until Keystone lands
   chat start|stop       the API with the dev identity (`api start` runs it without chat)
   chat ask TEXT         ask through the real chat endpoint and print the streamed events
 
+Synthetic sources (dev only: an invented Odisha discom, 200 staff, 50,000 consumers)
+  synth up              build HRMS, billing, TrueRead (port 15433), sync staff, publish documents
+  synth reset           drop the three source databases and build them again
+  synth live [--speed N]   keep writing new events in the background (live-once, live-stop, logs)
+  synth check | keys    consistency checks / answer keys for the EX cases
+
 The console page and `ask` reach the raw model: no documents or citations yet (Weave), and
 nothing typed is logged. Model start-up takes about 2 minutes; `up` waits for each server.
 EOF
@@ -173,7 +194,7 @@ case "$cmd" in
   compare) console_py compare "$@" ;;
   urls) console_py urls ;;
   check) make -s lint typecheck walls test forge-check pulse-check ;;
-  models|pulse|api|chat|console|logs) "$cmd" "$@" ;;
+  models|pulse|api|chat|synth|console|logs) "$cmd" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
 esac
