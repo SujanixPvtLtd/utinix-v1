@@ -152,9 +152,7 @@ class FakeAuditSink:
     kwargs are kept as tuples so equality checks read tightly.
     """
 
-    started: list[tuple[UUID, UUID, str]] = field(
-        default_factory=list[tuple[UUID, UUID, str]]
-    )
+    started: list[tuple[UUID, UUID, str]] = field(default_factory=list[tuple[UUID, UUID, str]])
     answered: list[tuple[UUID, UUID, str, int, int]] = field(
         default_factory=list[tuple[UUID, UUID, str, int, int]]
     )
