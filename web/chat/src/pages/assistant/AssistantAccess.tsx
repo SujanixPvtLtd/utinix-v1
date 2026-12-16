@@ -41,7 +41,7 @@ const AssistantAccess = ({
     <Stack spacing={3}>
       <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Owner</Typography>
-        <Stack direction="row" spacing={1.5} alignItems="center">
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
           <Avatar sx={{ width: 32, height: 32, fontSize: 12 }}>{owner.name.slice(0, 2)}</Avatar>
           <Stack>
             <Typography variant="body2" sx={{ fontWeight: 500 }}>{owner.name}</Typography>
@@ -59,7 +59,7 @@ const AssistantAccess = ({
             <Autocomplete
               options={candidates}
               value={selected}
-              onChange={(_, v) => setSelected(v)}
+              onChange={(_, v) => { setSelected(v); }}
               getOptionLabel={(o) => o.name}
               sx={{ flex: 1 }}
               renderInput={(params) => <TextField {...params} placeholder="Add editor…" />}
@@ -79,7 +79,7 @@ const AssistantAccess = ({
           </Stack>
           <Stack>
             {editors.map((e) => (
-              <Stack key={e.id} direction="row" alignItems="center" sx={{ py: 1 }} spacing={1.5}>
+              <Stack key={e.id} direction="row" sx={{ alignItems: "center", py: 1 }} spacing={1.5}>
                 <Avatar sx={{ width: 28, height: 28, fontSize: 11 }}>{e.name.slice(0, 2)}</Avatar>
                 <Typography variant="body2" sx={{ flex: 1 }}>{e.name}</Typography>
                 <IconButton size="small" onClick={() => void onRemoveEditor(e.id)} aria-label="Remove">
@@ -92,7 +92,7 @@ const AssistantAccess = ({
       </Paper>
 
       <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.5 }}>
+        <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 1.5 }}>
           <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Groups allowed to use</Typography>
           <Button size="small" onClick={onEditGroups}>Edit</Button>
         </Stack>

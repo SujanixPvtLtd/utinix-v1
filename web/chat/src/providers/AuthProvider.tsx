@@ -1,30 +1,17 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import useSWR from "swr";
-
-export interface MeResponse {
-  id: string;
-  name: string;
-  email: string;
-  workspaceId: string;
-  workspaceName: string;
-  roles: string[];
-  permissions: string[];
-  avatar?: string;
-}
-
-export interface AuthWorkspace {
-  id: string;
-  name: string;
-}
+import useSWR, { mutate as globalMutate } from "swr";
+import { axiosInstance } from "services/axios/client";
+import type { Me, UserRef, Workspace } from "services/api/types";
 
 interface AuthContextValue {
-  me: MeResponse | null;
-  user: MeResponse | null;
+  me: Me | null;
+  user: UserRef | null;
   loading: boolean;
-  workspaces: AuthWorkspace[];
+  workspaces: Workspace[];
   activeWorkspaceId: string | null;
+  switchWorkspace: (id: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -36,48 +23,46 @@ export const AuthProvider = ({ children }: { children: ReactNode }): JSX.Element
   const location = useLocation();
   const nav = useNavigate();
   const isPublic = PUBLIC_PATHS.some((p) => location.pathname.startsWith(p));
-  const { data, error, isLoading, mutate } = useSWR<MeResponse>(
-    isPublic ? null : "/me",
-    { shouldRetryOnError: false },
-  );
-  const [bootDone, setBootDone] = useState(false);
+  const { data, error, isLoading, mutate } = useSWR<Me, Error>(isPublic ? null : "/me", {
+    shouldRetryOnError: false,
+  });
 
   useEffect(() => {
-    if (isPublic) {
-      setBootDone(true);
-      return;
+    if (!isPublic && error !== undefined) {
+      void nav("/sign-in", { replace: true });
     }
-    if (!isLoading) setBootDone(true);
-  }, [isLoading, isPublic]);
+  }, [error, isPublic, nav]);
 
-  useEffect(() => {
-    if (!isPublic && error !== undefined && bootDone) {
-      nav("/sign-in", { replace: true });
-    }
-  }, [error, bootDone, isPublic, nav]);
-
-  const signOut = async (): Promise<void> => {
-    await fetch("/api/v1/auth/sign-out", { method: "POST", credentials: "include" });
+  const signOut = useCallback(async (): Promise<void> => {
+    await axiosInstance.post("/auth/sign-out");
     await mutate(undefined, false);
-    nav("/signed-out", { replace: true });
-  };
+    await nav("/signed-out", { replace: true });
+  }, [mutate, nav]);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        me: data ?? null,
-        user: data ?? null,
-        loading: isLoading,
-        workspaces: data
-          ? [{ id: data.workspaceId, name: data.workspaceName }]
-          : [],
-        activeWorkspaceId: data?.workspaceId ?? null,
-        signOut,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const switchWorkspace = useCallback(
+    async (id: string): Promise<void> => {
+      await axiosInstance.post(`/workspaces/${id}:switch`);
+      await mutate();
+      // Everything keyed by the previous workspace is stale.
+      await globalMutate(() => true);
+    },
+    [mutate],
   );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      me: data ?? null,
+      user: data?.user ?? null,
+      loading: isLoading,
+      workspaces: data?.workspaces ?? [],
+      activeWorkspaceId: data?.activeWorkspaceId ?? data?.workspaces[0]?.id ?? null,
+      switchWorkspace,
+      signOut,
+    }),
+    [data, isLoading, switchWorkspace, signOut],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = (): AuthContextValue => {

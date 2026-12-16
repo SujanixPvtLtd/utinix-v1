@@ -29,7 +29,7 @@ const toneFor: Record<StepState, string> = {
 };
 
 const RunStepRow = ({ step }: { step: RunStep }): JSX.Element => (
-  <Stack direction="row" spacing={1.5} alignItems="flex-start" sx={{ py: 1.25 }}>
+  <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start", py: 1.25 }}>
     <Icon icon={iconFor[step.state]} width={22} color={toneFor[step.state]} />
     <Stack sx={{ flex: 1 }}>
       <Typography variant="body2" sx={{ fontWeight: 500 }}>

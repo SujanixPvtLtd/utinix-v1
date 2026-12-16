@@ -48,16 +48,16 @@ const AssistantTools = ({ tools, onToggle, onRequestAccess }: AssistantToolsProp
               {t.allowedByIt ? (
                 <StatusChip tone="ok" label="Allowed" />
               ) : (
-                <Stack direction="row" spacing={1} alignItems="center">
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                   <StatusChip tone="err" label="Not yet" />
-                  <Button size="small" onClick={() => onRequestAccess(t.key)}>Request</Button>
+                  <Button size="small" onClick={() => { onRequestAccess(t.key); }}>Request</Button>
                 </Stack>
               )}
             </TableCell>
             <TableCell align="right">
               <Switch
                 checked={t.on}
-                onChange={(_, v) => onToggle(t.key, v)}
+                onChange={(_, v) => { onToggle(t.key, v); }}
                 disabled={!t.allowedByIt}
               />
             </TableCell>

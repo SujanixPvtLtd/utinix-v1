@@ -1,59 +1,83 @@
+import { Icon } from "@iconify/react";
+import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import AvatarBubble from "components/common/AvatarBubble";
 import StatusChip from "components/common/StatusChip";
+import type { KnowledgeSource } from "services/api/knowledge";
+import type { UserRef } from "services/api/types";
 
 export interface KnowledgeAboutProps {
   sensitivity: "internal" | "restricted";
-  sources: { icon: string; name: string; path: string; schedule: string }[];
-  owner: string;
-  editors: string[];
+  sources: KnowledgeSource[];
+  owner: UserRef | undefined;
+  editors: UserRef[];
+  currentUserId: string;
   usedBy: string[];
 }
 
-const KnowledgeAbout = ({
-  sensitivity,
-  sources,
-  owner,
-  editors,
-  usedBy,
-}: KnowledgeAboutProps): JSX.Element => (
-  <Stack spacing={3}>
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Sensitivity</Typography>
-        <StatusChip
-          tone={sensitivity === "restricted" ? "warn" : "neutral"}
-          label={sensitivity === "restricted" ? "Restricted" : "Internal"}
-        />
-      </Stack>
-    </Paper>
+const card = { p: 2.5, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" } as const;
 
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Sources</Typography>
-      <Stack divider={<Box />} spacing={1}>
-        {sources.map((s, i) => (
-          <Stack key={i} direction="row" alignItems="center" spacing={1.5}>
-            <Box sx={{ fontWeight: 500 }}>{s.name}</Box>
-            <Typography variant="caption" sx={{ color: "text.secondary", flex: 1 }}>{s.path}</Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>{s.schedule}</Typography>
-          </Stack>
-        ))}
-      </Stack>
-    </Paper>
-
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>People</Typography>
-      <Typography variant="body2"><b>Owner:</b> {owner}</Typography>
-      <Typography variant="body2" sx={{ mt: 0.5 }}><b>Editors:</b> {editors.join(", ") || "—"}</Typography>
-    </Paper>
-
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-      <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Used by</Typography>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>{usedBy.join(", ") || "Not linked to any assistant yet."}</Typography>
-    </Paper>
+const Person = ({ u, role, me }: { u: UserRef; role: string; me: boolean }): JSX.Element => (
+  <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+    <AvatarBubble name={u.name} size={28} bg={u.colorBg ?? "var(--color-primary-l)"} fg={u.colorFg ?? "var(--color-primary-t)"} />
+    <Typography variant="body2" sx={{ flex: 1 }}>{u.name}{me ? " (you)" : ""}</Typography>
+    <StatusChip tone={role === "Owner" ? "review" : "neutral"} label={role} />
   </Stack>
 );
 
-import Box from "@mui/material/Box";
+const KnowledgeAbout = ({ sensitivity, sources, owner, editors, currentUserId, usedBy }: KnowledgeAboutProps): JSX.Element => (
+  <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "minmax(0, 2fr) minmax(0, 1fr)" }, alignItems: "start" }}>
+    <Stack spacing={2}>
+      <Paper elevation={0} sx={card}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>Where documents come from</Typography>
+        <Stack spacing={1.25}>
+          {sources.map((s) => (
+            <Stack key={s.name} direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+              <Icon icon={s.icon} width={18} />
+              <Typography variant="body2" sx={{ flex: 1 }}><b>{s.name}</b> - {s.path}</Typography>
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>{s.schedule}</Typography>
+            </Stack>
+          ))}
+          <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>
+            Synced sources update on their own. To change them, ask IT.
+          </Typography>
+        </Stack>
+      </Paper>
+      <Paper elevation={0} sx={card}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>People</Typography>
+        <Stack spacing={1.25}>
+          {owner !== undefined && <Person u={owner} role="Owner" me={owner.id === currentUserId} />}
+          {editors.map((e) => <Person key={e.id} u={e} role="Editor" me={e.id === currentUserId} />)}
+        </Stack>
+      </Paper>
+    </Stack>
+    <Stack spacing={2}>
+      <Paper elevation={0} sx={card}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>Used by assistants</Typography>
+        {usedBy.length === 0 ? (
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>None yet.</Typography>
+        ) : (
+          <Stack spacing={1}>
+            {usedBy.map((u) => (
+              <Stack key={u} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                <Icon icon="material-symbols:auto-awesome-outline-rounded" width={16} />
+                <Typography variant="body2">{u}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        )}
+      </Paper>
+      <Paper elevation={0} sx={card}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>Sensitivity</Typography>
+        <StatusChip tone={sensitivity === "restricted" ? "err" : "neutral"} label={sensitivity === "restricted" ? "Restricted" : "Internal"} />
+        <Typography variant="caption" sx={{ display: "block", mt: 1, color: "text.secondary" }}>
+          People only find passages they&apos;re allowed to open.
+        </Typography>
+      </Paper>
+    </Stack>
+  </Box>
+);
+
 export default KnowledgeAbout;

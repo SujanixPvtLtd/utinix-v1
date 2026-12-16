@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useNavigate } from "react-router";
+import useSWR from "swr";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import FormControl from "@mui/material/FormControl";
@@ -10,16 +12,26 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import { brand } from "config";
-
-const workspaces = [
-  { id: "billing", name: "Billing Operations" },
-  { id: "field", name: "Field Operations" },
-  { id: "it", name: "IT & Systems" },
-  { id: "rev", name: "Revenue & Collections" },
-];
+import { axiosInstance } from "services/axios/client";
+import type { Workspace } from "services/api/types";
 
 const SignInPage = (): JSX.Element => {
-  const [ws, setWs] = useState("billing");
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+  const { data } = useSWR<Workspace[]>("/workspaces");
+  const workspaces = data ?? [];
+  const ws = picked !== "" ? picked : (workspaces[0]?.id ?? "");
+
+  const signIn = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      if (ws !== "") await axiosInstance.post(`/workspaces/${ws}:switch`);
+      void navigate("/", { replace: true });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Box
       sx={{
@@ -42,7 +54,7 @@ const SignInPage = (): JSX.Element => {
           bgcolor: "var(--color-surface)",
         }}
       >
-        <Stack alignItems="center" spacing={2.5}>
+        <Stack spacing={2.5} sx={{ alignItems: "center" }}>
           <Box
             sx={{
               width: 56,
@@ -62,8 +74,10 @@ const SignInPage = (): JSX.Element => {
             Sign in with your workspace SSO account.
           </Typography>
           <FormControl fullWidth>
-            <InputLabel>Workspace</InputLabel>
-            <Select label="Workspace" value={ws} onChange={(e) => setWs(e.target.value)}>
+            <InputLabel id="ws-label">Workspace</InputLabel>
+            <Select labelId="ws-label" label="Workspace" value={ws} onChange={(e) => {
+                setPicked(e.target.value);
+              }}>
               {workspaces.map((w) => (
                 <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>
               ))}
@@ -73,6 +87,8 @@ const SignInPage = (): JSX.Element => {
             variant="contained"
             size="large"
             fullWidth
+            disabled={busy}
+            onClick={() => void signIn()}
             startIcon={<Icon icon="material-symbols:key-rounded" width={18} />}
           >
             Continue with Workspace SSO

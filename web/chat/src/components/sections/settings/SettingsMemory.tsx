@@ -27,11 +27,11 @@ const SettingsMemory = ({
         <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>What Utinix AI remembers</Typography>
         <Stack spacing={1}>
           {items.map((m) => (
-            <Stack key={m.id} direction="row" alignItems="flex-start" spacing={1} sx={{ py: 1, borderBottom: "1px solid var(--color-line)" }}>
+            <Stack key={m.id} direction="row" spacing={1} sx={{ alignItems: "flex-start", py: 1, borderBottom: "1px solid var(--color-line)" }}>
               <Icon icon="material-symbols:memory-rounded" width={18} />
               <Stack sx={{ flex: 1 }}>
                 <Typography variant="body2">{m.text}</Typography>
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>Added {m.addedAt}</Typography>
+                <Typography variant="caption" sx={{ color: "text.secondary" }}>Added {new Date(m.addedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</Typography>
               </Stack>
               <IconButton size="small" onClick={() => void onDelete(m.id)} aria-label="Forget">
                 <Icon icon="material-symbols:close-rounded" width={18} />
@@ -48,22 +48,22 @@ const SettingsMemory = ({
           <TextField
             label="Add a memory"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { setText(e.target.value); }}
             placeholder="E.g. I handle urban feeder complaints"
             multiline
             minRows={2}
           />
-          <Stack direction="row" justifyContent="space-between">
+          <Stack direction="row" sx={{ justifyContent: "space-between" }}>
             <Button color="error" onClick={() => void onClearAll()}>
               Forget everything
             </Button>
             <Button
               variant="contained"
-              onClick={async () => {
+              onClick={() => { void (async () => {
                 if (text.trim() === "") return;
                 await onAdd(text);
                 setText("");
-              }}
+              })(); }}
             >
               Add memory
             </Button>

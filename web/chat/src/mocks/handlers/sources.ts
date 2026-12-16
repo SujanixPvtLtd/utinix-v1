@@ -14,10 +14,7 @@ export const sourcesHandlers = [
     const resolved = body.ids.map((id) => sourceById(id)).filter((s) => s !== undefined);
     return HttpResponse.json({ sources: resolved });
   }),
-  http.get(api("/sources"), ({ request }) => {
-    const url = new URL(request.url);
-    const chatId = url.searchParams.get("chatId");
-    void chatId;
+  http.get(api("/sources"), () => {
     return HttpResponse.json({ sources });
   }),
 ];

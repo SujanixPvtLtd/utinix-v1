@@ -12,6 +12,7 @@ interface Props {
 const RenameChatDialog = ({ open, initial, onClose, onSubmit }: Props): JSX.Element => {
   const [value, setValue] = useState(initial);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync the draft to the chat title each time the dialog opens
     if (open) setValue(initial);
   }, [open, initial]);
   return (
@@ -40,7 +41,7 @@ const RenameChatDialog = ({ open, initial, onClose, onSubmit }: Props): JSX.Elem
         fullWidth
         size="small"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => { setValue(e.target.value); }}
         placeholder="Chat title"
       />
     </Dialog>

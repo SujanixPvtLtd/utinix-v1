@@ -8,7 +8,7 @@ const DraftBlock = ({ block }: { block: DraftBlockData }): JSX.Element => {
   const copy = async (): Promise<void> => {
     await navigator.clipboard.writeText(block.body);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    window.setTimeout(() => { setCopied(false); }, 1500);
   };
   return (
     <Box
@@ -18,7 +18,7 @@ const DraftBlock = ({ block }: { block: DraftBlockData }): JSX.Element => {
         background: "var(--color-surface)",
       }}
     >
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.75, py: 1, borderBottom: "1px solid var(--color-line)" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.75, py: 1, borderBottom: "1px solid var(--color-line)" }}>
         <Typography variant="body2" sx={{ flex: 1, fontWeight: 600 }}>
           {block.title}
         </Typography>

@@ -14,7 +14,7 @@ const TransBlock = ({ block }: { block: TransBlockData }): JSX.Element => (
       {block.items.map((it, i) => (
         <TableRow key={i}>
           <TableCell>
-            <Stack direction="row" spacing={0.75} alignItems="center">
+            <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
               <Chip size="small" label={it.bcp47} sx={{ height: 20, fontSize: 11 }} />
               <Typography variant="body2">{it.lang}</Typography>
             </Stack>

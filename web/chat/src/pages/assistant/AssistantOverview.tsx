@@ -41,7 +41,7 @@ const AssistantOverview = ({
         <Typography variant="h6" sx={{ fontWeight: 700 }}>Questions it can't answer yet</Typography>
         <Stack divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />} sx={{ mt: 2 }}>
           {gaps.map((g, i) => (
-            <Stack key={i} direction="row" alignItems="center" sx={{ py: 1.5 }} spacing={2}>
+            <Stack key={i} direction="row" sx={{ alignItems: "center", py: 1.5 }} spacing={2}>
               <Icon icon="material-symbols:help-outline-rounded" width={18} />
               <Stack sx={{ flex: 1 }}>
                 <Typography variant="body2" sx={{ fontWeight: 500 }}>{g.question}</Typography>
@@ -79,7 +79,7 @@ const AssistantOverview = ({
       <Typography variant="h6" sx={{ fontWeight: 700 }}>Recent feedback</Typography>
       <Stack divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />} sx={{ mt: 2 }}>
         {feedback.map((f, i) => (
-          <Stack key={i} direction="row" spacing={2} alignItems="flex-start" sx={{ py: 1.5 }}>
+          <Stack key={i} direction="row" spacing={2} sx={{ alignItems: "flex-start", py: 1.5 }}>
             <Icon
               icon={f.thumb === "up" ? "material-symbols:thumb-up-rounded" : "material-symbols:thumb-down-rounded"}
               width={18}

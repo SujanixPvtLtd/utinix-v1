@@ -20,14 +20,14 @@ const CapacityBar = ({ label, usedPct, detailText }: CapacityBarProps): JSX.Elem
         : "var(--color-primary)";
   return (
     <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5 }}>
+      <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 0.5 }}>
         {label !== undefined && (
           <Typography variant="body2" sx={{ color: "text.secondary", fontWeight: 500 }}>
             {label}
           </Typography>
         )}
         <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          {detailText ?? `${Math.round(pct)}% used`}
+          {detailText ?? `${String(Math.round(pct))}% used`}
         </Typography>
       </Stack>
       <LinearProgress

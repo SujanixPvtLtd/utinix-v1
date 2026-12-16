@@ -21,9 +21,8 @@ const KpisBlock = ({ block }: { block: KpisBlockData }): JSX.Element => (
         {it.delta ? (
           <Stack
             direction="row"
-            alignItems="center"
             spacing={0.25}
-            sx={{
+            sx={{ alignItems: "center",
               mt: 0.5,
               fontSize: 12,
               fontWeight: 600,

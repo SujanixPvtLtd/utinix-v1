@@ -42,7 +42,7 @@ const TableBlock = ({ block }: { block: TableBlockData }): JSX.Element => (
       <IconButton
         size="small"
         sx={{ position: "absolute", top: 4, right: 4 }}
-        onClick={() => download("table.csv", toCsv(block.head, block.rows, block.foot))}
+        onClick={() => { download("table.csv", toCsv(block.head, block.rows, block.foot)); }}
         aria-label="Download CSV"
       >
         <Icon icon="material-symbols:download-rounded" width={16} />

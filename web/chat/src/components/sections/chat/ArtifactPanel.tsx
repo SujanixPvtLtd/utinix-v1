@@ -27,9 +27,8 @@ const ArtifactPanel = ({ artifactId }: Props): JSX.Element => {
     >
       <Stack
         direction="row"
-        alignItems="center"
         spacing={1}
-        sx={{ height: 64, px: 2.25, background: "var(--color-bg)", borderBottom: "1px solid var(--color-line)" }}
+        sx={{ alignItems: "center", height: 64, px: 2.25, background: "var(--color-bg)", borderBottom: "1px solid var(--color-line)" }}
       >
         <Icon icon="material-symbols:description-outline-rounded" width={20} />
         <Stack sx={{ flex: 1, minWidth: 0 }}>
@@ -40,7 +39,7 @@ const ArtifactPanel = ({ artifactId }: Props): JSX.Element => {
             {data?.type ?? ""}
           </Typography>
         </Stack>
-        <Chip size="small" label={`v${data?.versions ?? 1}`} />
+        <Chip size="small" label={`v${String(data?.versions ?? 1)}`} />
         <Button size="small" variant="outlined" startIcon={<Icon icon="material-symbols:share-outline-rounded" width={16} />}>
           Publish
         </Button>
@@ -50,7 +49,7 @@ const ArtifactPanel = ({ artifactId }: Props): JSX.Element => {
       </Stack>
       <Tabs
         value={tab}
-        onChange={(_, v: "preview" | "source") => setTab(v)}
+        onChange={(_, v: "preview" | "source") => { setTab(v); }}
         sx={{ borderBottom: "1px solid var(--color-line)", px: 1.5, minHeight: 36, "& .MuiTab-root": { minHeight: 36, fontSize: 13, textTransform: "none" } }}
       >
         <Tab label="Preview" value="preview" />

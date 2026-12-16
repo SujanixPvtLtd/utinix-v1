@@ -1,10 +1,5 @@
-import { Outlet } from "react-router";
-import Box from "@mui/material/Box";
+import AgentLayout from "layouts/AgentLayout";
 
-const AgentDetailPage = (): JSX.Element => (
-  <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto" }}>
-    <Outlet />
-  </Box>
-);
+const AgentDetailPage = (): JSX.Element => <AgentLayout />;
 
 export default AgentDetailPage;

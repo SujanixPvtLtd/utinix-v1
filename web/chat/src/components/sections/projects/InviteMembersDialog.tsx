@@ -60,7 +60,7 @@ const InviteMembersDialog = ({
             multiple
             options={candidates}
             value={selected}
-            onChange={(_, value) => setSelected(value)}
+            onChange={(_, value) => { setSelected(value); }}
             getOptionLabel={(opt) => opt.name}
             isOptionEqualToValue={(a, b) => a.id === b.id}
             renderInput={(params) => (
@@ -72,7 +72,7 @@ const InviteMembersDialog = ({
             <Select
               label="Role"
               value={role}
-              onChange={(e) => setRole(e.target.value as "owner" | "editor" | "chatter")}
+              onChange={(e) => { setRole(e.target.value); }}
             >
               <MenuItem value="owner">Owner</MenuItem>
               <MenuItem value="editor">Can edit</MenuItem>

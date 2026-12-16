@@ -1,41 +1,58 @@
 import { http, HttpResponse } from "msw";
 import { apiBase } from "config";
-import { workflowForms, workflowTasks } from "data/tasks";
-type WorkflowForm = (typeof workflowForms)[number];
+import {
+  applyDecision,
+  mockStarted,
+  mockTasks,
+  mockWorkflowForms,
+  startWorkflow,
+  taskById,
+} from "data/tasks";
 
 const api = (p: string): string => `${apiBase}${p}`;
 
+interface DecideBody {
+  decision?: string;
+  comment?: string;
+  choice?: string;
+}
+
 export const tasksHandlers = [
   http.get(api("/tasks"), ({ request }) => {
-    const url = new URL(request.url);
-    const status = url.searchParams.get("status");
-    const list = status
-      ? workflowTasks.filter((t) => t.status === status)
-      : workflowTasks;
-    return HttpResponse.json({ tasks: list });
+    const inbox = new URL(request.url).searchParams.get("inbox") ?? "todo";
+    if (inbox === "started") return HttpResponse.json({ items: mockStarted });
+    const status = inbox === "done" ? "done" : "todo";
+    return HttpResponse.json({ items: mockTasks.filter((t) => t.status === status) });
   }),
   http.get(api("/tasks/:id"), ({ params }) => {
-    const t = workflowTasks.find((x) => x.id === params.id);
-    return t ? HttpResponse.json(t) : new HttpResponse(null, { status: 404 });
+    const t = taskById(String(params.id));
+    return t === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(t);
   }),
-  http.post(api("/tasks/:id/decision"), async ({ request }) =>
-    HttpResponse.json({ ok: true, decision: await request.json(), at: new Date().toISOString() }),
-  ),
-  http.post(api("/tasks/:id/start"), () =>
-    HttpResponse.json({ ok: true, status: "started" }),
-  ),
-  http.get(api("/workflows"), () =>
-    HttpResponse.json({ forms: workflowForms }),
-  ),
-  http.get(api("/workflows/:id"), ({ params }) => {
-    const form = workflowForms.find((f: WorkflowForm) => (f as { workflowId?: string }).workflowId === params.id);
-    return form ? HttpResponse.json(form) : new HttpResponse(null, { status: 404 });
+  http.post(api("/tasks/:id\\:decide"), async ({ params, request }) => {
+    const body = (await request.json()) as DecideBody;
+    const out = applyDecision(
+      String(params.id),
+      body.decision ?? "",
+      body.comment ?? "",
+      body.choice,
+    );
+    if (!out.ok) {
+      return HttpResponse.json(
+        { code: out.error ?? "invalid", title: out.message },
+        { status: out.error === "not_found" ? 404 : 422 },
+      );
+    }
+    return HttpResponse.json({ ok: true, message: out.message });
   }),
-  http.post(api("/workflows/:id/start"), async ({ request }) =>
-    HttpResponse.json({
-      runId: `wfr-${Date.now().toString(36)}`,
-      status: "started",
-      body: await request.json(),
-    }),
-  ),
+  http.get(api("/workflows/forms"), () => HttpResponse.json({ items: mockWorkflowForms })),
+  http.get(api("/workflows/forms/:i"), ({ params }) => {
+    const f = mockWorkflowForms.find((x) => String(x.i) === String(params.i));
+    return f === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(f);
+  }),
+  http.post(api("/workflows/forms/:i\\:start"), ({ params }) => {
+    const row = startWorkflow(Number(params.i));
+    return row === undefined
+      ? new HttpResponse(null, { status: 404 })
+      : HttpResponse.json({ id: row.id, status: "started" });
+  }),
 ];

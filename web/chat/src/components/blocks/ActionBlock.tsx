@@ -22,7 +22,7 @@ const ActionBlock = ({ block, ctx, index }: Props): JSX.Element => {
 
   return (
     <Box sx={{ borderRadius: 2, border: "1px solid var(--color-line)", background: t.bg, overflow: "hidden" }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 1.5, borderBottom: "1px solid var(--color-line)" }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", p: 1.5, borderBottom: "1px solid var(--color-line)" }}>
         <Box
           sx={{
             width: 36,
@@ -74,13 +74,13 @@ const ActionBlock = ({ block, ctx, index }: Props): JSX.Element => {
       </Box>
       {block.state === "pending" ? (
         <Stack direction="row" spacing={1} sx={{ px: 1.5, pb: 1.5, justifyContent: "flex-end" }}>
-          <Button size="small" variant="text" onClick={() => cancelAction(ctx.messageId, index)}>
+          <Button size="small" variant="text" onClick={() => { cancelAction(ctx.messageId, index); }}>
             Cancel
           </Button>
           <Button size="small" variant="outlined">
             Edit
           </Button>
-          <Button size="small" variant="contained" onClick={() => void approveAction(ctx.messageId, index)}>
+          <Button size="small" variant="contained" onClick={() => { approveAction(ctx.messageId, index); }}>
             Approve
           </Button>
         </Stack>

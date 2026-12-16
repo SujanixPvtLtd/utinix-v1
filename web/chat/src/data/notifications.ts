@@ -1,39 +1,46 @@
-export interface MockNotification {
-  id: string;
-  title: string;
-  subtitle: string;
-  href: string;
-  when: string;
-  seen: boolean;
-  read: boolean;
+import type { Notification } from "services/api/types";
+import { daysAgo, hoursAgo, minutesAgo } from "lib/time";
+
+export interface MockNotification extends Notification {
+  icon: string;
 }
 
+// Mutated in place by the notification handlers (mark read / mark all read).
 export const mockNotifications: MockNotification[] = [
   {
     id: "n_1",
+    icon: "material-symbols:task-alt-rounded",
     title: "Task waiting: Approve suspension C-0043-291",
-    subtitle: "Account suspension",
+    text: "Account suspension",
     href: "/task/t_1",
-    when: "10 min ago",
-    seen: false,
+    at: minutesAgo(10),
     read: false,
   },
   {
     id: "n_2",
-    title: "Dispatch disconnection notices run finished",
-    subtitle: "142 notices · 0 failures",
-    href: "/run/r_last",
-    when: "1 h ago",
-    seen: false,
+    icon: "material-symbols:schedule-outline-rounded",
+    title: "Daily zero-consumption alert finished",
+    text: "38 new accounts · 4 routes flagged",
+    href: "/scheduled/active",
+    at: hoursAgo(1),
     read: false,
   },
   {
     id: "n_3",
-    title: "Billing rules — knowledge updated",
-    subtitle: "3 new pages indexed",
-    href: "/knowledge/k_billing",
-    when: "Yesterday",
-    seen: true,
+    icon: "material-symbols:warning-outline-rounded",
+    title: "SAP IS-U sign-in expired",
+    text: "Reconnect to keep using it in chats",
+    href: "/connectors",
+    at: daysAgo(1),
+    read: false,
+  },
+  {
+    id: "n_4",
+    icon: "material-symbols:auto-awesome-outline-rounded",
+    title: "Research report ready",
+    text: "Smart-meter rollout: practices review",
+    href: "/chat/c_pilot",
+    at: daysAgo(6),
     read: true,
   },
 ];

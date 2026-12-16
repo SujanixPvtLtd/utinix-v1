@@ -1,91 +1,113 @@
-import type { ElementType } from "react";
-import { NavLink, Outlet, useParams } from "react-router";
+import type { ReactNode } from "react";
+import { NavLink } from "react-router";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import { Icon } from "@iconify/react";
-import useSWR from "swr";
-import { paths, apiEndpoints } from "routes/paths";
+import StatusChip from "components/common/StatusChip";
+import { RoleChip } from "components/sections/knowledge/KnowledgeCard";
+import { paths } from "routes/paths";
+import type { KnowledgeItem } from "services/api/knowledge";
 
-const NavLinkEl = NavLink as unknown as ElementType;
+export type KnowledgeTab = "documents" | "review" | "quality" | "about";
 
-const tabs = [
-  { key: "documents", name: "Documents", to: paths.knowledgeDocuments },
-  { key: "review", name: "Review", to: paths.knowledgeReviewTab },
-  { key: "quality", name: "Reading quality", to: paths.knowledgeQuality },
-  { key: "about", name: "About", to: paths.knowledgeAbout },
-] as const;
+export const knowledgeTabs: readonly KnowledgeTab[] = ["documents", "review", "quality", "about"];
 
-interface KnowledgeHead {
+export interface KnowledgeLayoutProps {
   id: string;
-  name: string;
-  dept?: string;
-  sensitivity?: string;
-  count?: number;
+  collection: KnowledgeItem | undefined;
+  docCount: number;
+  tab: KnowledgeTab;
+  onAddDocuments: () => void;
+  onSuggest: () => void;
+  children: ReactNode;
 }
 
-const KnowledgeLayout = (): React.ReactElement => {
-  const { id = "" } = useParams<{ id: string }>();
-  const { data } = useSWR<KnowledgeHead>(id ? apiEndpoints.knowledgeItem(id) : null);
+const KnowledgeLayout = ({
+  id,
+  collection: c,
+  docCount,
+  tab,
+  onAddDocuments,
+  onSuggest,
+  children,
+}: KnowledgeLayoutProps): JSX.Element => {
+  const canEdit = c?.role === "owner" || c?.role === "editor";
+  const tabs = knowledgeTabs.filter((t) => t !== "review" || c?.role === "owner");
+  const label = (t: KnowledgeTab): JSX.Element => {
+    if (t === "documents") return <>Documents <StatusChip tone="neutral" label={String(docCount)} /></>;
+    if (t === "review") return <>Review {(c?.reviewCount ?? 0) > 0 && <StatusChip tone="warn" label={String(c?.reviewCount ?? 0)} />}</>;
+    return <>{t === "quality" ? "Reading quality" : "About"}</>;
+  };
 
   return (
-    <Box sx={{ px: { xs: 2, md: 4 }, py: 3, maxWidth: 1280, mx: "auto", width: "100%" }}>
+    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto", width: "100%" }}>
       <Button
-        component={NavLinkEl}
-        to={paths.knowledge}
+        component={NavLink}
+        to={paths.knowledge()}
         size="small"
         startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
-        sx={{ textTransform: "none", color: "text.secondary", mb: 1 }}
+        sx={{ color: "text.secondary", mb: 1 }}
       >
         Knowledge
       </Button>
-      <Stack direction="row" alignItems="center" gap={1.5} sx={{ mb: 2 }}>
-        <Typography variant="h4" fontWeight={700}>
-          {data?.name ?? "Collection"}
-        </Typography>
-        {data?.dept != null && <Chip label={data.dept} size="small" variant="outlined" />}
-        {data?.sensitivity != null && (
-          <Chip label={data.sensitivity} size="small" variant="outlined" />
-        )}
-        {data?.count != null && (
-          <Chip label={`${String(data.count)} docs`} size="small" variant="outlined" />
-        )}
-      </Stack>
-
-      <Stack
-        direction="row"
-        spacing={3}
-        sx={{ borderBottom: "1px solid", borderColor: "divider", overflowX: "auto" }}
-      >
-        {tabs.map((t) => (
-          <Box
-            key={t.key}
-            component={NavLink}
-            to={t.to(id)}
-            sx={{
-              pb: 1.5,
-              fontSize: 15,
-              color: "text.secondary",
-              borderBottom: "2px solid transparent",
-              textDecoration: "none",
-              whiteSpace: "nowrap",
-              "&.active": {
-                color: "primary.main",
-                fontWeight: 600,
-                borderBottomColor: "primary.main",
-              },
-            }}
-          >
-            {t.name}
+      <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { md: "flex-start" }, mb: 3 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start", minWidth: 0 }}>
+          <Box sx={{ width: 52, height: 52, borderRadius: 3.5, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "var(--color-secondary-l)", color: "var(--color-secondary-t)" }}>
+            <Icon icon="material-symbols:menu-book-outline-rounded" width={26} />
           </Box>
-        ))}
+          <Box sx={{ minWidth: 0 }}>
+            <Stack direction="row" spacing={1} sx={{ mb: 0.5 }}>
+              {c !== undefined && <RoleChip role={c.role} />}
+              {c?.dept !== undefined && <StatusChip tone="neutral" label={c.dept} />}
+            </Stack>
+            <Typography variant="h3" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.2 }}>
+              {c?.name ?? "Collection"}
+            </Typography>
+            {c !== undefined && (
+              <Typography sx={{ mt: 0.5, color: "text.secondary" }}>
+                {(c.count ?? 0).toLocaleString("en-IN")} documents - owner {c.owner?.name ?? ""}
+              </Typography>
+            )}
+          </Box>
+        </Stack>
+        {c !== undefined && c.role !== "none" && (
+          <Stack direction="row" spacing={1}>
+            {canEdit ? (
+              <Button variant="contained" onClick={onAddDocuments} startIcon={<Icon icon="material-symbols:upload-rounded" width={18} />}>
+                Add documents
+              </Button>
+            ) : (
+              <Button variant="contained" onClick={onSuggest} startIcon={<Icon icon="material-symbols:upload-rounded" width={18} />}>
+                Suggest a document
+              </Button>
+            )}
+          </Stack>
+        )}
       </Stack>
 
-      <Box sx={{ pt: 3 }}>
-        <Outlet />
-      </Box>
+      {c?.role !== "none" && (
+        <Stack component="nav" aria-label="Collection sections" direction="row" spacing={3} sx={{ borderBottom: "1px solid var(--color-line)", overflowX: "auto", mb: 3 }}>
+          {tabs.map((t) => (
+            <Box
+              key={t}
+              component={NavLink}
+              to={paths.knowledgeDetail(id, t)}
+              sx={{
+                pb: 1.5, fontSize: 15, color: "text.secondary", borderBottom: "2px solid transparent", textDecoration: "none",
+                whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 0.75,
+                "&.active": { color: "primary.main", fontWeight: 600, borderBottomColor: "primary.main" },
+              }}
+              aria-current={t === tab ? "page" : undefined}
+            >
+              {label(t)}
+            </Box>
+          ))}
+        </Stack>
+      )}
+
+      {children}
     </Box>
   );
 };

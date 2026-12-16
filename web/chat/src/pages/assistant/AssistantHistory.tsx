@@ -19,7 +19,9 @@ export interface AssistantVersion {
 
 export interface AssistantHistoryProps {
   versions: AssistantVersion[];
-  onPublish: (comment: string) => Promise<ReleaseGate>;
+  hasDraft: boolean;
+  onCheck: () => Promise<ReleaseGate>;
+  onPublish: (comment: string) => Promise<void>;
   onRestore: (ver: number) => void;
 }
 
@@ -30,7 +32,7 @@ const toneFor: Record<AssistantVersion["status"], StatusTone> = {
   pendingApproval: "pendingApproval",
 };
 
-const AssistantHistory = ({ versions, onPublish, onRestore }: AssistantHistoryProps): JSX.Element => {
+const AssistantHistory = ({ versions, hasDraft, onCheck, onPublish, onRestore }: AssistantHistoryProps): JSX.Element => {
   const [open, setOpen] = useState(false);
   return (
     <Stack spacing={2}>
@@ -43,16 +45,16 @@ const AssistantHistory = ({ versions, onPublish, onRestore }: AssistantHistoryPr
           bgcolor: "var(--color-primary-l)",
         }}
       >
-        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "space-between" }}>
           <Stack>
             <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-              Draft changes ready to publish
+              {hasDraft ? "Draft changes ready to publish" : "No unpublished changes"}
             </Typography>
             <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              Runs tests + 118 safety checks + permission checks. Needs ≥ 80% pass.
+              Runs tests + 118 safety checks + permission checks. Needs ≥ 90% pass and no permission leaks.
             </Typography>
           </Stack>
-          <Button variant="contained" onClick={() => setOpen(true)}>
+          <Button variant="contained" disabled={!hasDraft} onClick={() => { setOpen(true); }}>
             Publish
           </Button>
         </Stack>
@@ -64,7 +66,7 @@ const AssistantHistory = ({ versions, onPublish, onRestore }: AssistantHistoryPr
         </Typography>
         <Stack divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />}>
           {versions.map((v) => (
-            <Stack key={v.ver} direction="row" alignItems="center" sx={{ py: 1.5 }} spacing={2}>
+            <Stack key={v.ver} direction="row" sx={{ alignItems: "center", py: 1.5 }} spacing={2}>
               <Box sx={{ width: 48, fontWeight: 700 }}>v{v.ver}</Box>
               <Stack sx={{ flex: 1 }}>
                 <Typography variant="body2" sx={{ fontWeight: 500 }}>{v.summary}</Typography>
@@ -72,16 +74,16 @@ const AssistantHistory = ({ versions, onPublish, onRestore }: AssistantHistoryPr
                   {v.by} · {v.at}
                 </Typography>
               </Stack>
-              <StatusChip tone={toneFor[v.status]} label={v.status === "pendingApproval" ? "Pending" : v.status} />
+              <StatusChip tone={toneFor[v.status]} label={v.status === "pendingApproval" ? "Pending approval" : v.status} />
               {v.status !== "live" && v.status !== "draft" && (
-                <Button size="small" onClick={() => onRestore(v.ver)}>Restore</Button>
+                <Button size="small" onClick={() => { onRestore(v.ver); }}>Restore</Button>
               )}
             </Stack>
           ))}
         </Stack>
       </Paper>
 
-      <PublishAssistantDialog open={open} onClose={() => setOpen(false)} onPublish={onPublish} />
+      <PublishAssistantDialog open={open} onClose={() => { setOpen(false); }} onCheck={onCheck} onPublish={onPublish} />
     </Stack>
   );
 };

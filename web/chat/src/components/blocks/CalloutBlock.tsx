@@ -19,7 +19,7 @@ const CalloutBlock = ({ block }: { block: CalloutBlockData }): JSX.Element => {
         color: p.fg,
       }}
     >
-      <Stack direction="row" spacing={1.25} alignItems="flex-start">
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: "flex-start" }}>
         <Icon icon={p.icon} width={20} />
         <Typography variant="body2">{block.text}</Typography>
       </Stack>

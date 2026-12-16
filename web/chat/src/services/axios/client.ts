@@ -19,7 +19,7 @@ axiosInstance.interceptors.response.use(
       "data" in body &&
       Object.keys(body).length <= 2
     ) {
-      return { ...res, data: (body as { data: unknown }).data };
+      return { ...res, data: (body).data };
     }
     return res;
   },

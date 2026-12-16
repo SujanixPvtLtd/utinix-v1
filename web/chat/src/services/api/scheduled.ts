@@ -1,8 +1,8 @@
 import { axiosInstance } from "services/axios/client";
 import type { ScheduledCreate, ScheduledTask } from "services/api/types";
 
-export const listScheduled = async (): Promise<ScheduledTask[]> =>
-  (await axiosInstance.get<ScheduledTask[]>("/scheduled")).data;
+export const listScheduled = async (tab: "active" | "paused" = "active"): Promise<ScheduledTask[]> =>
+  (await axiosInstance.get<{ items: ScheduledTask[] }>("/scheduled", { params: { tab } })).data.items;
 
 export const create = async (body: ScheduledCreate): Promise<ScheduledTask> =>
   (await axiosInstance.post<ScheduledTask>("/scheduled", body)).data;

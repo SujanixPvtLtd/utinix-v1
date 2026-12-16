@@ -37,7 +37,7 @@ export const paths = {
   agentSettings: (id: string): string => `/agent/${id}/settings`,
   run: (id: string): string => `/run/${id}`,
   // tasks
-  tasks: (view = "started"): string => `/tasks/${view}`,
+  tasks: (view = "todo"): string => `/tasks/${view}`,
   task: (id: string): string => `/task/${id}`,
   startWorkflow: (i: string): string => `/start/${i}`,
   // knowledge

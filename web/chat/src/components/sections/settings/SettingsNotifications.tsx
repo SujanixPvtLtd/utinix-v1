@@ -51,7 +51,7 @@ const SettingsNotifications = ({
               <TableCell key={c.key} align="center">
                 <Checkbox
                   checked={r.channels[c.key]}
-                  onChange={(_, on) => onToggle(r.event, c.key, on)}
+                  onChange={(_, on) => { onToggle(r.event, c.key, on); }}
                 />
               </TableCell>
             ))}

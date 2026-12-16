@@ -10,28 +10,27 @@ import ChatListPage from "pages/ChatListPage";
 import ChatListArchivedPage from "pages/ChatListArchivedPage";
 import ProjectsPage from "pages/ProjectsPage";
 import ProjectDetailPage from "pages/ProjectDetailPage";
-import ProjectOverview from "pages/project/ProjectOverview";
-import ProjectKnowledge from "pages/project/ProjectKnowledge";
-import ProjectInstructions from "pages/project/ProjectInstructions";
-import ProjectMembers from "pages/project/ProjectMembers";
-import ProjectSettings from "pages/project/ProjectSettings";
 import ArtifactsPage from "pages/ArtifactsPage";
 import ArtifactDetailPage from "pages/ArtifactDetailPage";
 import AssistantsPage from "pages/AssistantsPage";
 import AssistantDetailPage from "pages/AssistantDetailPage";
-import AssistantOverview from "pages/assistant/AssistantOverview";
-import AssistantSetup from "pages/assistant/AssistantSetup";
-import AssistantKnowledge from "pages/assistant/AssistantKnowledge";
-import AssistantTools from "pages/assistant/AssistantTools";
-import AssistantTests from "pages/assistant/AssistantTests";
-import AssistantAccess from "pages/assistant/AssistantAccess";
-import AssistantHistory from "pages/assistant/AssistantHistory";
+import {
+  AssistantOverviewRoute as AssistantOverview,
+  AssistantSetupRoute as AssistantSetup,
+  AssistantKnowledgeRoute as AssistantKnowledge,
+  AssistantToolsRoute as AssistantTools,
+  AssistantTestsRoute as AssistantTests,
+  AssistantAccessRoute as AssistantAccess,
+  AssistantHistoryRoute as AssistantHistory,
+} from "pages/assistant/AssistantRoutes";
 import AgentsPage from "pages/AgentsPage";
 import AgentNewPage from "pages/AgentNewPage";
 import AgentDetailPage from "pages/AgentDetailPage";
-import AgentOverview from "pages/agent/AgentOverview";
-import AgentRuns from "pages/agent/AgentRuns";
-import AgentSettings from "pages/agent/AgentSettings";
+import {
+  AgentOverviewRoute as AgentOverview,
+  AgentRunsRoute as AgentRuns,
+  AgentSettingsRoute as AgentSettings,
+} from "pages/agent/AgentRoutes";
 import RunDetailPage from "pages/RunDetailPage";
 import TasksPage from "pages/TasksPage";
 import TaskDetailPage from "pages/TaskDetailPage";
@@ -64,48 +63,25 @@ export const router = createBrowserRouter([
           { path: "chats/archived", element: <ChatListArchivedPage /> },
 
           { path: "projects", element: <ProjectsPage /> },
-          {
-            path: "project/:id",
-            element: <ProjectDetailPage />,
-            children: [
-              { index: true, element: <Navigate to="overview" replace /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
-              { path: "overview", element: <ProjectOverview /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
-              { path: "knowledge", element: <ProjectKnowledge /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
-              { path: "instructions", element: <ProjectInstructions /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
-              { path: "members", element: <ProjectMembers /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
-              { path: "settings", element: <ProjectSettings /> },
-            ],
-          },
+          { path: "project/:id/:tab?", element: <ProjectDetailPage /> },
 
           { path: "artifacts", element: <ArtifactsPage /> },
-          { path: "artifacts/:kind", element: <ArtifactsPage /> },
+          { path: "artifacts/:type", element: <ArtifactsPage /> },
           { path: "artifact/:id", element: <ArtifactDetailPage /> },
 
           { path: "assistants", element: <AssistantsPage /> },
-          { path: "assistants/:view", element: <AssistantsPage /> },
+          { path: "assistants/:dept", element: <AssistantsPage /> },
           {
             path: "assistant/:id",
             element: <AssistantDetailPage />,
             children: [
               { index: true, element: <Navigate to="overview" replace /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "overview", element: <AssistantOverview /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "setup", element: <AssistantSetup /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "knowledge", element: <AssistantKnowledge /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "tools", element: <AssistantTools /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "tests", element: <AssistantTests /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "access", element: <AssistantAccess /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "history", element: <AssistantHistory /> },
             ],
           },
@@ -118,23 +94,20 @@ export const router = createBrowserRouter([
             element: <AgentDetailPage />,
             children: [
               { index: true, element: <Navigate to="overview" replace /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "overview", element: <AgentOverview /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "runs", element: <AgentRuns /> },
-              /* @ts-expect-error — section page is presentational; parent supplies props via outlet context (scaffold) */
               { path: "settings", element: <AgentSettings /> },
             ],
           },
           { path: "run/:id", element: <RunDetailPage /> },
 
-          { path: "tasks", element: <Navigate to="/tasks/started" replace /> },
+          { path: "tasks", element: <Navigate to="/tasks/todo" replace /> },
           { path: "tasks/:view", element: <TasksPage /> },
           { path: "task/:id", element: <TaskDetailPage /> },
           { path: "start/:i", element: <StartWorkflowPage /> },
 
           { path: "knowledge", element: <KnowledgePage /> },
-          { path: "knowledge/:view", element: <KnowledgePage /> },
+          { path: "knowledge/review", element: <KnowledgePage /> },
           { path: "knowledge/:id/*", element: <KnowledgeDetailPage /> },
 
           { path: "connectors", element: <ConnectorsPage /> },

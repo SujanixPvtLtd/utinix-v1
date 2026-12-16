@@ -20,7 +20,7 @@ const ChartBlock = ({ block }: { block: ChartBlockData }): JSX.Element => {
     const colors = paletteColors();
     const base = {
       backgroundColor: "transparent",
-      grid: { top: 30, right: 20, bottom: 30, left: 50 },
+      grid: { top: 30, right: 20, bottom: 56, left: 50 },
       tooltip: { trigger: block.chartType === "donut" ? "item" : "axis" },
       legend: { bottom: 0, textStyle: { color: "#5E5A5A" } },
     } as Record<string, unknown>;

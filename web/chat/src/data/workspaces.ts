@@ -7,4 +7,6 @@ export const workspaces: Workspace[] = [
   { id: "ws-it", name: "IT & Systems" },
 ];
 
-export const activeWorkspaceId = "ws-billing";
+// Mutated by `POST /workspaces/:id:switch`.
+export const workspaceState: { activeId: string } = { activeId: "ws-billing" };
+export const activeWorkspaceId = workspaceState.activeId;

@@ -12,7 +12,7 @@ const ModelDropdown = (): JSX.Element => {
     <>
       <Button
         size="small"
-        onClick={(e) => setAnchor(e.currentTarget)}
+        onClick={(e) => { setAnchor(e.currentTarget); }}
         endIcon={<Icon icon="material-symbols:expand-more-rounded" width={16} />}
         sx={{
           textTransform: "none",
@@ -28,7 +28,7 @@ const ModelDropdown = (): JSX.Element => {
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
-        onClose={() => setAnchor(null)}
+        onClose={() => { setAnchor(null); }}
         anchorOrigin={{ vertical: "top", horizontal: "left" }}
         transformOrigin={{ vertical: "bottom", horizontal: "left" }}
         slotProps={{ paper: { sx: { minWidth: 280, borderRadius: 2 } } }}

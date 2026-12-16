@@ -43,7 +43,7 @@ const AgentCard = ({ a }: { a: AgentCardData }): JSX.Element => (
       "&:hover": { bgcolor: "var(--color-bg3)" },
     }}
   >
-    <Stack direction="row" spacing={1.5} alignItems="center">
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
       <Box
         sx={{
           width: 42,
@@ -67,10 +67,10 @@ const AgentCard = ({ a }: { a: AgentCardData }): JSX.Element => (
     <Typography variant="body2" sx={{ color: "text.secondary" }}>
       Trigger: {a.trigger}
     </Typography>
-    <Stack direction="row" alignItems="center" spacing={1.5}>
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
       <StatusChip tone={statusTone[a.status]} label={(a.status.charAt(0).toUpperCase()) + a.status.slice(1)} />
       <Typography variant="caption" sx={{ color: "text.secondary" }}>
-        {a.runs} runs · {a.ok} successful · {a.savedText}
+        {a.runs === 0 ? "Never run" : `${String(a.runs)} runs, ${String(a.ok)}% clean, saves ${a.savedText}`}
       </Typography>
     </Stack>
   </Paper>

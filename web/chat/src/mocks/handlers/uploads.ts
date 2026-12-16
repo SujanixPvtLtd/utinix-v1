@@ -6,6 +6,16 @@ const api = (p: string): string => `${apiBase}${p}`;
 // Uploads go through a two-step signed-URL flow. The mock writes to a fake path
 // and returns a FileRef the frontend can attach to a message or a project.
 export const uploadsHandlers = [
+  // Single-step multipart upload used by the chat composer (contracts/openapi/chat.yaml uploadFile).
+  http.post(api("/uploads"), async ({ request }) => {
+    const form = await request.formData();
+    const file = form.get("file");
+    const name = file instanceof File ? file.name : "upload";
+    const size = file instanceof File ? file.size : 0;
+    const fileId = `f-${Math.random().toString(36).slice(2, 10)}`;
+    await new Promise((r) => setTimeout(r, 400));
+    return HttpResponse.json({ fileId, name, size, kind: name.split(".").pop()?.toUpperCase() ?? "FILE" }, { status: 201 });
+  }),
   http.post(api("/uploads/sign"), async ({ request }) => {
     const body = (await request.json()) as { name: string; size: number; kind: string };
     const fileId = `f-${Math.random().toString(36).slice(2, 10)}`;

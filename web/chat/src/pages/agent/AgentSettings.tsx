@@ -48,7 +48,7 @@ const AgentSettings = ({ initial, plan, onSave }: AgentSettingsProps): JSX.Eleme
             <Select
               label="Autonomy level"
               value={v.level}
-              onChange={(e) => setV((s) => ({ ...s, level: e.target.value as AgentLevel }))}
+              onChange={(e) => { setV((s) => ({ ...s, level: e.target.value })); }}
             >
               <MenuItem value={1}>L1 Suggest</MenuItem>
               <MenuItem value={2}>L2 Approve each action</MenuItem>
@@ -59,7 +59,7 @@ const AgentSettings = ({ initial, plan, onSave }: AgentSettingsProps): JSX.Eleme
           <TextField
             label="Trigger"
             value={v.trigger}
-            onChange={(e) => setV((s) => ({ ...s, trigger: e.target.value }))}
+            onChange={(e) => { setV((s) => ({ ...s, trigger: e.target.value })); }}
             placeholder="e.g. every weekday 9 AM, or 'when a new complaint arrives'"
           />
         </Stack>
@@ -72,25 +72,25 @@ const AgentSettings = ({ initial, plan, onSave }: AgentSettingsProps): JSX.Eleme
             label="Max steps"
             type="number"
             value={v.limits.maxSteps}
-            onChange={(e) => setV((s) => ({ ...s, limits: { ...s.limits, maxSteps: Number(e.target.value) } }))}
+            onChange={(e) => { setV((s) => ({ ...s, limits: { ...s.limits, maxSteps: Number(e.target.value) } })); }}
           />
           <TextField
             label="Max minutes"
             type="number"
             value={v.limits.maxMinutes}
-            onChange={(e) => setV((s) => ({ ...s, limits: { ...s.limits, maxMinutes: Number(e.target.value) } }))}
+            onChange={(e) => { setV((s) => ({ ...s, limits: { ...s.limits, maxMinutes: Number(e.target.value) } })); }}
           />
           <TextField
             label="Max cost (INR)"
             type="number"
             value={v.limits.maxCostINR}
-            onChange={(e) => setV((s) => ({ ...s, limits: { ...s.limits, maxCostINR: Number(e.target.value) } }))}
+            onChange={(e) => { setV((s) => ({ ...s, limits: { ...s.limits, maxCostINR: Number(e.target.value) } })); }}
           />
           <TextField
             label="Max records touched"
             type="number"
             value={v.limits.maxRecords}
-            onChange={(e) => setV((s) => ({ ...s, limits: { ...s.limits, maxRecords: Number(e.target.value) } }))}
+            onChange={(e) => { setV((s) => ({ ...s, limits: { ...s.limits, maxRecords: Number(e.target.value) } })); }}
           />
         </Stack>
       </Paper>
@@ -118,7 +118,7 @@ const AgentSettings = ({ initial, plan, onSave }: AgentSettingsProps): JSX.Eleme
         </Table>
       </Paper>
 
-      <Stack direction="row" justifyContent="flex-end">
+      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
         <Button variant="contained" disabled={!dirty} onClick={() => void onSave(v)}>
           Save
         </Button>

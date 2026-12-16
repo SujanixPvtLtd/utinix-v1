@@ -47,7 +47,7 @@ const ShareChatDialog = ({ open, onClose, onShare }: Props): JSX.Element => {
       }
     >
       <Stack spacing={1.5}>
-        <RadioGroup value={scope} onChange={(e) => setScope(e.target.value as "invited" | "workspace" | "org")}>
+        <RadioGroup value={scope} onChange={(e) => { setScope(e.target.value as "invited" | "workspace" | "org"); }}>
           <FormControlLabel value="invited" control={<Radio size="small" />} label="Invited only" />
           <FormControlLabel value="workspace" control={<Radio size="small" />} label="Everyone in this workspace" />
           <FormControlLabel value="org" control={<Radio size="small" />} label="Entire organisation" />
@@ -58,16 +58,15 @@ const ShareChatDialog = ({ open, onClose, onShare }: Props): JSX.Element => {
             minRows={2}
             label="Email or name"
             value={invitees}
-            onChange={(e) => setInvitees(e.target.value)}
+            onChange={(e) => { setInvitees(e.target.value); }}
             helperText="Separate by comma or newline"
           />
         ) : null}
         {url ? (
           <Stack
             direction="row"
-            alignItems="center"
             spacing={1}
-            sx={{ p: 1, border: "1px solid var(--color-line)", borderRadius: 2 }}
+            sx={{ alignItems: "center", p: 1, border: "1px solid var(--color-line)", borderRadius: 2 }}
           >
             <Typography variant="body2" sx={{ flex: 1, fontFamily: "var(--font-mono)", overflowX: "auto" }}>
               {url}

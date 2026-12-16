@@ -6,9 +6,10 @@ interface Props {
   onMove: () => void;
   onDelete: () => void;
   onClear: () => void;
+  onArchive?: () => void;
 }
 
-const BulkActionsBar = ({ count, onMove, onDelete, onClear }: Props): JSX.Element | null => {
+const BulkActionsBar = ({ count, onMove, onDelete, onClear, onArchive }: Props): JSX.Element | null => {
   if (count === 0) return null;
   return (
     <Box
@@ -22,7 +23,7 @@ const BulkActionsBar = ({ count, onMove, onDelete, onClear }: Props): JSX.Elemen
         p: 1.25,
       }}
     >
-      <Stack direction="row" alignItems="center" spacing={1.5}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
           {count} selected
         </Typography>
@@ -30,6 +31,11 @@ const BulkActionsBar = ({ count, onMove, onDelete, onClear }: Props): JSX.Elemen
         <Button size="small" startIcon={<Icon icon="material-symbols:folder-outline-rounded" width={16} />} onClick={onMove}>
           Move to project
         </Button>
+        {onArchive ? (
+          <Button size="small" startIcon={<Icon icon="material-symbols:inventory-2-outline-rounded" width={16} />} onClick={onArchive}>
+            Archive
+          </Button>
+        ) : null}
         <Button
           size="small"
           color="error"

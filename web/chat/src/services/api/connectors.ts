@@ -2,7 +2,7 @@ import { axiosInstance } from "services/axios/client";
 import type { Connector, CustomConnectorCreate, ToolPolicy } from "services/api/types";
 
 export const listConnectors = async (category?: string): Promise<Connector[]> =>
-  (await axiosInstance.get<Connector[]>("/connectors", { params: { category } })).data;
+  (await axiosInstance.get<{ items: Connector[] }>("/connectors", { params: { category } })).data.items;
 
 export const getConnector = async (id: string): Promise<Connector> =>
   (await axiosInstance.get<Connector>(`/connectors/${id}`)).data;

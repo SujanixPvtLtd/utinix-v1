@@ -13,10 +13,8 @@ interface Props {
 
 const EmptyState = ({ title, subtitle, icon = "material-symbols:inbox-outline-rounded", action, compact, children }: Props): JSX.Element => (
   <Stack
-    alignItems="center"
-    justifyContent="center"
     spacing={1.5}
-    sx={{
+    sx={{ alignItems: "center", justifyContent: "center",
       py: compact ? 4 : 8,
       px: 3,
       textAlign: "center",

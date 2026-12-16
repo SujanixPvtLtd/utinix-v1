@@ -1,80 +1,134 @@
 import { http, HttpResponse } from "msw";
 import { apiBase } from "config";
-import { artifactSummaries, artifactsDetail } from "data/artifacts";
-import { userById } from "data/users";
-import { daysAgo, hoursAgo } from "lib/time";
+import {
+  artifactById,
+  mockArtifacts,
+  toArtifactListItem,
+  type MockArtifact,
+} from "data/artifacts";
+import { userById, users } from "data/users";
+import { nowIso } from "lib/time";
+import type { ArtifactVersion, Comment, UserRef } from "services/api/types";
+import type { ArtifactDetail } from "services/api/artifacts";
 
 const api = (p: string): string => `${apiBase}${p}`;
+const me = (): UserRef => {
+  const found = userById("u1");
+  if (found === undefined) throw new Error("mock user u1 missing");
+  return found;
+};
+const notFound = (): Response => new HttpResponse(null, { status: 404 });
+
+const toDetail = (a: MockArtifact, version: number): ArtifactDetail => ({
+  ...toArtifactListItem(a),
+  chatId: a.chatId,
+  ...(a.projectName !== undefined && { projectName: a.projectName }),
+  ...(a.chatTitle !== undefined && { chatTitle: a.chatTitle }),
+  ...(a.lang !== undefined && { lang: a.lang }),
+  ...(a.interactive === true && { interactive: true }),
+  code: a.code ?? "",
+  preview: a.preview,
+  viewVersion: version,
+});
 
 export const artifactsHandlers = [
-  http.get(api("/artifacts"), ({ request }) => {
-    const url = new URL(request.url);
-    const type = url.searchParams.get("type");
-    const list = type
-      ? artifactSummaries.filter((a) => a.type === type)
-      : artifactSummaries;
-    return HttpResponse.json({ artifacts: list });
+  // GET /artifacts (list root) is served by resources.ts via filterArtifacts().
+  http.get(api("/artifacts/:id"), ({ params, request }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const v = Number(new URL(request.url).searchParams.get("version") ?? a.versions ?? 1);
+    return HttpResponse.json(toDetail(a, Number.isFinite(v) ? v : (a.versions ?? 1)));
   }),
-  http.get(api("/artifacts/:id"), ({ params }) => {
-    const summary = artifactSummaries.find((a) => a.id === params.id);
-    const detail = artifactsDetail[String(params.id)];
-    if (!summary) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json(
-      detail ?? {
-        ...summary,
-        chatId: "c1",
-        projectId: null,
-        versions: 1,
-        html: `<article><h1>${summary.title}</h1><p>Placeholder body.</p></article>`,
-        code: `# ${summary.title}\n\nPlaceholder body.`,
-      },
-    );
+  http.patch(api("/artifacts/:id"), async ({ params, request }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const patch = (await request.json()) as { title?: string };
+    if (patch.title !== undefined && patch.title.trim() !== "") {
+      a.title = patch.title.trim();
+      a.name = a.title;
+    }
+    return HttpResponse.json(toArtifactListItem(a));
   }),
-  http.patch(api("/artifacts/:id"), async ({ request }) =>
-    HttpResponse.json(await request.json()),
+  http.delete(api("/artifacts/:id"), ({ params }) => {
+    const i = mockArtifacts.findIndex((a) => a.id === params.id);
+    if (i < 0) return notFound();
+    mockArtifacts.splice(i, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.get(api("/artifacts/:id/versions"), ({ params }) => {
+    const a = artifactById(String(params.id));
+    return a ? HttpResponse.json({ items: a.versionList }) : notFound();
+  }),
+  http.post(api("/artifacts/:id/versions/:n/restore"), ({ params }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const n = Number(params.n);
+    const next = (a.versions ?? 1) + 1;
+    const entry: ArtifactVersion = { version: next, at: nowIso(), by: me(), note: `Restored from version ${String(n)}` };
+    a.versions = next;
+    a.versionList = [entry, ...a.versionList];
+    a.updatedAt = nowIso();
+    return HttpResponse.json(entry, { status: 201 });
+  }),
+  http.get(api("/artifacts/:id/comments"), ({ params }) => {
+    const a = artifactById(String(params.id));
+    return a ? HttpResponse.json({ items: a.comments }) : notFound();
+  }),
+  http.post(api("/artifacts/:id/comments"), async ({ params, request }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const body = (await request.json()) as { body: string };
+    const c: Comment = { id: `cm_${Date.now().toString(36)}`, by: me(), at: nowIso(), body: body.body };
+    a.comments = [...a.comments, c];
+    return HttpResponse.json(c, { status: 201 });
+  }),
+  http.post(api("/artifacts/:id/publish"), async ({ params, request }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const body = (await request.json()) as { scope: "private" | "workspace" | "org" };
+    a.visibility =
+      body.scope === "org" ? "Published to org" : body.scope === "workspace" ? "Published to workspace" : "Only me";
+    a.published = body.scope !== "private";
+    return HttpResponse.json({ url: `https://utinix.internal/a/${a.id}`, shareId: `pub-${a.id}` });
+  }),
+  http.get(api("/artifacts/:id/candidates"), () =>
+    HttpResponse.json({ items: users.filter((x) => x.id !== "u1") }),
   ),
-  http.delete(api("/artifacts/:id"), () =>
-    new HttpResponse(null, { status: 204 }),
-  ),
-  http.get(api("/artifacts/:id/versions"), () =>
-    HttpResponse.json({
-      versions: [
-        { version: 3, at: hoursAgo(2), by: userById("u1"), note: "Fixed Division B count; added recommended actions" },
-        { version: 2, at: daysAgo(1), by: userById("u1"), note: "Reordered sections for the DGM" },
-        { version: 1, at: daysAgo(2), by: userById("u1"), note: "First draft" },
-      ],
-    }),
-  ),
-  http.post(api("/artifacts/:id/versions/:n/restore"), () =>
-    HttpResponse.json({ ok: true, restored: true }),
-  ),
-  http.get(api("/artifacts/:id/comments"), () =>
-    HttpResponse.json({
-      comments: [
-        { id: "cm1", by: userById("u3"), at: hoursAgo(3), body: "Please split Division B into sub-divisions when possible." },
-        { id: "cm2", by: userById("u1"), at: hoursAgo(2), body: "Noted — will add a drill-down in the next version." },
-      ],
-    }),
-  ),
-  http.post(api("/artifacts/:id/comments"), async ({ request }) =>
-    HttpResponse.json({ ok: true, comment: await request.json() }),
-  ),
-  http.post(api("/artifacts/:id/publish"), async ({ request }) =>
-    HttpResponse.json({ ok: true, scope: await request.json() }),
-  ),
-  http.post(api("/artifacts/:id/share"), async ({ request }) =>
-    HttpResponse.json({ url: `/share/${String(Math.random().toString(36).slice(2, 10))}`, shareId: `sh-${Date.now().toString(36)}`, body: await request.json() }),
-  ),
-  http.delete(api("/artifacts/:id/share/:shareId"), () =>
-    new HttpResponse(null, { status: 204 }),
-  ),
-  http.post(api("/artifacts/:id/export"), async ({ request }) => {
-    const body = (await request.json()) as { format: "pdf" | "md" | "html" };
-    return HttpResponse.json({ url: `/exports/artifact.${body.format}` });
+  http.post(api("/artifacts/:id/share"), async ({ params, request }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const body = (await request.json()) as { invitees?: Array<{ id: string }> };
+    const added = (body.invitees ?? [])
+      .map((i) => userById(i.id))
+      .filter((x): x is NonNullable<typeof x> => x !== undefined);
+    a.sharedWith = [...a.sharedWith, ...added.filter((x) => !a.sharedWith.some((s) => s.id === x.id))];
+    if (a.sharedWith.length > 0 && !a.published) a.visibility = `Shared with ${String(a.sharedWith.length)}`;
+    return HttpResponse.json({ url: `https://utinix.internal/a/${a.id}`, shareId: `sh-${Date.now().toString(36)}` });
+  }),
+  http.delete(api("/artifacts/:id/share/:shareId"), () => new HttpResponse(null, { status: 204 })),
+  http.post(api("/artifacts/:id/export"), async ({ params, request }) => {
+    const a = artifactById(String(params.id));
+    if (!a) return notFound();
+    const body = (await request.json()) as { format: "md" | "txt" };
+    return HttpResponse.json({ url: `/exports/${a.id}.${body.format}`, format: body.format });
   }),
   http.post(api("/artifacts/:id/duplicate"), ({ params }) => {
-    const src = artifactSummaries.find((a) => a.id === params.id);
-    if (!src) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({ ...src, id: `${src.id}-copy`, title: `${src.title} (copy)` });
+    const src = artifactById(String(params.id));
+    if (!src) return notFound();
+    const copy: MockArtifact = {
+      ...src,
+      id: `${src.id}_c${Date.now().toString(36)}`,
+      title: `${src.title} (copy)`,
+      name: `${src.title} (copy)`,
+      visibility: "Only me",
+      published: false,
+      versions: 1,
+      versionList: [{ version: 1, at: nowIso(), by: me(), note: `Copied from ${src.title}` }],
+      comments: [],
+      sharedWith: [],
+      updatedAt: nowIso(),
+    };
+    mockArtifacts.unshift(copy);
+    return HttpResponse.json(toArtifactListItem(copy), { status: 201 });
   }),
 ];

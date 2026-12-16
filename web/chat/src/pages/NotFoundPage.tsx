@@ -15,7 +15,7 @@ const NotFoundPage = (): JSX.Element => {
   return (
     <Box sx={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", p: 3 }}>
       <Paper elevation={0} sx={{ p: 5, borderRadius: 4, maxWidth: 520, width: "100%", border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
-        <Stack alignItems="center" spacing={2.5}>
+        <Stack spacing={2.5} sx={{ alignItems: "center" }}>
           <Icon icon="material-symbols:search-off-rounded" width={48} />
           <Typography variant="h4" sx={{ fontWeight: 700 }}>Page not found</Typography>
           <Typography variant="body2" sx={{ color: "text.secondary", textAlign: "center" }}>
@@ -24,12 +24,14 @@ const NotFoundPage = (): JSX.Element => {
           <TextField
             variant="outlined"
             fullWidth
-            placeholder="Search chats, projects, artifacts…"
+            placeholder="Search your chats…"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && q.trim() !== "") {
-                nav(`/?q=${encodeURIComponent(q)}`);
+                void nav(`/chats?q=${encodeURIComponent(q)}`);
               }
             }}
             slotProps={{

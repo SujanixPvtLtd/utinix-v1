@@ -77,15 +77,15 @@ const AssistantTests = ({
       <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Add a test</Typography>
         <Stack spacing={1.5}>
-          <TextField label="Question" value={q} onChange={(e) => setQ(e.target.value)} />
+          <TextField label="Question" value={q} onChange={(e) => { setQ(e.target.value); }} />
           <TextField
             label="Good answer"
             value={a}
-            onChange={(e) => setA(e.target.value)}
+            onChange={(e) => { setA(e.target.value); }}
             multiline
             minRows={2}
           />
-          <Stack direction="row" justifyContent="flex-end">
+          <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
             <Button variant="contained" onClick={() => void submitAdd()}>Add test</Button>
           </Stack>
         </Stack>
@@ -113,7 +113,7 @@ const AssistantTests = ({
                   {t.result === null && <StatusChip tone="neutral" label="Not run" />}
                 </TableCell>
                 <TableCell align="right">
-                  <IconButton size="small" onClick={() => onDelete(t.id)} aria-label="Delete">
+                  <IconButton size="small" onClick={() => { onDelete(t.id); }} aria-label="Delete">
                     <Icon icon="material-symbols:delete-outline-rounded" width={18} />
                   </IconButton>
                 </TableCell>

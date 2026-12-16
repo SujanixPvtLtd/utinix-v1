@@ -14,7 +14,7 @@ const AskBlock = ({ block }: { block: AskBlockData }): JSX.Element => {
           <Button
             key={i}
             variant="outlined"
-            onClick={() => void sendMessage(opt.text)}
+            onClick={() => { sendMessage(opt.text); }}
             sx={{
               justifyContent: "flex-start",
               textTransform: "none",
@@ -40,7 +40,7 @@ const AskBlock = ({ block }: { block: AskBlockData }): JSX.Element => {
             >
               {String.fromCharCode(65 + i)}
             </Box>
-            <Stack alignItems="flex-start" spacing={0}>
+            <Stack spacing={0} sx={{ alignItems: "flex-start" }}>
               <span>{opt.text}</span>
               {opt.hint ? (
                 <Typography variant="caption" color="text.secondary">

@@ -39,13 +39,13 @@ const SuggestDocDialog = ({ open, onClose, onSuggest }: SuggestDocDialogProps): 
             <input
               type="file"
               hidden
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => { setFile(e.target.files?.[0] ?? null); }}
             />
           </Button>
           <TextField
             label="Why does it belong here?"
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => { setReason(e.target.value); }}
             multiline
             minRows={3}
           />

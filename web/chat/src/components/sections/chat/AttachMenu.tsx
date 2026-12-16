@@ -36,20 +36,20 @@ const AttachMenu = ({ anchor, open, onClose, onFiles }: Props): JSX.Element => {
           icon="material-symbols:folder-outline-rounded"
           label="Add from project knowledge"
           sub="Files you already added to a project"
-          onClick={() => onClose()}
+          onClick={() => { onClose(); }}
         />
         <Item
           icon="material-symbols:link-rounded"
           label="Add from SharePoint"
           sub="Link a doc or folder"
-          onClick={() => onClose()}
+          onClick={() => { onClose(); }}
         />
         <Item
           icon="material-symbols:photo-camera-outline-rounded"
           label="Screenshot (desktop only)"
           sub="Capture a region of your screen"
           disabled
-          onClick={() => onClose()}
+          onClick={() => { onClose(); }}
         />
       </Menu>
     </>
@@ -65,7 +65,7 @@ interface ItemProps {
 }
 const Item = ({ icon, label, sub, onClick, disabled }: ItemProps): JSX.Element => (
   <MenuItem onClick={onClick} disabled={disabled} sx={{ py: 1.25 }}>
-    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ width: "100%" }}>
+    <Stack direction="row" spacing={1.25} sx={{ alignItems: "center", width: "100%" }}>
       <Icon icon={icon} width={20} />
       <Stack spacing={0}>
         <Typography variant="body2" sx={{ fontWeight: 500 }}>

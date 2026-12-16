@@ -13,16 +13,16 @@ import { paths, externalLinks } from "routes/paths";
 interface Props {
   anchorEl: HTMLElement | null;
   onClose: () => void;
+  onShortcuts?: () => void;
 }
 
-const AvatarMenu = ({ anchorEl, onClose }: Props): React.ReactElement => {
+const AvatarMenu = ({ anchorEl, onClose, onShortcuts }: Props): React.ReactElement => {
   const navigate = useNavigate();
-  const { user, workspaces, activeWorkspaceId, signOut } = useAuth();
-  const activeWs = workspaces.find((w) => w.id === activeWorkspaceId);
+  const { user, signOut } = useAuth();
 
   const go = (to: string): void => {
     onClose();
-    navigate(to);
+    void navigate(to);
   };
 
   const openAdmin = (): void => {
@@ -40,6 +40,8 @@ const AvatarMenu = ({ anchorEl, onClose }: Props): React.ReactElement => {
       open={Boolean(anchorEl)}
       anchorEl={anchorEl}
       onClose={onClose}
+      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      transformOrigin={{ vertical: "top", horizontal: "right" }}
       slotProps={{ paper: { sx: { minWidth: 260, borderRadius: 2 } } }}
     >
       <Box sx={{ px: 2, pt: 1.5, pb: 1 }}>
@@ -49,30 +51,42 @@ const AvatarMenu = ({ anchorEl, onClose }: Props): React.ReactElement => {
         <Typography variant="caption" color="text.secondary" noWrap display="block">
           {user?.email}
         </Typography>
-        {activeWs != null && (
-          <Typography variant="caption" color="text.secondary" noWrap display="block">
-            {activeWs.name}
-          </Typography>
-        )}
       </Box>
       <Divider />
-      <MenuItem onClick={() => go(paths.settings("profile"))}>
+      <MenuItem onClick={() => {
+        go(paths.settings("profile"));
+      }}>
         <ListItemIcon>
           <Icon icon="material-symbols:person-outline-rounded" width={18} />
         </ListItemIcon>
         <ListItemText primary="Profile" />
       </MenuItem>
-      <MenuItem onClick={() => go(paths.settings("usage"))}>
+      <MenuItem onClick={() => {
+        go(paths.settings("appearance"));
+      }}>
         <ListItemIcon>
-          <Icon icon="material-symbols:monitoring-rounded" width={18} />
-        </ListItemIcon>
-        <ListItemText primary="Usage" />
-      </MenuItem>
-      <MenuItem onClick={() => go(paths.settings("appearance"))}>
-        <ListItemIcon>
-          <Icon icon="material-symbols:palette-outline-rounded" width={18} />
+          <Icon icon="material-symbols:light-mode-outline-rounded" width={18} />
         </ListItemIcon>
         <ListItemText primary="Appearance" />
+      </MenuItem>
+      <MenuItem onClick={() => {
+        go(paths.settings("memory"));
+      }}>
+        <ListItemIcon>
+          <Icon icon="material-symbols:memory-rounded" width={18} />
+        </ListItemIcon>
+        <ListItemText primary="Memory" />
+      </MenuItem>
+      <MenuItem
+        onClick={() => {
+          onClose();
+          onShortcuts?.();
+        }}
+      >
+        <ListItemIcon>
+          <Icon icon="material-symbols:keyboard-outline-rounded" width={18} />
+        </ListItemIcon>
+        <ListItemText primary="Keyboard shortcuts" />
       </MenuItem>
       <Divider />
       <MenuItem onClick={openAdmin}>

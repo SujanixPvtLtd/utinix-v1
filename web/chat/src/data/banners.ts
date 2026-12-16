@@ -9,8 +9,8 @@ export const banners: Banner[] = [
   {
     id: "b2",
     tone: "warn",
-    text: "SAP IS-U sign-in expired. Reconnect to use it in chats.",
-    actionHref: "/connectors/sap",
+    text: "SAP IS-U needs to be reconnected. Your sign-in expired. Reconnect so answers can use consumer and billing documents.",
+    actionHref: "/connectors",
     actionLabel: "Reconnect",
   },
 ];

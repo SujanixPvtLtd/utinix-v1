@@ -1,13 +1,17 @@
-import type { ElementType } from "react";
-import { NavLink, Outlet, useParams } from "react-router";
+import { useState, type ElementType } from "react";
+import { NavLink, Outlet, useNavigate, useParams } from "react-router";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import { Icon } from "@iconify/react";
+import { useSnackbar } from "notistack";
 import useSWR from "swr";
-import { paths, apiEndpoints } from "routes/paths";
+import { paths } from "routes/paths";
+import StatusChip, { type StatusTone } from "components/common/StatusChip";
+import { duplicateAssistant, type AssistantDetail } from "services/api/assistants";
+import { useChat } from "providers/ChatProvider";
 
 const NavLinkEl = NavLink as unknown as ElementType;
 
@@ -21,44 +25,117 @@ const tabs = [
   { key: "history", name: "History", to: paths.assistantHistory },
 ] as const;
 
-interface AssistantHead {
-  id: string;
-  name: string;
-  dept?: string;
-  status?: string;
-  ver?: number;
-}
+const tone: Record<string, StatusTone> = {
+  live: "live",
+  pilot: "pilot",
+  private: "private",
+  pendingApproval: "pendingApproval",
+};
+const label: Record<string, string> = {
+  live: "Live",
+  pilot: "Pilot",
+  private: "Private",
+  pendingApproval: "Pending approval",
+};
 
 const AssistantLayout = (): React.ReactElement => {
   const { id = "" } = useParams<{ id: string }>();
-  const { data } = useSWR<AssistantHead>(id ? apiEndpoints.assistant(id) : null);
+  const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
+  const { setAssistant } = useChat();
+  const { data, error } = useSWR<AssistantDetail, Error>(id ? `/assistants/${id}` : null);
+  const [busy, setBusy] = useState(false);
+
+  const duplicate = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const copy = await duplicateAssistant(id);
+      enqueueSnackbar("Duplicated as a private copy", { variant: "success" });
+      void navigate(paths.assistant(copy.id, "setup"));
+    } catch {
+      enqueueSnackbar("Could not duplicate the assistant", { variant: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tryIt = (): void => {
+    setAssistant(id);
+    void navigate("/");
+  };
+
+  const draftCount = data?.draftChanges.length ?? 0;
 
   return (
     <Box sx={{ px: { xs: 2, md: 4 }, py: 3, maxWidth: 1280, mx: "auto", width: "100%" }}>
       <Button
         component={NavLinkEl}
-        to={paths.assistants}
+        to={paths.assistants()}
         size="small"
         startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
         sx={{ textTransform: "none", color: "text.secondary", mb: 1 }}
       >
         Assistants
       </Button>
-      <Stack direction="row" alignItems="center" gap={1.5} sx={{ mb: 2 }}>
-        <Typography variant="h4" fontWeight={700}>
-          {data?.name ?? "Assistant"}
-        </Typography>
-        {data?.status != null && (
-          <Chip label={data.status} size="small" variant="outlined" />
-        )}
-        {data?.ver != null && (
-          <Chip label={`v${String(data.ver)}`} size="small" variant="outlined" />
-        )}
-        {data?.dept != null && (
-          <Chip label={data.dept} size="small" variant="outlined" />
-        )}
+      {error !== undefined && <Alert severity="error">This assistant could not be loaded.</Alert>}
+      <Stack
+        direction={{ xs: "column", md: "row" }}
+        spacing={2}
+        sx={{ alignItems: { md: "flex-start" }, justifyContent: "space-between", mb: 2 }}
+      >
+        <Box>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", mb: 0.5 }}>
+            {data !== undefined && <StatusChip tone={tone[data.status] ?? "neutral"} label={label[data.status] ?? data.status} />}
+            {data?.ver !== undefined && <StatusChip tone="neutral" label={`Version ${String(data.ver)}`} />}
+            {data?.dept !== undefined && <StatusChip tone="neutral" label={data.dept} />}
+            {data?.canEdit === true && <StatusChip tone="review" label={`You are the ${data.ownedByMe === true ? "owner" : "editor"}`} />}
+          </Stack>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>
+            {data?.name ?? "Assistant"}
+          </Typography>
+          {data !== undefined && <Typography sx={{ color: "text.secondary" }}>{data.desc}</Typography>}
+        </Box>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" disabled={busy} onClick={() => void duplicate()}>
+            Duplicate
+          </Button>
+          <Button variant="outlined" onClick={tryIt}>
+            Try it
+          </Button>
+          <Button
+            variant="contained"
+            disabled={draftCount === 0}
+            component={NavLinkEl}
+            to={paths.assistantHistory(id)}
+          >
+            Publish changes
+          </Button>
+        </Stack>
       </Stack>
 
+      {data !== undefined && !data.canEdit && (
+        <Alert severity="info">
+          Only the owner can change this assistant. It is owned by {data.ownerName}. You can start a chat with it from the
+          assistants list.
+        </Alert>
+      )}
+
+      {draftCount > 0 && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" component={NavLinkEl} to={paths.assistantHistory(id)}>
+              Review
+            </Button>
+          }
+        >
+          <b>{draftCount} unpublished change{draftCount > 1 ? "s" : ""}.</b> People keep using version {data?.ver} until you
+          publish. Publishing runs the test questions first.
+        </Alert>
+      )}
+
+      {(data === undefined || data.canEdit) && (<>
       <Stack
         direction="row"
         spacing={3}
@@ -91,6 +168,7 @@ const AssistantLayout = (): React.ReactElement => {
       <Box sx={{ pt: 3 }}>
         <Outlet />
       </Box>
+      </>)}
     </Box>
   );
 };

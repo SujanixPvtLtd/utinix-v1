@@ -8,7 +8,8 @@ export type IngestionStage =
   | "live"
   | "held"
   | "rejected"
-  | "superseded";
+  | "superseded"
+  | "draft";
 
 const toneMap: Record<IngestionStage, StatusTone> = {
   uploading: "processing",
@@ -19,6 +20,7 @@ const toneMap: Record<IngestionStage, StatusTone> = {
   held: "held",
   rejected: "rejected",
   superseded: "superseded",
+  draft: "draft",
 };
 
 const labelMap: Record<IngestionStage, string> = {
@@ -30,6 +32,7 @@ const labelMap: Record<IngestionStage, string> = {
   held: "Held",
   rejected: "Rejected",
   superseded: "Superseded",
+  draft: "Ready, unpublished",
 };
 
 const IngestionStageChip = ({ stage }: { stage: IngestionStage }): JSX.Element => (

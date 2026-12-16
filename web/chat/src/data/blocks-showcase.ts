@@ -1,4 +1,4 @@
-import type { Block } from "services/api/types";
+import type { Block } from "components/blocks/types";
 
 // Shows every block type the renderer must support. Used by the "one well-composed
 // mocked chat" and by the SSE scripted stream. Add new types here when the
@@ -13,7 +13,7 @@ export const showcaseBlocks: Block[] = [
     { label: "Arrears > 180 days", value: "₹ 412 L", delta: "▲ 3.5%", direction: "down" },
     { label: "Zero-consumption", value: "4,812", delta: "▲ 11%", direction: "down" },
   ] },
-  { type: "chart", kind: "bar", title: "LT-D energy charge by slab", sub: "₹ per kWh", unit: "₹", labels: ["0–100", "101–200", "201–300", "301–500", "500+"], series: [
+  { type: "chart", chartType: "bar", title: "LT-D energy charge by slab", sub: "₹ per kWh", unit: "₹", labels: ["0–100", "101–200", "201–300", "301–500", "500+"], series: [
     { name: "FY 2025-26", values: [5.40, 6.20, 6.90, 7.80, 8.40], color: "var(--chart-3)" },
     { name: "FY 2026-27", values: [5.60, 6.45, 7.20, 8.20, 8.75], color: "var(--chart-1)" },
   ] },
@@ -32,7 +32,7 @@ export const showcaseBlocks: Block[] = [
   { type: "art", artifactId: "a1" },
   { type: "source-chips", ids: ["s1", "s2", "s8"] },
   { type: "action", system: "ServiceNow", title: "Create incident", fields: [["Short description", "VPN profile missing on field tablet TAB-2231"], ["Category", "Network › VPN"], ["Priority", "P3 – single user"], ["Known error", "KE-118"], ["Caller", "Priya Sen (you)"]], state: "pending" },
-  { type: "file", name: "Monthly MIS – Nov 2026.xlsx", kind: "XLS", detail: "Excel · summary, monthly trend and mode split", csv: "measure,value\nBilled,1842\nCollected,1797" },
+  { type: "file", name: "Monthly MIS – Nov 2026.xlsx", fileType: "XLS", detail: "Excel · summary, monthly trend and mode split", csv: "measure,value\nBilled,1842\nCollected,1797" },
   { type: "check", items: [
     { label: "Confirm reading schedule completion above 98%", checked: true },
     { label: "Re-capture low-confidence OCR readings", checked: true },

@@ -1,51 +1,38 @@
 import { http, HttpResponse } from "msw";
 import { apiBase } from "config";
-import { connectorById, connectors } from "data/connectors";
+import {
+  addCustomConnector,
+  connectorById,
+  setConnectorStatus,
+  setToolPolicy,
+  type ConnectorStatus,
+  type ToolPolicy,
+} from "data/connectors";
 
 const api = (p: string): string => `${apiBase}${p}`;
 
+// The list root GET /connectors is served by resources.ts ({ items } envelope).
+const statusAction = (action: string, status: ConnectorStatus): ReturnType<typeof http.post> =>
+  http.post(api(`/connectors/:id\\:${action}`), ({ params }) => {
+    const c = setConnectorStatus(String(params.id), status);
+    return c === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(c);
+  });
+
 export const connectorsHandlers = [
-  http.get(api("/connectors"), () => HttpResponse.json({ connectors })),
   http.get(api("/connectors/:id"), ({ params }) => {
     const c = connectorById(String(params.id));
-    return c ? HttpResponse.json(c) : new HttpResponse(null, { status: 404 });
+    return c === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(c);
   }),
-  http.post(api("/connectors/:id/connect"), ({ params }) => {
-    const c = connectorById(String(params.id));
-    if (!c) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({ ...c, status: "connected" });
+  statusAction("connect", "connected"),
+  statusAction("disconnect", "available"),
+  statusAction("reconnect", "connected"),
+  http.patch(api("/connectors/:id/tools/:tool"), async ({ params, request }) => {
+    const body = (await request.json()) as { policy: ToolPolicy };
+    const c = setToolPolicy(String(params.id), String(params.tool), body.policy);
+    return c === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(c);
   }),
-  http.post(api("/connectors/:id/disconnect"), ({ params }) => {
-    const c = connectorById(String(params.id));
-    if (!c) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({ ...c, status: "available" });
-  }),
-  http.post(api("/connectors/:id/reconnect"), ({ params }) => {
-    const c = connectorById(String(params.id));
-    if (!c) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({ ...c, status: "connected" });
-  }),
-  http.patch(api("/connectors/:id/tool-policy"), async ({ params, request }) => {
-    const c = connectorById(String(params.id));
-    if (!c) return new HttpResponse(null, { status: 404 });
-    const body = (await request.json()) as { tool: string; policy: "always" | "ask" | "blocked" };
-    return HttpResponse.json({
-      ...c,
-      tools: c.tools.map((t) => (t.tool === body.tool ? { ...t, policy: body.policy } : t)),
-    });
-  }),
-  http.post(api("/connectors/custom"), async ({ request }) => {
-    const body = (await request.json()) as { name: string; endpoint: string };
-    return HttpResponse.json({
-      id: `cx-${Math.random().toString(36).slice(2, 6)}`,
-      name: body.name,
-      shortName: body.name.slice(0, 3).toUpperCase(),
-      category: "custom-mcp",
-      status: "available",
-      tone: "mut",
-      desc: `Custom MCP · ${body.endpoint}`,
-      custom: true,
-      tools: [],
-    });
+  http.post(api("/connectors"), async ({ request }) => {
+    const body = (await request.json()) as { name: string; mcpUrl: string };
+    return HttpResponse.json(addCustomConnector(body.name, body.mcpUrl), { status: 201 });
   }),
 ];

@@ -25,6 +25,7 @@ export interface Workspace {
 export interface Me {
   user: UserRef;
   workspaces: Workspace[];
+  activeWorkspaceId?: string;
   defaults?: { modelId?: string; styleId?: string };
   usage?: Usage;
   flags?: Record<string, boolean | string | number>;
@@ -39,7 +40,8 @@ export interface Profile {
 export type ProfilePatch = Partial<Profile>;
 
 export interface Appearance {
-  themePreset?: "default-light" | "default-dark";
+  themePreset?: "light" | "dark" | "system";
+  sidenavCollapsed?: boolean;
   fontFamily?: string;
   fontSize?: number;
   enterToSend?: boolean;
@@ -88,7 +90,7 @@ export interface Model {
   enabled: boolean;
 }
 export interface Suggestions {
-  starters: Array<{ text: string; icon?: string }>;
+  starters: Array<{ text: string; label?: string; icon?: string }>;
   recentProjects: ProjectSummary[];
   recentArtifacts: ArtifactSummary[];
 }

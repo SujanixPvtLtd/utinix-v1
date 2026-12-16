@@ -16,10 +16,21 @@ import { tasksHandlers } from "./tasks";
 import { uploadsHandlers } from "./uploads";
 import { workspaceHandlers } from "./workspace";
 
-export const handlers = [
+// Area handlers (rich detail payloads) take precedence over the generic resource handlers,
+// except for the list roots, where the list pages expect the `{ items }` envelope.
+const LIST_ROOTS = new Set([
+  "/projects",
+  "/artifacts",
+  "/assistants",
+  "/agents",
+  "/knowledge",
+  "/connectors",
+  "/scheduled",
+  "/notifications",
+]);
+const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
-  ...resourceHandlers,
   ...agentsHandlers,
   ...projectsHandlers,
   ...artifactsHandlers,
@@ -34,4 +45,10 @@ export const handlers = [
   ...tasksHandlers,
   ...uploadsHandlers,
   ...workspaceHandlers,
-];
+].filter((h) => {
+  const info = h.info as { method?: string; path?: unknown };
+  if (info.method !== "GET" || typeof info.path !== "string") return true;
+  return !LIST_ROOTS.has(info.path.replace(/^.*\/api\/v1/, "").replace(/^\/api\/v1/, ""));
+});
+
+export const handlers = [...areaHandlers, ...resourceHandlers];

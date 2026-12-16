@@ -21,6 +21,18 @@ const iconFor: Record<WorkflowStep["type"], string> = {
   condition: "material-symbols:fork-right-rounded",
 };
 
+const labelFor: Record<WorkflowStep["type"], string> = {
+  trigger: "Trigger",
+  system: "System action",
+  ai: "AI step",
+  agent: "Agent",
+  approval: "Approval",
+  task: "Task",
+  notify: "Notify",
+  wait: "Wait",
+  condition: "Condition",
+};
+
 const bgFor: Record<WorkflowStep["state"], string> = {
   done: "var(--color-ok-l)",
   current: "var(--color-warn-l)",
@@ -35,7 +47,7 @@ const fgFor: Record<WorkflowStep["state"], string> = {
 const TaskStepperBar = ({ steps }: { steps: WorkflowStep[] }): JSX.Element => (
   <Stack direction="row" spacing={0} sx={{ overflowX: "auto", py: 1 }}>
     {steps.map((s, i) => (
-      <Stack key={i} direction="row" alignItems="center" spacing={1} sx={{ pr: 1.5, flex: "1 0 180px" }}>
+      <Stack key={i} direction="row" spacing={1} sx={{ alignItems: "center", pr: 1.5, flex: "1 0 180px" }}>
         <Box
           sx={{
             width: 28,
@@ -48,14 +60,23 @@ const TaskStepperBar = ({ steps }: { steps: WorkflowStep[] }): JSX.Element => (
             flex: "none",
           }}
         >
-          <Icon icon={iconFor[s.type]} width={16} />
+          <Icon
+            icon={
+              s.state === "done"
+                ? "material-symbols:check-rounded"
+                : s.state === "current"
+                  ? "material-symbols:schedule-rounded"
+                  : iconFor[s.type]
+            }
+            width={16}
+          />
         </Box>
         <Stack sx={{ minWidth: 0 }}>
           <Typography variant="body2" sx={{ fontWeight: 500, color: s.state === "todo" ? "text.secondary" : "text.primary" }} noWrap>
             {s.name}
           </Typography>
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            {s.type}
+            {labelFor[s.type]}
           </Typography>
         </Stack>
       </Stack>

@@ -16,7 +16,7 @@ const PhotoBlock = ({ block }: { block: PhotoBlockData }): JSX.Element => (
         color: "var(--color-text3)",
       }}
     >
-      <Stack alignItems="center" spacing={0.5}>
+      <Stack spacing={0.5} sx={{ alignItems: "center" }}>
         <Icon icon="material-symbols:image-outline-rounded" width={28} />
         <Typography variant="caption">Preview</Typography>
       </Stack>

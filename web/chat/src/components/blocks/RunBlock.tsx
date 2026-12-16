@@ -6,10 +6,10 @@ const RunBlock = ({ block }: { block: RunBlockData }): JSX.Element => {
   const [tab, setTab] = useState<"script" | "out">("script");
   return (
     <Box sx={{ border: "1px solid var(--color-line)", borderRadius: 2, background: "var(--color-surface)", overflow: "hidden" }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, pt: 0.5, borderBottom: "1px solid var(--color-line)" }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.5, pt: 0.5, borderBottom: "1px solid var(--color-line)" }}>
         <Tabs
           value={tab}
-          onChange={(_, v: "script" | "out") => setTab(v)}
+          onChange={(_, v: "script" | "out") => { setTab(v); }}
           sx={{ minHeight: 36, "& .MuiTab-root": { minHeight: 36, fontSize: 13, textTransform: "none" } }}
         >
           <Tab label="Script" value="script" />

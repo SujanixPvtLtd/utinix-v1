@@ -12,6 +12,12 @@ function tokenize(s: string): string[] {
   return out;
 }
 
+const cell = (dp: number[][], i: number, j: number): number => dp[i]?.[j] ?? 0;
+const setCell = (dp: number[][], i: number, j: number, v: number): void => {
+  const row = dp[i];
+  if (row) row[j] = v;
+};
+
 export function wordDiff(before: string, after: string): DiffOp[] {
   const a = tokenize(before);
   const b = tokenize(after);
@@ -23,9 +29,9 @@ export function wordDiff(before: string, after: string): DiffOp[] {
     const ai = a[i - 1];
     for (let j = 1; j <= m; j += 1) {
       if (ai === b[j - 1]) {
-        dp[i]![j] = (dp[i - 1]![j - 1] ?? 0) + 1;
+        setCell(dp, i, j, cell(dp, i - 1, j - 1) + 1);
       } else {
-        dp[i]![j] = Math.max(dp[i - 1]![j] ?? 0, dp[i]![j - 1] ?? 0);
+        setCell(dp, i, j, Math.max(cell(dp, i - 1, j), cell(dp, i, j - 1)));
       }
     }
   }
@@ -34,23 +40,23 @@ export function wordDiff(before: string, after: string): DiffOp[] {
   let j = m;
   while (i > 0 && j > 0) {
     if (a[i - 1] === b[j - 1]) {
-      ops.push({ op: "=", s: a[i - 1] as string });
+      ops.push({ op: "=", s: a[i - 1] ?? "" });
       i -= 1;
       j -= 1;
-    } else if ((dp[i - 1]![j] ?? 0) >= (dp[i]![j - 1] ?? 0)) {
-      ops.push({ op: "-", s: a[i - 1] as string });
+    } else if (cell(dp, i - 1, j) >= cell(dp, i, j - 1)) {
+      ops.push({ op: "-", s: a[i - 1] ?? "" });
       i -= 1;
     } else {
-      ops.push({ op: "+", s: b[j - 1] as string });
+      ops.push({ op: "+", s: b[j - 1] ?? "" });
       j -= 1;
     }
   }
   while (i > 0) {
-    ops.push({ op: "-", s: a[i - 1] as string });
+    ops.push({ op: "-", s: a[i - 1] ?? "" });
     i -= 1;
   }
   while (j > 0) {
-    ops.push({ op: "+", s: b[j - 1] as string });
+    ops.push({ op: "+", s: b[j - 1] ?? "" });
     j -= 1;
   }
   ops.reverse();

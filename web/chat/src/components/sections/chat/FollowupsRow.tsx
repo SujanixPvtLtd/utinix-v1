@@ -8,12 +8,12 @@ interface Props {
 const FollowupsRow = ({ items }: Props): JSX.Element => {
   const { sendMessage } = useChat();
   return (
-    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
       {items.map((it, i) => (
         <Chip
           key={i}
           label={it}
-          onClick={() => void sendMessage(it)}
+          onClick={() => { sendMessage(it); }}
           sx={{
             borderRadius: 999,
             background: "var(--color-surface)",

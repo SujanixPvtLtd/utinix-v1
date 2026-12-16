@@ -55,7 +55,7 @@ declare module "@mui/material/Stack" {
 declare module "@mui/material/Typography" {
   interface TypographyOwnProps {
     component?: ElementType;
-    fontWeight?: CSSProperties["fontWeight"] | number | string;
+    fontWeight?: CSSProperties["fontWeight"];
     fontStyle?: CSSProperties["fontStyle"];
     fontSize?: CSSProperties["fontSize"] | number | string;
     lineHeight?: CSSProperties["lineHeight"] | number | string;

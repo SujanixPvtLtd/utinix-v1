@@ -18,7 +18,7 @@ export type PublishScope = "private" | "workspace" | "org";
 export interface PublishDialogProps {
   open: boolean;
   onClose: () => void;
-  onPublish: (scope: PublishScope, allowRemix: boolean) => Promise<{ url: string } | void>;
+  onPublish: (scope: PublishScope, allowRemix: boolean) => Promise<{ url: string } | undefined>;
 }
 
 const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.Element => {
@@ -31,7 +31,7 @@ const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.El
     setBusy(true);
     try {
       const res = await onPublish(scope, allowRemix);
-      if (res && "url" in res) setResult(res.url);
+      if (res !== undefined) setResult(res.url);
     } finally {
       setBusy(false);
     }
@@ -49,14 +49,14 @@ const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.El
         <Stack spacing={2} sx={{ mt: 1 }}>
           <FormControl fullWidth>
             <InputLabel>Scope</InputLabel>
-            <Select label="Scope" value={scope} onChange={(e) => setScope(e.target.value as PublishScope)}>
+            <Select label="Scope" value={scope} onChange={(e) => { setScope(e.target.value); }}>
               <MenuItem value="private">Only me</MenuItem>
               <MenuItem value="workspace">Everyone in this workspace</MenuItem>
               <MenuItem value="org">Everyone in the organisation</MenuItem>
             </Select>
           </FormControl>
           <FormControlLabel
-            control={<Switch checked={allowRemix} onChange={(_, v) => setAllowRemix(v)} />}
+            control={<Switch checked={allowRemix} onChange={(_, v) => { setAllowRemix(v); }} />}
             label="Allow others to remix this artifact"
           />
           {result !== null && (

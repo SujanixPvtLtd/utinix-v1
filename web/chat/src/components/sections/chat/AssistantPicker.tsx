@@ -15,7 +15,7 @@ const AssistantPicker = (): JSX.Element => {
     <>
       <Button
         size="small"
-        onClick={(e) => setAnchor(e.currentTarget)}
+        onClick={(e) => { setAnchor(e.currentTarget); }}
         startIcon={<Icon icon="material-symbols:smart-toy-outline-rounded" width={16} />}
         endIcon={<Icon icon="material-symbols:expand-more-rounded" width={14} />}
         sx={{
@@ -33,7 +33,7 @@ const AssistantPicker = (): JSX.Element => {
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
-        onClose={() => setAnchor(null)}
+        onClose={() => { setAnchor(null); }}
         anchorOrigin={{ vertical: "top", horizontal: "left" }}
         transformOrigin={{ vertical: "bottom", horizontal: "left" }}
         slotProps={{ paper: { sx: { minWidth: 280, borderRadius: 2 } } }}

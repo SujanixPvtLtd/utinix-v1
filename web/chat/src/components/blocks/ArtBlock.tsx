@@ -7,7 +7,7 @@ const ArtBlock = ({ block }: { block: ArtBlockData }): JSX.Element => {
   const { openArtifact } = useChat();
   return (
     <Button
-      onClick={() => openArtifact(block.artifactId)}
+      onClick={() => { openArtifact(block.artifactId); }}
       sx={{
         justifyContent: "flex-start",
         alignItems: "center",

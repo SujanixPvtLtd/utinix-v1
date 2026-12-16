@@ -33,7 +33,7 @@ const ThreeDotMenu = ({
     e.stopPropagation();
     setAnchor(e.currentTarget);
   };
-  const close = (): void => setAnchor(null);
+  const close = (): void => { setAnchor(null); };
   const trigger = renderTrigger ? (
     renderTrigger(handleOpen)
   ) : (

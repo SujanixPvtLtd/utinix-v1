@@ -8,6 +8,9 @@ import type {
   SavedPrompt,
   JobRef,
   LimitRequest,
+  Profile,
+  ProfilePatch,
+  Capabilities,
 } from "services/api/types";
 
 export const getMe = async (): Promise<Me> => (await axiosInstance.get<Me>("/me")).data;
@@ -44,5 +47,52 @@ export const clearMemory = async (): Promise<void> => {
 export const getStyles = async (): Promise<Style[]> =>
   (await axiosInstance.get<Style[]>("/me/styles")).data;
 
+export const addStyle = async (name: string, sample: string): Promise<Style> =>
+  (await axiosInstance.post<Style>("/me/styles", { name, sample })).data;
+
+export const setDefaultStyle = async (id: string): Promise<void> => {
+  await axiosInstance.post(`/me/styles/${id}:default`);
+};
+
+export const deleteStyle = async (id: string): Promise<void> => {
+  await axiosInstance.delete(`/me/styles/${id}`);
+};
+
 export const getPrompts = async (): Promise<SavedPrompt[]> =>
   (await axiosInstance.get<SavedPrompt[]>("/me/prompts")).data;
+
+export const addPrompt = async (name: string, body: string): Promise<SavedPrompt> =>
+  (await axiosInstance.post<SavedPrompt>("/me/prompts", { name, body })).data;
+
+export const deletePrompt = async (id: string): Promise<void> => {
+  await axiosInstance.delete(`/me/prompts/${id}`);
+};
+
+export const getProfile = async (): Promise<Profile> =>
+  (await axiosInstance.get<Profile>("/me/profile")).data;
+
+export const patchProfile = async (patch: ProfilePatch): Promise<Profile> =>
+  (await axiosInstance.patch<Profile>("/me/profile", patch)).data;
+
+export interface NotifPrefRowDto {
+  event: string;
+  label: string;
+  channels: { inApp: boolean; email: boolean; teams: boolean; sms: boolean };
+}
+
+export const patchNotificationPref = async (
+  event: string,
+  channel: keyof NotifPrefRowDto["channels"],
+  on: boolean,
+): Promise<NotifPrefRowDto[]> =>
+  (await axiosInstance.patch<NotifPrefRowDto[]>("/me/notification-prefs", { event, channel, on })).data;
+
+export const patchCapabilities = async (patch: Capabilities): Promise<Capabilities> =>
+  (await axiosInstance.patch<Capabilities>("/me/capabilities", patch)).data;
+
+export const exportMyData = async (): Promise<JobRef> =>
+  (await axiosInstance.post<JobRef>("/me/export")).data;
+
+export const deleteAllChats = async (): Promise<void> => {
+  await axiosInstance.delete("/chats");
+};

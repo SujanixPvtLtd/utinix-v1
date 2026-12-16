@@ -11,15 +11,14 @@ const CodeBlock = ({ block }: { block: CodeBlockData }): JSX.Element => {
   const copy = async (): Promise<void> => {
     await navigator.clipboard.writeText(code);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    window.setTimeout(() => { setCopied(false); }, 1500);
   };
   return (
     <Box sx={{ borderRadius: 2, overflow: "hidden", background: "var(--color-code-bg)" }}>
       <Stack
         direction="row"
-        alignItems="center"
         spacing={1}
-        sx={{ px: 1.5, py: 0.5, color: "#C9C6C6", background: "rgba(255,255,255,0.06)", fontSize: 12 }}
+        sx={{ alignItems: "center", px: 1.5, py: 0.5, color: "#C9C6C6", background: "rgba(255,255,255,0.06)", fontSize: 12 }}
       >
         <Chip
           label={block.lang || "text"}

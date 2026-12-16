@@ -46,7 +46,7 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
     setText("");
     if (ta.current) ta.current.style.height = `${String(MIN_HEIGHT)}px`;
     if (onSend) onSend(t);
-    else void chat.sendMessage(t);
+    else chat.sendMessage(t);
   };
 
   const handleKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -67,14 +67,14 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
       }}
     >
       {chat.attachments.length > 0 ? (
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ pb: 1 }}>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", pb: 1 }}>
           {chat.attachments.map((f) => (
             <Chip
               key={f.fileId}
               size="small"
               icon={<Icon icon="material-symbols:attach-file-rounded" width={14} />}
               label={f.name}
-              onDelete={() => chat.removeAttachment(f.fileId)}
+              onDelete={() => { chat.removeAttachment(f.fileId); }}
               sx={{ maxWidth: 260 }}
             />
           ))}
@@ -104,14 +104,14 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
         }}
       />
 
-      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.5, flexWrap: "wrap" }}>
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", mt: 0.5, flexWrap: "wrap" }}>
         <Tooltip title="Attach">
-          <IconButton size="small" onClick={(e) => setAttachAnchor(e.currentTarget)} aria-label="Attach">
+          <IconButton size="small" onClick={(e) => { setAttachAnchor(e.currentTarget); }} aria-label="Attach">
             <Icon icon="material-symbols:add-rounded" width={20} />
           </IconButton>
         </Tooltip>
         <Tooltip title="Tools">
-          <IconButton size="small" onClick={(e) => setToolsAnchor(e.currentTarget)} aria-label="Tools">
+          <IconButton size="small" onClick={(e) => { setToolsAnchor(e.currentTarget); }} aria-label="Tools">
             <Icon icon="material-symbols:tune-rounded" width={20} />
           </IconButton>
         </Tooltip>
@@ -155,14 +155,14 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
       <AttachMenu
         anchor={attachAnchor}
         open={Boolean(attachAnchor)}
-        onClose={() => setAttachAnchor(null)}
-        onFiles={(files) => chat.attachLocalFiles(files)}
+        onClose={() => { setAttachAnchor(null); }}
+        onFiles={(files) => { chat.attachLocalFiles(files); }}
       />
-      <ToolsMenu anchor={toolsAnchor} open={Boolean(toolsAnchor)} onClose={() => setToolsAnchor(null)} />
+      <ToolsMenu anchor={toolsAnchor} open={Boolean(toolsAnchor)} onClose={() => { setToolsAnchor(null); }} />
       <PromptsPalette
         anchor={promptsAnchor}
         open={Boolean(promptsAnchor)}
-        onClose={() => setPromptsAnchor(null)}
+        onClose={() => { setPromptsAnchor(null); }}
         onInsert={(body) => {
           setText((prev) => (prev === "/" ? body : prev + body));
           if (ta.current) autoGrow(ta.current);

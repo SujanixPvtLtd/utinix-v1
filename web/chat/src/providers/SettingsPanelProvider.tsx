@@ -11,9 +11,9 @@ const Ctx = createContext<SettingsPanelCtx | null>(null);
 
 const SettingsPanelProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const [open, setOpen] = useState(false);
-  const onOpen = useCallback(() => setOpen(true), []);
-  const onClose = useCallback(() => setOpen(false), []);
-  const toggle = useCallback(() => setOpen((v) => !v), []);
+  const onOpen = useCallback(() => { setOpen(true); }, []);
+  const onClose = useCallback(() => { setOpen(false); }, []);
+  const toggle = useCallback(() => { setOpen((v) => !v); }, []);
   const value = useMemo<SettingsPanelCtx>(() => ({ open, onOpen, onClose, toggle }), [
     open,
     onOpen,

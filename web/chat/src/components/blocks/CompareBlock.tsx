@@ -21,7 +21,7 @@ const CompareBlock = ({ block }: { block: CompareBlockData }): JSX.Element => (
           border: it.winner ? "2px solid var(--color-ok)" : "1px solid var(--color-line)",
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={1}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
           <Typography variant="body2" sx={{ fontWeight: 700, flex: 1 }}>
             {it.title}
           </Typography>
@@ -36,13 +36,13 @@ const CompareBlock = ({ block }: { block: CompareBlockData }): JSX.Element => (
         ) : null}
         <Stack spacing={0.25}>
           {it.pros.map((p, j) => (
-            <Stack key={`p-${j}`} direction="row" alignItems="flex-start" spacing={0.75} sx={{ fontSize: 13.5, color: "var(--color-ok-t)" }}>
+            <Stack key={`p-${String(j)}`} direction="row" spacing={0.75} sx={{ alignItems: "flex-start", fontSize: 13.5, color: "var(--color-ok-t)" }}>
               <Icon icon="material-symbols:check-rounded" width={14} />
               <span>{p}</span>
             </Stack>
           ))}
           {it.cons.map((c, j) => (
-            <Stack key={`c-${j}`} direction="row" alignItems="flex-start" spacing={0.75} sx={{ fontSize: 13.5, color: "var(--color-err-t)" }}>
+            <Stack key={`c-${String(j)}`} direction="row" spacing={0.75} sx={{ alignItems: "flex-start", fontSize: 13.5, color: "var(--color-err-t)" }}>
               <Icon icon="material-symbols:close-rounded" width={14} />
               <span>{c}</span>
             </Stack>

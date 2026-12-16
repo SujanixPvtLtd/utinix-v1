@@ -34,7 +34,7 @@ const FlowBlock = ({ block }: { block: FlowBlockData }): JSX.Element => (
             sx={{
               px: 1.5,
               py: 1.25,
-              borderRadius: `${s.shape}px`,
+              borderRadius: `${String(s.shape)}px`,
               background: s.bg,
               color: s.fg,
               fontSize: 13,

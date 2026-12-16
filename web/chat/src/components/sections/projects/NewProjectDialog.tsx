@@ -51,7 +51,7 @@ const NewProjectDialog = ({ open, onClose, onCreate }: NewProjectDialogProps): J
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle sx={{ fontWeight: 700 }}>New project</DialogTitle>
       <DialogContent>
-        <Stack component="form" spacing={2} sx={{ mt: 1 }} onSubmit={submit}>
+        <Stack component="form" spacing={2} sx={{ mt: 1 }} onSubmit={(e) => void submit(e)}>
           <Controller
             name="name"
             control={control}

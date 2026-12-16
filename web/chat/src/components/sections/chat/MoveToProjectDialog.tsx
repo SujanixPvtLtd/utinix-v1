@@ -37,7 +37,7 @@ const MoveToProjectDialog = ({ open, onClose, onPick }: Props): JSX.Element => {
         fullWidth
         size="small"
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => { setQ(e.target.value); }}
         placeholder="Find a project"
         slotProps={{
           input: {

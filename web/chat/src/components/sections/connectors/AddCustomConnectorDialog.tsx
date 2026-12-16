@@ -69,8 +69,8 @@ const AddCustomConnectorDialog = ({ open, onClose, onCreate }: AddCustomConnecto
             control={control}
             render={({ field }) => (
               <FormControl fullWidth>
-                <InputLabel>Authentication</InputLabel>
-                <Select {...field} label="Authentication">
+                <InputLabel id="cc-auth">Authentication</InputLabel>
+                <Select {...field} labelId="cc-auth" label="Authentication">
                   <MenuItem value="sso">Workspace SSO</MenuItem>
                   <MenuItem value="none">No authentication</MenuItem>
                 </Select>

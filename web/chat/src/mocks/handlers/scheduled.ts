@@ -1,53 +1,43 @@
 import { http, HttpResponse } from "msw";
 import { apiBase } from "config";
-import { scheduledTasks } from "data/scheduled";
+import {
+  createScheduled,
+  deleteScheduled,
+  runScheduledNow,
+  scheduledById,
+  toggleScheduled,
+  updateScheduled,
+  type ScheduledInput,
+} from "data/scheduled";
 
 const api = (p: string): string => `${apiBase}${p}`;
+const notFound = (): Response => new HttpResponse(null, { status: 404 });
 
+// The list root GET /scheduled is served by resources.ts ({ items } envelope).
 export const scheduledHandlers = [
-  http.get(api("/scheduled"), () =>
-    HttpResponse.json({ tasks: scheduledTasks }),
-  ),
   http.get(api("/scheduled/:id"), ({ params }) => {
-    const t = scheduledTasks.find((x) => x.id === params.id);
-    return t ? HttpResponse.json(t) : new HttpResponse(null, { status: 404 });
+    const s = scheduledById(String(params.id));
+    return s === undefined ? notFound() : HttpResponse.json(s);
   }),
   http.post(api("/scheduled"), async ({ request }) => {
-    const body = (await request.json()) as { name: string; sched: string; prompt: string };
-    return HttpResponse.json({
-      id: `t-${Math.random().toString(36).slice(2, 7)}`,
-      ...body,
-      on: true,
-      nextAt: new Date(Date.now() + 86_400_000).toISOString(),
-      lastStatus: "ok",
-      lastAt: new Date().toISOString(),
-      notify: [],
-      runs: [],
-    });
+    const body = (await request.json()) as ScheduledInput;
+    return HttpResponse.json(createScheduled(body), { status: 201 });
   }),
   http.patch(api("/scheduled/:id"), async ({ params, request }) => {
-    const t = scheduledTasks.find((x) => x.id === params.id);
-    if (!t) return new HttpResponse(null, { status: 404 });
-    const patch = (await request.json()) as Record<string, unknown>;
-    return HttpResponse.json({ ...t, ...patch });
+    const body = (await request.json()) as ScheduledInput;
+    const s = updateScheduled(String(params.id), body);
+    return s === undefined ? notFound() : HttpResponse.json(s);
   }),
-  http.delete(api("/scheduled/:id"), () =>
-    new HttpResponse(null, { status: 204 }),
+  http.delete(api("/scheduled/:id"), ({ params }) =>
+    deleteScheduled(String(params.id)) ? new HttpResponse(null, { status: 204 }) : notFound(),
   ),
-  http.post(api("/scheduled/:id/pause"), () =>
-    HttpResponse.json({ ok: true, on: false }),
-  ),
-  http.post(api("/scheduled/:id/resume"), () =>
-    HttpResponse.json({ ok: true, on: true }),
-  ),
-  http.post(api("/scheduled/:id/run-now"), ({ params }) => {
-    const t = scheduledTasks.find((x) => x.id === params.id);
-    if (!t) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({ status: "ok", when: new Date().toISOString(), summary: "Ran on demand" });
+  http.post(api("/scheduled/:id\\:toggle"), async ({ params, request }) => {
+    const body = (await request.json()) as { on: boolean };
+    const s = toggleScheduled(String(params.id), body.on);
+    return s === undefined ? notFound() : HttpResponse.json(s);
   }),
-  http.get(api("/scheduled/:id/runs"), ({ params }) => {
-    const t = scheduledTasks.find((x) => x.id === params.id);
-    if (!t) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({ runs: t.runs });
+  http.post(api("/scheduled/:id\\:runNow"), ({ params }) => {
+    const s = runScheduledNow(String(params.id));
+    return s === undefined ? notFound() : HttpResponse.json({ runId: `r_${Date.now().toString(36)}`, chatId: "c1" });
   }),
 ];

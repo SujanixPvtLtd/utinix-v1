@@ -18,42 +18,62 @@ export interface ReleaseGate {
   testsPassed: number;
   leaks: number;
   permChecks: number;
+  threshold: number;
 }
 
 export interface PublishAssistantDialogProps {
   open: boolean;
   onClose: () => void;
-  onPublish: (comment: string) => Promise<ReleaseGate>;
+  onCheck: () => Promise<ReleaseGate>;
+  onPublish: (comment: string) => Promise<void>;
 }
 
 const PublishAssistantDialog = ({
   open,
   onClose,
+  onCheck,
   onPublish,
 }: PublishAssistantDialogProps): JSX.Element => {
   const [comment, setComment] = useState("");
   const [running, setRunning] = useState(false);
   const [gate, setGate] = useState<ReleaseGate | null>(null);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the draft when the dialog closes
       setComment("");
       setGate(null);
       setRunning(false);
+      setError(false);
     }
   }, [open]);
 
   const start = async (): Promise<void> => {
     setRunning(true);
+    setError(false);
     try {
-      const g = await onPublish(comment);
-      setGate(g);
+      setGate(await onCheck());
+    } catch {
+      setError(true);
     } finally {
       setRunning(false);
     }
   };
 
-  const okToShip = gate !== null && gate.passPct >= 80 && gate.leaks === 0;
+  const publish = async (): Promise<void> => {
+    setRunning(true);
+    try {
+      await onPublish(comment);
+      onClose();
+    } catch {
+      setError(true);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const okToShip = gate !== null && gate.passPct >= gate.threshold && gate.leaks === 0;
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
@@ -63,7 +83,7 @@ const PublishAssistantDialog = ({
           <TextField
             label="Change notes (shown in history)"
             value={comment}
-            onChange={(e) => setComment(e.target.value)}
+            onChange={(e) => { setComment(e.target.value); }}
             multiline
             minRows={3}
           />
@@ -75,6 +95,7 @@ const PublishAssistantDialog = ({
               <LinearProgress />
             </Box>
           )}
+          {error && <Alert severity="error">That did not work. Please try again.</Alert>}
           {gate !== null && (
             <Stack spacing={1.5}>
               <Row
@@ -86,24 +107,24 @@ const PublishAssistantDialog = ({
               <Row
                 icon="material-symbols:quiz-rounded"
                 label="User tests"
-                detail={`${gate.testsPassed} / ${gate.testsTotal} passed (${gate.passPct}%)`}
-                ok={gate.passPct >= 80}
+                detail={`${String(gate.testsPassed)} / ${String(gate.testsTotal)} passed (${String(gate.passPct)}%)`}
+                ok={gate.passPct >= gate.threshold}
               />
               <Row
                 icon="material-symbols:shield-rounded"
                 label="Permission leaks (118 safety tests)"
-                detail={gate.leaks === 0 ? "No leaks" : `${gate.leaks} leaks found`}
+                detail={gate.leaks === 0 ? "No leaks" : `${String(gate.leaks)} leaks found`}
                 ok={gate.leaks === 0}
               />
               <Row
                 icon="material-symbols:lock-rounded"
                 label="Permission checks"
-                detail={`${gate.permChecks} groups verified`}
+                detail={`${String(gate.permChecks)} groups verified`}
                 ok
               />
               {!okToShip && (
                 <Alert severity="warning">
-                  The gate needs a pass ≥ 80% and zero permission leaks before you can publish.
+                  The gate needs a pass ≥ {gate.threshold}% and zero permission leaks before you can publish.
                 </Alert>
               )}
             </Stack>
@@ -117,7 +138,7 @@ const PublishAssistantDialog = ({
             Run release check
           </Button>
         ) : (
-          <Button variant="contained" disabled={!okToShip} onClick={onClose}>
+          <Button variant="contained" disabled={!okToShip || running} onClick={() => void publish()}>
             Publish
           </Button>
         )}
@@ -137,7 +158,7 @@ const Row = ({
   detail: string;
   ok: boolean;
 }): JSX.Element => (
-  <Stack direction="row" spacing={1.5} alignItems="center">
+  <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
     <Icon
       icon={icon}
       width={20}

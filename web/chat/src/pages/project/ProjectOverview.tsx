@@ -1,125 +1,172 @@
-import Avatar from "@mui/material/Avatar";
+import { Link as RouterLink } from "react-router";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { Icon } from "@iconify/react";
 import CapacityBar from "components/common/CapacityBar";
-
-interface Chat {
-  id: string;
-  title: string;
-  when: string;
-}
-interface Activity {
-  id: string;
-  actor: string;
-  text: string;
-  at: string;
-}
-interface FileThumb {
-  id: string;
-  name: string;
-  type: string;
-}
+import AvatarBubble from "components/common/AvatarBubble";
+import Composer from "components/sections/chat/Composer";
+import { paths } from "routes/paths";
+import { relativeTime } from "lib/relativeTime";
+import type { Activity, ChatSummary, ProjectFile } from "services/api/types";
 
 export interface ProjectOverviewProps {
   projectId: string;
+  projectName: string;
   instructions: string;
   capacityPct: number;
-  chats: Chat[];
-  files: FileThumb[];
+  chats: ChatSummary[];
+  files: ProjectFile[];
   activity: Activity[];
+  onSendChat: (text: string) => void;
+  onOpenFile: (file: ProjectFile) => void;
 }
 
+const card = {
+  p: 2.5,
+  borderRadius: 3,
+  bgcolor: "var(--color-bg2)",
+} as const;
+
+const FileTag = ({ type }: { type: string }): JSX.Element => (
+  <Box
+    component="span"
+    sx={{
+      display: "inline-block",
+      px: 0.75,
+      py: 0.25,
+      borderRadius: 0.75,
+      fontSize: 10.5,
+      fontWeight: 700,
+      bgcolor: type === "XLS" || type === "CSV" ? "var(--color-ok-l)" : type === "DOC" ? "var(--color-secondary-l)" : "var(--color-primary-l)",
+      color: type === "XLS" || type === "CSV" ? "var(--color-ok-t)" : type === "DOC" ? "var(--color-secondary-t)" : "var(--color-primary-t)",
+    }}
+  >
+    {type}
+  </Box>
+);
+
 const ProjectOverview = ({
-  projectId,
+  projectName,
   instructions,
   capacityPct,
   chats,
   files,
   activity,
+  projectId,
+  onSendChat,
+  onOpenFile,
 }: ProjectOverviewProps): JSX.Element => (
-  <Stack spacing={3}>
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-surface)", border: "1px solid var(--color-line)" }}>
-      <Typography variant="subtitle2" sx={{ color: "text.secondary", mb: 1 }}>
-        Start a new chat in this project
-      </Typography>
-      <Stack direction="row" spacing={1}>
-        <Box
-          component="input"
-          placeholder={`Ask the ${projectId} project…`}
-          sx={{
-            flex: 1,
-            height: 44,
-            px: 2,
-            borderRadius: 2,
-            border: "1px solid var(--color-line2)",
-            fontSize: 15,
-            "&:focus": { outline: "none", borderColor: "var(--color-primary)" },
-          }}
-        />
-        <Button variant="contained" startIcon={<Icon icon="material-symbols:send-outline-rounded" width={18} />}>
-          Send
-        </Button>
-      </Stack>
-    </Paper>
-
-    <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "2fr 1fr" } }}>
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="h6" sx={{ fontWeight: 700 }}>Recent chats</Typography>
-        <Stack sx={{ mt: 2 }} divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />}>
-          {chats.map((c) => (
-            <Stack key={c.id} direction="row" alignItems="center" sx={{ py: 1.25 }} spacing={2}>
-              <Icon icon="material-symbols:chat-bubble-outline-rounded" width={18} />
-              <Typography sx={{ flex: 1, fontWeight: 500 }} noWrap>{c.title}</Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>{c.when}</Typography>
-            </Stack>
-          ))}
-          {chats.length === 0 && (
-            <Typography variant="body2" sx={{ color: "text.secondary", py: 1 }}>No chats yet.</Typography>
-          )}
+    <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "minmax(0, 2fr) minmax(0, 1fr)" }, alignItems: "start" }}>
+      <Stack spacing={2.5}>
+        <Box data-project-composer>
+          <Composer placeholder={`Start a chat in ${projectName}...`} onSend={onSendChat} />
+        </Box>
+        <Stack direction="row" sx={{ alignItems: "baseline" }} spacing={1}>
+          <Typography variant="h5" sx={{ fontSize: 18, fontWeight: 700 }}>Chats</Typography>
+          <Typography sx={{ color: "var(--color-text3)", fontWeight: 500 }}>{chats.length}</Typography>
         </Stack>
-      </Paper>
+        {chats.length === 0 ? (
+          <Paper elevation={0} sx={{ ...card, textAlign: "center", color: "text.secondary" }}>
+            No chats yet - start one above.
+          </Paper>
+        ) : (
+          <Paper elevation={0} sx={{ border: "1px solid var(--color-line)", borderRadius: 3, bgcolor: "var(--color-surface)", overflow: "hidden" }}>
+            {chats.map((c, i) => (
+              <Stack
+                key={c.id}
+                component={RouterLink}
+                to={paths.chat(c.id)}
+                direction="row"
+                spacing={2}
+                sx={{
+                  alignItems: "center",
+                  px: 2.25,
+                  py: 1.75,
+                  textDecoration: "none",
+                  color: "inherit",
+                  borderTop: i === 0 ? 0 : "1px solid var(--color-line)",
+                  "&:hover": { bgcolor: "var(--color-bg2)" },
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 600 }} noWrap>{c.title}</Typography>
+                  <Typography variant="body2" sx={{ color: "text.secondary" }} noWrap>{c.previewText}</Typography>
+                </Box>
+                <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>{relativeTime(c.updatedAt)}</Typography>
+              </Stack>
+            ))}
+          </Paper>
+        )}
+      </Stack>
 
       <Stack spacing={2}>
-        <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Instructions</Typography>
-          <Typography variant="body2" sx={{ color: "text.secondary", display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+        <Paper elevation={0} sx={card}>
+          <Stack direction="row" sx={{ alignItems: "center", mb: 1 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1 }}>Instructions</Typography>
+            <Typography component={RouterLink} to={paths.projectInstructions(projectId)} variant="body2" sx={{ color: "primary.main", textDecoration: "none" }}>
+              Edit
+            </Typography>
+          </Stack>
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
             {instructions === "" ? "No instructions yet." : instructions}
           </Typography>
         </Paper>
-        <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Knowledge</Typography>
-          <CapacityBar label="Storage used" usedPct={capacityPct} />
-          <Stack direction="row" spacing={1.5} sx={{ mt: 2, flexWrap: "wrap" }}>
+
+        <Paper elevation={0} sx={card}>
+          <Stack direction="row" sx={{ alignItems: "center", mb: 1.5 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1 }}>Knowledge</Typography>
+            <Typography component={RouterLink} to={paths.projectKnowledge(projectId)} variant="body2" sx={{ color: "primary.main", textDecoration: "none" }}>
+              Manage
+            </Typography>
+          </Stack>
+          <CapacityBar usedPct={capacityPct} detailText={`${String(capacityPct)}% of project capacity used`} />
+          <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "1fr 1fr", mt: 2 }}>
             {files.slice(0, 4).map((f) => (
-              <Stack key={f.id} direction="row" spacing={1} alignItems="center" sx={{ fontSize: 13 }}>
-                <Icon icon="material-symbols:description-outline-rounded" width={16} />
-                <span>{f.name}</span>
+              <Box
+                key={f.id}
+                component="button"
+                type="button"
+                onClick={() => { onOpenFile(f); }}
+                sx={{
+                  p: 1.25,
+                  textAlign: "left",
+                  font: "inherit",
+                  cursor: "pointer",
+                  borderRadius: 2,
+                  border: "1px solid var(--color-line)",
+                  bgcolor: "var(--color-surface)",
+                  minWidth: 0,
+                  "&:hover": { borderColor: "var(--color-line2)" },
+                }}
+              >
+                <FileTag type={f.type} />
+                <Typography variant="body2" noWrap sx={{ fontWeight: 600, mt: 1 }}>{f.name}</Typography>
+                <Typography variant="caption" sx={{ color: "text.secondary" }}>{f.size}</Typography>
+              </Box>
+            ))}
+          </Box>
+        </Paper>
+
+        <Paper elevation={0} sx={card}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>Activity</Typography>
+          <Stack spacing={1.5}>
+            {activity.map((a, i) => (
+              <Stack key={i} direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                <AvatarBubble name={a.actor.name} size={26} bg={a.actor.colorBg ?? "var(--color-primary-l)"} fg={a.actor.colorFg ?? "var(--color-primary-t)"} />
+                <Typography variant="body2" sx={{ flex: 1 }}>
+                  <b>{a.actor.name.split(" ")[0]}</b> {a.text}
+                </Typography>
+                <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>{relativeTime(a.at)}</Typography>
               </Stack>
             ))}
+            {activity.length === 0 && (
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>No activity yet.</Typography>
+            )}
           </Stack>
         </Paper>
       </Stack>
     </Box>
-
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-      <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>Activity</Typography>
-      <Stack spacing={1.5}>
-        {activity.map((a) => (
-          <Stack key={a.id} direction="row" spacing={1.5} alignItems="flex-start">
-            <Avatar sx={{ width: 28, height: 28, fontSize: 12 }}>{a.actor.slice(0, 2)}</Avatar>
-            <Box sx={{ flex: 1 }}>
-              <Typography variant="body2"><b>{a.actor}</b> {a.text}</Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>{a.at}</Typography>
-            </Box>
-          </Stack>
-        ))}
-      </Stack>
-    </Paper>
-  </Stack>
 );
 
 export default ProjectOverview;

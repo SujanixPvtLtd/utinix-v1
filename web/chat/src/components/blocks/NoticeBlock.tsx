@@ -14,7 +14,7 @@ const NoticeBlock = ({ block }: { block: NoticeBlockData }): JSX.Element => {
   const p = palette[block.kind];
   return (
     <Box sx={{ borderRadius: 2, p: 1.5, background: p.bg, color: p.fg }}>
-      <Stack direction="row" spacing={1.25} alignItems="flex-start">
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: "flex-start" }}>
         <Icon icon={p.icon} width={20} />
         <Stack spacing={0.25}>
           <Typography variant="caption" sx={{ fontWeight: 700 }}>

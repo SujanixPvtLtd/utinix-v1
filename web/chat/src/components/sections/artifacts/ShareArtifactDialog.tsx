@@ -24,7 +24,7 @@ export interface ShareArtifactDialogProps {
   onShare: (
     invitees: ShareInvitee[],
     permission: "view" | "comment" | "edit",
-  ) => Promise<{ url: string } | void>;
+  ) => Promise<{ url: string } | undefined>;
 }
 
 const ShareArtifactDialog = ({
@@ -42,7 +42,7 @@ const ShareArtifactDialog = ({
     setBusy(true);
     try {
       const res = await onShare(selected, permission);
-      if (res && "url" in res) setUrl(res.url);
+      if (res !== undefined) setUrl(res.url);
     } finally {
       setBusy(false);
     }
@@ -57,7 +57,7 @@ const ShareArtifactDialog = ({
             multiple
             options={candidates}
             value={selected}
-            onChange={(_, v) => setSelected(v)}
+            onChange={(_, v) => { setSelected(v); }}
             getOptionLabel={(o) => o.name}
             renderInput={(params) => (
               <TextField {...params} label="Invite people" placeholder="Name or email" />
@@ -68,7 +68,7 @@ const ShareArtifactDialog = ({
             <Select
               label="Permission"
               value={permission}
-              onChange={(e) => setPermission(e.target.value as "view" | "comment" | "edit")}
+              onChange={(e) => { setPermission(e.target.value); }}
             >
               <MenuItem value="view">View</MenuItem>
               <MenuItem value="comment">View + comment</MenuItem>

@@ -12,8 +12,10 @@ interface Props {
 
 const ToolsMenu = ({ anchor, open, onClose }: Props): JSX.Element => {
   const { research, toggleResearch, styleId, setStyle, connectors, toggleConnector } = useChat();
-  const { data: styles } = useSWR<Style[]>(open ? "/me/styles" : null);
-  const { data: conns } = useSWR<Connector[]>(open ? "/connectors" : null);
+  const { data: stylesRaw } = useSWR<Style[] | { items: Style[] }>(open ? "/me/styles" : null);
+  const { data: connsRaw } = useSWR<Connector[] | { items: Connector[] }>(open ? "/connectors" : null);
+  const styles = Array.isArray(stylesRaw) ? stylesRaw : (stylesRaw?.items ?? []);
+  const conns = Array.isArray(connsRaw) ? connsRaw : (connsRaw?.items ?? []);
   return (
     <Menu
       anchorEl={anchor}
@@ -29,7 +31,9 @@ const ToolsMenu = ({ anchor, open, onClose }: Props): JSX.Element => {
         </Typography>
         <FormControlLabel
           sx={{ ml: 0, mt: 0.5 }}
-          control={<Switch size="small" checked={research} onChange={toggleResearch} />}
+          control={<Switch size="small" checked={research} onChange={() => {
+            toggleResearch();
+          }} />}
           label={<Typography variant="body2">Deep research</Typography>}
         />
       </Stack>
@@ -39,8 +43,10 @@ const ToolsMenu = ({ anchor, open, onClose }: Props): JSX.Element => {
           STYLE
         </Typography>
       </Stack>
-      {(styles ?? []).map((s) => (
-        <MenuItem key={s.id} onClick={() => setStyle(s.id)} selected={s.id === styleId} sx={{ py: 1 }}>
+      {styles.map((s) => (
+        <MenuItem key={s.id} onClick={() => {
+            setStyle(s.id);
+          }} selected={s.id === styleId} sx={{ py: 1 }}>
           <Icon icon="material-symbols:stylus-outline-rounded" width={16} />
           <Stack sx={{ ml: 1 }}>
             <Typography variant="body2">{s.name}</Typography>
@@ -58,10 +64,12 @@ const ToolsMenu = ({ anchor, open, onClose }: Props): JSX.Element => {
           CONNECTORS
         </Typography>
       </Stack>
-      {(conns ?? [])
+      {conns
         .filter((c) => c.status === "connected")
         .map((c) => (
-          <MenuItem key={c.id} onClick={() => toggleConnector(c.id)} sx={{ py: 1 }}>
+          <MenuItem key={c.id} onClick={() => {
+              toggleConnector(c.id);
+            }} sx={{ py: 1 }}>
             <Icon icon="material-symbols:extension-outline-rounded" width={16} />
             <Stack sx={{ ml: 1, flex: 1 }}>
               <Typography variant="body2">{c.name}</Typography>
@@ -69,7 +77,7 @@ const ToolsMenu = ({ anchor, open, onClose }: Props): JSX.Element => {
                 {c.tools.length} tools
               </Typography>
             </Stack>
-            <Switch size="small" checked={connectors.includes(c.id)} />
+            <Switch size="small" checked={connectors.includes(c.id)} tabIndex={-1} slotProps={{ input: { readOnly: true } }} />
           </MenuItem>
         ))}
     </Menu>

@@ -65,7 +65,7 @@ export interface MathBlockData { type: "math"; latex: string; where?: string }
 export interface DetailsBlockData { type: "details"; summary: string; blocks: Block[] }
 export interface RunBlockData { type: "run"; script: string; lang: string; stdout?: string }
 export interface NoticeBlockData { type: "notice"; kind: "guard" | "error" | "memory" | "notfound" | "info"; text: string }
-export interface PhotoBlockData { type: "photo"; url: string; caption: string }
+export interface PhotoBlockData { type: "photo"; url?: string; caption: string }
 export interface FlowNode { label: string; kind?: "decision" | "end" }
 export interface FlowBlockData { type: "flow"; items: FlowNode[]; note?: string }
 export type AgentStepKind = "read" | "check" | "write" | "think";
@@ -94,27 +94,9 @@ export interface BlockCtx {
   citationsById: Record<number, string>;
 }
 
-// Minimal Message shape used across the chat feature.
-export interface FileRef { fileId: string; name: string; size: number; kind: string }
-export interface Message {
-  id: string;
-  role: "user" | "assistant" | "system";
-  createdAt: string;
-  text?: string;
-  files?: FileRef[];
-  research?: boolean;
-  assistantId?: string;
-  modelId?: string;
-  styleId?: string;
-  blocks?: Block[];
-  followups?: string[];
-  feedback?: "up" | "down";
-  outcome?: "answered" | "partial" | "refused" | "stopped";
-  // transient UI state for streaming
-  pending?: boolean;
-  streamingText?: string;
-  phase?: "think" | "tools" | "generate";
-  thinking?: string;
-  tools?: Array<{ callId: string; tool: string; label: string; status?: "ok" | "denied" | "failed" }>;
-  researchProgress?: { steps: string[]; sources: number; minutes: number; done: boolean };
-}
+import type { Message as ApiMessage } from "services/api/types";
+
+export type { FileRef } from "services/api/types";
+
+// Chat message with strictly-typed blocks (the API type allows unknown block shapes).
+export type Message = Omit<ApiMessage, "blocks"> & { blocks?: Block[] };

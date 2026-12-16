@@ -30,13 +30,13 @@ const PromptsPalette = ({ anchor, open, onClose, onInsert }: Props): JSX.Element
       slotProps={{ paper: { sx: { width: 420, borderRadius: 2, boxShadow: "var(--shadow-4)" } } }}
     >
       <Paper square elevation={0}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 1, borderBottom: "1px solid var(--color-line)" }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.5, py: 1, borderBottom: "1px solid var(--color-line)" }}>
           <Icon icon="material-symbols:slash-rounded" width={18} />
           <InputBase
             autoFocus
             placeholder="Find a saved prompt"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setQ(e.target.value); }}
             onKeyDown={handleKey}
             fullWidth
           />

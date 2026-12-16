@@ -27,7 +27,7 @@ export const chatsApi = {
     return data;
   },
   get: async (id: string): Promise<unknown> => {
-    const { data } = await axios.get(`/chats/${id}`);
+    const { data } = await axios.get<unknown>(`/chats/${id}`);
     return data;
   },
   create: async (input: ChatCreateInput): Promise<{ id: string }> => {
@@ -75,7 +75,7 @@ export const sendMessage = (
     onEvent,
     abort.signal,
   );
-  const abortFn = (): void => abort.abort();
+  const abortFn = (): void => { abort.abort(); };
   return {
     abort: abortFn,
     stop: abortFn,
@@ -87,13 +87,33 @@ export const stopMessage = async (messageId: string): Promise<void> => {
   await axios.post(`/messages/${messageId}:stop`);
 };
 
-export const retryMessage = async (
+export const retryMessage = async (messageId: string): Promise<void> => {
+  await axios.post(`/messages/${messageId}:retry`);
+};
+
+export const editUserMessage = async (messageId: string, text: string): Promise<void> => {
+  await axios.patch(`/messages/${messageId}`, { text });
+};
+
+export const submitFeedback = async (
   messageId: string,
-): Promise<{ messageId: string }> => {
-  const { data } = await axios.post<{ messageId: string }>(
-    `/messages/${messageId}:regenerate`,
+  body: { thumb: "up" | "down"; reasons?: string[]; note?: string },
+): Promise<void> => {
+  await axios.post(`/messages/${messageId}:feedback`, body);
+};
+
+export const approveAction = async (
+  messageId: string,
+  index: number,
+): Promise<{ ref: string; submittedAt: string }> => {
+  const { data } = await axios.post<{ ref: string; submittedAt: string }>(
+    `/messages/${messageId}/actions/${String(index)}:approve`,
   );
   return data;
+};
+
+export const cancelAction = async (messageId: string, index: number): Promise<void> => {
+  await axios.post(`/messages/${messageId}/actions/${String(index)}:cancel`);
 };
 
 export const patch = async (id: string, body: Record<string, unknown>): Promise<void> => {
@@ -114,6 +134,10 @@ export const remove = async (id: string): Promise<void> => {
 
 export const bulkDelete = async (ids: string[]): Promise<void> => {
   await axios.post(`/chats:bulkDelete`, { ids });
+};
+
+export const bulkArchive = async (ids: string[]): Promise<void> => {
+  await axios.post(`/chats:bulkArchive`, { ids });
 };
 
 export const share = async (

@@ -47,6 +47,8 @@ export interface AssistantKnowledgeProps {
   canEdit: boolean;
   onUpload?: (f: File) => void;
   onDeleteDoc?: (id: string) => void;
+  onMaskDoc?: (id: string) => void;
+  onAddQa?: (q: string, a: string) => Promise<void> | void;
   onToggleCollection?: (id: string, on: boolean) => void;
 }
 
@@ -57,9 +59,30 @@ const AssistantKnowledge = ({
   canEdit,
   onUpload,
   onDeleteDoc,
+  onMaskDoc,
+  onAddQa,
   onToggleCollection,
 }: AssistantKnowledgeProps): JSX.Element => {
   const [preview, setPreview] = useState("");
+  const [found, setFound] = useState<string[] | null>(null);
+  const [newQ, setNewQ] = useState("");
+  const [newA, setNewA] = useState("");
+
+  const find = (): void => {
+    const words = preview.toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+    const hits = [
+      ...docs.filter((d) => d.stage !== "superseded" && words.some((w) => d.name.toLowerCase().includes(w))).map((d) => `${d.name} (${String(d.pages)} pages)`),
+      ...qa.filter((p) => words.some((w) => `${p.q} ${p.a}`.toLowerCase().includes(w))).map((p) => `Curated answer: ${p.q}`),
+    ];
+    setFound(hits);
+  };
+
+  const addQa = async (): Promise<void> => {
+    if (newQ.trim() === "" || newA.trim() === "") return;
+    await onAddQa?.(newQ.trim(), newA.trim());
+    setNewQ("");
+    setNewA("");
+  };
 
   const onPick = (e: React.ChangeEvent<HTMLInputElement>): void => {
     const f = e.target.files?.[0];
@@ -120,6 +143,9 @@ const AssistantKnowledge = ({
                 <TableCell><IngestionStageChip stage={d.stage} /></TableCell>
                 {canEdit && (
                   <TableCell align="right">
+                    {d.stage === "held" && (
+                      <Button size="small" onClick={() => onMaskDoc?.(d.id)}>Mask and add</Button>
+                    )}
                     <IconButton size="small" aria-label="Remove" onClick={() => onDeleteDoc?.(d.id)}>
                       <Icon icon="material-symbols:delete-outline-rounded" width={18} />
                     </IconButton>
@@ -141,13 +167,23 @@ const AssistantKnowledge = ({
                 <Typography variant="caption" sx={{ color: "text.secondary" }}>{p.a}</Typography>
               </Stack>
             ))}
+            {qa.length === 0 && (
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>No curated answers yet.</Typography>
+            )}
+            {canEdit && (
+              <Stack spacing={1} sx={{ pt: 1 }}>
+                <TextField size="small" label="Question" value={newQ} onChange={(e) => { setNewQ(e.target.value); }} />
+                <TextField size="small" label="Approved answer" value={newA} onChange={(e) => { setNewA(e.target.value); }} multiline minRows={2} />
+                <Button size="small" variant="outlined" sx={{ alignSelf: "flex-start" }} onClick={() => void addQa()}>Write an answer</Button>
+              </Stack>
+            )}
           </Stack>
         </Paper>
         <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
           <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Linked collections</Typography>
           <Stack spacing={1}>
             {collections.map((c) => (
-              <Stack key={c.id} direction="row" alignItems="center" justifyContent="space-between">
+              <Stack key={c.id} direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
                 <Typography variant="body2">{c.name}</Typography>
                 <Button
                   size="small"
@@ -164,9 +200,10 @@ const AssistantKnowledge = ({
       <TextField
         variant="outlined"
         label="Check what it finds"
-        placeholder="Type a question to preview retrieval"
+        placeholder="Type a question and press Enter to preview retrieval"
         value={preview}
-        onChange={(e) => setPreview(e.target.value)}
+        onChange={(e) => { setPreview(e.target.value); }}
+        onKeyDown={(e) => { if (e.key === "Enter") find(); }}
         slotProps={{
           input: {
             startAdornment: (
@@ -177,6 +214,17 @@ const AssistantKnowledge = ({
           },
         }}
       />
+      {found !== null && (
+        <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
+          {found.length === 0 ? (
+            <Typography variant="body2">Nothing found for that question. This is a gap: add a document or write an answer.</Typography>
+          ) : (
+            <Stack spacing={0.5}>
+              {found.map((h) => <Typography key={h} variant="body2">{h}</Typography>)}
+            </Stack>
+          )}
+        </Paper>
+      )}
     </Stack>
   );
 };

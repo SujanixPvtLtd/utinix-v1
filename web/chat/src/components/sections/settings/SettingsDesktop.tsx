@@ -37,7 +37,7 @@ const SettingsDesktop = (): JSX.Element => (
       <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>Keyboard shortcuts</Typography>
       <Stack>
         {shortcuts.map((s) => (
-          <Stack key={s.combo} direction="row" alignItems="center" spacing={2} sx={{ py: 1, borderBottom: "1px solid var(--color-line)" }}>
+          <Stack key={s.combo} direction="row" spacing={2} sx={{ alignItems: "center", py: 1, borderBottom: "1px solid var(--color-line)" }}>
             <Box
               component="kbd"
               sx={{

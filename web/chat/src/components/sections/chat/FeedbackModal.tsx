@@ -55,7 +55,7 @@ const FeedbackModal = (): JSX.Element | null => {
           {REASONS.map(([k, label]) => (
             <FormControlLabel
               key={k}
-              control={<Checkbox size="small" checked={selected.includes(k)} onChange={() => toggle(k)} />}
+              control={<Checkbox size="small" checked={selected.includes(k)} onChange={() => { toggle(k); }} />}
               label={<Typography variant="body2">{label}</Typography>}
             />
           ))}
@@ -65,7 +65,7 @@ const FeedbackModal = (): JSX.Element | null => {
           minRows={3}
           maxRows={6}
           value={note}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => { setNote(e.target.value); }}
           placeholder="Optional: anything else we should know"
           variant="outlined"
           size="small"

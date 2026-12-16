@@ -23,9 +23,8 @@ const SourceDrawer = ({ openId, onClose }: Props): JSX.Element => {
       <Box sx={{ width: 460, maxWidth: "100vw", display: "flex", flexDirection: "column", height: "100%" }}>
         <Stack
           direction="row"
-          alignItems="center"
           spacing={1.5}
-          sx={{ p: 2.25, borderBottom: "1px solid var(--color-line)" }}
+          sx={{ alignItems: "center", p: 2.25, borderBottom: "1px solid var(--color-line)" }}
         >
           <Icon icon="material-symbols:menu-book-outline-rounded" width={22} />
           <Typography variant="h6" sx={{ flex: 1, fontWeight: 700 }}>
@@ -62,7 +61,7 @@ const SourceDrawer = ({ openId, onClose }: Props): JSX.Element => {
               </Typography>
             </Box>
 
-            <Stack direction="row" spacing={1} alignItems="center">
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
               <Icon
                 icon={data.accessOk ? "material-symbols:verified-outline-rounded" : "material-symbols:lock-outline-rounded"}
                 width={16}

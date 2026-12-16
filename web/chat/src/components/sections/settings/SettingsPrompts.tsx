@@ -27,7 +27,7 @@ const SettingsPrompts = ({
         <Stack spacing={1}>
           {prompts.map((p) => (
             <Paper key={p.id} elevation={0} sx={{ p: 2, borderRadius: 2, bgcolor: "var(--color-bg2)" }}>
-              <Stack direction="row" alignItems="center" spacing={1}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                 <Icon icon="material-symbols:bookmark-outline-rounded" width={18} />
                 <Typography sx={{ flex: 1, fontWeight: 500 }}>{p.name}</Typography>
                 <IconButton size="small" onClick={() => void onDelete(p.id)} aria-label="Delete">
@@ -47,17 +47,17 @@ const SettingsPrompts = ({
       <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Add a prompt</Typography>
         <Stack spacing={1.5}>
-          <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} />
-          <TextField label="Body" value={body} onChange={(e) => setBody(e.target.value)} multiline minRows={3} />
-          <Stack direction="row" justifyContent="flex-end">
+          <TextField label="Name" value={name} onChange={(e) => { setName(e.target.value); }} />
+          <TextField label="Body" value={body} onChange={(e) => { setBody(e.target.value); }} multiline minRows={3} />
+          <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
             <Button
               variant="contained"
-              onClick={async () => {
+              onClick={() => { void (async () => {
                 if (name.trim() === "" || body.trim() === "") return;
                 await onAdd(name, body);
                 setName("");
                 setBody("");
-              }}
+              })(); }}
             >
               Add
             </Button>

@@ -1,4 +1,5 @@
 import type { SearchHit } from "services/api/types";
+import { chatStore } from "./chats";
 import { mockProjects } from "./projects";
 import { mockArtifacts } from "./artifacts";
 import { mockAssistants } from "./assistants";
@@ -12,6 +13,10 @@ export const buildSearchHits = (query: string): SearchHit[] => {
   const hits: SearchHit[] = [];
   const match = (s?: string): boolean => (s ?? "").toLowerCase().includes(q);
 
+  [...chatStore.active, ...chatStore.archived].forEach((c) => {
+    if (match(c.title) || match(c.previewText))
+      hits.push({ id: c.id, type: "chat", title: c.title, snippet: c.previewText ?? "", href: `/chat/${c.id}` });
+  });
   mockProjects.forEach((p) => {
     if (match(p.name))
       hits.push({ id: p.id, type: "project", title: p.name, snippet: p.owner, href: `/project/${p.id}` });
@@ -21,8 +26,8 @@ export const buildSearchHits = (query: string): SearchHit[] => {
       hits.push({ id: a.id, type: "artifact", title: a.name, snippet: a.kind, href: `/artifact/${a.id}` });
   });
   mockAssistants.forEach((a) => {
-    if (match(a.name) || match(a.description))
-      hits.push({ id: a.id, type: "assistant", title: a.name, snippet: a.description, href: `/assistant/${a.id}` });
+    if (match(a.name) || match(a.desc))
+      hits.push({ id: a.id, type: "assistant", title: a.name, snippet: a.desc, href: `/assistant/${a.id}` });
   });
   mockConnectors.forEach((c) => {
     if (match(c.name) || match(c.desc))
@@ -33,8 +38,8 @@ export const buildSearchHits = (query: string): SearchHit[] => {
       hits.push({ id: k.id, type: "knowledge", title: k.name, snippet: `${String(k.count)} documents · ${k.dept}`, href: `/knowledge/${k.id}` });
   });
   mockAgents.forEach((a) => {
-    if (match(a.name) || match(a.description))
-      hits.push({ id: a.id, type: "agent", title: a.name, snippet: a.description, href: `/agent/${a.id}` });
+    if (match(a.name) || match(a.desc))
+      hits.push({ id: a.id, type: "agent", title: a.name, snippet: a.desc, href: `/agent/${a.id}` });
   });
 
   return hits.slice(0, 20);

@@ -1,109 +1,107 @@
-import { useEffect, useState } from "react";
-import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
-import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
-import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
-import { useSettings } from "providers/SettingsProvider";
+import { useAuth } from "providers/AuthProvider";
+import Breadcrumbs from "./Breadcrumbs";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import NotificationsMenu from "./NotificationsMenu";
-import UserMenu from "./UserMenu";
-import CommandPalette from "./CommandPalette";
+import ThemeToggler from "./ThemeToggler";
+import UserAvatar from "./UserAvatar";
 
-const Topbar = (): JSX.Element => {
-  const { settings, update } = useSettings();
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [userAnchor, setUserAnchor] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const toggleTheme = (): void => {
-    const next = settings.themePreset === "dark" ? "light" : "dark";
-    update({ themePreset: next });
-  };
-
+const Topbar = ({
+  onOpenMenu,
+  onSearch,
+  onOpenAccount,
+}: {
+  onOpenMenu: () => void;
+  onSearch: () => void;
+  onOpenAccount: (el: HTMLElement) => void;
+}): JSX.Element => {
+  const { user } = useAuth();
   return (
     <Box
       component="header"
       sx={{
         height: 72,
+        flexShrink: 0,
         display: "flex",
         alignItems: "center",
-        px: 2.5,
+        gap: 1.5,
+        px: { xs: 1.75, md: 3 },
         borderBottom: "1px solid var(--color-line)",
-        bgcolor: "var(--color-surface)",
+        bgcolor: "var(--color-bg)",
         position: "sticky",
         top: 0,
-        zIndex: 10,
+        zIndex: 30,
       }}
     >
-      <WorkspaceSwitcher />
-      <Button
-        startIcon={<Icon icon="material-symbols:search-rounded" width={18} />}
-        onClick={() => setPaletteOpen(true)}
+      <IconButton aria-label="Open menu" onClick={onOpenMenu} sx={{ display: { xs: "inline-flex", md: "none" } }}>
+        <Icon icon="material-symbols:menu-rounded" width={22} />
+      </IconButton>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Breadcrumbs />
+      </Box>
+      <Box
+        component="button"
+        type="button"
+        aria-label="Search"
+        onClick={onSearch}
         sx={{
-          ml: 2,
-          px: 1.5,
-          color: "text.secondary",
-          bgcolor: "var(--color-bg2)",
-          "&:hover": { bgcolor: "var(--color-bg3)" },
-          borderRadius: 2,
-          minWidth: 260,
-          justifyContent: "flex-start",
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          height: 40,
+          width: { xs: 40, xl: 300 },
+          justifyContent: { xs: "center", xl: "flex-start" },
+          px: { xs: 0, xl: "14px" },
+          borderRadius: "20px",
+          border: 0,
+          bgcolor: "var(--color-bg3)",
+          color: "var(--color-text2)",
+          fontSize: 14,
+          cursor: "pointer",
+          font: "inherit",
         }}
       >
-        <Typography variant="body2" sx={{ flex: 1, textAlign: "left", fontWeight: 400 }}>
-          Search or run a command…
-        </Typography>
+        <Icon icon="material-symbols:search-rounded" width={20} />
+        <Box component="span" sx={{ display: { xs: "none", xl: "inline" }, flex: 1, textAlign: "left" }}>
+          Search or jump to…
+        </Box>
         <Box
           component="kbd"
           sx={{
+            display: { xs: "none", xl: "inline" },
             fontFamily: "ui-monospace, monospace",
             fontSize: 11,
             px: 0.75,
-            py: 0.25,
             borderRadius: 1,
             border: "1px solid var(--color-line2)",
-            bgcolor: "var(--color-bg)",
+            bgcolor: "var(--color-surface)",
           }}
         >
           Ctrl K
         </Box>
-      </Button>
-      <Box sx={{ flex: 1 }} />
-      <Stack direction="row" alignItems="center" spacing={0.5}>
-        <IconButton aria-label="Toggle theme" onClick={toggleTheme}>
-          <Icon
-            icon={
-              settings.themePreset === "dark"
-                ? "material-symbols:light-mode-outline-rounded"
-                : "material-symbols:dark-mode-outline-rounded"
-            }
-            width={20}
-          />
-        </IconButton>
+      </Box>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Box sx={{ display: { xs: "none", sm: "block" } }}>
+          <WorkspaceSwitcher />
+        </Box>
+        <ThemeToggler />
         <NotificationsMenu />
         <Tooltip title="Account" arrow>
-          <IconButton aria-label="Open account menu" onClick={(e) => setUserAnchor(e.currentTarget)}>
-            <Avatar sx={{ width: 28, height: 28, fontSize: 13 }}>U</Avatar>
+          <IconButton
+            aria-label="Account menu"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              onOpenAccount(e.currentTarget);
+            }}
+            sx={{ p: 0 }}
+          >
+            <UserAvatar user={user} size={40} />
           </IconButton>
         </Tooltip>
-        <UserMenu anchorEl={userAnchor} onClose={() => setUserAnchor(null)} />
-      </Stack>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      </Box>
     </Box>
   );
 };

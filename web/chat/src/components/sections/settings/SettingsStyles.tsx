@@ -29,10 +29,10 @@ const SettingsStyles = ({
         <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>Writing styles</Typography>
         <Stack spacing={1}>
           {styles.map((s) => (
-            <Stack key={s.id} direction="row" alignItems="center" spacing={1.5} sx={{ py: 1, borderBottom: "1px solid var(--color-line)" }}>
+            <Stack key={s.id} direction="row" spacing={1.5} sx={{ alignItems: "center", py: 1, borderBottom: "1px solid var(--color-line)" }}>
               <Icon icon="material-symbols:format-quote-rounded" width={18} />
               <Stack sx={{ flex: 1 }}>
-                <Stack direction="row" alignItems="center" spacing={1}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                   <Typography variant="body2" sx={{ fontWeight: 500 }}>{s.name}</Typography>
                   {s.builtin === true && <Chip label="Built-in" size="small" />}
                   {s.defaultStyle === true && <Chip label="Default" size="small" color="primary" />}
@@ -56,23 +56,23 @@ const SettingsStyles = ({
       <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Add a style from a sample</Typography>
         <Stack spacing={1.5}>
-          <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+          <TextField label="Name" value={name} onChange={(e) => { setName(e.target.value); }} />
           <TextField
             label="Paste a sample paragraph"
             value={sample}
-            onChange={(e) => setSample(e.target.value)}
+            onChange={(e) => { setSample(e.target.value); }}
             multiline
             minRows={3}
           />
-          <Stack direction="row" justifyContent="flex-end">
+          <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
             <Button
               variant="contained"
-              onClick={async () => {
+              onClick={() => { void (async () => {
                 if (name.trim() === "" || sample.trim() === "") return;
                 await onAdd(name, sample);
                 setName("");
                 setSample("");
-              }}
+              })(); }}
             >
               Add style
             </Button>

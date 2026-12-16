@@ -21,7 +21,7 @@ const RequestAccessDialog = ({ open, onClose, onRequest }: RequestAccessDialogPr
         <TextField
           label="Why do you need access?"
           value={reason}
-          onChange={(e) => setReason(e.target.value)}
+          onChange={(e) => { setReason(e.target.value); }}
           multiline
           minRows={3}
           fullWidth
@@ -33,10 +33,11 @@ const RequestAccessDialog = ({ open, onClose, onRequest }: RequestAccessDialogPr
         <Button
           variant="contained"
           disabled={reason.trim().length === 0}
-          onClick={async () => {
-            await onRequest(reason);
-            setReason("");
-            onClose();
+          onClick={() => {
+            void Promise.resolve(onRequest(reason)).then(() => {
+              setReason("");
+              onClose();
+            });
           }}
         >
           Send request

@@ -10,7 +10,7 @@ export interface UseAppearanceResult {
 }
 
 export const useAppearance = (): UseAppearanceResult => {
-  const { data, error, isLoading, mutate } = useSWR<Appearance>("/me/appearance");
+  const { data, error, isLoading, mutate } = useSWR<Appearance, Error>("/me/appearance");
   const update = async (patch: Partial<Appearance>): Promise<void> => {
     const next = await patchAppearance(patch);
     await mutate(next, { revalidate: false });

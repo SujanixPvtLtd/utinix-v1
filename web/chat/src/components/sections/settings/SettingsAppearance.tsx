@@ -39,7 +39,7 @@ const SettingsAppearance = ({
           <ToggleButtonGroup
             exclusive
             value={v.theme}
-            onChange={(_, value) => value !== null && setV((s) => ({ ...s, theme: value as AppearanceValues["theme"] }))}
+            onChange={(_, value) => { if (value !== null) setV((s) => ({ ...s, theme: value as AppearanceValues["theme"] })); }}
           >
             <ToggleButton value="light">Light</ToggleButton>
             <ToggleButton value="dark">Dark</ToggleButton>
@@ -51,7 +51,7 @@ const SettingsAppearance = ({
           <Select
             label="Font"
             value={v.fontFamily}
-            onChange={(e) => setV((s) => ({ ...s, fontFamily: e.target.value }))}
+            onChange={(e) => { setV((s) => ({ ...s, fontFamily: e.target.value })); }}
           >
             <MenuItem value="Noto Sans">Noto Sans</MenuItem>
             <MenuItem value="Inter">Inter</MenuItem>
@@ -64,20 +64,20 @@ const SettingsAppearance = ({
             min={13}
             max={18}
             value={v.fontSize}
-            onChange={(_, value) => setV((s) => ({ ...s, fontSize: value as number }))}
+            onChange={(_, value) => { setV((s) => ({ ...s, fontSize: value })); }}
           />
         </Stack>
         <FormControlLabel
-          control={<Switch checked={v.enterToSend} onChange={(_, on) => setV((s) => ({ ...s, enterToSend: on }))} />}
+          control={<Switch checked={v.enterToSend} onChange={(_, on) => { setV((s) => ({ ...s, enterToSend: on })); }} />}
           label="Enter sends the message (Shift + Enter for a new line)"
         />
         <FormControlLabel
-          control={<Switch checked={v.showThinking} onChange={(_, on) => setV((s) => ({ ...s, showThinking: on }))} />}
+          control={<Switch checked={v.showThinking} onChange={(_, on) => { setV((s) => ({ ...s, showThinking: on })); }} />}
           label="Show the assistant's thinking by default"
         />
       </Stack>
-      <Stack direction="row" justifyContent="flex-end" spacing={1} sx={{ mt: 3 }}>
-        <Button disabled={!dirty} onClick={() => setV(initial)}>Discard</Button>
+      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end", mt: 3 }}>
+        <Button disabled={!dirty} onClick={() => { setV(initial); }}>Discard</Button>
         <Button variant="contained" disabled={!dirty} onClick={() => void onSave(v)}>Save</Button>
       </Stack>
     </Paper>

@@ -11,10 +11,10 @@ const KvBlock = ({ block }: { block: KvBlockData }): JSX.Element => (
     }}
   >
     {block.items.flatMap(([k, v], i) => [
-      <Typography key={`k-${i}`} variant="caption" color="text.secondary">
+      <Typography key={`k-${String(i)}`} variant="caption" color="text.secondary">
         {k}
       </Typography>,
-      <Typography key={`v-${i}`} variant="body2">
+      <Typography key={`v-${String(i)}`} variant="body2">
         {v}
       </Typography>,
     ])}

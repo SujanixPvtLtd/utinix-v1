@@ -15,9 +15,8 @@ function download(filename: string, csv: string): void {
 const FileBlock = ({ block }: { block: FileBlockData }): JSX.Element => (
   <Stack
     direction="row"
-    alignItems="center"
     spacing={1.5}
-    sx={{
+    sx={{ alignItems: "center",
       p: 1.5,
       borderRadius: 2,
       border: "1px solid var(--color-line)",
@@ -52,7 +51,7 @@ const FileBlock = ({ block }: { block: FileBlockData }): JSX.Element => (
       <Button
         size="small"
         startIcon={<Icon icon="material-symbols:download-rounded" width={16} />}
-        onClick={() => download(block.name, block.csv ?? "")}
+        onClick={() => { download(block.name, block.csv ?? ""); }}
       >
         Download
       </Button>

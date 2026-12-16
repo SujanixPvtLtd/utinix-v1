@@ -37,7 +37,7 @@ const TimelineBlock = ({ block }: { block: TimelineBlockData }): JSX.Element => 
           }}
         />
         <Box sx={{ flex: 1 }}>
-          <Stack direction="row" alignItems="center" spacing={1}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
             <Typography variant="caption" color="text.secondary">
               {it.when}
             </Typography>

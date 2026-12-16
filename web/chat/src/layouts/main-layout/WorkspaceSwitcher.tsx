@@ -1,56 +1,72 @@
 import { useState } from "react";
-import useSWR from "swr";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
+import ListItemIcon from "@mui/material/ListItemIcon";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
-
-interface Workspace {
-  id: string;
-  name: string;
-  tier?: string;
-}
+import { useAuth } from "providers/AuthProvider";
+import { externalLinks } from "routes/paths";
 
 const WorkspaceSwitcher = (): JSX.Element => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const { data } = useSWR<{ current: Workspace; others: Workspace[] }>("/workspaces");
+  const { workspaces, activeWorkspaceId, switchWorkspace } = useAuth();
+  const current = workspaces.find((w) => w.id === activeWorkspaceId);
+  const close = (): void => {
+    setAnchor(null);
+  };
 
   return (
     <>
       <Button
-        onClick={(e) => setAnchor(e.currentTarget)}
+        variant="outlined"
+        size="small"
+        aria-haspopup="menu"
+        aria-label="Switch workspace"
+        onClick={(e) => {
+          setAnchor(e.currentTarget);
+        }}
+        startIcon={<Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "var(--color-ok)" }} />}
         endIcon={<Icon icon="material-symbols:expand-more-rounded" width={18} />}
-        sx={{ color: "inherit", fontWeight: 600 }}
+        sx={{ color: "var(--color-text)", borderColor: "var(--color-line2)", fontWeight: 500, whiteSpace: "nowrap", height: 40, borderRadius: "10px" }}
       >
-        {data?.current.name ?? "Workspace"}
+        {current?.name ?? "Workspace"}
       </Button>
       <Menu
         anchorEl={anchor}
         open={anchor !== null}
-        onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        slotProps={{ paper: { sx: { minWidth: 240 } } }}
+        onClose={close}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { sx: { minWidth: 260 } } }}
       >
-        <MenuItem disabled>
-          <Stack>
-            <Typography sx={{ fontWeight: 700, fontSize: 13 }}>{data?.current.name}</Typography>
-            {data?.current.tier !== undefined && (
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                {data.current.tier}
-              </Typography>
-            )}
-          </Stack>
-        </MenuItem>
-        <Divider />
-        {(data?.others ?? []).map((w) => (
-          <MenuItem key={w.id} onClick={() => setAnchor(null)}>
-            {w.name}
+        <Box sx={{ px: 2, py: 0.75, fontSize: 11.5, fontWeight: 600, color: "var(--color-text3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+          Workspaces
+        </Box>
+        {workspaces.map((w) => (
+          <MenuItem
+            key={w.id}
+            selected={w.id === activeWorkspaceId}
+            onClick={() => {
+              close();
+              if (w.id !== activeWorkspaceId) void switchWorkspace(w.id);
+            }}
+          >
+            <ListItemIcon>
+              <Icon icon="material-symbols:layers-outline-rounded" width={18} />
+            </ListItemIcon>
+            <Box sx={{ flex: 1 }}>{w.name}</Box>
+            {w.id === activeWorkspaceId && <Icon icon="material-symbols:check-rounded" width={18} />}
           </MenuItem>
         ))}
+        <Divider />
+        <MenuItem component="a" href={externalLinks.adminConsole} target="_blank" rel="noopener" onClick={close}>
+          <ListItemIcon>
+            <Icon icon="material-symbols:north-east-rounded" width={18} />
+          </ListItemIcon>
+          Manage workspaces (admin)
+        </MenuItem>
       </Menu>
     </>
   );

@@ -5,35 +5,39 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import StatusChip from "components/common/StatusChip";
+import { paths } from "routes/paths";
+import type { KnowledgeItem, KnowledgeRole } from "services/api/knowledge";
 
-export interface KnowledgeCardData {
-  id: string;
-  name: string;
-  dept: string;
-  sensitivity: "internal" | "restricted";
-  count: number;
-  owner: string;
-  noAccess?: boolean;
-}
+export const RoleChip = ({ role }: { role: KnowledgeRole }): JSX.Element | null =>
+  role === "none" ? (
+    <StatusChip tone="err" label="Restricted" />
+  ) : (
+    <StatusChip
+      tone={role === "owner" ? "review" : "neutral"}
+      label={role === "owner" ? "Owner" : role === "editor" ? "Editor" : "Reader"}
+    />
+  );
 
-const KnowledgeCard = ({ k }: { k: KnowledgeCardData }): JSX.Element => (
+const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
   <Paper
     component={RouterLink}
-    to={`/knowledge/${k.id}`}
+    to={paths.knowledgeDetail(k.id)}
     elevation={0}
     sx={{
       p: 2.25,
       borderRadius: 3,
-      bgcolor: "var(--color-bg2)",
+      border: "1px solid var(--color-line)",
+      bgcolor: "var(--color-surface)",
       textDecoration: "none",
       color: "var(--color-text)",
       display: "flex",
       flexDirection: "column",
       gap: 1,
-      "&:hover": { bgcolor: "var(--color-bg3)" },
+      opacity: k.noAccess === true ? 0.65 : 1,
+      "&:hover": { borderColor: "var(--color-line2)", boxShadow: "var(--shadow-1)" },
     }}
   >
-    <Stack direction="row" spacing={1.5} alignItems="center">
+    <Stack direction="row" sx={{ alignItems: "center" }}>
       <Box
         sx={{
           width: 40,
@@ -48,23 +52,26 @@ const KnowledgeCard = ({ k }: { k: KnowledgeCardData }): JSX.Element => (
       >
         <Icon icon="material-symbols:menu-book-outline-rounded" width={22} />
       </Box>
-      <Stack sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 600 }} noWrap>{k.name}</Typography>
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>{k.dept}</Typography>
-      </Stack>
-      <StatusChip
-        tone={k.sensitivity === "restricted" ? "warn" : "neutral"}
-        label={k.sensitivity === "restricted" ? "Restricted" : "Internal"}
-      />
+      <Box sx={{ flex: 1 }} />
+      <RoleChip role={k.role} />
     </Stack>
-    <Typography variant="body2" sx={{ color: "text.secondary" }}>
-      Owner: {k.owner}
-    </Typography>
+    <Typography sx={{ fontWeight: 600, fontSize: 15.5 }}>{k.name}</Typography>
     <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      {k.count} documents
+      {k.dept} - {(k.count ?? 0).toLocaleString("en-IN")} documents - owner {k.owner?.name ?? ""}
     </Typography>
-    {k.noAccess === true && (
-      <StatusChip tone="err" label="You don't have access" />
+    <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", color: "text.secondary", fontSize: 12 }}>
+      {k.sources.map((s, i) => (
+        <Stack key={s.name} direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+          {i > 0 && <span>-</span>}
+          <Icon icon={s.icon} width={14} />
+          <span>{s.name}</span>
+        </Stack>
+      ))}
+    </Stack>
+    {k.role === "owner" && k.reviewCount > 0 && (
+      <Box sx={{ alignSelf: "flex-start" }}>
+        <StatusChip tone="warn" label={`${String(k.reviewCount)} waiting for review`} />
+      </Box>
     )}
   </Paper>
 );

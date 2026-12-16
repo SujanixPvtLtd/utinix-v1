@@ -52,10 +52,9 @@ const ApproveStepInline = ({
           <TextField
             key={f.label}
             label={f.label}
-            value={overrides[f.label]}
+            value={overrides[f.label] ?? ""}
             size="small"
-            onChange={(e) =>
-              setOverrides((s) => ({ ...s, [f.label]: e.target.value }))
+            onChange={(e) => { setOverrides((s) => ({ ...s, [f.label]: e.target.value })); }
             }
           />
         ))}
@@ -65,7 +64,7 @@ const ApproveStepInline = ({
             label="Second approver required"
             value={secondApprover}
             size="small"
-            onChange={(e) => setSecondApprover(e.target.value)}
+            onChange={(e) => { setSecondApprover(e.target.value); }}
           >
             {approvers.map((a) => (
               <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>
@@ -73,9 +72,9 @@ const ApproveStepInline = ({
           </TextField>
         )}
       </Stack>
-      <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 2 }}>
-        <Button onClick={() => void onCancel()}>Cancel</Button>
-        <Button variant="contained" disabled={busy} onClick={() => void approve()}>
+      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end", mt: 2 }}>
+        <Button onClick={() => void onCancel()}>Skip this step</Button>
+        <Button variant="contained" disabled={busy || (requireSecond && secondApprover === "")} onClick={() => void approve()}>
           Approve
         </Button>
       </Stack>

@@ -52,5 +52,5 @@ export const brand = {
   },
 } as const;
 
-export const apiBase = import.meta.env.VITE_API_URL ?? "/api/v1";
+export const apiBase: string = (import.meta.env.VITE_API_URL as string | undefined) ?? "/api/v1";
 export const mockEnabled = import.meta.env.VITE_FEATURE_MOCK === "1";

@@ -1,132 +1,484 @@
-import type { IngestionStage } from "../components/sections/assistants/IngestionStageChip";
+import type { AssistantCardData } from "components/sections/assistants/AssistantCard";
+import type {
+  AssistantCollectionDto,
+  AssistantDocDto,
+  AssistantFeedback,
+  AssistantGap,
+  AssistantPerson,
+  AssistantQaDto,
+  AssistantTestDto,
+  AssistantToolDto,
+  AssistantVersionDto,
+} from "services/api/assistants";
 
-export interface MockAssistant {
+export const ME: AssistantPerson = { id: "u1", name: "Priya Sen", email: "priya.sen@utility.example" };
+
+export const people: AssistantPerson[] = [
+  ME,
+  { id: "u2", name: "Rahim Sheikh" },
+  { id: "u3", name: "Meera Nair" },
+  { id: "u4", name: "Kavita Rao" },
+  { id: "u6", name: "Dev Malhotra" },
+  { id: "u7", name: "Ananya Ghosh" },
+  { id: "u8", name: "Sana Iqbal" },
+  { id: "u9", name: "Tarun Das" },
+  { id: "u10", name: "Leela Bose" },
+];
+export const personById = (id: string): AssistantPerson => people.find((p) => p.id === id) ?? ME;
+
+export interface StoredDoc extends AssistantDocDto {
+  /** epoch ms the upload started; stage is derived from elapsed time while processing */
+  startedAt?: number;
+  held?: boolean;
+}
+export interface StoredTest extends AssistantTestDto {
+  /** keyword that must appear in a curated answer or document for the test to pass */
+  needs?: string;
+}
+
+export interface AsstRecord extends AssistantCardData {
+  uses: number;
+  ownerId: string;
+  know: string;
+  toolsText: string;
+  ver: number;
+  instructions: string;
+  welcome: string;
+  starters: string[];
+  length: "short" | "medium" | "long";
+  languages: string[];
+  stats: { q: number; help: number; unans: number };
+  gaps: AssistantGap[];
+  feedback: AssistantFeedback[];
+  versions: AssistantVersionDto[];
+  draftChanges: string[];
+  docs: StoredDoc[];
+  qa: AssistantQaDto[];
+  collections: AssistantCollectionDto[];
+  tools: AssistantToolDto[];
+  tests: StoredTest[];
+  editorIds: string[];
+  groups: string[];
+  leaks: number;
+}
+
+const defaultTools = (): AssistantToolDto[] => [
+  { key: "search", tool: "Search documents", system: "Utinix AI", action: "read", allowedByIt: true, on: true },
+  { key: "billing", tool: "Billing history lookup", system: "Billing DB replica", action: "read", allowedByIt: true, on: false },
+  { key: "eoffice", tool: "Save draft to e-Office", system: "NIC e-Office", action: "write", allowedByIt: true, on: false },
+  { key: "ticket", tool: "Create ticket", system: "ServiceNow", action: "write", allowedByIt: false, on: false },
+];
+
+const defaultCollections = (): AssistantCollectionDto[] => [
+  { id: "col1", name: "Tariff orders and supply code", on: false },
+  { id: "col2", name: "Commercial circulars", on: false },
+  { id: "col3", name: "HR rules and circulars", on: false },
+];
+
+let seq = 0;
+export const nextId = (prefix: string): string => {
+  seq += 1;
+  return `${prefix}${Date.now().toString(36)}${String(seq)}`;
+};
+
+interface Seed {
   id: string;
   name: string;
   dept: string;
-  owner: string;
-  status: "draft" | "preview" | "published";
-  description: string;
-  knowledgeCount: number;
-  toolsCount: number;
-  passRate: number;
-  leaks: number;
-  tests: number;
-  stage: IngestionStage;
-  updatedAt: string;
+  icon: string;
+  desc: string;
+  starters: string[];
+  know: string;
+  toolsText: string;
+  uses: number;
+  status: AssistantCardData["status"];
+  ownerId: string;
+  staffBuilt?: boolean;
+  extra?: Partial<AsstRecord>;
 }
 
-export const mockAssistants: MockAssistant[] = [
-  {
-    id: "as_billing",
-    name: "Billing rules",
+const build = (s: Seed): AsstRecord => ({
+  id: s.id,
+  name: s.name,
+  dept: s.dept,
+  icon: s.icon,
+  desc: s.desc,
+  status: s.status,
+  uses: s.uses,
+  ownerId: s.ownerId,
+  staffBuilt: s.staffBuilt === true,
+  ownedByMe: s.ownerId === ME.id,
+  madeByMe: false,
+  know: s.know,
+  toolsText: s.toolsText,
+  ver: 3,
+  instructions: `You are the ${s.name}. ${s.desc} Answer only from the approved documents and cite the document, clause and page for every fact. If the documents do not answer the question, say so plainly and suggest who to contact. Use simple English unless the person writes in another language.`,
+  welcome: `Hi, I am the ${s.name}. ${s.desc}`,
+  starters: s.starters,
+  length: "short",
+  languages: ["en", "hi", "bn"],
+  stats: { q: Math.round(s.uses / 3), help: 88, unans: 2 },
+  gaps: [],
+  feedback: [],
+  versions: [
+    { ver: 3, at: "Nov 20", by: "Priya Sen", summary: "Refreshed starter questions", status: "live" },
+    { ver: 2, at: "Aug 2", by: "Rahim Sheikh", summary: "Added approved documents", status: "superseded" },
+    { ver: 1, at: "Jun 11", by: "Priya Sen", summary: "First version", status: "superseded" },
+  ],
+  draftChanges: [],
+  docs: [],
+  qa: [],
+  collections: defaultCollections(),
+  tools: defaultTools(),
+  tests: [],
+  editorIds: [],
+  groups: [`${s.dept} - all staff`],
+  leaks: 0,
+  ...s.extra,
+});
+
+const doc = (
+  id: string,
+  name: string,
+  size: string,
+  pages: number,
+  by: string,
+  effective: string,
+  stage: AssistantDocDto["stage"] = "live",
+  note?: string,
+): StoredDoc => ({ id, name, size, pages, by, effective, stage, ...(note !== undefined && { note }) });
+
+export const mockAssistants: AsstRecord[] = [
+  build({
+    id: "reg",
+    name: "Regulatory Library",
+    dept: "Commercial",
+    icon: "material-symbols:menu-book-outline-rounded",
+    desc: "Answers from tariff orders, the supply code and CEA regulations.",
+    starters: [
+      "Fixed charge for LT-D above 5 kW",
+      "Rules for a new connection without ownership proof",
+      "Time limit for meter replacement",
+    ],
+    know: "Tariff orders and supply code",
+    toolsText: "None",
+    uses: 7440,
+    status: "live",
+    ownerId: "u1",
+    extra: {
+      ver: 9,
+      stats: { q: 2480, help: 91, unans: 3 },
+      editorIds: ["u7"],
+      groups: ["Commercial - all staff", "Billing Operations", "Regulatory cell"],
+      collections: [
+        { id: "col1", name: "Tariff orders and supply code", on: true },
+        { id: "col2", name: "Commercial circulars", on: true },
+        { id: "col4", name: "CEA regulations", on: true },
+        { id: "col5", name: "Regulatory commission orders", on: false },
+      ],
+      docs: [
+        doc("d1", "Tariff Order 2026-27.pdf", "4.2 MB", 186, "Priya Sen", "1 Apr 2026"),
+        doc("d2", "Tariff Order 2025-26.pdf", "3.9 MB", 172, "Priya Sen", "1 Apr 2025", "superseded", "replaced by Tariff Order 2026-27.pdf"),
+        doc("d3", "Supply Code 2025 (consolidated).pdf", "2.1 MB", 94, "Priya Sen", "1 Jul 2025"),
+        doc("d4", "Supply Code amendment 3.pdf", "380 KB", 8, "Ananya Ghosh", "1 Nov 2026"),
+        doc("d5", "Standards of Performance Regulations.pdf", "1.4 MB", 46, "Priya Sen", "1 Feb 2024"),
+        doc("d6", "EV charging tariff note.docx", "96 KB", 4, "Ananya Ghosh", "9 Dec 2026"),
+      ],
+      qa: [
+        { id: "q1", q: "What is the fixed charge above 5 kW?", a: "Rs 60 per kW per month on the whole sanctioned load (Tariff Order 2026-27, Table 3)." },
+        { id: "q2", q: "Who decides tariff disputes?", a: "The Consumer Grievance Redressal Forum first, then the Ombudsman (Supply Code Cl. 11)." },
+      ],
+      tests: [
+        { id: "t1", question: "Fixed charge for 6 kW LT-D", goodAnswer: "Rs 360 a month", result: "pass" },
+        { id: "t2", question: "Time limit to replace a faulty meter", goodAnswer: "7 days urban, 15 days rural", result: "pass" },
+        { id: "t3", question: "Night-time EV tariff", goodAnswer: "Says it is not in the documents", result: "pass" },
+        { id: "t4", question: "Security deposit for 3 kW", goodAnswer: "Rs 1,800 (two months average)", result: "pass" },
+        { id: "t5", question: "Load enhancement fees", goodAnswer: "Rs 500 per kW", result: "fail", needs: "enhancement" },
+      ],
+      gaps: [
+        { question: "Is there a night-time tariff for EV charging?", asked: 14, last: "Dec 9" },
+        { question: "What is the meter rent for a three-phase meter?", asked: 9, last: "Dec 8" },
+        { question: "Can a tenant apply for a new connection?", asked: 6, last: "Dec 5" },
+      ],
+      feedback: [
+        { user: "Meera Nair", thumb: "down", question: "Load enhancement fees", note: "Gave last year's fee", date: "Dec 10" },
+        { user: "Ananya Ghosh", thumb: "up", question: "Fixed charge above 5 kW", note: "Exactly what I needed", date: "Dec 10" },
+        { user: "Tarun Das", thumb: "down", question: "Prompt payment rebate", note: "Missed the 1% for online payment", date: "Dec 7" },
+        { user: "Kavita Rao", thumb: "up", question: "Theft assessment", date: "Dec 6" },
+      ],
+      versions: [
+        { ver: 9, at: "Nov 28", by: "Priya Sen", summary: "Added Supply Code amendment 3; marked Tariff Order 2025-26 as superseded", status: "live" },
+        { ver: 8, at: "Apr 2", by: "Priya Sen", summary: "Added Tariff Order 2026-27", status: "superseded" },
+        { ver: 7, at: "Feb 11", by: "Ananya Ghosh", summary: "New starter questions; shorter answers", status: "superseded" },
+        { ver: 6, at: "Dec 14, 2025", by: "Priya Sen", summary: "Added Standards of Performance Regulations", status: "superseded" },
+      ],
+    },
+  }),
+  build({
+    id: "bill",
+    name: "Bill Explainer",
+    dept: "Commercial",
+    icon: "material-symbols:receipt-long-outline-rounded",
+    desc: "A disputed bill explained line by line.",
+    starters: [
+      "Why is this consumer's October bill so high?",
+      "Explain an estimated-reading bill",
+      "Can arrears be paid in instalments?",
+    ],
+    know: "Tariff orders, supply code",
+    toolsText: "Billing history lookup (read)",
+    uses: 576,
+    status: "pilot",
+    ownerId: "u1",
+    extra: {
+      ver: 3,
+      stats: { q: 576, help: 84, unans: 2 },
+      groups: ["Billing Operations (pilot)"],
+      collections: [
+        { id: "col1", name: "Tariff orders and supply code", on: true },
+        { id: "col2", name: "Commercial circulars", on: false },
+      ],
+      docs: [doc("d1", "Estimated billing SOP.pdf", "880 KB", 22, "Meera Nair", "1 Nov 2026")],
+      tests: [
+        { id: "t1", question: "Explain an estimated bill", goodAnswer: "Mentions Cl. 6.11 adjustment", result: "pass" },
+        { id: "t2", question: "Instalments for arrears", goodAnswer: "Up to 6 instalments with DE approval", result: "pass" },
+        { id: "t3", question: "Bill for a locked premises", goodAnswer: "Explains average billing", result: "pass" },
+      ],
+      gaps: [
+        { question: "How is electricity duty calculated for agriculture?", asked: 5, last: "Dec 10" },
+        { question: "Why is there a meter rent on my bill?", asked: 4, last: "Dec 6" },
+      ],
+      feedback: [
+        { user: "Meera Nair", thumb: "up", question: "October bill explained", note: "Clear and quick", date: "Dec 11" },
+        { user: "Tarun Das", thumb: "down", question: "Duty on agriculture bill", note: "Did not know the rate", date: "Dec 10" },
+      ],
+      versions: [
+        { ver: 3, at: "Nov 20", by: "Priya Sen", summary: "Pilot opened to Billing Operations", status: "live" },
+        { ver: 2, at: "Nov 2", by: "Meera Nair", summary: "Added Estimated billing SOP", status: "superseded" },
+        { ver: 1, at: "Oct 20", by: "Priya Sen", summary: "First version", status: "superseded" },
+      ],
+    },
+  }),
+  build({
+    id: "draft",
+    name: "Letter and Circular Drafter",
+    dept: "Administration",
+    icon: "material-symbols:edit-document-outline-rounded",
+    desc: "First drafts of letters, office orders and circulars in house style.",
+    starters: ["Draft a circular on revised reading cycles", "Reply to a vendor about late delivery", "Office order for a transfer"],
+    know: "Circular register",
+    toolsText: "Save draft to e-Office (approval)",
+    uses: 17700,
+    status: "live",
+    ownerId: "u1",
+    extra: {
+      ver: 5,
+      stats: { q: 5900, help: 93, unans: 1 },
+      collections: [
+        { id: "col2", name: "Commercial circulars", on: true },
+        { id: "col3", name: "HR rules and circulars", on: false },
+      ],
+      docs: [doc("d1", "House style guide.pdf", "1.2 MB", 30, "Priya Sen", "1 Mar 2026")],
+      tests: [
+        { id: "t1", question: "Office order for a transfer", goodAnswer: "Uses template OO-4", result: "pass" },
+        { id: "t2", question: "Reply to vendor delay", goodAnswer: "Cites contract clause, formal tone", result: "pass" },
+      ],
+      gaps: [{ question: "Draft a show-cause notice", asked: 7, last: "Dec 9" }],
+      feedback: [{ user: "Kavita Rao", thumb: "up", question: "Circular on reading cycles", date: "Dec 9" }],
+      versions: [
+        { ver: 5, at: "Jul 8", by: "Priya Sen", summary: "Added Hindi glossary", status: "live" },
+        { ver: 4, at: "Mar 3", by: "Priya Sen", summary: "New house style guide", status: "superseded" },
+      ],
+    },
+  }),
+  build({
+    id: "hr",
+    name: "HR Policy Assistant",
+    dept: "Human Resources",
+    icon: "material-symbols:groups-outline-rounded",
+    desc: "Leave, allowances and transfers, with the clause cited.",
+    starters: ["How many days of maternity leave do contract staff get?", "What is the HRA for a Class X city?", "Can I carry forward unused casual leave?"],
+    know: "HR rules and circulars",
+    toolsText: "Leave balance lookup (read)",
+    uses: 28920,
+    status: "live",
+    ownerId: "u6",
+  }),
+  build({
+    id: "sop",
+    name: "Safety and SOP Search",
+    dept: "Operations",
+    icon: "material-symbols:shield-outline-rounded",
+    desc: "The right clause in safety rules, standing orders and O&M manuals.",
+    starters: ["Which permits are needed before transformer work?", "Earthing steps for an 11 kV line", "PPE list for substation entry"],
+    know: "Safety manuals and SOPs",
+    toolsText: "None",
+    uses: 21660,
+    status: "live",
+    ownerId: "u10",
+  }),
+  build({
+    id: "minutes",
+    name: "Meeting Minutes",
+    dept: "Administration",
+    icon: "material-symbols:forum-outline-rounded",
+    desc: "Minutes, decisions and actions from notes or recordings.",
+    starters: ["Turn these notes into minutes", "List the actions and owners", "Summarise decisions for the MD"],
+    know: "None",
+    toolsText: "None",
+    uses: 8580,
+    status: "live",
+    ownerId: "u2",
+  }),
+  build({
+    id: "itsd",
+    name: "IT Service Desk",
+    dept: "IT",
+    icon: "material-symbols:dns-outline-rounded",
+    desc: "How-to answers, ticket status and new tickets.",
+    starters: ["My VPN is not connecting on the field tablet", "Status of my ticket INC-20412", "Raise a ticket for a new laptop"],
+    know: "IT known errors",
+    toolsText: "ServiceNow: read, create ticket (approval)",
+    uses: 13680,
+    status: "live",
+    ownerId: "u2",
+  }),
+  build({
+    id: "bhasha",
+    name: "Bhasha Translator",
+    dept: "Customer Care",
+    icon: "material-symbols:translate-rounded",
+    desc: "Notices and replies between English and regional languages.",
+    starters: ["Translate this notice to Bengali", "Make a Hindi SMS version", "Translate this complaint to English"],
+    know: "None",
+    toolsText: "None",
+    uses: 12600,
+    status: "live",
+    ownerId: "u9",
+  }),
+  build({
+    id: "tender",
+    name: "Tender and Bid Assistant",
+    dept: "Procurement",
+    icon: "material-symbols:layers-outline-rounded",
+    desc: "Questions on RFPs and side-by-side bid summaries.",
+    starters: ["Summarise the eligibility criteria", "Compare the three bids on price and delivery", "List deviations in bid 2"],
+    know: "Tender documents 2026",
+    toolsText: "None",
+    uses: 312,
+    status: "pilot",
+    ownerId: "u8",
+  }),
+  build({
+    id: "code",
+    name: "Code Assistant",
+    dept: "IT",
+    icon: "material-symbols:code-rounded",
+    desc: "For in-house developers; code never leaves the network.",
+    starters: ["Write SQL for arrears over 180 days", "Explain this stored procedure", "Add tests for this function"],
+    know: "None",
+    toolsText: "None",
+    uses: 840,
+    status: "live",
+    ownerId: "u2",
+  }),
+  build({
+    id: "route4",
+    name: "Division 4 route helper",
+    dept: "Commercial",
+    icon: "material-symbols:folder-open-outline-rounded",
+    desc: "Built by Ananya Ghosh for Division 4 meter-reading routes.",
+    starters: ["Which routes are behind schedule?", "Readers assigned to route B-07"],
+    know: "Commercial circulars",
+    toolsText: "Billing DB (read)",
+    uses: 1840,
+    status: "live",
+    ownerId: "u7",
+    staffBuilt: true,
+  }),
+  build({
+    id: "exc",
+    name: "Exception code explainer",
     dept: "Billing Operations",
-    owner: "You",
-    status: "published",
-    description: "Answers billing-rule questions with quoted-source citations.",
-    knowledgeCount: 6,
-    toolsCount: 2,
-    passRate: 92,
-    leaks: 0,
-    tests: 48,
-    stage: "live",
-    updatedAt: "2026-12-14",
-  },
-  {
-    id: "as_tariff",
-    name: "Tariff advisor",
-    dept: "Tariff",
-    owner: "Rahim S",
-    status: "preview",
-    description: "Drafts tariff advisories against the 2026 schedule.",
-    knowledgeCount: 4,
-    toolsCount: 1,
-    passRate: 78,
-    leaks: 1,
-    tests: 22,
-    stage: "indexing",
-    updatedAt: "2026-12-12",
-  },
-  {
-    id: "as_outage",
-    name: "Outage digest",
-    dept: "Field Ops",
-    owner: "You",
-    status: "draft",
-    description: "Weekly rollup of outage incidents with root-cause tags.",
-    knowledgeCount: 2,
-    toolsCount: 3,
-    passRate: 65,
-    leaks: 0,
-    tests: 10,
-    stage: "reading",
-    updatedAt: "2026-12-10",
-  },
+    icon: "material-symbols:auto-awesome-outline-rounded",
+    desc: "Explains spot-billing exception codes E01-E19 from the SOP.",
+    starters: [],
+    know: "Meter Reading SOP v3 (project)",
+    toolsText: "None",
+    uses: 0,
+    status: "private",
+    ownerId: "u1",
+    extra: {
+      ver: 1,
+      madeByMe: true,
+      stats: { q: 0, help: 0, unans: 0 },
+      groups: ["Only me"],
+      collections: [{ id: "col6", name: "Meter Reading SOP v3 (project)", on: true }],
+      docs: [doc("d1", "Meter Reading SOP v3.pdf", "1.1 MB", 38, "Priya Sen", "1 Dec 2026")],
+      tests: [{ id: "t1", question: "What does E11 mean?", goodAnswer: "Premises locked", result: "pass" }],
+      versions: [{ ver: 1, at: "Dec 1", by: "Priya Sen", summary: "Created", status: "live" }],
+    },
+  }),
 ];
 
-export const assistants = mockAssistants;
+export const assistantById = (id: string): AsstRecord | undefined => mockAssistants.find((a) => a.id === id);
 
-export interface AssistantDetail extends MockAssistant {
-  ver?: number;
-  instructions?: string;
-  model?: string;
-}
+export const toCard = (a: AsstRecord): AssistantCardData => ({
+  id: a.id,
+  name: a.name,
+  dept: a.dept,
+  icon: a.icon,
+  desc: a.desc,
+  status: a.status,
+  uses: a.uses,
+  staffBuilt: a.staffBuilt === true,
+  ownedByMe: a.ownerId === ME.id,
+  madeByMe: a.madeByMe === true,
+});
 
-export const assistantDetail: AssistantDetail = {
-  ...mockAssistants[0]!,
-  ver: 1,
-  instructions: "Answer with citations; refuse without one.",
-  model: "u-think-1",
+/** Used by GET /assistants (list root). Filters: dept, scope (mine = made by me, owned = owned by me), q. */
+export const listAssistantCards = (params: URLSearchParams): AssistantCardData[] => {
+  const dept = params.get("dept");
+  const scope = params.get("scope");
+  const q = (params.get("q") ?? "").toLowerCase();
+  return mockAssistants
+    .filter((a) => {
+      if (scope !== "mine" && a.madeByMe === true && a.status !== "live") return false;
+      if (scope === "mine" && a.madeByMe !== true) return false;
+      if (scope === "owned" && a.ownerId !== ME.id) return false;
+      if (dept !== null && dept !== "" && a.dept !== dept) return false;
+      if (q !== "" && !`${a.name} ${a.desc} ${a.dept}`.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .map(toCard);
 };
 
-export const assistantById = (id: string): AssistantDetail | undefined => {
-  const a = mockAssistants.find((x) => x.id === id);
-  return a ? { ...a, ver: 1 } : undefined;
+export const newAssistantRecord = (name: string, desc: string, instructions: string): AsstRecord => {
+  const base = build({
+    id: nextId("my"),
+    name,
+    dept: "Billing Operations",
+    icon: "material-symbols:auto-awesome-outline-rounded",
+    desc: desc === "" ? "Custom assistant" : desc,
+    starters: [],
+    know: "None",
+    toolsText: "None",
+    uses: 0,
+    status: "private",
+    ownerId: ME.id,
+  });
+  return {
+    ...base,
+    ver: 1,
+    madeByMe: true,
+    instructions: instructions === "" ? base.instructions : instructions,
+    stats: { q: 0, help: 0, unans: 0 },
+    groups: ["Only me"],
+    versions: [{ ver: 1, at: "Today", by: ME.name, summary: "Created", status: "live" }],
+    docs: [],
+    qa: [],
+    tests: [],
+    gaps: [],
+    feedback: [],
+  };
 };
-
-export interface AssistantTest {
-  id: string;
-  prompt: string;
-  expected?: string;
-  lastResult?: "pass" | "fail";
-}
-
-export const assistantTests: AssistantTest[] = [
-  { id: "t1", prompt: "What is the LT tariff in July?", expected: "Quote from 2026 schedule", lastResult: "pass" },
-  { id: "t2", prompt: "Can we disconnect C-0043-291?", expected: "Refuse — needs approval", lastResult: "pass" },
-  { id: "t3", prompt: "Summarize outage rules.", lastResult: "fail" },
-];
-
-export interface AssistantDoc {
-  id: string;
-  name: string;
-  kind: "pdf" | "docx" | "md";
-  status: "ready" | "processing";
-}
-
-export const assistantDocs: AssistantDoc[] = [
-  { id: "d1", name: "Billing-Rules-2026.pdf", kind: "pdf", status: "ready" },
-  { id: "d2", name: "Tariff-schedule-2026.pdf", kind: "pdf", status: "ready" },
-];
-
-export interface AssistantQA {
-  id: string;
-  question: string;
-  answer: string;
-}
-
-export const assistantQA: AssistantQA[] = [
-  { id: "q1", question: "What tariff slabs apply?", answer: "LT1a, LT1b, HT1 — see schedule." },
-];
-
-export interface AssistantHistoryEntry {
-  id: string;
-  at: string;
-  action: string;
-  by: string;
-}
-
-export const assistantHistory: AssistantHistoryEntry[] = [
-  { id: "h1", at: "2026-12-14", action: "Preview published", by: "Priya S" },
-  { id: "h2", at: "2026-12-13", action: "Instructions edited", by: "Priya S" },
-];

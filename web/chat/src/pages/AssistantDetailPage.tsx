@@ -1,10 +1,5 @@
-import { Outlet } from "react-router";
-import Box from "@mui/material/Box";
+import AssistantLayout from "layouts/AssistantLayout";
 
-const AssistantDetailPage = (): JSX.Element => (
-  <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto" }}>
-    <Outlet />
-  </Box>
-);
+const AssistantDetailPage = (): JSX.Element => <AssistantLayout />;
 
 export default AssistantDetailPage;

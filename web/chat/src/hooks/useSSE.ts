@@ -22,6 +22,7 @@ export const useSSE = ({
     if (!enabled) return;
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset stream state when a new stream starts
     setPhase("streaming");
     setEvents([]);
     void (async () => {
@@ -29,7 +30,7 @@ export const useSSE = ({
         await consumeEventStream(
           url,
           init,
-          (evt) => setEvents((prev) => [...prev, evt]),
+          (evt) => { setEvents((prev) => [...prev, evt]); },
           ctrl.signal,
         );
         setPhase("done");
@@ -37,7 +38,7 @@ export const useSSE = ({
         if (!ctrl.signal.aborted) setPhase("error");
       }
     })();
-    return () => ctrl.abort();
+    return () => { ctrl.abort(); };
   }, [url, enabled, init]);
 
   return { events, phase };

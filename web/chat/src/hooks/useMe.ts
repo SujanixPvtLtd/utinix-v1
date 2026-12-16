@@ -9,7 +9,7 @@ export interface UseMeResult {
 }
 
 export const useMe = (): UseMeResult => {
-  const { data, error, isLoading, mutate } = useSWR<Me>("/me");
+  const { data, error, isLoading, mutate } = useSWR<Me, Error>("/me");
   return {
     me: data,
     loading: isLoading,

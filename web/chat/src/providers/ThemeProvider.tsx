@@ -21,7 +21,8 @@ export const ThemeProvider = ({ children }: { children: ReactNode }): JSX.Elemen
   useEffect(() => {
     document.documentElement.dataset.theme = effectiveMode;
     document.documentElement.style.setProperty("--font-sans", `"${settings.fontFamily}"`);
-  }, [effectiveMode, settings.fontFamily]);
+    document.documentElement.style.fontSize = `${String((settings.fontSize / 15) * 100)}%`;
+  }, [effectiveMode, settings.fontFamily, settings.fontSize]);
 
   return (
     <MuiThemeProvider theme={theme}>

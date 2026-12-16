@@ -12,10 +12,8 @@ export interface PageHeaderProps {
 const PageHeader = ({ title, description, actions }: PageHeaderProps): JSX.Element => (
   <Stack
     direction={{ xs: "column", md: "row" }}
-    alignItems={{ xs: "flex-start", md: "flex-end" }}
-    justifyContent="space-between"
     spacing={2}
-    sx={{ mb: 3 }}
+    sx={{ alignItems: { xs: "flex-start", md: "flex-end" }, justifyContent: "space-between", mb: 3 }}
   >
     <Box sx={{ flex: 1, minWidth: 0 }}>
       <Typography variant="h3" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.2 }}>
@@ -26,7 +24,7 @@ const PageHeader = ({ title, description, actions }: PageHeaderProps): JSX.Eleme
       )}
     </Box>
     {actions !== undefined && (
-      <Stack direction="row" spacing={1} alignItems="center">
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
         {actions}
       </Stack>
     )}

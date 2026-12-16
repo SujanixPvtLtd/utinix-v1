@@ -1,23 +1,44 @@
-import { createContext, useCallback, useContext, useReducer, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  type ReactNode,
+} from "react";
 import { log } from "lib/log";
 import {
+  approveAction as apiApproveAction,
+  cancelAction as apiCancelAction,
+  chatsApi,
+  editUserMessage as apiEditUserMessage,
+  retryMessage as apiRetryMessage,
   sendMessage as apiSendMessage,
   stopMessage as apiStopMessage,
-  retryMessage as apiRetryMessage,
+  submitFeedback as apiSubmitFeedback,
   type SendMessageHandle,
 } from "services/api/chats";
+import { uploadFile } from "services/api/uploads";
 import type { SseEnvelope } from "services/sse/consume";
-import type {
-  Block,
-  Message,
-  MessageOutcome,
-  SendMessageBody,
-  Source,
-  ToolCall,
-} from "services/api/types";
+import type { Message } from "components/blocks/types";
+import type { FileRef, MessageOutcome, SendMessageBody, Source, ToolCall } from "services/api/types";
+
+type Block = NonNullable<Message["blocks"]>[number];
+
+export interface Attachment {
+  fileId: string;
+  name: string;
+  size: number;
+  type: string;
+  uploading?: boolean;
+}
 
 interface ChatState {
   chatId: string | null;
+  /** True once the messages for `chatId` have been applied (loaded or freshly created). */
+  ready: boolean;
   messages: Message[];
   streamingMessageId: string | null;
   draftText: string;
@@ -31,12 +52,16 @@ interface ChatState {
   feedbackMessageId: string | null;
   openFeedback: { mid: string; thumb: "up" | "down" } | null;
   sources: Record<string, Source>;
+  /** Citation ref number -> source id. */
+  citationRefs: Record<number, string>;
+  attachments: Attachment[];
   lastSeq: number;
   error: { code: string; retryAfterS?: number } | null;
 }
 
 const initial: ChatState = {
   chatId: null,
+  ready: false,
   messages: [],
   streamingMessageId: null,
   draftText: "",
@@ -50,25 +75,32 @@ const initial: ChatState = {
   feedbackMessageId: null,
   openFeedback: null,
   sources: {},
+  citationRefs: {},
+  attachments: [],
   lastSeq: 0,
   error: null,
 };
 
 type Action =
-  | { type: "openChat"; chatId: string; messages: Message[] }
+  | { type: "openChat"; chatId: string; messages: Message[]; citations: Record<number, string>; ready: boolean }
   | { type: "closeChat" }
   | { type: "setDraft"; text: string }
   | { type: "addMessage"; message: Message }
+  | { type: "truncateFrom"; id: string }
   | { type: "patchMessage"; id: string; patch: Partial<Message> }
+  | { type: "editText"; id: string; text: string }
   | { type: "appendText"; id: string; delta: string }
   | { type: "appendThinking"; id: string; delta: string }
   | { type: "addBlock"; id: string; block: Block }
+  | { type: "patchBlock"; id: string; index: number; patch: Record<string, unknown> }
   | { type: "addToolCall"; id: string; tool: ToolCall }
   | { type: "patchToolCall"; id: string; callId: string; patch: Partial<ToolCall> }
-  | { type: "addSource"; source: Source }
-  | { type: "complete"; id: string; outcome: MessageOutcome }
+  | { type: "researchStep"; id: string; step: number; label: string }
+  | { type: "addCitation"; ref: number; source: Source }
+  | { type: "complete"; id: string; outcome: MessageOutcome; refusalType?: Message["refusalType"] }
   | { type: "stop"; id: string }
   | { type: "fail"; code: string; retryAfterS?: number }
+  | { type: "clearError" }
   | { type: "setModel"; id: string }
   | { type: "setStyle"; id: string }
   | { type: "setAssistant"; id: string | null }
@@ -80,12 +112,32 @@ type Action =
   | { type: "closeArtifact" }
   | { type: "openFeedback"; id: string; thumb?: "up" | "down" }
   | { type: "closeFeedback" }
+  | { type: "addAttachment"; attachment: Attachment }
+  | { type: "replaceAttachment"; tmpId: string; attachment: Attachment }
+  | { type: "removeAttachment"; fileId: string }
+  | { type: "clearAttachments" }
   | { type: "setSeq"; seq: number };
+
+const mapMsg = (state: ChatState, id: string, fn: (m: Message) => Message): ChatState => ({
+  ...state,
+  messages: state.messages.map((m) => (m.id === id ? fn(m) : m)),
+});
 
 const reducer = (state: ChatState, a: Action): ChatState => {
   switch (a.type) {
     case "openChat":
-      return { ...state, chatId: a.chatId, messages: a.messages, draftText: "", error: null };
+      return {
+        ...initial,
+        modelId: state.modelId,
+        styleId: state.styleId,
+        assistantId: state.assistantId,
+        connectors: state.connectors,
+        research: state.research,
+        chatId: a.chatId,
+        ready: a.ready,
+        messages: a.messages,
+        citationRefs: a.citations,
+      };
     case "closeChat":
       return { ...initial };
     case "setDraft":
@@ -93,77 +145,83 @@ const reducer = (state: ChatState, a: Action): ChatState => {
     case "addMessage":
       return {
         ...state,
+        error: null,
         messages: [...state.messages, a.message],
-        streamingMessageId: a.message.role === "assistant" && a.message.streaming ? a.message.id : state.streamingMessageId,
+        streamingMessageId:
+          a.message.role === "assistant" && a.message.streaming ? a.message.id : state.streamingMessageId,
       };
+    case "truncateFrom": {
+      const idx = state.messages.findIndex((m) => m.id === a.id);
+      if (idx < 0) return state;
+      return { ...state, messages: state.messages.slice(0, idx), streamingMessageId: null, error: null };
+    }
     case "patchMessage":
-      return {
-        ...state,
-        messages: state.messages.map((m) => (m.id === a.id ? { ...m, ...a.patch } : m)),
-      };
+      return mapMsg(state, a.id, (m) => ({ ...m, ...a.patch }));
+    case "editText":
+      return mapMsg(state, a.id, (m) => ({ ...m, text: a.text }));
     case "appendText":
-      return {
-        ...state,
-        messages: state.messages.map((m) =>
-          m.id === a.id ? { ...m, text: (m.text ?? "") + a.delta } : m,
-        ),
-      };
+      return mapMsg(state, a.id, (m) => ({ ...m, text: (m.text ?? "") + a.delta }));
     case "appendThinking":
-      return {
-        ...state,
-        messages: state.messages.map((m) =>
-          m.id === a.id ? { ...m, thinkingSummary: (m.thinkingSummary ?? "") + a.delta } : m,
-        ),
-      };
+      return mapMsg(state, a.id, (m) => ({ ...m, thinkingSummary: (m.thinkingSummary ?? "") + a.delta }));
     case "addBlock":
-      return {
-        ...state,
-        messages: state.messages.map((m) =>
-          m.id === a.id ? { ...m, blocks: [...(m.blocks ?? []), a.block] } : m,
-        ),
-      };
+      return mapMsg(state, a.id, (m) => ({ ...m, blocks: [...(m.blocks ?? []), a.block] }));
+    case "patchBlock":
+      return mapMsg(state, a.id, (m) => ({
+        ...m,
+        blocks: (m.blocks ?? []).map((b, i) => (i === a.index ? ({ ...b, ...a.patch }) : b)),
+      }));
     case "addToolCall":
-      return {
-        ...state,
-        messages: state.messages.map((m) =>
-          m.id === a.id ? { ...m, toolCalls: [...(m.toolCalls ?? []), a.tool] } : m,
-        ),
-      };
+      return mapMsg(state, a.id, (m) => ({ ...m, toolCalls: [...(m.toolCalls ?? []), a.tool] }));
     case "patchToolCall":
+      return mapMsg(state, a.id, (m) => ({
+        ...m,
+        toolCalls: (m.toolCalls ?? []).map((t) => (t.callId === a.callId ? { ...t, ...a.patch } : t)),
+      }));
+    case "researchStep":
+      return mapMsg(state, a.id, (m) => {
+        const prev = m.research_ ?? { steps: [], done: false };
+        return {
+          ...m,
+          research_: {
+            ...prev,
+            steps: [...prev.steps, { step: String(a.step), label: a.label }],
+            sourcesSeen: (prev.sourcesSeen ?? 0) + 3,
+            kept: (prev.kept ?? 0) + 1,
+            minutes: Math.max(1, Math.round((prev.steps.length + 1) * 0.7)),
+          },
+        };
+      });
+    case "addCitation":
       return {
         ...state,
-        messages: state.messages.map((m) => {
-          if (m.id !== a.id) return m;
-          const tc = (m.toolCalls ?? []).map((t) =>
-            t.callId === a.callId ? { ...t, ...a.patch } : t,
-          );
-          return { ...m, toolCalls: tc };
-        }),
+        sources: { ...state.sources, [a.source.id]: a.source },
+        citationRefs: { ...state.citationRefs, [a.ref]: a.source.id },
       };
-    case "addSource":
-      return { ...state, sources: { ...state.sources, [a.source.id]: a.source } };
     case "complete":
       return {
-        ...state,
+        ...mapMsg(state, a.id, (m) => ({
+          ...m,
+          streaming: false,
+          outcome: a.outcome,
+          ...(a.refusalType !== undefined && { refusalType: a.refusalType }),
+          ...(m.research_ !== undefined && { research_: { ...m.research_, done: true } }),
+        })),
         streamingMessageId: null,
-        messages: state.messages.map((m) =>
-          m.id === a.id ? { ...m, streaming: false, outcome: a.outcome } : m,
-        ),
       };
     case "stop":
       return {
-        ...state,
+        ...mapMsg(state, a.id, (m) => ({ ...m, streaming: false, outcome: "stopped" })),
         streamingMessageId: null,
-        messages: state.messages.map((m) =>
-          m.id === a.id ? { ...m, streaming: false, outcome: "stopped" } : m,
-        ),
       };
     case "fail":
       return {
         ...state,
         streamingMessageId: null,
+        messages: state.messages.map((m) => (m.streaming ? { ...m, streaming: false, outcome: "partial" } : m)),
         error: { code: a.code, ...(a.retryAfterS !== undefined && { retryAfterS: a.retryAfterS }) },
       };
+    case "clearError":
+      return { ...state, error: null };
     case "setModel":
       return { ...state, modelId: a.id };
     case "setStyle":
@@ -188,17 +246,29 @@ const reducer = (state: ChatState, a: Action): ChatState => {
     case "closeArtifact":
       return { ...state, openArtifactId: null };
     case "openFeedback":
-      return {
-        ...state,
-        feedbackMessageId: a.id,
-        openFeedback: { mid: a.id, thumb: a.thumb ?? "down" },
-      };
+      return { ...state, feedbackMessageId: a.id, openFeedback: { mid: a.id, thumb: a.thumb ?? "down" } };
     case "closeFeedback":
       return { ...state, feedbackMessageId: null, openFeedback: null };
+    case "addAttachment":
+      return { ...state, attachments: [...state.attachments, a.attachment] };
+    case "replaceAttachment":
+      return {
+        ...state,
+        attachments: state.attachments.map((f) => (f.fileId === a.tmpId ? a.attachment : f)),
+      };
+    case "removeAttachment":
+      return { ...state, attachments: state.attachments.filter((f) => f.fileId !== a.fileId) };
+    case "clearAttachments":
+      return { ...state, attachments: [] };
     case "setSeq":
       return { ...state, lastSeq: a.seq };
   }
 };
+
+interface LoadedChat {
+  messages?: Message[];
+  citations?: Record<number, string>;
+}
 
 interface ChatCtx extends ChatState {
   openChat: (id: string, messages: Message[]) => void;
@@ -218,10 +288,9 @@ interface ChatCtx extends ChatState {
   closeArtifact: () => void;
   closeFeedback: () => void;
   appendSSEEvent: (evt: SseEnvelope) => void;
-  approveAction: (actionId: string, index?: number) => void;
-  cancelAction: (actionId: string, index?: number) => void;
+  approveAction: (messageId: string, index: number) => void;
+  cancelAction: (messageId: string, index: number) => void;
   isStreaming: boolean;
-  attachments: Array<{ fileId: string; name: string; size: number; type: string }>;
   removeAttachment: (fileId: string) => void;
   attachLocalFiles: (files: FileList | File[]) => void;
   openFeedbackModal: (mid: string, thumb: "up" | "down") => void;
@@ -229,217 +298,434 @@ interface ChatCtx extends ChatState {
   submitFeedback: (
     mid: string,
     payload: { thumb: "up" | "down"; note?: string; reasons?: string[] },
-  ) => void | Promise<void>;
+  ) => Promise<void>;
   editMessage: (mid: string, text: string) => void;
   loadChat: (id: string, chat?: unknown) => void;
   startNewChat: (prompt: string) => Promise<string | null>;
+  dismissError: () => void;
   citationsById: Record<string, Source>;
 }
 
 const Ctx = createContext<ChatCtx | null>(null);
 
+const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+
+const isAbort = (e: unknown): boolean => e instanceof DOMException && e.name === "AbortError";
+
+const REFUSALS = new Set(["not_found", "not_permitted", "out_of_scope"]);
+
 const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const [state, dispatch] = useReducer(reducer, initial);
-  let handle: SendMessageHandle | null = null;
+  const stateRef = useRef<ChatState>(state);
+  const handleRef = useRef<SendMessageHandle | null>(null);
+  const tmpCounter = useRef(0);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const appendSSEEvent = useCallback((evt: SseEnvelope) => {
-    const d = evt.data as { seq?: number; message_id?: string } | undefined;
-    if (d?.seq !== undefined) dispatch({ type: "setSeq", seq: d.seq });
-    const mid = d?.message_id ?? "";
+    const d = (evt.data ?? {}) as Record<string, unknown>;
+    const seq = typeof d.seq === "number" ? d.seq : undefined;
+    if (seq !== undefined) dispatch({ type: "setSeq", seq });
+    const mid = typeof d.message_id === "string" ? d.message_id : "";
     switch (evt.type) {
       case "message.started": {
-        const payload = evt.data as { model_alias: string; assistant_id?: string; message_id: string };
         const message: Message = {
-          id: payload.message_id,
+          id: mid,
           role: "assistant",
-          createdAt: new Date().toISOString(),
+          createdAt: typeof d.ts === "string" ? d.ts : new Date().toISOString(),
           text: "",
           blocks: [],
           streaming: true,
-          ...(payload.assistant_id !== undefined && { assistantId: payload.assistant_id }),
-          modelId: payload.model_alias,
+          ...(typeof d.model_alias === "string" && { modelId: d.model_alias }),
+          ...(typeof d.assistant_id === "string" && { assistantId: d.assistant_id }),
         };
         dispatch({ type: "addMessage", message });
         break;
       }
-      case "text.delta": {
-        const payload = evt.data as { delta?: string; text?: string; message_id: string };
-        dispatch({ type: "appendText", id: payload.message_id, delta: payload.text ?? payload.delta ?? "" });
+      case "text.delta":
+        dispatch({ type: "appendText", id: mid, delta: typeof d.text === "string" ? d.text : "" });
         break;
-      }
-      case "thinking.delta": {
-        const payload = evt.data as { summary: string; message_id: string };
-        dispatch({ type: "appendThinking", id: payload.message_id, delta: payload.summary });
+      case "thinking.delta":
+        dispatch({ type: "appendThinking", id: mid, delta: typeof d.summary === "string" ? d.summary : "" });
         break;
-      }
       case "block": {
-        const payload = evt.data as { message_id: string; block: Block };
-        dispatch({ type: "addBlock", id: payload.message_id, block: payload.block });
+        const raw = d.block as Record<string, unknown> | undefined;
+        if (!raw) break;
+        const type = typeof d.block_type === "string" ? d.block_type : str(raw.type, "unknown");
+        dispatch({ type: "addBlock", id: mid, block: { ...raw, type } as unknown as Block });
         break;
       }
-      case "tool.started": {
-        const payload = evt.data as { message_id: string; call_id: string; tool: string; label: string };
+      case "tool.started":
         dispatch({
           type: "addToolCall",
-          id: payload.message_id,
-          tool: { callId: payload.call_id, tool: payload.tool, label: payload.label },
+          id: mid,
+          tool: { callId: String(d.call_id), tool: String(d.tool), label: String(d.label) },
         });
         break;
-      }
-      case "tool.finished": {
-        const payload = evt.data as { message_id: string; call_id: string; status: "ok" | "denied" | "failed" };
+      case "tool.finished":
         dispatch({
           type: "patchToolCall",
-          id: payload.message_id,
-          callId: payload.call_id,
-          patch: { status: payload.status },
+          id: mid,
+          callId: String(d.call_id),
+          patch: { status: d.status as NonNullable<ToolCall["status"]> },
         });
         break;
-      }
       case "citation": {
-        const payload = evt.data as {
-          ref: number;
-          document_version_id: string;
-          clause_id: string;
-          title: string;
-          page?: number;
-          quote: string;
-        };
+        const ref = Number(d.ref);
+        const sourceId = String(d.document_version_id);
         const source: Source = {
-          id: `src-${String(payload.ref)}-${payload.document_version_id}`,
-          title: payload.title,
+          id: sourceId,
+          title: str(d.title, sourceId),
           kind: "knowledge-article",
-          via: payload.document_version_id,
-          excerpt: payload.quote,
+          via: str(d.clause_id),
+          excerpt: str(d.quote),
           accessOk: true,
           retrievedAt: new Date().toISOString(),
         };
-        dispatch({ type: "addSource", source });
-        break;
-      }
-      case "message.completed": {
-        const payload = evt.data as { message_id: string; outcome: MessageOutcome };
-        dispatch({ type: "complete", id: payload.message_id, outcome: payload.outcome });
-        break;
-      }
-      case "message.stopped": {
-        dispatch({ type: "stop", id: mid });
-        break;
-      }
-      case "error": {
-        const payload = evt.data as { code: string; retry_after_s?: number };
-        dispatch({
-          type: "fail",
-          code: payload.code,
-          ...(payload.retry_after_s !== undefined && { retryAfterS: payload.retry_after_s }),
-        });
+        dispatch({ type: "addCitation", ref, source });
         break;
       }
       case "research.step":
-      case "heartbeat":
+        dispatch({ type: "researchStep", id: mid, step: Number(d.step), label: str(d.label) });
+        break;
+      case "message.completed": {
+        const rt = typeof d.refusal_type === "string" && REFUSALS.has(d.refusal_type) ? d.refusal_type : undefined;
+        dispatch({
+          type: "complete",
+          id: mid,
+          outcome: d.outcome as MessageOutcome,
+          ...(rt !== undefined && { refusalType: rt as Message["refusalType"] }),
+        });
+        break;
+      }
+      case "message.stopped":
+        dispatch({ type: "stop", id: mid });
+        break;
+      case "error":
+        dispatch({
+          type: "fail",
+          code: str(d.code, "unknown"),
+          ...(typeof d.retry_after_s === "number" && { retryAfterS: d.retry_after_s }),
+        });
+        break;
       default:
         break;
     }
   }, []);
 
-  const sendMessage = useCallback(
-    (input: string | SendMessageBody) => {
-      if (!state.chatId) {
-        log.warn("sendMessage: no chat open");
-        return;
-      }
+  const runStream = useCallback(
+    (chatId: string, body: SendMessageBody) => {
+      handleRef.current?.abort();
+      const handle = apiSendMessage(chatId, body, appendSSEEvent);
+      handleRef.current = handle;
+      handle.wait.catch((e: unknown) => {
+        if (isAbort(e) || handleRef.current !== handle) return;
+        log.warn("stream failed", e);
+        dispatch({ type: "fail", code: "stream_failed" });
+      });
+    },
+    [appendSSEEvent],
+  );
+
+  const buildBody = useCallback((text: string, files?: FileRef[]): SendMessageBody => {
+    const s = stateRef.current;
+    return {
+      text,
+      modelId: s.modelId,
+      styleId: s.styleId,
+      ...(s.research && { research: true }),
+      ...(s.assistantId !== null && { assistantId: s.assistantId }),
+      ...(s.connectors.length > 0 && { connectors: s.connectors }),
+      ...(files && files.length > 0 && { files }),
+    };
+  }, []);
+
+  const attachmentFiles = (): FileRef[] =>
+    stateRef.current.attachments
+      .filter((a) => a.uploading !== true)
+      .map((a) => ({ fileId: a.fileId, name: a.name, size: a.size, kind: a.type }));
+
+  const sendInto = useCallback(
+    (chatId: string, input: string | SendMessageBody) => {
       const body: SendMessageBody =
-        typeof input === "string"
-          ? { text: input, modelId: state.modelId }
-          : input;
+        typeof input === "string" ? buildBody(input, attachmentFiles()) : input;
+      if (!body.text.trim()) return;
       const userMessage: Message = {
-        id: `local-${String(Date.now())}`,
+        id: `local-${String(Date.now())}-${String(tmpCounter.current++)}`,
         role: "user",
         createdAt: new Date().toISOString(),
         text: body.text,
-        ...(body.files && { files: body.files }),
+        ...(body.files && body.files.length > 0 && { files: body.files }),
       };
       dispatch({ type: "addMessage", message: userMessage });
       dispatch({ type: "setDraft", text: "" });
-      handle = apiSendMessage(state.chatId, body, appendSSEEvent, state.lastSeq || undefined);
+      dispatch({ type: "clearAttachments" });
+      runStream(chatId, body);
     },
-    [state.chatId, state.lastSeq, state.modelId, appendSSEEvent],
+    [buildBody, runStream],
+  );
+
+  const sendMessage = useCallback(
+    (input: string | SendMessageBody) => {
+      const chatId = stateRef.current.chatId;
+      if (!chatId) {
+        log.warn("sendMessage: no chat open");
+        return;
+      }
+      sendInto(chatId, input);
+    },
+    [sendInto],
   );
 
   const stopMessage = useCallback(() => {
-    handle?.abort();
-    if (state.streamingMessageId) {
-      void apiStopMessage(state.streamingMessageId).catch((e: unknown) => log.warn("stop failed", e));
-      dispatch({ type: "stop", id: state.streamingMessageId });
+    const id = stateRef.current.streamingMessageId;
+    handleRef.current?.abort();
+    if (id) {
+      dispatch({ type: "stop", id });
+      void apiStopMessage(id).catch((e: unknown) => {
+        log.warn("stop failed", e);
+      });
     }
-  }, [state.streamingMessageId]);
+  }, []);
+
+  const resendFrom = useCallback(
+    (assistantOrUserId: string, overrideText?: string) => {
+      const s = stateRef.current;
+      if (!s.chatId) return;
+      const idx = s.messages.findIndex((m) => m.id === assistantOrUserId);
+      if (idx < 0) return;
+      const target = s.messages[idx];
+      let userIdx = idx;
+      if (target?.role !== "user") {
+        userIdx = idx - 1;
+        while (userIdx >= 0 && s.messages[userIdx]?.role !== "user") userIdx -= 1;
+      }
+      const userMsg = s.messages[userIdx];
+      if (!userMsg) return;
+      handleRef.current?.abort();
+      dispatch({ type: "truncateFrom", id: userMsg.id });
+      sendInto(s.chatId, buildBody(overrideText ?? userMsg.text ?? "", userMsg.files));
+    },
+    [buildBody, sendInto],
+  );
 
   const retryMessage = useCallback(
     (mid: string) => {
-      void apiRetryMessage(mid).catch((e: unknown) => log.warn("retry failed", e));
+      void apiRetryMessage(mid).catch((e: unknown) => {
+        log.warn("retry failed", e);
+      });
+      resendFrom(mid);
+    },
+    [resendFrom],
+  );
+
+  const editMessage = useCallback(
+    (mid: string, text: string) => {
+      if (!text.trim()) return;
+      void apiEditUserMessage(mid, text).catch((e: unknown) => {
+        log.warn("edit failed", e);
+      });
+      resendFrom(mid, text);
+    },
+    [resendFrom],
+  );
+
+  const patchActionState = useCallback((messageId: string, index: number, patch: Record<string, unknown>) => {
+    dispatch({ type: "patchBlock", id: messageId, index, patch });
+  }, []);
+
+  const approveAction = useCallback(
+    (messageId: string, index: number) => {
+      patchActionState(messageId, index, { state: "busy" });
+      apiApproveAction(messageId, index)
+        .then((r) => {
+          patchActionState(messageId, index, { state: "done", ref: r.ref });
+        })
+        .catch((e: unknown) => {
+          log.warn("approve failed", e);
+          patchActionState(messageId, index, { state: "pending" });
+        });
+    },
+    [patchActionState],
+  );
+
+  const cancelAction = useCallback(
+    (messageId: string, index: number) => {
+      patchActionState(messageId, index, { state: "cancelled" });
+      void apiCancelAction(messageId, index).catch((e: unknown) => {
+        log.warn("cancel failed", e);
+      });
+    },
+    [patchActionState],
+  );
+
+  const attachLocalFiles = useCallback((files: FileList | File[]) => {
+    const list = Array.from(files);
+    list.forEach((file) => {
+      tmpCounter.current += 1;
+      const tmpId = `tmp-${String(tmpCounter.current)}`;
+      dispatch({
+        type: "addAttachment",
+        attachment: { fileId: tmpId, name: file.name, size: file.size, type: file.type || "file", uploading: true },
+      });
+      uploadFile(file)
+        .then((ref) => {
+          dispatch({
+            type: "replaceAttachment",
+            tmpId,
+            attachment: { fileId: ref.fileId, name: ref.name, size: ref.size, type: ref.kind },
+          });
+        })
+        .catch((e: unknown) => {
+          log.warn("upload failed", e);
+          dispatch({ type: "removeAttachment", fileId: tmpId });
+        });
+    });
+  }, []);
+
+  const submitFeedback = useCallback(
+    async (mid: string, payload: { thumb: "up" | "down"; note?: string; reasons?: string[] }): Promise<void> => {
+      dispatch({ type: "patchMessage", id: mid, patch: { feedback: payload.thumb } });
+      try {
+        await apiSubmitFeedback(mid, payload);
+      } catch (e: unknown) {
+        log.warn("feedback failed", e);
+      }
+      dispatch({ type: "closeFeedback" });
     },
     [],
   );
 
-  const value: ChatCtx = {
-    ...state,
-    openChat: (id, messages) => dispatch({ type: "openChat", chatId: id, messages }),
-    closeChat: () => dispatch({ type: "closeChat" }),
-    setDraft: (t) => dispatch({ type: "setDraft", text: t }),
-    setModel: (id) => dispatch({ type: "setModel", id }),
-    setStyle: (id) => dispatch({ type: "setStyle", id }),
-    setAssistant: (id) => dispatch({ type: "setAssistant", id }),
-    toggleConnector: (id) => dispatch({ type: "toggleConnector", id }),
-    toggleResearch: () => dispatch({ type: "toggleResearch" }),
-    sendMessage,
-    stopMessage,
-    retryMessage,
-    openSource: (id) => dispatch({ type: "openSource", id }),
-    closeSource: () => dispatch({ type: "closeSource" }),
-    openArtifact: (id) => dispatch({ type: "openArtifact", id }),
-    closeArtifact: () => dispatch({ type: "closeArtifact" }),
-    closeFeedback: () => dispatch({ type: "closeFeedback" }),
-    appendSSEEvent,
-    approveAction: (actionId: string, index?: number) => {
-      log.info("action.approve", { actionId, index });
+  const loadChat = useCallback((id: string, chat?: unknown) => {
+    const s = stateRef.current;
+    const payload = chat as LoadedChat | undefined;
+    if (payload && Array.isArray(payload.messages)) {
+      if (s.chatId === id && s.ready) return;
+      handleRef.current?.abort();
+      dispatch({
+        type: "openChat",
+        chatId: id,
+        messages: payload.messages,
+        citations: payload.citations ?? {},
+        ready: true,
+      });
+      return;
+    }
+    if (s.chatId !== id) {
+      handleRef.current?.abort();
+      dispatch({ type: "openChat", chatId: id, messages: [], citations: {}, ready: false });
+    }
+  }, []);
+
+  const startNewChat = useCallback(
+    async (prompt: string): Promise<string | null> => {
+      const text = prompt.trim();
+      if (!text) return null;
+      const s = stateRef.current;
+      try {
+        const created = await chatsApi.create({
+          prompt: text,
+          ...(s.assistantId !== null && { assistantId: s.assistantId }),
+          ...(s.connectors.length > 0 && { tools: s.connectors }),
+        });
+        handleRef.current?.abort();
+        dispatch({ type: "openChat", chatId: created.id, messages: [], citations: {}, ready: true });
+        const body = buildBody(text, attachmentFiles());
+        sendInto(created.id, body);
+        return created.id;
+      } catch (e: unknown) {
+        log.warn("create chat failed", e);
+        return null;
+      }
     },
-    cancelAction: (actionId: string, index?: number) => {
-      log.info("action.cancel", { actionId, index });
-    },
-    isStreaming: state.streamingMessageId !== null,
-    attachments: [],
-    removeAttachment: (id: string) => {
-      log.info("attachment.remove", { id });
-    },
-    attachLocalFiles: (files: FileList | File[]) => {
-      const list = files instanceof FileList ? Array.from(files) : files;
-      log.info("attachment.add", { count: list.length });
-    },
-    openFeedbackModal: (mid: string, thumb: "up" | "down") => {
-      log.info("feedback.open", { mid, thumb });
-      dispatch({ type: "openFeedback", id: mid, thumb });
-    },
-    closeFeedbackModal: () => dispatch({ type: "closeFeedback" }),
-    submitFeedback: (
-      mid: string,
-      payload: { thumb: "up" | "down"; note?: string; reasons?: string[] },
-    ) => {
-      log.info("feedback.submit", { mid, ...payload });
-      dispatch({ type: "closeFeedback" });
-    },
-    editMessage: (mid: string, text: string) => {
-      log.info("message.edit", { mid, textLen: text.length });
-    },
-    loadChat: (id: string, chat?: unknown) => {
-      log.info("chat.load", { id, hasPayload: chat !== undefined });
-      dispatch({ type: "openChat", chatId: id, messages: [] });
-    },
-    startNewChat: async (prompt: string): Promise<string | null> => {
-      log.info("chat.start", { promptLen: prompt.length });
-      return null;
-    },
-    citationsById: state.sources,
-  };
+    [buildBody, sendInto],
+  );
+
+  const value = useMemo<ChatCtx>(
+    () => ({
+      ...state,
+      openChat: (id, messages) => {
+        dispatch({ type: "openChat", chatId: id, messages, citations: {}, ready: true });
+      },
+      closeChat: () => {
+        dispatch({ type: "closeChat" });
+      },
+      setDraft: (t) => {
+        dispatch({ type: "setDraft", text: t });
+      },
+      setModel: (id) => {
+        dispatch({ type: "setModel", id });
+      },
+      setStyle: (id) => {
+        dispatch({ type: "setStyle", id });
+      },
+      setAssistant: (id) => {
+        dispatch({ type: "setAssistant", id });
+      },
+      toggleConnector: (id) => {
+        dispatch({ type: "toggleConnector", id });
+      },
+      toggleResearch: () => {
+        dispatch({ type: "toggleResearch" });
+      },
+      sendMessage,
+      stopMessage,
+      retryMessage,
+      openSource: (id) => {
+        dispatch({ type: "openSource", id });
+      },
+      closeSource: () => {
+        dispatch({ type: "closeSource" });
+      },
+      openArtifact: (id) => {
+        dispatch({ type: "openArtifact", id });
+      },
+      closeArtifact: () => {
+        dispatch({ type: "closeArtifact" });
+      },
+      closeFeedback: () => {
+        dispatch({ type: "closeFeedback" });
+      },
+      appendSSEEvent,
+      approveAction,
+      cancelAction,
+      isStreaming: state.streamingMessageId !== null,
+      removeAttachment: (fileId) => {
+        dispatch({ type: "removeAttachment", fileId });
+      },
+      attachLocalFiles,
+      openFeedbackModal: (mid, thumb) => {
+        dispatch({ type: "openFeedback", id: mid, thumb });
+      },
+      closeFeedbackModal: () => {
+        dispatch({ type: "closeFeedback" });
+      },
+      submitFeedback,
+      editMessage,
+      loadChat,
+      startNewChat,
+      dismissError: () => {
+        dispatch({ type: "clearError" });
+      },
+      citationsById: state.sources,
+    }),
+    [
+      state,
+      sendMessage,
+      stopMessage,
+      retryMessage,
+      appendSSEEvent,
+      approveAction,
+      cancelAction,
+      attachLocalFiles,
+      submitFeedback,
+      editMessage,
+      loadChat,
+      startNewChat,
+    ],
+  );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };
