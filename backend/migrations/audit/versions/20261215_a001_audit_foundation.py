@@ -54,10 +54,23 @@ LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
         e.actor_hmac, e.action, e.object_type, e.object_id, e.outcome, e.request_id, e.details
     )::text, 'UTF8')), 'hex') $$;
 
+-- Writers may give the time an event happened (an outbox drain runs late), but not a time that
+-- puts it in another retention window: at most 30 days back, never ahead of the clock.
+CREATE FUNCTION audit.check_event_time(p_at timestamptz) RETURNS void
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
+BEGIN
+    IF p_at > clock_timestamp() + interval '5 minutes'
+       OR p_at < clock_timestamp() - interval '30 days' THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'audit event time must be within the last 30 days and not in the future';
+    END IF;
+END $$;
+
 CREATE FUNCTION audit.chain_event() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE head audit.chain_head;
 BEGIN
+    PERFORM audit.check_event_time(NEW.at);
     INSERT INTO audit.chain_head (org_id, seq, hash) VALUES (NEW.org_id, 0, repeat('0', 64))
     ON CONFLICT (org_id) DO NOTHING;
     SELECT * INTO head FROM audit.chain_head WHERE org_id = NEW.org_id FOR UPDATE;
@@ -89,6 +102,9 @@ DECLARE
     expected_prev text := repeat('0', 64);
     expected_seq bigint := 1;
 BEGIN
+    IF p_org IS DISTINCT FROM nullif(current_setting('app.org_id', true), '')::uuid THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'verify_chain: only for your own org';
+    END IF;
     FOR e IN SELECT * FROM audit.audit_event WHERE org_id = p_org ORDER BY seq LOOP
         IF e.seq <> expected_seq OR e.prev_hash <> expected_prev
            OR e.hash <> audit.event_hash(e) THEN
@@ -174,6 +190,15 @@ def upgrade() -> None:
                "TO utinix_audit_writer")  # fmt: skip
     op.execute("GRANT SELECT ON ALL TABLES IN SCHEMA audit TO utinix_auditor")
     op.execute("GRANT EXECUTE ON FUNCTION audit.verify_chain(uuid) TO utinix_auditor")
+    # chain_head: the chain trigger's role keeps it; auditors see only their own org's head.
+    op.execute("GRANT EXECUTE ON FUNCTION audit.check_event_time(timestamptz) "
+               "TO utinix_audit_chain, utinix_audit_writer")  # fmt: skip
+    op.execute("ALTER TABLE audit.chain_head ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE audit.chain_head FORCE ROW LEVEL SECURITY")
+    op.execute("CREATE POLICY chain_head_chain ON audit.chain_head TO utinix_audit_chain "
+               "USING (true) WITH CHECK (true)")  # fmt: skip
+    op.execute(f"CREATE POLICY chain_head_read ON audit.chain_head FOR SELECT "
+               f"TO utinix_auditor USING ({ORG})")  # fmt: skip
     for table in ("audit_event",):
         op.execute(f"ALTER TABLE audit.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE audit.{table} FORCE ROW LEVEL SECURITY")
