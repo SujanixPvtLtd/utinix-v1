@@ -617,15 +617,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self._post_ok():
             self._json({"error": "forbidden: use the console page"}, 403)
             return
-        if self.path == "/api/selftest":
-            self._json(selftest())
-            return
-        if self.path == "/api/models":
-            self._model_action()
-            return
-        if self.path != "/api/ask":
+        routes = {
+            "/api/selftest": lambda: self._json(selftest()),
+            "/api/models": self._model_action,
+            "/api/trace": self._trace,
+            "/api/ask": self._ask,
+        }
+        route = routes.get(self.path)
+        if route is None:
             self._json({"error": "not found"}, 404)
             return
+        route()
+
+    def _ask(self) -> None:
         req = self._body(MAX_QUESTION * 4 + 200)
         if req is None:
             return
@@ -640,6 +644,31 @@ class Handler(BaseHTTPRequestHandler):
         for event in ask(alias, question):
             self.wfile.write((json.dumps(event) + "\n").encode())
             self.wfile.flush()
+
+    def _trace(self) -> None:
+        """Ask with documents: one grounded answer, each layer's step streamed as it happens."""
+        req = self._body(MAX_QUESTION * 4 + 200)
+        if req is None:
+            return
+        question = req.get("question")
+        if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION:
+            self._json({"error": f"ask 1 to {MAX_QUESTION} characters"}, 400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+        def emit(event: dict[str, Any]) -> None:
+            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode())
+            self.wfile.flush()
+
+        import chat_trace  # noqa: PLC0415 - needs the dev database; only loaded when asked
+
+        try:
+            asyncio.run(chat_trace.trace(question.strip(), emit))
+        except (OSError, RuntimeError, ValueError) as exc:
+            emit({"t": "error", "v": f"{type(exc).__name__} (is `cli/utinix chat up` done?)"})
 
     def _model_action(self) -> None:
         req = self._body(500)
