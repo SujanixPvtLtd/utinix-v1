@@ -11,12 +11,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
+from utinix.vault.internal.conversations import (
+    PostgresChatRepository,
+    PostgresMessageRepository,
+)
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.ports import (
     AuditRepository,
+    ChatRepository,
     ChunkRepository,
     GatewayRequestRepository,
+    MessageRepository,
     RetrievalPort,
 )
 
@@ -49,3 +55,13 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
     login from the application engine.
     """
     return PostgresAuditRepository(audit_engine)
+
+
+def create_chat_repository(engine: AsyncEngine) -> ChatRepository:
+    """For Weave. The engine's user must be in `utinix_api`."""
+    return PostgresChatRepository(engine)
+
+
+def create_message_repository(engine: AsyncEngine) -> MessageRepository:
+    """For Weave. Text is `MaskedText` only (I-6). The engine's user must be in `utinix_api`."""
+    return PostgresMessageRepository(engine)
