@@ -148,6 +148,15 @@ ActorKind = Literal["user", "service", "system"]
 DetailValue = str | int | bool | None
 _DETAIL_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _DETAIL_TEXT = re.compile(r"^[A-Za-z0-9_.:/-]{0,120}$")  # codes and ids: no spaces, no prose
+# The same shapes as the CHECK constraints in the audit database, so the fake rejects what it does.
+_ACTION = re.compile(r"^[a-z][a-z0-9_.]{1,79}$")
+_OBJECT_TYPE = re.compile(r"^[a-z][a-z0-9_.]{1,63}$")
+_ACTOR_HMAC = re.compile(r"^[A-Za-z0-9_=+/-]{16,128}$")
+
+
+def _check_actor(actor_hmac: str | None) -> None:
+    if actor_hmac is not None and not _ACTOR_HMAC.match(actor_hmac):
+        raise ValueError("actor_hmac must be a keyed hash (16-128 URL-safe characters)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +181,13 @@ class AuditEvent:
     def __post_init__(self) -> None:
         if (self.actor_kind == "user") != (self.actor_hmac is not None):
             raise ValueError("actor_hmac is required for users and only for users")
+        _check_actor(self.actor_hmac)
+        if not _ACTION.match(self.action):
+            raise ValueError("action must be a dotted code, e.g. change_request.applied")
+        if not _OBJECT_TYPE.match(self.object_type):
+            raise ValueError("object_type must be a dotted code")
+        if self.object_id is not None and len(self.object_id) > 200:
+            raise ValueError("object_id is longer than 200 characters")
         if self.at is not None:
             require_aware(self.at)
         for key, value in self.details.items():
@@ -197,6 +213,11 @@ class ToolCall:
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[0-9a-f]{64}", self.args_sha256):
             raise ValueError("args_sha256 must be a lowercase hex SHA-256")
+        if not _ACTION.match(self.tool):
+            raise ValueError("tool must be a dotted code, e.g. search.docs")
+        if self.latency_ms < 0:
+            raise ValueError("latency_ms must not be negative")
+        _check_actor(self.actor_hmac)
         if self.at is not None:
             require_aware(self.at)
 

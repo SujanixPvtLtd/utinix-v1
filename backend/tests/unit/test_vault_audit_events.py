@@ -65,3 +65,34 @@ async def test_fake_records_and_simulates_outage() -> None:
     fake.broken = True
     with pytest.raises(ConnectionError):
         await fake.record(event())
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"action": "Leave Request Approved"},
+        {"object_type": "x"},
+        {"object_id": "9" * 201},
+        {"actor_hmac": "rajesh@example.com"},
+    ],
+)
+def test_event_fields_match_the_database_checks(changes: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match=r"must be|longer than"):
+        event(**changes)
+
+
+@pytest.mark.parametrize(
+    "changes", [{"tool": "Search Docs"}, {"latency_ms": -1}, {"actor_hmac": "short"}]
+)
+def test_tool_call_fields_match_the_database_checks(changes: dict[str, object]) -> None:
+    values: dict[str, object] = {
+        "org_id": ORG,
+        "run_id": uuid.uuid4(),
+        "tool": "search.docs",
+        "args_sha256": "0" * 64,
+        "outcome": "success",
+        "latency_ms": 5,
+    }
+    values.update(changes)
+    with pytest.raises(ValueError, match="must"):
+        ToolCall(**values)  # type: ignore[arg-type] - test builder over kwargs

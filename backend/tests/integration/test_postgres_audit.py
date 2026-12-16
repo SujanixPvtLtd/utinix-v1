@@ -63,6 +63,7 @@ async def test_events_and_tool_calls_are_written_and_chained(
             .scalars()
             .all()
         )
+        c.execute(text("SELECT set_config('app.org_id', :o, false)"), {"o": str(org)})
         broken = c.execute(text("SELECT audit.verify_chain(:o)"), {"o": org}).scalar_one()
         calls = c.execute(
             text("SELECT count(*) FROM audit.tool_call_audit WHERE org_id = :o"), {"o": org}
