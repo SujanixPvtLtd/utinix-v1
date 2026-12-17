@@ -20,6 +20,7 @@ from utinix.weave.api import (
     WeavePorts,
 )
 from utinix.weave.fakes import (
+    FakeAuditSink,
     FakeClock,
     FakeGenerator,
     FakeLaneClassifier,
@@ -58,32 +59,36 @@ def assert_refused(
     return completed
 
 
-def make_request(
+def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAnswerRequest arg
     *,
     query: str = "What is maternity leave?",
     lane_override: Lane | None = None,
     as_of_override: str | None = None,
     sufficiency_threshold: float = 0.45,
     message_id: UUID | None = None,
+    chat_id: UUID | None = None,
+    actor_hmac: str = "",
 ) -> ChatAnswerRequest:
     return ChatAnswerRequest(
         message_id=message_id or uuid4(),
-        chat_id=uuid4(),
+        chat_id=chat_id or uuid4(),
         thread_id=uuid4(),
         query=query,
         lane_override=lane_override,
         as_of_override=as_of_override,
         sufficiency_threshold=sufficiency_threshold,
+        actor_hmac=actor_hmac,
     )
 
 
-def make_ports(
+def make_ports(  # noqa: PLR0913 - test builder; one kw per Weave port
     *,
     classifier: FakeLaneClassifier | None = None,
     retriever: FakeRetriever | None = None,
     generator: FakeGenerator | None = None,
     verifier: FakeQuoteVerifier | None = None,
     clock: FakeClock | None = None,
+    audit: FakeAuditSink | None = None,
 ) -> WeavePorts:
     return WeavePorts(
         classifier=classifier or FakeLaneClassifier(),
@@ -91,6 +96,7 @@ def make_ports(
         generator=generator or FakeGenerator(),
         verifier=verifier or FakeQuoteVerifier(),
         clock=clock or FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=audit or FakeAuditSink(),
     )
 
 

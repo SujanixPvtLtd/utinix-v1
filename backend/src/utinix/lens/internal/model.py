@@ -1,0 +1,157 @@
+"""The normalized document every extractor returns, so downstream code is format-blind.
+
+A PDF, a spreadsheet and an email all arrive here as the same thing: an ordered tuple of
+blocks, each knowing its kind, its page and its breadcrumb. Chunking, masking, embedding and
+storage are written against this model alone and never against a file format.
+
+`MaskedDocument` is a separate type on purpose. The chunk store accepts only a masked
+document, so "did this text go through Shield?" is answered by the type checker rather than
+by reading the call site (invariant I-6).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from enum import StrEnum
+from typing import Final
+
+BLOCK_SEPARATOR = "\n\n"
+_INTERIOR_SEPARATOR = re.compile(r"\n{2,}")
+
+
+class BlockKind(StrEnum):
+    """What a block is, which decides how the chunker may treat it."""
+
+    HEADING = "heading"
+    PARAGRAPH = "paragraph"
+    TABLE = "table"
+    LIST_ITEM = "list_item"
+    CAPTION = "caption"
+
+
+@dataclass(frozen=True, slots=True)
+class Span:
+    """A half-open character range into a document's joined text."""
+
+    start: int
+    end: int
+
+    def __post_init__(self) -> None:
+        if self.start < 0 or self.end < self.start:
+            msg = f"invalid span: [{self.start}, {self.end})"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    """One structural unit of a document.
+
+    `path` is the breadcrumb from the document root, e.g. ("Tariff Order 2026", "3", "3.2").
+    It is what makes a retrieved chunk citable without re-reading the source.
+    """
+
+    kind: BlockKind
+    text: str
+    page: int | None = None
+    path: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentMeta:
+    """What is known about the document as a whole."""
+
+    title: str
+    media_type: str
+    page_count: int | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+
+
+def _join(blocks: tuple[Block, ...]) -> str:
+    return BLOCK_SEPARATOR.join(block.text for block in blocks)
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedDocument:
+    """An extracted document, before masking. Never reaches the chunk store."""
+
+    meta: DocumentMeta
+    blocks: tuple[Block, ...] = field(default_factory=tuple)
+
+    def text(self) -> str:
+        return _join(self.blocks)
+
+    def is_empty(self) -> bool:
+        """True when there is nothing worth indexing.
+
+        A document that parsed without error but holds no non-whitespace text is a failure,
+        not a success: indexing it would make the corpus look complete while answering nothing.
+        """
+        return not any(block.text.strip() for block in self.blocks)
+
+
+# Construction token. `MaskedDocument` is structurally identical to `ParsedDocument`, so
+# without this any caller could cast an unmasked document into the "masked" type and the
+# type checker would wave it through — and the type is re-exported publicly. Requiring a
+# module-private token turns that from a review finding into a runtime error.
+_MASK_PROVENANCE: Final = object()
+
+
+@dataclass(frozen=True, slots=True)
+class MaskedDocument:
+    """A document whose text has been through the masking port.
+
+    Only this type may be chunked and stored. Build it with `as_masked()`; direct
+    construction from outside this module raises.
+
+    `structure_degraded` records that an identifier straddled a block boundary, so the
+    document was flattened to keep the masking safe at the cost of its breadcrumbs. Callers
+    that care about citation quality can surface it.
+    """
+
+    meta: DocumentMeta
+    blocks: tuple[Block, ...] = field(default_factory=tuple)
+    redaction_count: int = 0
+    structure_degraded: bool = False
+    provenance: object = None
+
+    def __post_init__(self) -> None:
+        if self.provenance is not _MASK_PROVENANCE:
+            msg = (
+                "MaskedDocument must be built by utinix.lens.internal.model.as_masked, "
+                "which only the masking stage calls; a document that did not go through "
+                "MaskPort must never be chunked or stored (invariant I-6)"
+            )
+            raise TypeError(msg)
+
+    def text(self) -> str:
+        return _join(self.blocks)
+
+
+def as_masked(
+    *,
+    meta: DocumentMeta,
+    blocks: tuple[Block, ...],
+    redaction_count: int,
+    structure_degraded: bool = False,
+) -> MaskedDocument:
+    """The only sanctioned way to build a `MaskedDocument`. Call it from the masking stage."""
+    return MaskedDocument(
+        meta=meta,
+        blocks=blocks,
+        redaction_count=redaction_count,
+        structure_degraded=structure_degraded,
+        provenance=_MASK_PROVENANCE,
+    )
+
+
+def collapse_block_separators(text: str) -> str:
+    """Remove the block separator from inside a block's own text.
+
+    Masking joins blocks and splits the result back, which is only lossless when no block
+    contains the separator itself. Extractors that collapse whitespace never produce one; a
+    future PDF or OCR handler easily could.
+    """
+    return _INTERIOR_SEPARATOR.sub("\n", text)
