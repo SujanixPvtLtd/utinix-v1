@@ -1,0 +1,254 @@
+"""The Lens-to-Vault adapters, end to end on fakes: queue a file, run the worker, retrieve it."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+import httpx
+import pytest
+
+from utinix.api.app import create_app
+from utinix.api.lens_adapters import (
+    UnknownCollection,
+    VaultJobStore,
+    build_api_deps,
+    build_worker_deps,
+    to_job,
+)
+from utinix.cortex.fakes import FakeEmbedder
+from utinix.cortex.ports import Vector
+from utinix.lens.api import (
+    MAX_ATTEMPTS,
+    FailureReason,
+    IngestionJob,
+    JobState,
+    run_pending_job,
+)
+from utinix.vault.fakes import (
+    FakeChunkRepository,
+    FakeIngestionQueue,
+    FakeKnowledgeIntake,
+    FakeObjectStore,
+    FakeRetrieval,
+)
+from utinix.vault.ports import CollectionRef, IngestionJobRow, RetrievalScope
+
+ORG = uuid.uuid4()
+SAFETY = CollectionRef(uuid.uuid4(), "Safety", "ORG", frozenset({"field-staff"}))
+DOC = b"# Pole rules\n\nRule 2. The lineman attaches two earthing sets. Call 9876543210.\n"
+
+
+class World:
+    """Fakes for every Vault and Cortex port, wired as the worker wires the real ones."""
+
+    def __init__(self, tmp: Path, embedder: object | None = None) -> None:
+        self.retrieval = FakeRetrieval()
+        self.chunks = FakeChunkRepository(self.retrieval)
+        self.intake = FakeKnowledgeIntake(self.chunks, ORG, collections={SAFETY.id: SAFETY})
+        self.queue = FakeIngestionQueue()
+        self.objects = FakeObjectStore()
+        self.manifest = tmp / "sources.json"
+        self.deps = build_worker_deps(
+            org_id=ORG,
+            worker="w1",
+            queue=self.queue,
+            intake=self.intake,
+            chunks=self.chunks,
+            objects=self.objects,
+            embedder=embedder or FakeEmbedder(dim=1024),  # type: ignore[arg-type] - a port fake
+            manifest=self.manifest,
+        )
+
+    async def submit(self, data: bytes = DOC, **job: object) -> IngestionJob:
+        object_id = await self.objects.put(data, mime="text/markdown", privacy_class="ORG")
+        fields: dict[str, object] = {
+            "job_id": str(uuid.uuid4()),
+            "collection_id": "Safety",
+            "object_ref": str(object_id),
+            "filename": "rules.md",
+            "request_fingerprint": "a" * 64,
+        } | job
+        return await self.deps.jobs.create(
+            IngestionJob(**fields),  # type: ignore[arg-type] - test fields, typed by the dataclass
+            idempotency_key=f"key-{uuid.uuid4()}",
+        )
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+async def test_a_queued_file_becomes_retrievable_chunks_with_the_collections_audience(
+    world: World,
+) -> None:
+    queued = await world.submit()
+    done = await run_pending_job(world.deps)
+
+    assert done is not None
+    assert (done.job_id, done.state) == (queued.job_id, JobState.SUCCEEDED)
+    row = world.queue.jobs[uuid.UUID(done.job_id)]
+    assert (row.status, row.chunk_count) == ("done", done.chunk_count)
+    assert row.document_version_id is not None
+    stored = world.retrieval.chunks
+    assert stored
+    assert all(c.audience == SAFETY.audience for c in stored)
+    assert not any("9876543210" in c.content for c in stored), "masked at ingress (I-6)"
+    hits = await world.retrieval.retrieve(
+        RetrievalScope(ORG, frozenset({"field-staff"})),
+        "earthing sets",
+        list(stored[0].embedding),
+        datetime.now(UTC) + timedelta(seconds=1),
+    )
+    assert hits
+    manifest = json.loads(world.manifest.read_text())
+    assert manifest[str(row.document_version_id)]["title"] == "Pole rules"
+
+
+async def test_the_collection_may_be_named_or_given_by_id_and_both_land_in_one_family(
+    world: World,
+) -> None:
+    by_name = await world.submit()
+    by_id = await world.submit(collection_id=str(SAFETY.id))
+    rows = [world.queue.jobs[uuid.UUID(j.job_id)] for j in (by_name, by_id)]
+    assert rows[0].doc_family_id == rows[1].doc_family_id
+    assert rows[0].collection_id == SAFETY.id
+
+
+async def test_the_filename_is_not_kept_only_its_extension(world: World) -> None:
+    queued = await world.submit(filename="ramesh-aadhaar-1234.MD")
+    row = world.queue.jobs[uuid.UUID(queued.job_id)]
+    assert row.source_ext == "md"
+    assert "ramesh" not in (row.doc_family_id or "")
+
+
+async def test_unknown_collection_is_refused_before_anything_is_queued(world: World) -> None:
+    with pytest.raises(UnknownCollection):
+        await world.submit(collection_id="Nowhere")
+    assert not world.queue.jobs
+
+
+async def test_the_same_content_again_is_not_published_twice(world: World) -> None:
+    await world.submit(doc_family_id="pole-rules")
+    await run_pending_job(world.deps)
+    await world.submit(doc_family_id="pole-rules")
+    second = await run_pending_job(world.deps)
+    assert second is not None
+    assert second.state is JobState.SUCCEEDED
+    assert len({c.document_version_id for c in world.retrieval.chunks}) == 1
+
+
+class DownEmbedder:
+    async def embed(
+        self, texts: Sequence[str], *, kind: Literal["query", "document"]
+    ) -> list[Vector]:
+        raise ConnectionError("embedding server down")
+
+
+async def test_a_dependency_outage_retries_then_quarantines_after_the_cap(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path, DownEmbedder())
+    queued = await world.submit()
+    job_id = uuid.UUID(queued.job_id)
+    states: list[JobState] = []
+    for _ in range(MAX_ATTEMPTS + 1):
+        world.queue.not_before.clear()  # skip the backoff
+        finished = await run_pending_job(world.deps)
+        assert finished is not None
+        states.append(finished.state)
+    assert states == [JobState.FAILED] * MAX_ATTEMPTS + [JobState.QUARANTINED]
+    row = world.queue.jobs[job_id]
+    assert (row.status, row.error_code, row.failure_detail) == (
+        "quarantined",
+        FailureReason.DEPENDENCY_UNAVAILABLE.value,
+        "embed_or_store",
+    )
+    assert [j.job_id for j in await world.deps.jobs.list_quarantined(limit=10)] == [str(job_id)]
+
+
+async def test_a_bad_document_is_quarantined_at_once_with_a_typed_reason(world: World) -> None:
+    await world.submit(data=b"%PDF-1.7\x00\x01 not a real pdf", filename="x.pdf")
+    finished = await run_pending_job(world.deps)
+    assert finished is not None
+    assert finished.state is JobState.QUARANTINED
+    assert finished.failure is not None
+    assert finished.failure.reason is FailureReason.UNSUPPORTED_TYPE
+    row = next(iter(world.queue.jobs.values()))
+    assert row.failure_detail == "application_pdf"  # "/" is not a detail character
+
+
+def _row(**fields: object) -> IngestionJobRow:
+    base: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "collection_id": SAFETY.id,
+        "object_id": uuid.uuid4(),
+        "status": "queued",
+        "attempts": 0,
+    } | fields
+    return IngestionJobRow(**base)  # type: ignore[arg-type] - test fields, typed by the dataclass
+
+
+@pytest.mark.parametrize(
+    ("fields", "state"),
+    [
+        ({"status": "queued"}, JobState.PENDING),
+        ({"status": "queued", "error_code": "dependency_unavailable"}, JobState.FAILED),
+        ({"status": "running"}, JobState.RUNNING),
+        ({"status": "done"}, JobState.SUCCEEDED),
+        ({"status": "quarantined", "error_code": "corrupt"}, JobState.QUARANTINED),
+        ({"status": "failed", "error_code": "worker_lost"}, JobState.QUARANTINED),
+    ],
+)
+def test_queue_states_map_onto_lens_states(fields: dict[str, object], state: JobState) -> None:
+    assert to_job(_row(**fields)).state is state
+
+
+def test_the_reapers_worker_lost_reads_as_a_dependency_outage() -> None:
+    failure = to_job(_row(status="failed", error_code="worker_lost")).failure
+    assert failure is not None
+    assert (failure.reason, failure.detail_code) == (
+        FailureReason.DEPENDENCY_UNAVAILABLE,
+        "worker_lost",
+    )
+
+
+async def test_an_unknown_job_id_is_none_not_an_error(world: World) -> None:
+    jobs = VaultJobStore(world.queue, world.intake)
+    assert await jobs.get("not-a-uuid") is None
+    assert await jobs.get(str(uuid.uuid4())) is None
+
+
+async def test_the_api_answers_422_for_an_unknown_collection_and_202_for_a_known_one(
+    world: World,
+) -> None:
+    app = create_app(ingestion_deps=build_api_deps(world.queue, world.intake))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+        async def post(body: dict[str, str], key: str) -> httpx.Response:
+            return await client.post(
+                "/admin/v1/ingestions", json=body, headers={"Idempotency-Key": key}
+            )
+
+        body = {"collection_id": "Nowhere", "object_ref": str(uuid.uuid4())}
+        refused = await post(body, "k" * 16)
+        assert refused.status_code == 422
+        assert refused.json()["code"] == "unknown_reference"
+        body["collection_id"] = "Safety"
+        accepted = await post(body, "j" * 16)
+        assert accepted.status_code == 202
+        assert accepted.json()["state"] == "pending"
+        again = await post(body, "j" * 16)
+        assert again.json()["job_id"] == accepted.json()["job_id"]
+
+
+async def test_the_api_process_refuses_to_ingest(world: World) -> None:
+    deps = build_api_deps(world.queue, world.intake)
+    with pytest.raises(RuntimeError, match="worker"):
+        await deps.embedder.embed(["x"])

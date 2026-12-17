@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
+from uuid import UUID
 
 from utinix.weave.api import (
     Answered,
@@ -21,6 +22,7 @@ from utinix.weave.api import (
     LaneDecision,
     ModelOutput,
     Quote,
+    RefusalType,
     Refused,
     VerificationResult,
 )
@@ -142,6 +144,83 @@ class FakeQuoteVerifier:
 
 
 @dataclass(slots=True)
+class FakeAuditSink:
+    """Records every audit call in order; one list per kind.
+
+    Tests assert a run produced exactly the rows it should: one
+    ``started``, one of ``answered`` / ``refused``, nothing more. Call
+    kwargs are kept as tuples so equality checks read tightly.
+    """
+
+    started: list[tuple[UUID, UUID, str]] = field(default_factory=list[tuple[UUID, UUID, str]])
+    answered: list[tuple[UUID, UUID, str, int, int]] = field(
+        default_factory=list[tuple[UUID, UUID, str, int, int]]
+    )
+    refused: list[tuple[UUID, UUID, str, RefusalType]] = field(
+        default_factory=list[tuple[UUID, UUID, str, RefusalType]]
+    )
+
+    async def record_started(self, *, chat_id: UUID, message_id: UUID, actor_hmac: str) -> None:
+        self.started.append((chat_id, message_id, actor_hmac))
+
+    async def record_answered(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        quote_count: int,
+        output_tokens: int,
+    ) -> None:
+        self.answered.append((chat_id, message_id, actor_hmac, quote_count, output_tokens))
+
+    async def record_refused(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        refusal_type: RefusalType,
+    ) -> None:
+        self.refused.append((chat_id, message_id, actor_hmac, refusal_type))
+
+
+class NoopAuditSink:
+    """Audit sink that drops every call; only for fakes-without-audit paths.
+
+    Production callers must wire a real sink (``VaultAuditSink`` in
+    ``api/wiring.py``). This exists so unit tests that do not care about
+    audit do not have to assemble a ``FakeAuditSink``, and so a legacy
+    test site that constructs a ``WeavePorts`` without naming audit fails
+    at import — not at runtime.
+    """
+
+    async def record_started(self, *, chat_id: UUID, message_id: UUID, actor_hmac: str) -> None:
+        del chat_id, message_id, actor_hmac
+
+    async def record_answered(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        quote_count: int,
+        output_tokens: int,
+    ) -> None:
+        del chat_id, message_id, actor_hmac, quote_count, output_tokens
+
+    async def record_refused(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        refusal_type: RefusalType,
+    ) -> None:
+        del chat_id, message_id, actor_hmac, refusal_type
+
+
+@dataclass(slots=True)
 class FakeClock:
     """Deterministic clock for tests.
 
@@ -165,11 +244,13 @@ class FakeClock:
 
 __all__ = [
     "Answered",
+    "FakeAuditSink",
     "FakeClock",
     "FakeGenerator",
     "FakeLaneClassifier",
     "FakeQuoteVerifier",
     "FakeRetriever",
+    "NoopAuditSink",
     "Quote",
     "Refused",
 ]
