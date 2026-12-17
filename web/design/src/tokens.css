@@ -1,16 +1,151 @@
-/* Design tokens. Frozen per phase: changes need both Converse owners and a lead (CODEOWNERS).
-   Values are placeholders until the design direction is decided (open decision 8, Plan v1).
-   Fonts are self-hosted (Noto) - never load from Google Fonts (chat DNR-103). */
+/* ========================================================================
+   @utinix/design — tokens v0.1
+
+   Frozen per phase. Changes need both Converse owners and a lead (CODEOWNERS).
+   Fonts: self-hosted Noto (DNR-103, no Google Fonts). The actual woff2 files
+   land in a follow-up PR; until then the font stack falls back to system UI.
+
+   Palette source: utinix-mockups/utinix-chat/css/app.css (the clickable prototype).
+   Both apps (chat, admin) consume these tokens through CSS variables; MUI reads
+   them inside its ThemeProvider.
+   ======================================================================== */
+
 :root {
-  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif;
-  --color-bg: #ffffff;
-  --color-fg: #1a1a1a;
-  --color-accent: #8c2f2f;
-  --radius-md: 8px;
+  /* type */
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* neutrals (light) */
+  --color-bg: #fdfbfb;
+  --color-bg2: #f3f1f1;
+  --color-bg3: #e7e5e5;
+  --color-surface: #ffffff;
+  --color-line: #e7e5e5;
+  --color-line2: #dcdada;
+  --color-text: #272424;
+  --color-text2: #5e5a5a;
+  --color-text3: #6b6767;
+  --color-mute: #c9c6c6;
+
+  /* brand */
+  --color-primary: #9e3b3b;
+  --color-primary-d: #893434;
+  --color-primary-l: #f3e2e2;
+  --color-primary-t: #893434;
+  --color-on-primary: #fdfbfb;
+
+  --color-secondary: #9f6f3c;
+  --color-secondary-l: #f1e9de;
+  --color-secondary-t: #6f4d29;
+  --color-secondary-m: #caa174;
+
+  /* status */
+  --color-ok: #3a9e96;
+  --color-ok-l: #daedea;
+  --color-ok-t: #2a7069;
+  --color-warn: #a98c2e;
+  --color-warn-l: #edebd9;
+  --color-warn-t: #71692a;
+  --color-err: #a94062;
+  --color-err-l: #f1dee7;
+  --color-err-t: #893459;
+  --color-info: #4a5fb5;
+  --color-info-l: #e3e7f5;
+  --color-info-t: #2d3d8a;
+
+  /* aliases */
+  --color-muted: var(--color-text2);
+  --color-subtle: var(--color-text3);
+
+  /* code */
+  --color-code-bg: #272424;
+  --color-code-t: #e7e5e5;
+
+  /* chart */
+  --chart-1: #a63a3a;
+  --chart-2: #008c80;
+  --chart-3: #b9852a;
+  --chart-4: #4a5fb5;
+
+  /* elevation */
+  --shadow-1: 2px 2px 10px rgba(0, 0, 0, 0.09), 0 1px 1px rgba(0, 0, 0, 0.03);
+  --shadow-2: 2px 9px 11px rgba(0, 0, 0, 0.04), 1px 3.9px 5.8px rgba(0, 0, 0, 0.04),
+    0 1.4px 2.9px rgba(0, 0, 0, 0.03);
+  --shadow-4: 3px 24px 42px rgba(0, 0, 0, 0.09), 1px 10px 9.5px rgba(0, 0, 0, 0.05);
+
+  /* misc */
+  --scrim: rgba(23, 21, 21, 0.42);
+
+  /* radii */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* layout */
+  --rail-width: 72px;
+  --panel-width: 272px;
+  --topbar-height: 72px;
+}
+
+[data-theme="dark"] {
+  --color-bg: #171515;
+  --color-bg2: #211e1e;
+  --color-bg3: #2e2a2a;
+  --color-surface: #1e1b1b;
+  --color-line: #2e2a2a;
+  --color-line2: #3a3535;
+  --color-text: #f3f1f1;
+  --color-text2: #c9c6c6;
+  --color-text3: #a9a5a5;
+  --color-mute: #5a5555;
+
+  --color-primary: #bc5252;
+  --color-primary-d: #c96262;
+  --color-primary-l: #401717;
+  --color-primary-t: #f3c4c4;
+  --color-on-primary: #ffffff;
+
+  --color-secondary: #caa174;
+  --color-secondary-l: #402c18;
+  --color-secondary-t: #ebd3b5;
+  --color-secondary-m: #9f6f3c;
+
+  --color-ok: #4fbab1;
+  --color-ok-l: #17403e;
+  --color-ok-t: #a9e3dc;
+  --color-warn: #c0a84b;
+  --color-warn-l: #403c17;
+  --color-warn-t: #e6dc9a;
+  --color-err: #c87091;
+  --color-err-l: #40182a;
+  --color-err-t: #efb3cd;
+  --color-info: #7088da;
+  --color-info-l: #1c2340;
+  --color-info-t: #b9c4ed;
+
+  --color-code-bg: #0f0d0d;
+  --color-code-t: #e7e5e5;
+
+  --chart-1: #d9625e;
+  --chart-2: #20a89b;
+  --chart-3: #c08c28;
+  --chart-4: #7088da;
+
+  --shadow-1: 0 2px 10px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 6px 16px rgba(0, 0, 0, 0.45);
+  --shadow-4: 0 24px 48px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.6);
+}
+
+html,
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
 }
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: var(--color-bg);
-  color: var(--color-fg);
 }
