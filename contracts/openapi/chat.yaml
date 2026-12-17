@@ -289,6 +289,26 @@ paths:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
       responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPage' } } } } }
+    post:
+      tags: [chats]
+      operationId: createChat
+      # P0: only `prompt` and `title` are honoured. `assistantId`, `projectId`, `tools` and
+      # `attachments` are accepted so the SPA's request payload validates, but they are ignored
+      # until the owning features land (assistants, projects, tools, uploads).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt: { type: string }
+                title: { type: string }
+                assistantId: { type: string }
+                projectId: { type: string }
+                tools: { type: array, items: { type: string } }
+                attachments: { type: array, items: { type: string } }
+      responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } } }
   /api/v1/chats/{id}:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:

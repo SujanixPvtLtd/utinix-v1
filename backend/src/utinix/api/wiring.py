@@ -46,7 +46,15 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
-from utinix.vault.ports import AuditEvent, AuditRepository, RetrievalPort, RetrievalScope
+from utinix.vault.ports import (
+    AuditEvent,
+    AuditRepository,
+    ChatRepository,
+    MessageRepository,
+    Requester,
+    RetrievalPort,
+    RetrievalScope,
+)
 from utinix.weave import (
     Answered,
     AuditSink,
@@ -523,10 +531,27 @@ class ChatServices:
     sources: SourceLookup
     hmac_key: bytes = field(repr=False)
     audit: AuditRepository | None = None
+    chats: ChatRepository | None = None
+    messages: MessageRepository | None = None
     clock: Clock = field(default_factory=UtcClock)
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
+
+    def requester_for(self, principal: Principal) -> Requester:
+        """Vault ``Requester`` for this principal.
+
+        Keystone (coming next) will give each user a real UUID. Until then dev identity names a
+        user by string (``UTINIX_DEV_USER``); the derived UUID is ``uuid5(org, user_id)``,
+        deterministic per (org, user) and stable across restarts so the same dev user sees the
+        same chats. Real Keystone replaces this method; nothing outside dev wiring depends on it.
+        """
+        import uuid as _uuid  # noqa: PLC0415
+
+        return Requester(
+            org_id=principal.org_id,
+            user_id=_uuid.uuid5(principal.org_id, principal.user_id),
+        )
 
     def user_hash(self, principal: Principal) -> bytes:
         return hmac.new(self.hmac_key, principal.user_id.encode(), hashlib.sha256).digest()
