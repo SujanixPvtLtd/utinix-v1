@@ -1,9 +1,21 @@
-// App shell placeholder. Owner: Converse chat (Ajith). Real routes arrive with the P0 feature IDs.
-export function App() {
+import { useEffect } from "react";
+import { Outlet, useLocation } from "react-router";
+import { AuthProvider } from "providers/AuthProvider";
+import { BreakpointsProvider } from "providers/BreakpointsProvider";
+
+const App = (): JSX.Element => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
   return (
-    <main>
-      <h1>Utinix AI</h1>
-      <p>Setup only. Build features from the P0 feature list in docs/plans.</p>
-    </main>
+    <AuthProvider>
+      <BreakpointsProvider>
+        <Outlet />
+      </BreakpointsProvider>
+    </AuthProvider>
   );
-}
+};
+
+export default App;

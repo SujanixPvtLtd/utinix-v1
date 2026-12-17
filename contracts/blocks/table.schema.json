@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/table.schema.json",
+  "title": "table block",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "head", "rows"],
+  "properties": {
+    "type": { "const": "table" },
+    "head": { "type": "array", "items": { "type": "string" } },
+    "rows": {
+      "type": "array",
+      "items": { "type": "array", "items": { "type": "string" } }
+    },
+    "foot": { "type": "array", "items": { "type": "string" } }
+  }
+}

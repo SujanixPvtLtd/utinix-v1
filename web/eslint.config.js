@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/node_modules/**", "shared/src/api/generated/**"] },
+  { ignores: ["**/dist/**", "**/node_modules/**", "shared/src/api/generated/**", "**/public/mockServiceWorker.js"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
