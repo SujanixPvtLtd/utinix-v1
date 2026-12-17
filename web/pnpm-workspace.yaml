@@ -5,8 +5,3 @@ packages:
   - design
 minimumReleaseAgeExclude:
   - msw@3.0.11
-# pnpm >= 10 refuses to run a dependency's install-time build script unless the project allows it
-# by name. esbuild compiles a Go binary on install, which vite depends on at dev and build time;
-# without this list, `pnpm install --frozen-lockfile` in CI fails with ERR_PNPM_IGNORED_BUILDS.
-onlyBuiltDependencies:
-  - esbuild
