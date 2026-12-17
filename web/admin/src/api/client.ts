@@ -43,13 +43,24 @@ export function buildPath(path: string, params: Record<string, string> = {}): st
   });
 }
 
-export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown } = {}): Promise<T> {
+/** The Keystone CSRF token: the one cookie the SPA may read. The session cookie is HttpOnly (I-3). */
+function csrfToken(): string | undefined {
+  const pair = document.cookie.split("; ").find((c) => c.startsWith("__Host-utinix_csrf="));
+  return pair === undefined ? undefined : decodeURIComponent(pair.slice(pair.indexOf("=") + 1));
+}
+
+/** `idempotencyKey` lets a form retry one submission without creating a second job. */
+export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const url = new URL(path, window.location.origin);
   for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
 
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
-  if (method !== "GET") headers["Idempotency-Key"] = crypto.randomUUID();
+  if (method !== "GET") {
+    headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
+    const csrf = csrfToken();
+    if (csrf !== undefined) headers["X-CSRF-Token"] = csrf;
+  }
 
   const res = await transport(
     new Request(url, {
