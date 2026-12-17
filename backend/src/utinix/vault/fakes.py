@@ -18,12 +18,16 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    LINK_SECONDS_MAX,
     MIME,
     RRF_K,
+    SCAN_ENGINE,
     SHA256,
     AssistantReply,
     AuditEvent,
+    BlockReason,
     ChatSummary,
+    CleanBucket,
     CollectionRef,
     GatewayRequestRow,
     IngestionJobRow,
@@ -31,10 +35,15 @@ from utinix.vault.ports import (
     MessageRef,
     NewChunk,
     NewIngestionJob,
+    ObjectOwner,
+    ObjectUsage,
     PrivacyClass,
     Requester,
     RetrievalScope,
     RetrievedChunk,
+    ScanVerdict,
+    SessionRecord,
+    SignIn,
     StoredMessage,
     ToolCall,
     check_new_job,
@@ -457,21 +466,45 @@ class FakeIngestionQueue:
 
 @dataclass
 class FakeObjectStore:
-    """`ObjectStore` in memory: one id per content, bytes checked on the way out."""
+    """`ObjectStore` and `ObjectLifecycle` in memory, with the adapters' rules: one id per
+    owner, privacy class and content; verdicts final and explained; holds block release; links
+    only for clean `PUB`/`ORG` objects. Role checks are the database's and are not modelled."""
 
     objects: dict[UUID, bytes] = field(default_factory=lambda: {})
     privacy: dict[UUID, PrivacyClass] = field(default_factory=lambda: {})
+    buckets: dict[UUID, str] = field(default_factory=lambda: {})
+    status: dict[UUID, str] = field(default_factory=lambda: {})
+    holds: set[UUID] = field(default_factory=set[UUID])
+    identity: dict[UUID, tuple[object, ...]] = field(default_factory=lambda: {})
+    uploader: dict[UUID, UUID | None] = field(default_factory=lambda: {})
+    reasons: dict[UUID, BlockReason | None] = field(default_factory=lambda: {})
 
-    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
+    async def put(  # noqa: PLR0913 - mirrors the port
+        self,
+        data: bytes,
+        *,
+        mime: str,
+        privacy_class: PrivacyClass,
+        owner: ObjectOwner | None = None,
+        display_name: MaskedText | None = None,
+        created_by: UUID | None = None,
+        retention_until: datetime | None = None,
+    ) -> UUID:
         if not MIME.fullmatch(mime):
             raise ValueError("mime must look like type/subtype")
-        digest = hashlib.sha256(data).hexdigest()
-        for object_id, stored in self.objects.items():
-            if hashlib.sha256(stored).hexdigest() == digest:
+        if display_name is not None:
+            require_masked(display_name, "file name")
+        same = (owner, privacy_class, hashlib.sha256(data).hexdigest())
+        for object_id, identity in self.identity.items():
+            if identity == same and object_id in self.objects:
                 return object_id
         object_id = uuid.uuid4()
+        self.identity[object_id] = same
+        self.uploader[object_id] = created_by
         self.objects[object_id] = data
         self.privacy[object_id] = privacy_class
+        self.buckets[object_id] = "ut-quarantine"
+        self.status[object_id] = "pending"
         return object_id
 
     async def get(self, object_id: UUID) -> bytes:
@@ -479,6 +512,50 @@ class FakeObjectStore:
             return self.objects[object_id]
         except KeyError:
             raise LookupError("no such object") from None
+
+    async def record_verdict(
+        self,
+        object_id: UUID,
+        verdict: ScanVerdict,
+        *,
+        move_to: CleanBucket,
+        engine: str,
+        reason: BlockReason | None = None,
+    ) -> None:
+        if not SCAN_ENGINE.fullmatch(engine):
+            raise ValueError("engine must name the scanner and signature version")
+        if (verdict == "blocked") != (reason is not None):
+            raise ValueError("a block needs a reason; a clean verdict has none")
+        await self.get(object_id)
+        if self.status[object_id] != "pending":
+            raise ValueError("a scan verdict is final")
+        self.status[object_id] = verdict
+        self.reasons[object_id] = reason
+        if verdict == "clean":
+            self.buckets[object_id] = move_to
+
+    async def usage(self, created_by: UUID) -> ObjectUsage:
+        mine = [data for i, data in self.objects.items() if self.uploader.get(i) == created_by]
+        return ObjectUsage(files=len(mine), bytes=sum(len(data) for data in mine))
+
+    async def release(self, object_id: UUID) -> bool:
+        await self.get(object_id)
+        if object_id in self.holds:
+            raise PermissionError("the object is under a legal hold")
+        del self.objects[object_id]
+        return True
+
+    async def set_legal_hold(self, object_id: UUID, held: bool) -> None:
+        await self.get(object_id)
+        (self.holds.add if held else self.holds.discard)(object_id)
+
+    async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
+        if not 1 <= seconds <= LINK_SECONDS_MAX:
+            raise ValueError("a download link lives 1 to 300 seconds")
+        await self.get(object_id)
+        if self.status[object_id] != "clean" or self.privacy[object_id] not in {"PUB", "ORG"}:
+            return None
+        return f"https://objects.test/{self.buckets[object_id]}/{object_id}?expires={seconds}"
 
 
 @dataclass
@@ -513,3 +590,51 @@ class FakeKnowledgeIntake:
             return False
         version = self.chunks.current_version(document_id)
         return version is not None and self.chunks.version_sha256.get(version) == sha256
+
+
+@dataclass
+class FakeSessionStore:
+    """`SessionStore` in memory, with migration 0014's rules: directory groups replace the
+    user's idp groups, unknown groups map to nothing, inactive users get no session, and a
+    session ends at its expiry or after its idle timeout."""
+
+    known_groups: frozenset[str]
+    roles: dict[str, frozenset[str]] = field(default_factory=lambda: {})  # subject -> roles
+    inactive: set[str] = field(default_factory=set[str])  # subjects
+    users: dict[str, UUID] = field(default_factory=lambda: {})
+    sessions: dict[bytes, tuple[SignIn, UUID, datetime]] = field(default_factory=lambda: {})
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    async def sign_in(self, sign_in: SignIn) -> UUID | None:
+        if sign_in.subject in self.inactive:
+            return None
+        user = self.users.setdefault(sign_in.subject, uuid.uuid4())
+        self.sessions[sign_in.session_hash] = (sign_in, user, self.now)
+        return user
+
+    async def resolve(self, session_hash: bytes) -> SessionRecord | None:
+        found = self.sessions.get(session_hash)
+        if found is None:
+            return None
+        sign_in, user, last_seen = found
+        if (
+            sign_in.subject in self.inactive
+            or self.now >= sign_in.expires_at
+            or self.now >= last_seen + sign_in.idle_timeout
+        ):
+            return None
+        self.sessions[session_hash] = (sign_in, user, self.now)
+        return SessionRecord(
+            org_id=sign_in.org_id,
+            user_id=user,
+            subject=sign_in.subject,
+            display_name=sign_in.display_name,
+            department=None,
+            groups=sign_in.groups & self.known_groups,
+            roles=self.roles.get(sign_in.subject, frozenset()),
+            csrf_hash=sign_in.csrf_hash,
+            expires_at=sign_in.expires_at,
+        )
+
+    async def end(self, session_hash: bytes) -> bool:
+        return self.sessions.pop(session_hash, None) is not None

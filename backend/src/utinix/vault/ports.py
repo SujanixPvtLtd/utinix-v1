@@ -465,16 +465,101 @@ class IngestionQueue(Protocol):
         ...
 
 
+OwnerKind = Literal["document_version", "message", "project", "artifact", "test_set", "export"]
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectOwner:
+    """The row an object belongs to; reading the object needs read access to this row."""
+
+    kind: OwnerKind
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectUsage:
+    """Live objects one person uploaded: what "files 38/200" in the UI counts."""
+
+    files: int
+    bytes: int
+
+
 class ObjectStore(Protocol):
     """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
 
-    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
-        """Store bytes once per organisation and content; the same bytes return the same id."""
+    async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
+        self,
+        data: bytes,
+        *,
+        mime: str,
+        privacy_class: PrivacyClass,
+        owner: ObjectOwner | None = None,
+        display_name: MaskedText | None = None,
+        created_by: UUID | None = None,
+        retention_until: datetime | None = None,
+    ) -> UUID:
+        """One row per owner, privacy class and content: putting the same bytes for the same
+        owner again returns the same id; another owner gets its own row (and its own
+        deletion), while the bytes are stored once. `display_name` is the masked file name."""
         ...
 
     async def get(self, object_id: UUID) -> bytes:
         """The bytes, checked against their recorded sha256. LookupError when unknown."""
         ...
+
+
+ScanVerdict = Literal["clean", "blocked"]
+BlockReason = Literal[
+    "malware", "active_content", "encrypted", "unsupported_type", "corrupt", "too_large", "policy"
+]
+SCAN_ENGINE = re.compile(r"[A-Za-z0-9._:/+-]{1,64}")
+CleanBucket = Literal["ut-documents", "ut-derived", "ut-user-files", "ut-artifacts"]
+LINK_SECONDS_MAX = 300  # ADR 0014: a download link lives at most 5 minutes
+
+
+class ObjectLifecycle(Protocol):
+    """What happens to an object after upload (ADR 0014). Same store as `ObjectStore`; what a
+    caller may do comes from its database role and request-context roles, not from this API:
+
+    - `record_verdict`: the scan job (`utinix_worker` with the `scanner` role).
+    - `release`: retention and deletion jobs (`utinix_worker`).
+    - `set_legal_hold`: a security admin (`utinix_api` with `security_admin`).
+    - `download_link`: the API, after it has checked the caller may read the owner row.
+    """
+
+    async def record_verdict(
+        self,
+        object_id: UUID,
+        verdict: ScanVerdict,
+        *,
+        move_to: CleanBucket,
+        engine: str,
+        reason: BlockReason | None = None,
+    ) -> None:
+        """Clean: copy to `move_to` and leave quarantine. Blocked: stays in quarantine, with a
+        `reason` (required for a block, refused for clean). `engine` names the scanner and
+        signature version, e.g. `clamav:1.4/27512`. Final."""
+        ...
+
+    async def usage(self, created_by: UUID) -> ObjectUsage:
+        """Count and size of the live objects this person uploaded in this organisation."""
+        ...
+
+    async def release(self, object_id: UUID) -> bool:
+        """This row stops using the bytes. Deletes the bytes only when no row in any org still
+        uses or holds them; returns whether it did. `PermissionError` under a legal hold."""
+        ...
+
+    async def set_legal_hold(self, object_id: UUID, held: bool) -> None: ...
+
+    async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
+        """A short-lived link for clean `PUB` or `ORG` objects only. `None`: stream it instead
+        (personal, consumer or restricted data, not yet clean, or a store without links)."""
+        ...
+
+
+class ManagedObjectStore(ObjectStore, ObjectLifecycle, Protocol):
+    """An object store that also runs the lifecycle (the SeaweedFS and local adapters)."""
 
 
 class KnowledgeIntake(Protocol):
@@ -503,3 +588,59 @@ def check_new_job(job: NewIngestionJob) -> None:
         raise ValueError("source_ext must be 1 to 10 lowercase letters or digits")
     if not 1 <= job.max_attempts <= 20:
         raise ValueError("max_attempts must be 1 to 20")
+
+
+# Sessions for Keystone: the server side of the BFF cookie (migration 0014).
+
+
+@dataclass(frozen=True, slots=True)
+class SignIn:
+    """A verified sign-in, from the identity provider's ID token. Hashes only, never tokens."""
+
+    org_id: UUID
+    subject: str
+    display_name: str
+    email: str | None
+    groups: frozenset[str]
+    session_hash: bytes
+    csrf_hash: bytes
+    expires_at: datetime
+    idle_timeout: timedelta
+
+    def __post_init__(self) -> None:
+        require_aware(self.expires_at)
+        if len(self.session_hash) != 32 or len(self.csrf_hash) != 32:  # sha256
+            raise ValueError("session and CSRF hashes must be sha256 digests")
+        if not 1 <= len(self.subject) <= 255:
+            raise ValueError("subject must be 1 to 255 characters")
+        if self.idle_timeout <= timedelta(0):
+            raise ValueError("idle_timeout must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionRecord:
+    """The verified caller behind a live session."""
+
+    org_id: UUID
+    user_id: UUID
+    subject: str
+    display_name: str
+    department: str | None
+    groups: frozenset[str]
+    roles: frozenset[str]
+    csrf_hash: bytes
+    expires_at: datetime
+
+
+class SessionStore(Protocol):
+    """Sessions in `identity.session`, only through migration 0014's functions (`utinix_api`)."""
+
+    async def sign_in(self, sign_in: SignIn) -> UUID | None:
+        """Sync the user and their directory groups, open a session. None: user not active."""
+        ...
+
+    async def resolve(self, session_hash: bytes) -> SessionRecord | None:
+        """The live session for this hash (moves its idle clock), or None."""
+        ...
+
+    async def end(self, session_hash: bytes) -> bool: ...

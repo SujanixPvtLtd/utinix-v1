@@ -84,16 +84,8 @@ export const navSections: NavSection[] = [
         icon: "eye",
         label: "Sensitive content",
       },
-      {
-        key: "ingestions",
-        icon: "plus",
-        label: "Add documents",
-      },
-      {
-        key: "quarantine",
-        icon: "alert",
-        label: "Quarantine",
-      },
+      { key: "ingestions", icon: "plus", label: "Add documents" },
+      { key: "quarantine", icon: "alert", label: "Quarantine" },
     ],
   },
   {

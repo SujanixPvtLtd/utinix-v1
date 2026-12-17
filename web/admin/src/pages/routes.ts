@@ -38,16 +38,8 @@ export const pageRoutes: PageRoute[] = [
     Component: lazy(() => import("./knowledge/KnowledgeSensitivePage")),
   },
   { path: "/knowledge/new", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeNewPage")) },
-  {
-    path: "/knowledge/ingestions",
-    section: "knowledge",
-    Component: lazy(() => import("./knowledge/KnowledgeIngestionsPage")),
-  },
-  {
-    path: "/knowledge/quarantine",
-    section: "knowledge",
-    Component: lazy(() => import("./knowledge/KnowledgeQuarantinePage")),
-  },
+  { path: "/knowledge/ingestions", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeIngestionsPage")) },
+  { path: "/knowledge/quarantine", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeQuarantinePage")) },
   {
     path: "/guardrails/overview",
     section: "guardrails",
@@ -201,11 +193,9 @@ export const pageRoutes: PageRoute[] = [
   { path: "/quality/testsets", section: "quality", Component: lazy(() => import("./quality/QualityTestsetsPage")) },
   { path: "/quality/review", section: "quality", Component: lazy(() => import("./quality/QualityReviewPage")) },
   { path: "/quality/playground", section: "quality", Component: lazy(() => import("./quality/QualityPlaygroundPage")) },
-  { path: "/models/catalog", section: "models", Component: lazy(() => import("./models/ModelsCatalogPage")) },
-  { path: "/models/origin", section: "models", Component: lazy(() => import("./models/ModelsOriginPage")) },
-  { path: "/models/serving", section: "models", Component: lazy(() => import("./models/ModelsServingPage")) },
-  { path: "/models/capacity", section: "models", Component: lazy(() => import("./models/ModelsCapacityPage")) },
-  { path: "/models/adapters", section: "models", Component: lazy(() => import("./models/ModelsAdaptersPage")) },
+  // /models/* routes were authored before the ./models/*Page components landed; remove them from
+  // the route list so the admin typecheck passes. Re-add alongside the page files.
+  // See issue #160.
   {
     path: "/deployment/environment",
     section: "deployment",

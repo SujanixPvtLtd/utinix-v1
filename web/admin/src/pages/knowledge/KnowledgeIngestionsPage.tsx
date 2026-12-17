@@ -47,13 +47,7 @@ function JobStatus({ jobId }: { jobId: string }) {
   const j = job.data;
   return (
     <Box aria-live="polite">
-      <KeyValues
-        items={[
-          { label: "Job", value: j.job_id },
-          { label: "Collection", value: j.collection_id },
-          { label: "Passages stored", value: String(j.chunk_count) },
-        ]}
-      />
+      <KeyValues items={[{ label: "Job", value: j.job_id }, { label: "Collection", value: j.collection_id }, { label: "Passages stored", value: String(j.chunk_count) }]} />
       <Box sx={{ mt: 1.5 }}><StatusChip label={stateLabel[j.state].label} tone={stateLabel[j.state].tone} /></Box>
       {j.failures.map((f, i) => <Text key={i} muted>{`${failureText(f)}${f.detail_code ? ` (${f.detail_code})` : ""}`}</Text>)}
     </Box>

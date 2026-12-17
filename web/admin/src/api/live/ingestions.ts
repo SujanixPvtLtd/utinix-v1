@@ -21,10 +21,7 @@ export interface IngestionRequest {
   effective_to?: string | null;
 }
 
-export interface IngestionAccepted {
-  job_id: string;
-  state: IngestionState;
-}
+export interface IngestionAccepted { job_id: string; state: IngestionState }
 
 export interface IngestionFailure {
   reason: FailureReason;
@@ -41,9 +38,7 @@ export interface IngestionStatus {
   failures: IngestionFailure[];
 }
 
-export interface QuarantineList {
-  items: IngestionStatus[];
-}
+export interface QuarantineList { items: IngestionStatus[] }
 
 /** `idempotencyKey` stays the same for one draft, so a retry never queues the document twice. */
 export const createIngestion = (body: IngestionRequest, idempotencyKey: string) =>
