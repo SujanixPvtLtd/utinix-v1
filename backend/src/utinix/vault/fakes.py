@@ -7,20 +7,42 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import hashlib
 import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
+from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    LINK_SECONDS_MAX,
+    MIME,
     RRF_K,
+    SHA256,
+    AssistantReply,
+    AuditEvent,
+    ChatSummary,
+    CleanBucket,
+    CollectionRef,
+    GatewayRequestRow,
+    IngestionJobRow,
+    IngestionStatus,
+    MessageRef,
     NewChunk,
+    NewIngestionJob,
+    PrivacyClass,
+    Requester,
     RetrievalScope,
     RetrievedChunk,
+    ScanVerdict,
+    StoredMessage,
+    ToolCall,
+    check_new_job,
     require_aware,
+    require_masked,
     validate_new_chunks,
 )
 
@@ -112,6 +134,12 @@ class FakeChunkRepository:
     retrieval: FakeRetrieval
     documents: dict[UUID, UUID] = field(default_factory=lambda: {})  # document id -> org id
     _current: dict[UUID, tuple[UUID, datetime]] = field(default_factory=lambda: {})
+    version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
+    version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
+
+    def current_version(self, document_id: UUID) -> UUID | None:
+        current = self._current.get(document_id)
+        return None if current is None else current[0]
 
     async def publish_version(
         self,
@@ -119,8 +147,12 @@ class FakeChunkRepository:
         document_id: UUID,
         chunks: Sequence[NewChunk],
         effective_from: datetime,
+        *,
+        sha256: str | None = None,
     ) -> UUID:
         validate_new_chunks(chunks, effective_from)
+        if sha256 is not None and not SHA256.fullmatch(sha256):
+            raise ValueError("sha256 must be a hex digest")
         if self.documents.get(document_id) != org_id:
             raise LookupError("document not found for this org")
         current = self._current.get(document_id)
@@ -149,4 +181,374 @@ class FakeChunkRepository:
             for c in chunks
         ]
         self._current[document_id] = (version, effective_from)
+        self.version_sha256[version] = sha256
+        self.version_document[version] = document_id
         return version
+
+
+@dataclass
+class FakeGatewayRequestRepository:
+    """Implements `GatewayRequestRepository`. Set `broken = True` to simulate a storage error."""
+
+    rows: list[GatewayRequestRow] = field(default_factory=list[GatewayRequestRow])
+    broken: bool = False
+
+    async def write(self, record: GatewayRequestRow) -> None:
+        require_aware(record.started_at)
+        if self.broken:
+            raise ConnectionError("request log store down")
+        if any(
+            r.request_id == record.request_id and r.started_at == record.started_at
+            for r in self.rows
+        ):
+            raise ValueError("duplicate request log row")  # the table's primary key
+        self.rows.append(record)
+
+
+@dataclass
+class FakeAuditRepository:
+    """Implements `AuditRepository`. Validation lives in `AuditEvent` and `ToolCall`, so the
+    fake rejects exactly what the adapter rejects before reaching the database."""
+
+    events: list[AuditEvent] = field(default_factory=list[AuditEvent])
+    tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
+    broken: bool = False
+
+    async def record(self, event: AuditEvent) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.events.append(event)
+
+    async def record_tool_call(self, call: ToolCall) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.tool_calls.append(call)
+
+
+@dataclass
+class _FakeChat:
+    owner: Requester
+    title: MaskedText | None
+    pinned: bool = False
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    deleted: bool = False
+    messages: list[StoredMessage] = field(default_factory=list[StoredMessage])
+
+
+@dataclass
+class FakeConversations:
+    """Implements `ChatRepository` and `MessageRepository` in memory, with the adapter's rules:
+    only `MaskedText`, a user sees only their own chats, refusals need a reason."""
+
+    chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
+    ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
+
+    def _chat(self, who: Requester, chat_id: UUID) -> _FakeChat:
+        chat = self.chats.get(chat_id)
+        if chat is None or chat.owner != who or chat.deleted:
+            raise LookupError("chat not found for this user")
+        return chat
+
+    async def create(self, who: Requester, title: MaskedText | None = None) -> UUID:
+        if title is not None:
+            require_masked(title, "chat title")
+        chat_id = uuid.uuid4()
+        self.chats[chat_id] = _FakeChat(who, title)
+        return chat_id
+
+    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
+        mine = [(i, c) for i, c in self.chats.items() if c.owner == who and not c.deleted]
+        mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)
+        return [ChatSummary(i, c.title, c.pinned, c.updated_at) for i, c in mine[:limit]]
+
+    async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
+        require_masked(title, "chat title")
+        return self._set(who, chat_id, title=title)
+
+    async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool:
+        return self._set(who, chat_id, pinned=pinned)
+
+    async def delete(self, who: Requester, chat_id: UUID) -> bool:
+        return self._set(who, chat_id, deleted=True)
+
+    def _set(self, who: Requester, chat_id: UUID, **changes: object) -> bool:
+        try:
+            chat = self._chat(who, chat_id)
+        except LookupError:
+            return False
+        for name, value in changes.items():
+            setattr(chat, name, value)
+        return True
+
+    async def add_user_message(
+        self, who: Requester, chat_id: UUID, text: MaskedText, request_id: UUID | None = None
+    ) -> MessageRef:
+        require_masked(text, "message text")
+        return self._append(who, chat_id, StoredMessage(self._ref(), "user", text, None, None, ()))
+
+    async def add_reply(
+        self, who: Requester, chat_id: UUID, reply: AssistantReply, request_id: UUID | None = None
+    ) -> MessageRef:
+        stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
+                               reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+        return self._append(who, chat_id, stored)
+
+    async def history(self, who: Requester, chat_id: UUID, limit: int = 200) -> list[StoredMessage]:
+        try:
+            return self._chat(who, chat_id).messages[:limit]
+        except LookupError:
+            return []
+
+    async def rate(
+        self,
+        who: Requester,
+        message: MessageRef,
+        rating: Literal["up", "down"],
+        reason: str | None = None,
+        comment: MaskedText | None = None,
+    ) -> None:
+        if comment is not None:
+            require_masked(comment, "feedback comment")
+        mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
+        if message not in mine:
+            raise LookupError("message not found for this user")
+        self.ratings[(message.id, who.user_id)] = rating
+
+    @staticmethod
+    def _ref() -> MessageRef:
+        return MessageRef(uuid.uuid4(), datetime.now(UTC))
+
+    def _append(self, who: Requester, chat_id: UUID, message: StoredMessage) -> MessageRef:
+        chat = self._chat(who, chat_id)
+        chat.messages.append(message)
+        chat.updated_at = message.ref.created_at
+        return message.ref
+
+
+@dataclass
+class FakeIngestionQueue:
+    """`IngestionQueue` in memory, with the SQL functions' claim, backoff and lock rules."""
+
+    jobs: dict[UUID, IngestionJobRow] = field(default_factory=lambda: {})
+    locked_by: dict[UUID, str] = field(default_factory=lambda: {})
+    not_before: dict[UUID, datetime] = field(default_factory=lambda: {})
+    finished: dict[UUID, datetime] = field(default_factory=lambda: {})
+    max_attempts: dict[UUID, int] = field(default_factory=lambda: {})
+
+    async def create(self, job: NewIngestionJob) -> IngestionJobRow:
+        check_new_job(job)
+        existing = await self.find_by_key(job.idempotency_key)
+        if existing is not None:
+            return existing
+        row = IngestionJobRow(
+            id=uuid.uuid4(),
+            collection_id=job.collection_id,
+            object_id=job.object_id,
+            status="queued",
+            attempts=0,
+            idempotency_key=job.idempotency_key,
+            request_fingerprint=job.request_fingerprint,
+            doc_family_id=job.doc_family_id,
+            source_ext=job.source_ext,
+            effective_from=job.effective_from,
+            effective_to=job.effective_to,
+        )
+        self.jobs[row.id] = row
+        self.max_attempts[row.id] = job.max_attempts
+        return row
+
+    async def get(self, job_id: UUID) -> IngestionJobRow | None:
+        return self.jobs.get(job_id)
+
+    async def heartbeat(self, job_id: UUID, worker: str) -> bool:
+        return self._held(job_id, worker) is not None
+
+    async def find_by_key(self, idempotency_key: str) -> IngestionJobRow | None:
+        return next((j for j in self.jobs.values() if j.idempotency_key == idempotency_key), None)
+
+    async def claim(self, worker: str) -> IngestionJobRow | None:
+        now = datetime.now(UTC)
+        for job in self.jobs.values():
+            if job.status == "queued" and self.not_before.get(job.id, now) <= now:
+                claimed = replace(job, status="running", attempts=job.attempts + 1, error_code=None)
+                self.jobs[job.id] = claimed
+                self.locked_by[job.id] = worker
+                return claimed
+        return None
+
+    def _held(self, job_id: UUID, worker: str) -> IngestionJobRow | None:
+        job = self.jobs.get(job_id)
+        if job is None or job.status != "running" or self.locked_by.get(job_id) != worker:
+            return None
+        return job
+
+    def _release(self, row: IngestionJobRow, *, terminal: bool) -> None:
+        self.jobs[row.id] = row
+        self.locked_by.pop(row.id, None)
+        if terminal:
+            self.finished[row.id] = datetime.now(UTC)
+
+    async def complete(
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        chunk_count: int,
+        document_id: UUID | None,
+        version_id: UUID | None,
+    ) -> bool:
+        job = self._held(job_id, worker)
+        if job is None:
+            return False
+        done = replace(
+            job,
+            status="done",
+            chunk_count=chunk_count,
+            document_id=document_id or job.document_id,
+            document_version_id=version_id,
+        )
+        self._release(done, terminal=True)
+        return True
+
+    async def fail(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> IngestionStatus | None:
+        job = self._held(job_id, worker)
+        if job is None:
+            return None
+        status: IngestionStatus = (
+            "failed" if job.attempts >= self.max_attempts[job_id] else "queued"
+        )
+        if status == "queued":
+            backoff = min(900, 30 * 2 ** (max(job.attempts, 1) - 1))
+            self.not_before[job_id] = datetime.now(UTC) + timedelta(seconds=backoff)
+        failed = replace(
+            job,
+            status=status,
+            error_code=error_code,
+            failure_detail=detail,
+            failure_retryable=status == "queued",
+        )
+        self._release(failed, terminal=status == "failed")
+        return status
+
+    async def quarantine(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> bool:
+        job = self._held(job_id, worker)
+        if job is None:
+            return False
+        held = replace(
+            job,
+            status="quarantined",
+            error_code=error_code,
+            failure_detail=detail,
+            failure_retryable=False,
+        )
+        self._release(held, terminal=True)
+        return True
+
+    async def quarantined(self, limit: int) -> list[IngestionJobRow]:
+        held = [j for j in self.jobs.values() if j.status in ("quarantined", "failed")]
+        held.sort(key=lambda j: self.finished.get(j.id, datetime.min.replace(tzinfo=UTC)))
+        return list(reversed(held))[: max(1, min(limit, 500))]
+
+    async def reap(self, stale_after: timedelta) -> int:
+        del stale_after  # the fake has no heartbeats: nothing is ever stale
+        return 0
+
+
+@dataclass
+class FakeObjectStore:
+    """`ObjectStore` and `ObjectLifecycle` in memory, with the adapters' rules: one id per
+    content, bytes checked on the way out, verdicts final, holds block release, links only for
+    clean `PUB`/`ORG` objects. Role checks are the database's and are not modelled here."""
+
+    objects: dict[UUID, bytes] = field(default_factory=lambda: {})
+    privacy: dict[UUID, PrivacyClass] = field(default_factory=lambda: {})
+    buckets: dict[UUID, str] = field(default_factory=lambda: {})
+    status: dict[UUID, str] = field(default_factory=lambda: {})
+    holds: set[UUID] = field(default_factory=set[UUID])
+
+    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
+        if not MIME.fullmatch(mime):
+            raise ValueError("mime must look like type/subtype")
+        digest = hashlib.sha256(data).hexdigest()
+        for object_id, stored in self.objects.items():
+            if hashlib.sha256(stored).hexdigest() == digest:
+                return object_id
+        object_id = uuid.uuid4()
+        self.objects[object_id] = data
+        self.privacy[object_id] = privacy_class
+        self.buckets[object_id] = "ut-quarantine"
+        self.status[object_id] = "pending"
+        return object_id
+
+    async def get(self, object_id: UUID) -> bytes:
+        try:
+            return self.objects[object_id]
+        except KeyError:
+            raise LookupError("no such object") from None
+
+    async def record_verdict(
+        self, object_id: UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+    ) -> None:
+        await self.get(object_id)
+        if self.status[object_id] != "pending":
+            raise ValueError("a scan verdict is final")
+        self.status[object_id] = verdict
+        if verdict == "clean":
+            self.buckets[object_id] = move_to
+
+    async def release(self, object_id: UUID) -> bool:
+        await self.get(object_id)
+        if object_id in self.holds:
+            raise PermissionError("the object is under a legal hold")
+        del self.objects[object_id]
+        return True
+
+    async def set_legal_hold(self, object_id: UUID, held: bool) -> None:
+        await self.get(object_id)
+        (self.holds.add if held else self.holds.discard)(object_id)
+
+    async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
+        if not 1 <= seconds <= LINK_SECONDS_MAX:
+            raise ValueError("a download link lives 1 to 300 seconds")
+        await self.get(object_id)
+        if self.status[object_id] != "clean" or self.privacy[object_id] not in {"PUB", "ORG"}:
+            return None
+        return f"https://objects.test/{self.buckets[object_id]}/{object_id}?expires={seconds}"
+
+
+@dataclass
+class FakeKnowledgeIntake:
+    """`KnowledgeIntake` over a `FakeChunkRepository`, so published versions are visible."""
+
+    chunks: FakeChunkRepository
+    org_id: UUID
+    collections: dict[UUID, CollectionRef] = field(default_factory=lambda: {})
+    families: dict[tuple[UUID, str], UUID] = field(default_factory=lambda: {})
+    titles: dict[UUID, str] = field(default_factory=lambda: {})
+
+    async def collection(self, ref: str) -> CollectionRef | None:
+        for found in self.collections.values():
+            if str(found.id) == ref or found.name == ref:
+                return found
+        return None
+
+    async def family_document(self, collection_id: UUID, family: str, title: str) -> UUID:
+        if not family or len(family) > 200:  # the job column's limit
+            raise ValueError("family must be 1 to 200 characters")
+        document_id = self.families.setdefault((collection_id, family), uuid.uuid4())
+        self.chunks.documents[document_id] = self.org_id
+        self.titles[document_id] = title
+        return document_id
+
+    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
+        if not SHA256.fullmatch(sha256):
+            return False
+        document_id = self.families.get((collection_id, family))
+        if document_id is None:
+            return False
+        version = self.chunks.current_version(document_id)
+        return version is not None and self.chunks.version_sha256.get(version) == sha256

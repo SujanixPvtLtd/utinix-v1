@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/list.schema.json",
+  "title": "list block",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "items"],
+  "properties": {
+    "type": { "const": "list" },
+    "ordered": { "type": "boolean", "default": false },
+    "items": {
+      "type": "array",
+      "items": { "type": "string", "description": "Each item may contain `[cite ref=N]` tokens." },
+      "minItems": 1,
+      "maxItems": 50
+    }
+  }
+}

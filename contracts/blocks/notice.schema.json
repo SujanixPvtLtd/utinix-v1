@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/notice.schema.json",
+  "title": "notice block",
+  "description": "A tinted banner inside the message. `guard` is emitted by Shield (e.g. PII masking notice); `error` wraps a typed stream error.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "kind", "text"],
+  "properties": {
+    "type": { "const": "notice" },
+    "kind": { "type": "string", "enum": ["guard", "error", "memory", "notfound", "info"] },
+    "text": { "type": "string" }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/status-line.schema.json",
+  "title": "status-line block",
+  "description": "Short status label rendered inline during a reply (e.g. 'Checking permissions…'). Terminal (does not stream further).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "text"],
+  "properties": {
+    "type": { "const": "status-line" },
+    "text": { "type": "string" },
+    "tone": { "type": "string", "enum": ["info", "warn", "err", "ok"], "default": "info" }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/paragraph.schema.json",
+  "title": "paragraph block",
+  "description": "A paragraph of plain text. Inline citations are carried as the server-side token `[cite ref=N]` where N is a 1-based index into the stream's citation events. The client parses these into a safe React tree — never rendered as HTML (I-4, MR-37, invariant: no rendering of model HTML).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "text"],
+  "properties": {
+    "type": { "const": "paragraph" },
+    "text": {
+      "type": "string",
+      "description": "Paragraph text. May contain `[cite ref=N]` tokens. No HTML, no markdown formatting characters trusted."
+    }
+  }
+}
