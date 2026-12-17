@@ -17,19 +17,24 @@ ports take Vault-owned types (`RetrievalScope`) rather than other layers' types.
 
 ## Ports you offer
 
-| Port | Used by |
-|---|---|
-| `RetrievalPort.retrieve(scope, text, dense, as_of, k) -> list[RetrievedChunk]`; `RetrievalScope(org_id, groups)` is built by Keystone from the verified session (I-2) | Weave |
-| `ChatRepository`, `MessageRepository` (accepts `MaskedText`, never `str`; the type lives in `utinix.contracts` so Vault can import it) | Weave |
-| `ChunkRepository.upsert_chunks(...)` with audience + validity | Lens, Relay |
-| `AuditRepository.append(...)` INSERT-only, into the separate `utinix_audit` database (ADR 0013, proposed in PR #18) | Pulse/audit |
-| `BlobStore` (`put_stream`, `get_stream`, `presign_get`, `delete`, `set_legal_hold`) over SeaweedFS S3 (ADR 0014, proposed in PR #18) | Lens, Weave, Relay |
+Factories live in `vault.api`; fakes with the same rules live in `vault.fakes`. Schema: `SCHEMA.md`.
+
+| Port (`vault.ports`) | Factory | Runs as | Used by |
+|---|---|---|---|
+| `RetrievalPort.retrieve(scope, text, dense, as_of, k)`; `RetrievalScope(org_id, groups)` from the verified session (I-2) | `create_retrieval` | `utinix_api` (EXECUTE only) | Weave |
+| `ChunkRepository.publish_version(org_id, document_id, chunks, effective_from)` | `create_chunk_repository` | `utinix_worker` | Lens, Relay |
+| `ChatRepository`, `MessageRepository`: text only as `MaskedText` (I-6); `Requester(org_id, user_id)` | `create_chat_repository`, `create_message_repository` (PRs #57, #58) | `utinix_api` | Weave |
+| `GatewayRequestRepository.write(record)`: Conduit's `GatewayRequestSink` | `create_gateway_request_repository` | `utinix_api` | Conduit |
+| `AuditRepository.record(event)`, `.record_tool_call(call)`: separate `utinix_audit` database, INSERT only | `create_audit_repository` | `utinix_audit_writer` | API, workers, agents |
+
+Not built yet: `BlobStore` over SeaweedFS (ADR 0014; the `storage.stored_object` table exists), the
+partition and retention job, source provenance for citations, and the `audit.*` outbox relay.
 
 ## P0 scope
 
 - Postgres 17 + pgvector 0.8.7 + pg_textsearch (BM25); Alembic, one head, expand/contract
-- Schema: Chat, Message (MaskedText), Collection, Document, DocumentVersion, Clause, Chunk with
-  `audience text[]`, `valid tstzrange` + exclusion constraint (one current version per clause)
+- Schema: every P0 table in `SCHEMA.md` (ops, identity, storage, knowledge, retrieval,
+  conversation, governance, gateway, assistant; `utinix_audit` with its own Alembic environment)
 - **KN-17** Permission-filtered retrieval (L): one SQL function applying `org_id = :org AND audience && :groups AND
   status = 'effective' AND valid @> :as_of` (on the chunk row) to **both** BM25 and dense legs before RRF fusion
 - API DB role has `EXECUTE` on the function and no `SELECT` on chunk tables; RLS backstop on `app.user_groups`
