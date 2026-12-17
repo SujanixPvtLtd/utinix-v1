@@ -5,11 +5,14 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Protocol
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Literal, Protocol
 from uuid import UUID
+
+from utinix.contracts.text import MaskedText
 
 RRF_K = 60  # reciprocal-rank fusion constant, shared by the SQL function and the fake
 
@@ -84,7 +87,12 @@ class ChunkRepository(Protocol):
         document_id: UUID,
         chunks: Sequence[NewChunk],
         effective_from: datetime,
-    ) -> UUID: ...
+        *,
+        sha256: str | None = None,
+    ) -> UUID:
+        """`sha256` is the hash of the masked text this version was built from, if known; it
+        lets an ingester see that a family already holds exactly this content."""
+        ...
 
 
 def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) -> None:
@@ -95,3 +103,441 @@ def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) ->
     for chunk in chunks:
         if not chunk.audience or any(not g or "," in g for g in chunk.audience):
             raise ValueError("audience must be non-empty group names without commas")
+
+
+class GatewayRequestRow(Protocol):
+    """What Vault stores per gateway request (AD-GW-10). Numbers, enums and an HMAC; no content.
+
+    Structural, so `conduit.ports.GatewayRequestRecord` fits without Vault importing Conduit
+    (Vault sits below Conduit). The table's columns are kept in step with it by a test.
+    """
+
+    @property
+    def request_id(self) -> UUID: ...
+    @property
+    def started_at(self) -> datetime: ...
+    @property
+    def route(self) -> str: ...
+    @property
+    def alias(self) -> str: ...
+    @property
+    def model(self) -> str | None: ...
+    @property
+    def user_hmac(self) -> str: ...
+    @property
+    def department(self) -> str | None: ...
+    @property
+    def reserved_tokens(self) -> int: ...
+    @property
+    def prompt_tokens(self) -> int: ...
+    @property
+    def completion_tokens(self) -> int: ...
+    @property
+    def latency_ms(self) -> int: ...
+    @property
+    def first_token_ms(self) -> int | None: ...
+    @property
+    def outcome(self) -> str: ...
+
+
+class GatewayRequestRepository(Protocol):
+    """Conduit's `GatewayRequestSink`: appends one row per request (runs as `utinix_api`).
+
+    Rows are append-only. A naive `started_at` raises `ValueError` before any query; storage
+    errors raise, and Conduit decides what to do (it logs and keeps serving).
+    """
+
+    async def write(self, record: GatewayRequestRow) -> None: ...
+
+
+AuditOutcome = Literal["success", "denied", "failure"]
+ActorKind = Literal["user", "service", "system"]
+DetailValue = str | int | bool | None
+_DETAIL_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_DETAIL_TEXT = re.compile(r"^[A-Za-z0-9_.:/-]{0,120}$")  # codes and ids: no spaces, no prose
+# The same shapes as the CHECK constraints in the audit database, so the fake rejects what it does.
+_ACTION = re.compile(r"^[a-z][a-z0-9_.]{1,79}$")
+_OBJECT_TYPE = re.compile(r"^[a-z][a-z0-9_.]{1,63}$")
+_ACTOR_HMAC = re.compile(r"^[A-Za-z0-9_=+/-]{16,128}$")
+
+
+def _check_actor(actor_hmac: str | None) -> None:
+    if actor_hmac is not None and not _ACTOR_HMAC.match(actor_hmac):
+        raise ValueError("actor_hmac must be a keyed hash (16-128 URL-safe characters)")
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEvent:
+    """One audit event (AD-MO-05). Codes, ids and HMACs only: never content (I-1).
+
+    `details` values must be short codes, ids, numbers or booleans; a string with spaces is
+    rejected, because prose in an audit row is how user text leaks into a 180-day store.
+    """
+
+    org_id: UUID
+    action: str
+    object_type: str
+    outcome: AuditOutcome
+    actor_kind: ActorKind
+    actor_hmac: str | None = None
+    object_id: str | None = None
+    request_id: UUID | None = None
+    at: datetime | None = None  # when it happened; None = now
+    details: Mapping[str, DetailValue] = field(default_factory=dict[str, DetailValue])
+
+    def __post_init__(self) -> None:
+        if (self.actor_kind == "user") != (self.actor_hmac is not None):
+            raise ValueError("actor_hmac is required for users and only for users")
+        _check_actor(self.actor_hmac)
+        if not _ACTION.match(self.action):
+            raise ValueError("action must be a dotted code, e.g. change_request.applied")
+        if not _OBJECT_TYPE.match(self.object_type):
+            raise ValueError("object_type must be a dotted code")
+        if self.object_id is not None and len(self.object_id) > 200:
+            raise ValueError("object_id is longer than 200 characters")
+        if self.at is not None:
+            require_aware(self.at)
+        for key, value in self.details.items():
+            if not _DETAIL_KEY.match(key):
+                raise ValueError(f"bad audit detail key: {key!r}")
+            if isinstance(value, str) and not _DETAIL_TEXT.match(value):
+                raise ValueError(f"audit detail {key!r} must be a code or id, not text")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """One agent tool call (CO-10). The arguments are stored only as their SHA-256."""
+
+    org_id: UUID
+    run_id: UUID
+    tool: str
+    args_sha256: str
+    outcome: Literal["success", "denied", "failure", "timeout"]
+    latency_ms: int
+    actor_hmac: str | None = None
+    at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[0-9a-f]{64}", self.args_sha256):
+            raise ValueError("args_sha256 must be a lowercase hex SHA-256")
+        if not _ACTION.match(self.tool):
+            raise ValueError("tool must be a dotted code, e.g. search.docs")
+        if self.latency_ms < 0:
+            raise ValueError("latency_ms must not be negative")
+        _check_actor(self.actor_hmac)
+        if self.at is not None:
+            require_aware(self.at)
+
+
+class AuditRepository(Protocol):
+    """Appends to the `utinix_audit` database as `utinix_audit_writer`. Errors raise.
+
+    Events are hash-chained per org by the database; callers cannot set the chain fields.
+    """
+
+    async def record(self, event: AuditEvent) -> None: ...
+
+    async def record_tool_call(self, call: ToolCall) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Requester:
+    """Whose chats these are. Built by Keystone from the verified session only (I-2)."""
+
+    org_id: UUID
+    user_id: UUID
+
+
+def require_masked(value: object, what: str) -> None:
+    """Only `MaskedText` may be stored (I-6); a plain `str` is refused even from untyped code."""
+    if not isinstance(value, MaskedText):
+        raise TypeError(
+            f"{what} must be MaskedText (masked at ingress), not {type(value).__name__}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatSummary:
+    id: UUID
+    title: MaskedText | None
+    pinned: bool
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRef:
+    """A message's key: messages are partitioned by month, so the time is part of it."""
+
+    id: UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class NewCitation:
+    """A verified quote (CH-32). `quote` is document text, not user text."""
+
+    chunk_id: UUID
+    document_version_id: UUID
+    quote: str
+    clause_id: UUID | None = None
+
+
+RefusalReason = Literal[
+    "not_found", "out_of_scope", "other_person_data", "blocked_input", "unsafe_output",
+    "no_permission",
+]  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantReply:
+    status: Literal["answered", "refused", "error"]
+    text: MaskedText | None = None
+    refusal_reason: RefusalReason | None = None
+    citations: Sequence[NewCitation] = ()
+    model: str | None = None
+    latency_ms: int | None = None
+    first_token_ms: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.text is not None:
+            require_masked(self.text, "reply text")
+        if (self.status == "refused") != (self.refusal_reason is not None):
+            raise ValueError("a refusal needs a reason, and only a refusal has one (I-4)")
+
+
+@dataclass(frozen=True, slots=True)
+class StoredMessage:
+    ref: MessageRef
+    role: Literal["user", "assistant"]
+    text: MaskedText | None
+    status: str | None
+    refusal_reason: str | None
+    citations: tuple[NewCitation, ...]
+
+
+class ChatRepository(Protocol):
+    """A user's own chats (CH-17/18/19). Runs as `utinix_api`; RLS keeps each user to their rows.
+
+    Unknown or other people's chats behave as missing: `False`, `[]` or `LookupError`.
+    """
+
+    async def create(self, who: Requester, title: MaskedText | None = None) -> UUID: ...
+
+    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]: ...
+
+    async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool: ...
+
+    async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool: ...
+
+    async def delete(self, who: Requester, chat_id: UUID) -> bool: ...
+
+
+class MessageRepository(Protocol):
+    """Messages, citations and thumbs (CH-25/26/32). Text is `MaskedText` only (I-6).
+
+    Messages are append-only. An assistant reply and its citations are written in one transaction.
+    """
+
+    async def add_user_message(
+        self, who: Requester, chat_id: UUID, text: MaskedText, request_id: UUID | None = None
+    ) -> MessageRef: ...
+
+    async def add_reply(
+        self, who: Requester, chat_id: UUID, reply: AssistantReply, request_id: UUID | None = None
+    ) -> MessageRef: ...
+
+    async def history(
+        self, who: Requester, chat_id: UUID, limit: int = 200
+    ) -> list[StoredMessage]: ...
+
+    async def rate(
+        self,
+        who: Requester,
+        message: MessageRef,
+        rating: Literal["up", "down"],
+        reason: str | None = None,
+        comment: MaskedText | None = None,
+    ) -> None: ...
+
+
+# Ingestion for Lens: the job queue, uploaded objects and knowledge intake.
+
+IngestionStatus = Literal["queued", "running", "failed", "done", "quarantined"]
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+MIME = re.compile(r"^[a-z]+/[a-z0-9.+-]+$")
+PrivacyClass = Literal["PUB", "ORG", "PER", "CPI", "RST"]
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionRef:
+    """A knowledge collection and who may read what is published into it (I-5)."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    audience: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class NewIngestionJob:
+    """An accepted ingestion, before a worker claims it. No filename: `source_ext` only."""
+
+    collection_id: UUID
+    object_id: UUID
+    idempotency_key: str
+    request_fingerprint: str
+    doc_family_id: str | None = None
+    source_ext: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    max_attempts: int = 3
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionJobRow:
+    """One row of `knowledge.ingestion_job`, as the queue reports it."""
+
+    id: UUID
+    collection_id: UUID | None
+    object_id: UUID
+    status: IngestionStatus
+    attempts: int
+    idempotency_key: str | None = None
+    request_fingerprint: str | None = None
+    doc_family_id: str | None = None
+    source_ext: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    error_code: str | None = None
+    failure_detail: str | None = None
+    failure_retryable: bool | None = None
+    chunk_count: int | None = None
+    document_id: UUID | None = None
+    document_version_id: UUID | None = None
+
+
+class IngestionQueue(Protocol):
+    """The ingestion queue of one organisation.
+
+    The API creates and reads jobs (`utinix_api`, as a knowledge owner); the worker claims and
+    finishes them (`utinix_worker`). Finishing checks the claim: a job reaped from a lost worker
+    and handed on cannot be finished twice.
+    """
+
+    async def create(self, job: NewIngestionJob) -> IngestionJobRow:
+        """Insert a queued job, or return the job already holding this idempotency key."""
+        ...
+
+    async def get(self, job_id: UUID) -> IngestionJobRow | None: ...
+    async def find_by_key(self, idempotency_key: str) -> IngestionJobRow | None: ...
+    async def claim(self, worker: str) -> IngestionJobRow | None: ...
+
+    async def heartbeat(self, job_id: UUID, worker: str) -> bool:
+        """Keep a claimed job from being reaped. False: the claim was lost."""
+        ...
+
+    async def complete(
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        chunk_count: int,
+        document_id: UUID | None,
+        version_id: UUID | None,
+    ) -> bool: ...
+
+    async def fail(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> IngestionStatus | None:
+        """Retry later with backoff (`queued`) or give up (`failed`). None: not this worker's."""
+        ...
+
+    async def quarantine(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> bool: ...
+
+    async def quarantined(self, limit: int) -> list[IngestionJobRow]:
+        """Jobs a human must look at, newest first: quarantined, or out of retries."""
+        ...
+
+    async def reap(self, stale_after: timedelta) -> int:
+        """Hand jobs held by a worker that stopped heartbeating back to the queue."""
+        ...
+
+
+class ObjectStore(Protocol):
+    """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
+
+    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
+        """Store bytes once per organisation and content; the same bytes return the same id."""
+        ...
+
+    async def get(self, object_id: UUID) -> bytes:
+        """The bytes, checked against their recorded sha256. LookupError when unknown."""
+        ...
+
+
+ScanVerdict = Literal["clean", "blocked"]
+CleanBucket = Literal["ut-documents", "ut-derived", "ut-user-files", "ut-artifacts"]
+LINK_SECONDS_MAX = 300  # ADR 0014: a download link lives at most 5 minutes
+
+
+class ObjectLifecycle(Protocol):
+    """What happens to an object after upload (ADR 0014). Same store as `ObjectStore`; what a
+    caller may do comes from its database role and request-context roles, not from this API:
+
+    - `record_verdict`: the scan job (`utinix_worker` with the `scanner` role).
+    - `release`: retention and deletion jobs (`utinix_worker`).
+    - `set_legal_hold`: a security admin (`utinix_api` with `security_admin`).
+    - `download_link`: the API, after it has checked the caller may read the owner row.
+    """
+
+    async def record_verdict(
+        self, object_id: UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+    ) -> None:
+        """Clean: copy to `move_to` and leave quarantine. Blocked: stays in quarantine. Final."""
+        ...
+
+    async def release(self, object_id: UUID) -> bool:
+        """This row stops using the bytes. Deletes the bytes only when no row in any org still
+        uses or holds them; returns whether it did. `PermissionError` under a legal hold."""
+        ...
+
+    async def set_legal_hold(self, object_id: UUID, held: bool) -> None: ...
+
+    async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
+        """A short-lived link for clean `PUB` or `ORG` objects only. `None`: stream it instead
+        (personal, consumer or restricted data, not yet clean, or a store without links)."""
+        ...
+
+
+class ManagedObjectStore(ObjectStore, ObjectLifecycle, Protocol):
+    """An object store that also runs the lifecycle (the SeaweedFS and local adapters)."""
+
+
+class KnowledgeIntake(Protocol):
+    """What an ingester needs beside `ChunkRepository` (runs as `utinix_worker`)."""
+
+    async def collection(self, ref: str) -> CollectionRef | None:
+        """A collection by id or by exact name."""
+        ...
+
+    async def family_document(self, collection_id: UUID, family: str, title: str) -> UUID:
+        """The document a family's versions belong to, created on first use."""
+        ...
+
+    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
+        """Whether the family's current version was built from exactly this content."""
+        ...
+
+
+def check_new_job(job: NewIngestionJob) -> None:
+    """Shared by the Postgres queue and its fake, so both refuse the same input."""
+    if not 1 <= len(job.idempotency_key) <= 255:  # the column's limit
+        raise ValueError("idempotency_key must be 1 to 255 characters")
+    if not SHA256.fullmatch(job.request_fingerprint):
+        raise ValueError("request_fingerprint must be a sha256 hex digest")
+    if job.source_ext is not None and not re.fullmatch(r"[a-z0-9]{1,10}", job.source_ext):
+        raise ValueError("source_ext must be 1 to 10 lowercase letters or digits")
+    if not 1 <= job.max_attempts <= 20:
+        raise ValueError("max_attempts must be 1 to 20")

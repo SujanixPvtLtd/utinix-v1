@@ -14,7 +14,7 @@ from datetime import datetime
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from utinix.vault.ports import NewChunk, validate_new_chunks
+from utinix.vault.ports import SHA256, NewChunk, validate_new_chunks
 
 _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
@@ -32,8 +32,12 @@ class PostgresChunkRepository:
         document_id: uuid.UUID,
         chunks: Sequence[NewChunk],
         effective_from: datetime,
+        *,
+        sha256: str | None = None,
     ) -> uuid.UUID:
         validate_new_chunks(chunks, effective_from)
+        if sha256 is not None and not SHA256.fullmatch(sha256):
+            raise ValueError("sha256 must be a hex digest")
         version_id = uuid.uuid4()
         async with self._engine.begin() as conn:
             await conn.execute(
@@ -70,11 +74,17 @@ class PostgresChunkRepository:
             await conn.execute(
                 text(
                     "INSERT INTO knowledge.document_version (id, org_id, document_id, "
-                    "version_no, status, valid) SELECT :v, :o, :d, coalesce(max(version_no), 0)"
-                    " + 1, 'effective', tstzrange(:t, NULL) FROM knowledge.document_version "
-                    "WHERE document_id = :d"
+                    "version_no, status, valid, sha256) SELECT :v, :o, :d, "
+                    "coalesce(max(version_no), 0) + 1, 'effective', tstzrange(:t, NULL), :sha "
+                    "FROM knowledge.document_version WHERE document_id = :d"
                 ),
-                {"v": version_id, "o": org_id, "d": document_id, "t": effective_from},
+                {
+                    "v": version_id,
+                    "o": org_id,
+                    "d": document_id,
+                    "t": effective_from,
+                    "sha": sha256,
+                },
             )
             clauses: dict[str, uuid.UUID] = {}
             for key in dict.fromkeys(c.clause_key for c in chunks if c.clause_key):
