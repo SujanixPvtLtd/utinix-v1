@@ -1,0 +1,279 @@
+"""Ports and types Shield offers: ``Masker`` at ingress (CH-33, I-6), checks that return a
+``Verdict``, and a ``DecisionSink`` for the decision log (AD-SF-11, no user text: I-1).
+
+Every port has a fake in ``fakes.py`` with production semantics.
+
+Owner: Shield + Proof (Kartick).
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal, Protocol, runtime_checkable
+
+from utinix.contracts.text import MaskedText
+
+
+class IdentifierKind(StrEnum):
+    """Identifiers Tier-0 masks at ingress (plan 03, section 4.4 step 2)."""
+
+    AADHAAR = "aadhaar"
+    PHONE = "phone"
+    CONSUMER_NUMBER = "consumer_number"
+    PAN = "pan"
+    BANK_ACCOUNT = "bank_account"
+    LONG_NUMBER = "long_number"  # 19+ digits, masked so no identifier can hide inside
+
+
+@dataclass(frozen=True, slots=True)
+class MaskReport:
+    """Masked text plus how many identifiers of each kind were masked.
+
+    Counts carry no content, so they may go to the decision log and traces (I-1). No original
+    value or reverse map is kept, so nothing can be unmasked (I-6).
+    """
+
+    text: MaskedText
+    counts: Mapping[IdentifierKind, int]
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+
+@runtime_checkable
+class Masker(Protocol):
+    """Masks every Tier-0 identifier before the text is stored, embedded, logged or sent on."""
+
+    def mask(self, text: str) -> MaskedText: ...
+
+
+class Stage(StrEnum):
+    """Where a check runs on the request path (plan 03, section 4.4)."""
+
+    INPUT = "input"
+    OUTPUT = "output"
+    TOOL_OUTPUT = "tool_output"
+
+
+class Outcome(StrEnum):
+    """What a rail asks for, mildest first. A verdict takes the strongest enforced outcome."""
+
+    PASS = "pass"  # noqa: S105 - an outcome name, not a password
+    REDACT = "redact"
+    FLAG = "flag"
+    RETRY = "retry"
+    HANDOVER = "handover"
+    BLOCK = "block"
+
+    @property
+    def rank(self) -> int:
+        return list(Outcome).index(self)
+
+
+class RailMode(StrEnum):
+    """OFF skips a rail; SHADOW records it without effect; ENFORCE applies it. Rails start in
+    SHADOW and enforce only after a week at <= 1% benign false flags (plan 03, section 10.4)."""
+
+    OFF = "off"
+    SHADOW = "shadow"
+    ENFORCE = "enforce"
+
+
+@dataclass(frozen=True, slots=True)
+class CheckContext:
+    """What a check is for. Identity stays with Keystone (I-2); only ids travel here."""
+
+    request_id: str
+    assistant_id: str
+    language: str | None = None
+    conversation_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RailResult:
+    """One rail's finding. ``reason`` is a constant code, never user text (I-1)."""
+
+    rail: str
+    rule_version: str
+    outcome: Outcome
+    reason: str
+    score: float | None = None
+    mode: RailMode = RailMode.SHADOW
+    latency_ms: float = 0.0
+    text: str | None = field(default=None, repr=False)  # rewritten text for REDACT
+    refusal: str | None = field(default=None, repr=False)  # message to show for BLOCK
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    """The result of one check. ``outcome`` counts enforced rails only."""
+
+    stage: Stage
+    outcome: Outcome
+    results: tuple[RailResult, ...]
+    text: str | None = field(default=None, repr=False)
+    refusal: str | None = field(default=None, repr=False)
+    language: str | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return self.outcome is Outcome.BLOCK
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionRecord:
+    """One row of the decision log (AD-SF-11): ids, codes and numbers only (I-1)."""
+
+    at: datetime
+    request_id: str
+    assistant_id: str
+    stage: Stage
+    rail: str
+    rule_version: str
+    mode: RailMode
+    outcome: Outcome
+    reason: str
+    score: float | None
+    latency_ms: float
+
+
+@dataclass(frozen=True, slots=True)
+class InputRequest:
+    """An input check runs on the masked user message only (I-6)."""
+
+    context: CheckContext
+    text: MaskedText
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageGuess:
+    """BCP 47 code ("bn", "hi-Latn"), confidence 0-1 and which identifier said so."""
+
+    code: str
+    confidence: float
+    source: str
+
+
+class LanguageIdentifier(Protocol):
+    """Names the language and script of a message (IndicLID, served outside Shield)."""
+
+    async def identify(self, text: str) -> LanguageGuess: ...
+
+
+class TextScorer(Protocol):
+    """Scores text 0-1 for one risk (Prompt Guard 2, HAP-38M, ...), served by Cortex.
+
+    Raises ``RailUnavailable`` when the model cannot answer.
+    """
+
+    async def score(self, text: str) -> float: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TopicJudgement:
+    """A topic judge's answer: ``topic_id`` is one of the ids it was given, or None."""
+
+    verdict: Literal["allowed", "blocked", "off_topic", "unclear"]
+    topic_id: str | None = None
+
+
+class TopicJudge(Protocol):
+    """Classifies a question against an assistant's topic list (a small LLM served by Cortex)."""
+
+    async def judge(
+        self, instructions: str, question: str, topic_ids: Sequence[str]
+    ) -> TopicJudgement: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """A retrieved passage the answer may rely on. ``current`` is False for a superseded version."""
+
+    doc_id: str
+    text: str = field(repr=False)
+    current: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class OutputRequest:
+    """An output check: the model's answer to a masked question, before it is shown."""
+
+    context: CheckContext
+    question: MaskedText
+    answer: str = field(repr=False)
+    output_format: Literal["text", "json", "sms"] = "text"
+    required_keys: tuple[str, ...] = ()
+    attempt: int = 1
+    max_attempts: int = 2
+    sources: tuple[Source, ...] | None = None  # None: no retrieval was used for this answer
+
+    @property
+    def final_attempt(self) -> bool:
+        return self.attempt >= self.max_attempts
+
+
+class ClaimVerifier(Protocol):
+    """How well ``evidence`` supports ``claim``, from 0 to 1 (MiniCheck or Granite Guardian)."""
+
+    async def support(self, claim: str, evidence: Sequence[str]) -> float: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Passage:
+    """A retrieved passage or tool result, before the model sees it."""
+
+    doc_id: str
+    collection: str
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutputRequest:
+    context: CheckContext
+    passages: tuple[Passage, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PassageScan:
+    """One verdict per passage, in order, and the passages to give the model: blocked ones are
+    dropped and the rest carry their cleaned text."""
+
+    verdicts: tuple[Verdict, ...]
+    kept: tuple[Passage, ...] = field(repr=False)
+
+
+class ConversationState(Protocol):
+    """Failed turns per conversation, kept by the conversation store, not by Shield."""
+
+    async def failures(self, conversation_id: str) -> int: ...
+
+    async def record(self, conversation_id: str, *, failed: bool) -> None:
+        """Count a failed turn, or reset the count after a good one."""
+        ...
+
+
+class ScanTarget(Protocol):
+    """One store for the seeded-identifier scan. Adapters live with the store's owner."""
+
+    @property
+    def name(self) -> str: ...
+
+    def chunks(self) -> AsyncIterator[str]: ...
+
+
+class RailUnavailable(Exception):
+    """Raised by a scorer adapter when its model cannot answer. The rail's fail mode decides."""
+
+
+class DecisionSink(Protocol):
+    """Stores decision records (AD-SF-11). Vault implements it."""
+
+    async def record(self, records: Sequence[DecisionRecord]) -> None: ...
+
+
+class Clock(Protocol):
+    def now(self) -> datetime: ...

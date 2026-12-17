@@ -6,7 +6,7 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -19,10 +19,10 @@ from utinix.vault.internal.conversations import (
 )
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
 from utinix.vault.internal.ingestion import (
-    LocalObjectStore,
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.ports import (
     AuditRepository,
@@ -31,6 +31,7 @@ from utinix.vault.ports import (
     GatewayRequestRepository,
     IngestionQueue,
     KnowledgeIntake,
+    ManagedObjectStore,
     MessageRepository,
     ObjectStore,
     RetrievalPort,
@@ -103,3 +104,46 @@ def create_object_store(engine: AsyncEngine, org_id: uuid.UUID, root: Path) -> O
     `utinix_api` and `utinix_worker`.
     """
     return LocalObjectStore(engine, org_id, root)
+
+
+def create_s3_object_store(  # noqa: PLR0913 - connection settings plus the caller's roles
+    engine: AsyncEngine,
+    org_id: uuid.UUID,
+    *,
+    endpoint_url: str,
+    access_key: str,
+    secret_key: str,
+    roles: Sequence[str] = (),
+) -> ManagedObjectStore:
+    """Uploads in SeaweedFS (S3 API), recorded in `storage.stored_object` (ADR 0014).
+
+    `roles` are request-context roles: `scanner` for the scan job, `security_admin` for legal
+    holds. They only work together with the database login that allows them."""
+    client = s3_client(endpoint_url, access_key, secret_key)
+    return S3ObjectStore(engine, org_id, client, roles)
+
+
+def create_object_store_from_env(
+    engine: AsyncEngine,
+    org_id: uuid.UUID,
+    env: Mapping[str, str],
+    default_root: Path,
+    roles: Sequence[str] = (),
+) -> ManagedObjectStore:
+    """SeaweedFS when `UTINIX_S3_ENDPOINT` is set (with `UTINIX_S3_ACCESS_KEY` and
+    `UTINIX_S3_SECRET_KEY`), otherwise the local folder. A half-set S3 config is an error,
+    never a silent fall back to local disk."""
+    endpoint = env.get("UTINIX_S3_ENDPOINT", "")
+    if not endpoint:
+        return LocalObjectStore(engine, org_id, default_root, roles)
+    access, secret = env.get("UTINIX_S3_ACCESS_KEY", ""), env.get("UTINIX_S3_SECRET_KEY", "")
+    if not access or not secret:
+        raise ValueError("UTINIX_S3_ENDPOINT is set: set UTINIX_S3_ACCESS_KEY and _SECRET_KEY")
+    return create_s3_object_store(
+        engine, org_id, endpoint_url=endpoint, access_key=access, secret_key=secret, roles=roles
+    )
+
+
+def prepare_object_buckets(*, endpoint_url: str, access_key: str, secret_key: str) -> list[str]:
+    """Create the missing `ut-*` buckets (development and tests). Returns those created."""
+    return ensure_buckets(s3_client(endpoint_url, access_key, secret_key))

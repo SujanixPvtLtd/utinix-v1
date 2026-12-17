@@ -105,7 +105,7 @@ async def run(env: Mapping[str, str]) -> None:
         queue=queue,
         intake=vault.create_knowledge_intake(engine, org_id),
         chunks=vault.create_chunk_repository(engine),
-        objects=vault.create_object_store(engine, org_id, default_object_root(env)),
+        objects=vault.create_object_store_from_env(engine, org_id, env, default_object_root(env)),
         embedder=cortex,
         manifest=Path(sources) if sources else None,
     )
