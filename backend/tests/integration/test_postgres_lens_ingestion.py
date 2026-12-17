@@ -1,0 +1,185 @@
+"""Migration 0013 and Vault's Lens adapters on real Postgres, as the API and the worker logins.
+
+The API queues (as a knowledge owner), the worker claims and finishes; row-level security keeps
+one organisation's jobs, objects and documents from another's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from utinix.vault.api import (
+    create_chunk_repository,
+    create_ingestion_queue,
+    create_knowledge_intake,
+    create_object_store,
+)
+from utinix.vault.ports import NewChunk, NewIngestionJob
+
+pytestmark = pytest.mark.integration
+
+OWNER = ("knowledge_owner",)
+DENSE = [1.0] + [0.0] * 1023
+
+
+@pytest.fixture
+def org(migrated_engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
+    """A fresh organisation with one collection readable by field staff."""
+    org_id, collection = uuid.uuid4(), uuid.uuid4()
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO knowledge.collection (id, org_id, name, privacy_class, "
+                "default_audience) VALUES (:c, :o, 'Safety', 'ORG', '{field-staff}')"
+            ),
+            {"c": collection, "o": org_id},
+        )
+    return org_id, collection
+
+
+def new_job(collection: uuid.UUID, object_id: uuid.UUID, key: str) -> NewIngestionJob:
+    return NewIngestionJob(
+        collection_id=collection,
+        object_id=object_id,
+        idempotency_key=key,
+        request_fingerprint=hashlib.sha256(key.encode()).hexdigest(),
+        doc_family_id="pole-rules",
+        source_ext="md",
+        max_attempts=4,
+    )
+
+
+async def test_queue_claim_complete_and_replay(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, collection = org
+    objects = create_object_store(api_engine, org_id, tmp_path)
+    object_id = await objects.put(b"# Rules\n", mime="text/markdown", privacy_class="ORG")
+    api_queue = create_ingestion_queue(api_engine, org_id, OWNER)
+
+    first = await api_queue.create(new_job(collection, object_id, "key-1"))
+    replay = await api_queue.create(new_job(collection, object_id, "key-1"))
+    assert (first.status, replay.id) == ("queued", first.id)
+    assert first.document_id is None
+    assert first.collection_id == collection
+
+    worker = create_ingestion_queue(worker_engine, org_id)
+    claimed = await worker.claim("w1")
+    assert claimed is not None
+    assert (claimed.id, claimed.attempts) == (first.id, 1)
+    assert await worker.heartbeat(first.id, "w1")
+    assert not await worker.complete(
+        first.id, "w2", chunk_count=1, document_id=None, version_id=None
+    ), "only the claiming worker may finish a job"
+
+    intake = create_knowledge_intake(worker_engine, org_id)
+    document = await intake.family_document(collection, "pole-rules", "Rules")
+    assert await intake.family_document(collection, "pole-rules", "Rules v2") == document
+    sha = hashlib.sha256(b"masked text").hexdigest()
+    version = await create_chunk_repository(worker_engine).publish_version(
+        org_id,
+        document,
+        [NewChunk("Rules", DENSE, frozenset({"field-staff"}))],
+        datetime.now(UTC) - timedelta(seconds=1),
+        sha256=sha,
+    )
+    assert await intake.has_content(collection, "pole-rules", sha)
+    assert not await intake.has_content(collection, "other-family", sha)
+    assert await worker.complete(
+        first.id, "w1", chunk_count=1, document_id=document, version_id=version
+    )
+    done = await api_queue.get(first.id)
+    assert done is not None
+    assert (done.status, done.document_id, done.document_version_id) == (
+        "done",
+        document,
+        version,
+    )
+    assert await objects.get(object_id) == b"# Rules\n"
+
+
+async def test_retryable_failures_then_quarantine(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, collection = org
+    object_id = await create_object_store(api_engine, org_id, tmp_path).put(
+        b"x", mime="text/plain", privacy_class="ORG"
+    )
+    api_queue = create_ingestion_queue(api_engine, org_id, OWNER)
+    job = await api_queue.create(new_job(collection, object_id, "key-2"))
+    worker = create_ingestion_queue(worker_engine, org_id)
+
+    assert await worker.claim("w1") is not None
+    status = await worker.fail(job.id, "w1", error_code="dependency_unavailable", detail="embed")
+    assert status == "queued"
+    with migrated_engine.begin() as conn:  # skip the backoff
+        conn.execute(
+            text("UPDATE knowledge.ingestion_job SET run_after = now() WHERE id = :j"),
+            {"j": job.id},
+        )
+    assert await worker.claim("w1") is not None
+    assert await worker.quarantine(job.id, "w1", error_code="corrupt", detail="bad_zip")
+    held = await api_queue.quarantined(10)
+    assert [(j.id, j.status, j.failure_detail, j.failure_retryable) for j in held] == [
+        (job.id, "quarantined", "bad_zip", False)
+    ]
+
+
+async def test_another_organisation_sees_nothing(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, collection = org
+    object_id = await create_object_store(api_engine, org_id, tmp_path).put(
+        b"secret", mime="text/plain", privacy_class="ORG"
+    )
+    job = await create_ingestion_queue(api_engine, org_id, OWNER).create(
+        new_job(collection, object_id, "key-3")
+    )
+    stranger = uuid.uuid4()
+    assert await create_ingestion_queue(api_engine, stranger, OWNER).get(job.id) is None
+    assert await create_ingestion_queue(worker_engine, stranger).claim("w9") is None
+    assert await create_knowledge_intake(worker_engine, stranger).collection("Safety") is None
+    with pytest.raises(LookupError):
+        await create_object_store(api_engine, stranger, tmp_path).get(object_id)
+
+
+async def test_ordinary_staff_cannot_queue(
+    api_engine: AsyncEngine, org: tuple[uuid.UUID, uuid.UUID], tmp_path: Path
+) -> None:
+    org_id, collection = org
+    object_id = await create_object_store(api_engine, org_id, tmp_path).put(
+        b"y", mime="text/plain", privacy_class="ORG"
+    )
+    staff = create_ingestion_queue(api_engine, org_id, ())
+    with pytest.raises(Exception, match="row-level security"):
+        await staff.create(new_job(collection, object_id, "key-4"))
+
+
+async def test_tampered_bytes_are_refused(
+    api_engine: AsyncEngine, org: tuple[uuid.UUID, uuid.UUID], tmp_path: Path
+) -> None:
+    org_id, _ = org
+    store = create_object_store(api_engine, org_id, tmp_path)
+    object_id = await store.put(b"original", mime="text/plain", privacy_class="ORG")
+    assert await store.put(b"original", mime="text/plain", privacy_class="ORG") == object_id
+    digest = hashlib.sha256(b"original").hexdigest()
+    (tmp_path / f"sha256/{digest[:2]}/{digest[2:4]}/{digest}").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="sha256"):
+        await store.get(object_id)
