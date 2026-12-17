@@ -20,6 +20,7 @@ interface ScriptStep {
 }
 
 interface SendBody {
+  content?: string;
   text?: string;
   research?: boolean;
 }
@@ -59,7 +60,7 @@ const blocksFor = (text: string): Block[] => {
 const tokens = (text: string): string[] => text.split(/(?<=\s)/);
 
 const buildScript = (messageId: string, body: SendBody): ScriptStep[] => {
-  const text = body.text ?? "";
+  const text = body.content ?? body.text ?? "";
   const steps: ScriptStep[] = [];
   let seq = 0;
   const push = (event: string, data: Record<string, unknown>, delayMs: number): void => {
