@@ -742,6 +742,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
 
 export default ChatProvider;
 
+// Exposed for unit tests only.
+export { reducer as chatReducer, initial as initialChatState };
+
 export const useChat = (): ChatCtx => {
   const v = useContext(Ctx);
   if (!v) throw new Error("useChat must be used within ChatProvider");
