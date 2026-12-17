@@ -1,58 +1,86 @@
-# Converse chat (`web/chat`)
+# @utinix/chat
 
-Owner: **Ajith** · Team: `@SujanixPvtLtd/converse-chat` · Co-owns `web/shared/` and `web/design/` with Joel
+Staff chat SPA — React 19 + Vite + MUI 9. Owned by the Converse chat team
+(`@SujanixPvtLtd/converse-chat`).
 
-The staff chat app: sign in, ask, watch the cited answer stream in, open the source clause.
-Static React 19 + Vite bundle; no Node server in production.
+> **Scaffold status:** this app follows [ADR 0019](../../docs/adr/0019-chat-scaffold-aurora-mui.md).
+> Non-P0 surfaces (projects, artifacts, assistants beyond gallery, agents, knowledge,
+> tasks, connectors, scheduled) are currently backed by MSW mocks under the
+> `VITE_FEATURE_MOCK=1` flag — the ADR waives DNR-06 for this scaffold PR only.
 
-## Where you work
+## Run
 
-- `web/chat/` (yours), `web/shared/` (SSE client, block renderers, generated API client), `web/design/` (tokens).
-- Never: backend code, hand-written `fetch` to `/api`, `localStorage`/`sessionStorage`, `dangerouslySetInnerHTML`.
+```bash
+pnpm install
+pnpm --filter @utinix/chat dev   # http://localhost:5173
+```
 
-## What you consume
+In dev, MSW intercepts `/api/*`. To proxy to the Prism mock of the OpenAPI contract
+instead, start Prism (`make mock-api` from the repo root) and set
+`VITE_FEATURE_MOCK=0` in `.env.development`.
 
-| From | What | Until it lands |
+## Structure (follows Aurora Vite v2.3.0, adapted)
+
+```
+src/
+  main.tsx          # mounts providers in order, bootstraps MSW
+  App.tsx           # auth tree + outlet
+  config.ts         # brand tokens, feature flags, initial config
+  providers/        # Settings, Theme, Auth, Chat, Notistack, Breakpoints, SettingsPanel
+  routes/           # paths.ts, sitemap.ts, router.tsx — one source of truth for nav
+  layouts/          # main-layout with rail, section panel, topbar
+  pages/            # one file (or folder) per route leaf
+  components/
+    sections/       # feature-scoped views (chat, projects, artifacts, …)
+    common/         # Rail, SectionPanel, Topbar, DensityCard, …
+    blocks/         # typed renderers for every block_type in contracts/blocks
+    base/           # Iconify, SimpleBar, Avatar, EmptyState, …
+  services/
+    axios/          # withCredentials; no Authorization header (BFF cookie, I-3)
+    swr/            # fetcher, hooks per area
+    api/            # per-area endpoint modules (temporary; replaced by generated client)
+  mocks/
+    handlers/       # MSW route handlers mirroring OpenAPI
+    seed/           # per-area seed fixtures (ported from utinix-mockups/utinix-chat)
+    start.ts        # loads worker only when VITE_FEATURE_MOCK=1
+  data/             # shared seed data (users, workspaces, models, styles)
+  theme/            # MUI theme factory + per-component overrides + utinix palette
+  lib/              # pure helpers (date, text, highlight, …)
+  hooks/            # useSettings, useAuth, useChat, useRail, …
+  types/            # app-wide TS types
+```
+
+## Rules
+
+- No `localStorage` / `sessionStorage` (ESLint-enforced, I-3). UI prefs go through
+  `/me/appearance`. We cache them in `SettingsProvider` state only.
+- No `dangerouslySetInnerHTML` (ESLint-enforced). The mockup's HTML-string blocks
+  are parsed into typed React trees by `components/blocks/`.
+- Every generated route is accessible: keyboard flow + axe clean.
+- Noto Sans is self-hosted via `@utinix/design/tokens.css` (DNR-103).
+
+## Two parallel chat subsystems (scaffold-only duplication)
+
+During the scaffold pass we produced two chat renderers; the router wires in the
+minimal REST version. Both coexist and compile in this PR; the Converse chat team
+will pick one and delete the other in the P0 cleanup PR.
+
+| | Minimal (router active) | Rich (opt-in) |
 |---|---|---|
-| `contracts/openapi/chat.yaml` (Weave) | `/api/v1` endpoints | Prism mock: `make mock-api` |
-| `contracts/sse/events.schema.json` (Weave) | 12 SSE events, resume by `Last-Event-ID` | Replay recorded event files |
-| `contracts/blocks/` (Weave) | 29 block types; unknown → safe fallback | P0 set: paragraph, list, source chips, notice, status |
-| Keystone (Rajesh) | BFF session cookie; SSO redirect | Mock 401 → redirect to `/login` |
+| Composer | `components/chat/Composer.tsx` | `components/sections/chat/Composer.tsx` |
+| Conversation | `pages/chat/ChatPage.tsx` | `pages/ConversationPage.tsx` via `layouts/ChatLayout.tsx` |
+| Block renderer | `components/chat/BlockRenderer.tsx` (12 types) | `components/blocks/BlockRenderer.tsx` (29 types) |
+| Transport | REST (`messagesApi.send`) | SSE (`sendMessage` with `openSse`) |
+| State | SWR revalidate | `ChatProvider` reducer |
 
-## P0 scope (47 chat features, plan 03 §7.1)
+To flip the router, change `pages/chat/ChatPage` → `pages/ConversationPage` and
+`pages/chat/NewChatPage` → `pages/HomePage` in `src/routes/router.tsx`, add
+`ChatProvider` + `SettingsPanelProvider` to `main.tsx`, and wrap the
+`/chat/:id` route in `layouts/ChatLayout`.
 
-- **Shell:** SH-01, 02, 03, 05, 06, 08, 12, 13, 24, 25, 31, 32, 33, 34, 36, 37, 39
-- **Chat:** CH-01 Composer, CH-02 Send/Stop, CH-17, CH-18, CH-19 Streaming (L), CH-20 Stop, CH-25/26 Feedback, CH-35, CH-51
-- **Rendering:** MR-01, 02, 03, 05, 06, 13 Source chips, 14 Source drawer, 30, 35, 37 Unknown-block fallback, 38 Multilingual
-- **Other:** ST-29 Privacy callout; the UI side of EX-01, EX-07, EX-19
+## API handoff
 
-## P0 build order
-
-| Day | Build |
-|---|---|
-| 1 | Design tokens frozen; app shell (SH-01/02/24) |
-| 2 | SSO sign-in/out (SH-13), account menu |
-| 3 | Composer, send/stop, new chat (CH-01/02/17/20) |
-| 4 | SSE client with `Last-Event-ID` resume; streaming (CH-19) |
-| 5 | Message frame, paragraphs, lists, steps (MR-01..06) |
-| 6 | Source chips and drawer (MR-13/14), notices (MR-30/35/37) |
-| 7 | Feedback (CH-25/26), privacy callout (ST-29) |
-| 8 | Chat list, not-found, relative time (CH-35/51) |
-| 9 | axe pass; self-hosted Noto fonts |
-| 10 | Demo |
-
-## Invariants you enforce
-
-I-3 (no web storage for tokens or data; ESLint blocks it), I-4 (citations only from `citation` events),
-model HTML never rendered, hidden-not-mocked capabilities (DNR-06), no Google Fonts (DNR-103).
-
-## Done for P0
-
-Demo script steps 4–9 run in the browser: EX-01 cites C-17/2025 in the drawer; EX-07 shows "won't guess";
-EX-19 shows masked values; Stop ends within 1 s; reload mid-stream resumes. axe: zero serious violations.
-
-## First tasks
-
-1. Open issues for SH-01, SH-13, CH-19 from the feature template.
-2. Agree the P0 block schemas with Madhan (contract PR to `contracts/blocks/`).
-3. Generate the TS client into `web/shared/src/api/generated/` (with Joel) and wire the Prism mock.
+See [`docs/plans/04-chat-api-inventory.md`](../../docs/plans/04-chat-api-inventory.md)
+for the full endpoint list the Weave team is implementing against, and
+[`contracts/openapi/chat.yaml`](../../contracts/openapi/chat.yaml) for the formal
+binding (both land in the same PR as this scaffold).

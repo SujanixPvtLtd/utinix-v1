@@ -17,7 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 if TYPE_CHECKING:
     from utinix.weave.internal.events import WeaveEvent
-    from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
+    from utinix.weave.ports import (
+        AuditSink,
+        Clock,
+        Generator,
+        LaneClassifier,
+        QuoteVerifier,
+        Retriever,
+    )
 
 
 class RefusalType(StrEnum):
@@ -203,6 +210,10 @@ class ChatAnswerRequest:
     loop is on, doubles as the agent ``run_id`` (design C7). Identity
     fields come from the verified session (I-2); ``collections`` is the
     workspace scope the retrieval SQL filters on (I-5).
+
+    ``actor_hmac`` is Keystone's URL-safe HMAC over the user id — the only
+    identifier the audit sink ever sees (I-1). The FSM passes it opaque;
+    the sink turns it into the ``utinix_audit`` row's ``actor_hmac``.
     """
 
     message_id: UUID
@@ -216,6 +227,7 @@ class ChatAnswerRequest:
     deadline_s: float | None = None
     stream_thinking: bool = False
     user_hash: bytes = b""
+    actor_hmac: str = ""
     groups: frozenset[str] = field(default_factory=_empty_groups)
     collections: frozenset[str] = field(default_factory=_empty_collections)
     model_alias: str = "reason"
@@ -223,10 +235,12 @@ class ChatAnswerRequest:
 
 @dataclass(frozen=True, slots=True)
 class WeavePorts:
-    """Bundle of the five dependencies the FSM needs (design §5.6).
+    """Bundle of the dependencies the FSM needs (design §5.6).
 
     Instances are built by the composition root (``api.chat``) and passed
-    down; the FSM never constructs its own ports.
+    down; the FSM never constructs its own ports. ``audit`` writes one row
+    per FSM transition to ``utinix_audit`` (I-11); the fakes use a
+    ``FakeAuditSink`` that records calls in-memory.
     """
 
     classifier: LaneClassifier
@@ -234,6 +248,7 @@ class WeavePorts:
     generator: Generator
     verifier: QuoteVerifier
     clock: Clock
+    audit: AuditSink
 
 
 def verify_citations(
