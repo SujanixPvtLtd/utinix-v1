@@ -56,12 +56,26 @@ time the console starts and only the console's own page knows.
 | `pulse up\|down\|status\|check\|alert-test\|logs NAME` | `make pulse-*` and container logs |
 | `api start\|stop\|restart\|status\|logs` | `make dev-api` in the background |
 | `console start\|stop\|restart\|status\|open\|logs` | this page |
+| `lens start\|stop\|restart\|status\|logs` | the Lens worker: queued files become searchable chunks |
+| `lens add FILE --collection NAME [--family ID] [--wait]` | store a file and queue it (`.md`, `.txt`, `.html`, `.csv`) |
+| `lens jobs [--limit N]` | recent ingestion jobs: state, attempts, chunks, failure code |
 | `logs NAME [N]` | last N lines of any of the above |
 | `check` | lint, types, import walls, tests, memory budget, Pulse configs |
 
 `stop` only stops a process whose command line matches what it expects (`utinix-api`,
 `console.py`); anything else on the port is left alone. Logs of the API and console started
 here are in `$XDG_RUNTIME_DIR/utinix-cli/`; model logs in `$XDG_RUNTIME_DIR/utinix-forge/`.
+
+## Adding documents (Lens, dev only)
+
+`lens add` stores the file under `~/.local/share/utinix/objects` (recorded in
+`storage.stored_object`) and queues it through `POST /admin/v1/ingestions` as the dev user
+(a knowledge owner). The worker claims the job, extracts, masks identifiers, chunks, embeds with
+bge-m3 and publishes a new version of the document family. Who may read the chunks is the
+collection's `default_audience`. A file added again to the same `--family` with new content
+supersedes the old version; the same file twice is a no-op. Bad files are quarantined with a
+typed reason (`lens jobs`, `GET /admin/v1/ingestions/quarantine`). Until Shield lands, masking
+is Lens's identifier filter, and there is no PDF or Word extractor yet.
 
 ## Ports
 
