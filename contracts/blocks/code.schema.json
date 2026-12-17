@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/code.schema.json",
+  "title": "code block",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "lang"],
+  "properties": {
+    "type": { "const": "code" },
+    "lang": { "type": "string" },
+    "code": { "type": "string" },
+    "artifactId": { "type": "string", "description": "If present, UI shows a link to open the full artifact in the right panel." }
+  }
+}

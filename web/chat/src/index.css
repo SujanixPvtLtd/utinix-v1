@@ -1,0 +1,24 @@
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  font-family: var(--font-sans, "Noto Sans"), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+::selection {
+  background: #f3e2e2;
+  color: #272424;
+}
+.simplebar-scrollbar::before {
+  background: var(--color-text3, #6b6767);
+  opacity: 0.4;
+}
