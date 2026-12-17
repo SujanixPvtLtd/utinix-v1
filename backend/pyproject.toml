@@ -20,6 +20,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.36",
     "psycopg[binary]>=3.2.3",
     "alembic>=1.16",
+    "boto3>=1.40",    # Apache-2.0. Vault only: the S3 client for SeaweedFS (ADR 0014).
 ]
 
 [project.scripts]
@@ -38,6 +39,7 @@ dev = [
     "types-pyyaml>=6.0",
     "types-jsonschema>=4.23",
     "testcontainers[postgres]>=4.9",  # Apache-2.0; integration tests only
+    "types-boto3-lite[s3]>=1.40",  # MIT; type stubs for boto3, checking only
 ]
 
 [build-system]
@@ -176,7 +178,7 @@ allow_indirect_imports = true  # going through utinix.pulse is the point
 
 [[tool.importlinter.contracts]]
 id = "vault-owns-the-driver"
-name = "Only vault imports the database driver, the ORM and Alembic"
+name = "Only vault imports the database driver, the ORM, Alembic and the S3 client"
 type = "forbidden"
 source_modules = [
     "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
@@ -184,4 +186,4 @@ source_modules = [
     "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
     "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
 ]
-forbidden_modules = ["sqlalchemy", "psycopg", "alembic"]
+forbidden_modules = ["sqlalchemy", "psycopg", "alembic", "boto3", "botocore"]

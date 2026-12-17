@@ -18,12 +18,14 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    LINK_SECONDS_MAX,
     MIME,
     RRF_K,
     SHA256,
     AssistantReply,
     AuditEvent,
     ChatSummary,
+    CleanBucket,
     CollectionRef,
     GatewayRequestRow,
     IngestionJobRow,
@@ -35,6 +37,7 @@ from utinix.vault.ports import (
     Requester,
     RetrievalScope,
     RetrievedChunk,
+    ScanVerdict,
     SessionRecord,
     SignIn,
     StoredMessage,
@@ -459,10 +462,15 @@ class FakeIngestionQueue:
 
 @dataclass
 class FakeObjectStore:
-    """`ObjectStore` in memory: one id per content, bytes checked on the way out."""
+    """`ObjectStore` and `ObjectLifecycle` in memory, with the adapters' rules: one id per
+    content, bytes checked on the way out, verdicts final, holds block release, links only for
+    clean `PUB`/`ORG` objects. Role checks are the database's and are not modelled here."""
 
     objects: dict[UUID, bytes] = field(default_factory=lambda: {})
     privacy: dict[UUID, PrivacyClass] = field(default_factory=lambda: {})
+    buckets: dict[UUID, str] = field(default_factory=lambda: {})
+    status: dict[UUID, str] = field(default_factory=lambda: {})
+    holds: set[UUID] = field(default_factory=set[UUID])
 
     async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
         if not MIME.fullmatch(mime):
@@ -474,6 +482,8 @@ class FakeObjectStore:
         object_id = uuid.uuid4()
         self.objects[object_id] = data
         self.privacy[object_id] = privacy_class
+        self.buckets[object_id] = "ut-quarantine"
+        self.status[object_id] = "pending"
         return object_id
 
     async def get(self, object_id: UUID) -> bytes:
@@ -481,6 +491,35 @@ class FakeObjectStore:
             return self.objects[object_id]
         except KeyError:
             raise LookupError("no such object") from None
+
+    async def record_verdict(
+        self, object_id: UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+    ) -> None:
+        await self.get(object_id)
+        if self.status[object_id] != "pending":
+            raise ValueError("a scan verdict is final")
+        self.status[object_id] = verdict
+        if verdict == "clean":
+            self.buckets[object_id] = move_to
+
+    async def release(self, object_id: UUID) -> bool:
+        await self.get(object_id)
+        if object_id in self.holds:
+            raise PermissionError("the object is under a legal hold")
+        del self.objects[object_id]
+        return True
+
+    async def set_legal_hold(self, object_id: UUID, held: bool) -> None:
+        await self.get(object_id)
+        (self.holds.add if held else self.holds.discard)(object_id)
+
+    async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
+        if not 1 <= seconds <= LINK_SECONDS_MAX:
+            raise ValueError("a download link lives 1 to 300 seconds")
+        await self.get(object_id)
+        if self.status[object_id] != "clean" or self.privacy[object_id] not in {"PUB", "ORG"}:
+            return None
+        return f"https://objects.test/{self.buckets[object_id]}/{object_id}?expires={seconds}"
 
 
 @dataclass

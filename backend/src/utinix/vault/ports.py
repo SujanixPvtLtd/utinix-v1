@@ -477,6 +477,44 @@ class ObjectStore(Protocol):
         ...
 
 
+ScanVerdict = Literal["clean", "blocked"]
+CleanBucket = Literal["ut-documents", "ut-derived", "ut-user-files", "ut-artifacts"]
+LINK_SECONDS_MAX = 300  # ADR 0014: a download link lives at most 5 minutes
+
+
+class ObjectLifecycle(Protocol):
+    """What happens to an object after upload (ADR 0014). Same store as `ObjectStore`; what a
+    caller may do comes from its database role and request-context roles, not from this API:
+
+    - `record_verdict`: the scan job (`utinix_worker` with the `scanner` role).
+    - `release`: retention and deletion jobs (`utinix_worker`).
+    - `set_legal_hold`: a security admin (`utinix_api` with `security_admin`).
+    - `download_link`: the API, after it has checked the caller may read the owner row.
+    """
+
+    async def record_verdict(
+        self, object_id: UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+    ) -> None:
+        """Clean: copy to `move_to` and leave quarantine. Blocked: stays in quarantine. Final."""
+        ...
+
+    async def release(self, object_id: UUID) -> bool:
+        """This row stops using the bytes. Deletes the bytes only when no row in any org still
+        uses or holds them; returns whether it did. `PermissionError` under a legal hold."""
+        ...
+
+    async def set_legal_hold(self, object_id: UUID, held: bool) -> None: ...
+
+    async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
+        """A short-lived link for clean `PUB` or `ORG` objects only. `None`: stream it instead
+        (personal, consumer or restricted data, not yet clean, or a store without links)."""
+        ...
+
+
+class ManagedObjectStore(ObjectStore, ObjectLifecycle, Protocol):
+    """An object store that also runs the lifecycle (the SeaweedFS and local adapters)."""
+
+
 class KnowledgeIntake(Protocol):
     """What an ingester needs beside `ChunkRepository` (runs as `utinix_worker`)."""
 

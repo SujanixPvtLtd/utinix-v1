@@ -3,7 +3,8 @@
 Contract: ``contracts/openapi/chat.yaml`` (postChatMessage) and
 ``contracts/sse/events.schema.json``.
 Weave decides what is said; this module only checks the caller and the body, runs Weave, and
-writes its events to the wire. The question is never logged (I-1).
+writes its events to the wire. The question is masked by Shield before Weave, retrieval or a
+model sees it (CH-33, I-6), and is never logged (I-1).
 
 Owner: Weave (Madhan).
 """
@@ -20,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
+from utinix.shield import api as shield
 from utinix.weave import ChatAnswerRequest, WeaveEvent, run_chat_answer
 
 _log = logging.getLogger("utinix.api")
@@ -81,7 +83,7 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         message_id=message_id,
         chat_id=chat,
         thread_id=chat,
-        query=body.content,
+        query=shield.mask(body.content).value,
         user_hash=services.user_hash(principal),
         actor_hmac=services.actor_hmac(principal),
         groups=principal.groups,
