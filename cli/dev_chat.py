@@ -4,6 +4,9 @@
     cli/utinix chat seed      embed the sample documents with Forge and publish them in Vault
     cli/utinix chat api       run the API with the dev identity (foreground; `chat start` = bg)
     cli/utinix chat ask TEXT  ask through POST /api/v1/chats/{id}/messages and print the events
+    cli/utinix lens worker    run the Lens worker (foreground; `lens start` = background)
+    cli/utinix lens add FILE --collection NAME   store a file and queue it for ingestion
+    cli/utinix lens jobs      recent ingestion jobs (ids, states, counts; never content)
 
 Everything here is local and synthetic. The documents are made-up samples, not regulations.
 The dev identity (one fixed user, org and groups) stands in for Keystone until it lands.
@@ -14,7 +17,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
+import mimetypes
 import os
 import secrets
 import subprocess
@@ -31,7 +36,7 @@ from sqlalchemy import text
 
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
-from utinix.vault.api import create_chunk_repository, create_engine
+from utinix.vault.api import create_chunk_repository, create_engine, create_object_store
 from utinix.vault.ports import NewChunk
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +47,9 @@ VOLUME = "utinix-dev-db-data"
 IMAGE = "pgvector/pgvector:0.8.7-pg17"
 PORT = 15432
 API_LOGIN = "utinix_dev_api"
+WORKER_LOGIN = "utinix_dev_worker"
+API_URL = "http://127.0.0.1:8000"
+DEV_ROLES = "knowledge_owner"  # the dev user's admin role, until Keystone issues roles
 DEV = uuid.uuid5(uuid.NAMESPACE_URL, "https://utinix.ai/dev")
 ORG_ID = uuid.uuid5(DEV, "org")
 USER = "dev-user"
@@ -134,12 +142,17 @@ def cmd_db() -> None:
     env = {**os.environ, "UTINIX_MIGRATOR_URL": db_url("postgres", admin)}
     migrate = ["uv", "run", "--quiet", "alembic", "upgrade", "head"]
     subprocess.run(migrate, cwd=BACKEND, env=env, check=True)  # noqa: S603 - fixed argv
-    password = secret("db-api-password")  # urlsafe characters only: safe inside quotes
+    logins = [
+        (API_LOGIN, "utinix_api", "db-api-password"),
+        (WORKER_LOGIN, "utinix_worker", "db-worker-password"),
+    ]
     with create_sync_engine(db_url("postgres", admin)).begin() as conn:
-        exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": API_LOGIN})
-        verb = "ALTER" if exists.first() else "CREATE"
-        conn.execute(text(f"{verb} ROLE {API_LOGIN} LOGIN PASSWORD '{password}'"))
-        conn.execute(text(f"GRANT utinix_api TO {API_LOGIN}"))
+        for login, group, secret_name in logins:
+            password = secret(secret_name)  # urlsafe characters only: safe inside quotes
+            exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": login})
+            verb = "ALTER" if exists.first() else "CREATE"
+            conn.execute(text(f"{verb} ROLE {login} LOGIN PASSWORD '{password}'"))
+            conn.execute(text(f"GRANT {group} TO {login}"))
     sys.stdout.write(f"dev database ready on 127.0.0.1:{PORT} (container {CONTAINER})\n")
 
 
@@ -198,12 +211,84 @@ def cmd_api() -> None:
         "UTINIX_DEV_USER": USER,
         "UTINIX_DEV_ORG_ID": str(ORG_ID),
         "UTINIX_DEV_GROUPS": GROUPS,
+        "UTINIX_DEV_ROLES": DEV_ROLES,
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
         "UTINIX_METRICS_PORT": "19464",
         "UTINIX_OTLP_ENDPOINT": "http://127.0.0.1:14318",
     }
     os.chdir(BACKEND)
     os.execvpe("uv", ["uv", "run", "--quiet", "utinix-api"], env)  # noqa: S606, S607 - fixed argv
+
+
+def cmd_lens_worker() -> None:
+    local_cortex()
+    env = {
+        **os.environ,
+        "UTINIX_WORKER_DATABASE_URL": db_url(WORKER_LOGIN, secret("db-worker-password")),
+        "UTINIX_DEV_ORG_ID": str(ORG_ID),
+        "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
+    }
+    os.chdir(BACKEND)
+    os.execvpe("uv", ["uv", "run", "--quiet", "utinix-lens-worker"], env)  # noqa: S606, S607 - fixed argv
+
+
+TERMINAL = {"succeeded", "quarantined"}
+
+
+async def _lens_add(
+    name: str, data: bytes, collection: str, family: str | None, *, wait: bool
+) -> None:
+    """Store FILE as the dev user, then queue it through the real admin endpoint."""
+    # Imported here: the worker module pulls in the Cortex client this command does not need.
+    from utinix_server.lens_worker import default_object_root  # noqa: PLC0415
+
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    engine = create_engine(db_url(API_LOGIN, secret("db-api-password")))
+    try:
+        store = create_object_store(engine, ORG_ID, default_object_root(os.environ))
+        object_id = await store.put(data, mime=mime, privacy_class="ORG")
+    finally:
+        await engine.dispose()
+    body: dict[str, str] = {"collection_id": collection, "object_ref": str(object_id),
+                            "filename": name}  # fmt: skip
+    if family:
+        body["doc_family_id"] = family
+    # Same file, collection and family: same key, so re-running `lens add` never duplicates.
+    key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:40]
+    async with httpx.AsyncClient(base_url=API_URL, timeout=30) as client:
+        response = await client.post(
+            "/admin/v1/ingestions", json=body, headers={"Idempotency-Key": key}
+        )
+        if response.status_code != 202:
+            sys.exit(f"HTTP {response.status_code}: {response.text}")
+        job = response.json()
+        sys.stdout.write(f"queued job {job['job_id']} ({job['state']})\n")
+        started = time.monotonic()
+        while wait and job["state"] not in TERMINAL and time.monotonic() - started < 600:
+            await asyncio.sleep(2)
+            job = (await client.get(f"/admin/v1/ingestions/{job['job_id']}")).json()
+        if wait:
+            sys.stdout.write(json.dumps(job, indent=1) + "\n")
+            if job["state"] != "succeeded":
+                sys.exit(1)
+
+
+def cmd_lens_jobs(limit: int) -> None:
+    query = (
+        "SELECT j.id, j.status, j.attempts, coalesce(j.error_code, ''), "
+        "coalesce(j.failure_detail, ''), coalesce(j.chunk_count, 0), coalesce(c.name, ''), "
+        "to_char(j.created_at, 'YYYY-MM-DD HH24:MI') FROM knowledge.ingestion_job j "
+        "LEFT JOIN knowledge.collection c ON c.id = j.collection_id "
+        "ORDER BY j.created_at DESC LIMIT :n"
+    )
+    with create_sync_engine(db_url("postgres", secret("db-admin-password"))).connect() as conn:
+        rows = conn.execute(text(query), {"n": limit}).all()
+    if not rows:
+        sys.stdout.write("no ingestion jobs yet\n")
+    for r in rows:
+        failure = f"  {r[3]}:{r[4]}" if r[3] else ""
+        sys.stdout.write(f"{r[7]}  {r[0]}  {r[1]:<11} try {r[2]}  {r[5]:>4} chunks  "
+                         f"{r[6]}{failure}\n")  # fmt: skip
 
 
 async def _ask(question: str) -> None:
@@ -241,6 +326,14 @@ def main() -> None:
     sub.add_parser("api")
     ask = sub.add_parser("ask")
     ask.add_argument("text", nargs="+")
+    sub.add_parser("lens-worker")
+    add = sub.add_parser("lens-add")
+    add.add_argument("file", type=Path)
+    add.add_argument("--collection", required=True, help="collection name or id, e.g. HR")
+    add.add_argument("--family", help="document family id; a new file in it supersedes the old")
+    add.add_argument("--wait", action="store_true", help="wait for the worker and show the result")
+    jobs = sub.add_parser("lens-jobs")
+    jobs.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
     if args.cmd == "db":
         cmd_db()
@@ -248,6 +341,13 @@ def main() -> None:
         asyncio.run(_seed())
     elif args.cmd == "api":
         cmd_api()
+    elif args.cmd == "lens-worker":
+        cmd_lens_worker()
+    elif args.cmd == "lens-add":
+        data = args.file.read_bytes()
+        asyncio.run(_lens_add(args.file.name, data, args.collection, args.family, wait=args.wait))
+    elif args.cmd == "lens-jobs":
+        cmd_lens_jobs(args.limit)
     else:
         asyncio.run(_ask(" ".join(args.text)))
 

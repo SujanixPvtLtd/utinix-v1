@@ -1,0 +1,489 @@
+"""Adapters that join Lens's ports to Vault and Cortex, for the API and the Lens worker.
+
+Lens owns no I/O (`lens.ports`); Vault and Cortex offer their own ports. These classes translate
+between the two and nothing more, so both sides stay testable with their fakes. The real Vault
+and Cortex objects are built in `utinix_server` (the module walls keep drivers out of here).
+
+Two processes use this module. The API creates and reads jobs (`build_api_deps`): it never
+ingests, so its other ports refuse. The Lens worker (`build_worker_deps`) claims and runs them.
+
+P0 gaps, on purpose:
+- Masking is Lens's `FakeMask` (identifier patterns only) until Shield's port lands (Kartick).
+- The audit record goes to the log, as ids and counts only, until the audit database is wired.
+- Titles for citations go to the dev manifest the chat API reads (`ManifestWriter`).
+- `effective_to` is kept on the job but not applied: Vault's `publish_version` has no end date.
+- Embeddings are dense only. Vault stores no sparse vector; the full-text leg covers lexical.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+from typing import Final
+from uuid import UUID
+
+from utinix.cortex.ports import EmbedderPort
+from utinix.lens.api import (
+    MAX_ATTEMPTS,
+    AuditEntry,
+    DocumentMeta,
+    Embedding,
+    FailureReason,
+    FailureRecord,
+    IngestionDeps,
+    IngestionJob,
+    JobState,
+    StoredChunk,
+    default_registry,
+    document_family,
+)
+from utinix.lens.fakes import FakeMask
+from utinix.vault.ports import (
+    ChunkRepository,
+    IngestionJobRow,
+    IngestionQueue,
+    KnowledgeIntake,
+    NewChunk,
+    NewIngestionJob,
+    ObjectStore,
+)
+
+_log = logging.getLogger("utinix.api.lens")
+
+UNTITLED: Final = "Untitled document"
+_TITLE_MAX: Final = 300
+_DETAIL: Final = re.compile(r"[^A-Za-z0-9_.:-]")
+_EXTENSION: Final = re.compile(r"\.([A-Za-z0-9]{1,10})$")
+_REASONS: Final = frozenset(r.value for r in FailureReason)
+
+
+class UnknownCollection(LookupError):
+    """The request names a collection this organisation does not have (or that is archived)."""
+
+
+class UnknownObject(LookupError):
+    """The request's `object_ref` is not a stored object id."""
+
+
+def _detail(code: str) -> str | None:
+    """A failure detail the queue's column accepts: a short code, never a message."""
+    cleaned = _DETAIL.sub("_", code)[:64]
+    return cleaned or None
+
+
+def _extension(filename: str | None) -> str | None:
+    if not filename:
+        return None
+    found = _EXTENSION.search(filename)
+    return found.group(1).lower() if found else None
+
+
+def _failure(row: IngestionJobRow) -> FailureRecord | None:
+    if row.error_code is None:
+        return None
+    if row.error_code in _REASONS:
+        reason = FailureReason(row.error_code)
+        detail = row.failure_detail or ""
+    else:  # the reaper's `worker_lost`: the worker died, which is a dependency going away
+        reason, detail = FailureReason.DEPENDENCY_UNAVAILABLE, row.error_code
+    retryable = row.status == "queued" if row.failure_retryable is None else row.failure_retryable
+    return FailureRecord(reason=reason, detail_code=detail, retryable=retryable)
+
+
+def _state(row: IngestionJobRow) -> JobState:
+    match row.status:
+        case "queued":
+            return JobState.FAILED if row.error_code is not None else JobState.PENDING
+        case "running":
+            return JobState.RUNNING
+        case "done":
+            return JobState.SUCCEEDED
+        case "quarantined" | "failed":
+            # `failed` is the queue giving up (retries exhausted or the reaper): Lens's name for
+            # "terminal, waiting for a human" is QUARANTINED.
+            return JobState.QUARANTINED
+
+
+def to_job(row: IngestionJobRow) -> IngestionJob:
+    """A queue row as Lens sees it. The filename is not stored: only a type hint survives."""
+    return IngestionJob(
+        job_id=str(row.id),
+        collection_id="" if row.collection_id is None else str(row.collection_id),
+        object_ref=str(row.object_id),
+        doc_family_id=row.doc_family_id,
+        state=_state(row),
+        chunk_count=row.chunk_count or 0,
+        failure=_failure(row),
+        filename=None if row.source_ext is None else f"upload.{row.source_ext}",
+        effective_from=row.effective_from,
+        effective_to=row.effective_to,
+        request_fingerprint=row.request_fingerprint,
+        attempts=row.attempts,
+    )
+
+
+@dataclass
+class Publications:
+    """What the chunk store published per (collection, family), until the job store reports it.
+
+    Lens writes chunks and then reports the job done through two different ports; the version
+    id the job row records travels between them here, keyed by what both calls know.
+    """
+
+    _published: dict[tuple[str, str], tuple[UUID, UUID]] = field(default_factory=lambda: {})
+
+    def record(self, collection_id: str, family: str, document_id: UUID, version: UUID) -> None:
+        self._published[collection_id, family] = (document_id, version)
+
+    def take(self, collection_id: str, family: str) -> tuple[UUID | None, UUID | None]:
+        return self._published.pop((collection_id, family), (None, None))
+
+
+class VaultJobStore:
+    """`JobStorePort` over Vault's ingestion queue.
+
+    In the worker, a claimed job is heartbeated until Lens reports its outcome, so a long
+    document is not reaped and handed to a second worker while the first still runs it.
+    """
+
+    def __init__(
+        self,
+        queue: IngestionQueue,
+        intake: KnowledgeIntake,
+        *,
+        worker: str = "api",
+        publications: Publications | None = None,
+        heartbeat_seconds: float = 30.0,
+    ) -> None:
+        self._queue = queue
+        self._intake = intake
+        self._worker = worker
+        self._publications = publications or Publications()
+        self._heartbeat_seconds = heartbeat_seconds
+        self._beats: dict[str, asyncio.Task[None]] = {}
+
+    async def create(self, job: IngestionJob, *, idempotency_key: str) -> IngestionJob:
+        collection = await self._intake.collection(job.collection_id)
+        if collection is None:
+            raise UnknownCollection(job.collection_id)
+        try:
+            object_id = UUID(job.object_ref)
+        except ValueError:
+            raise UnknownObject(job.object_ref) from None
+        # The family is fixed here, against the collection's id: a request naming the collection
+        # and one using its id must supersede the same document, and the worker never sees the
+        # filename the automatic family is derived from.
+        resolved = replace(job, collection_id=str(collection.id))
+        row = await self._queue.create(
+            NewIngestionJob(
+                collection_id=collection.id,
+                object_id=object_id,
+                idempotency_key=idempotency_key,
+                request_fingerprint=job.request_fingerprint or "",
+                doc_family_id=document_family(resolved),
+                source_ext=_extension(job.filename),
+                effective_from=job.effective_from,
+                effective_to=job.effective_to,
+                # Lens quarantines on the claim *after* MAX_ATTEMPTS retryable failures, so the
+                # queue must allow that one more claim before it gives up on its own.
+                max_attempts=MAX_ATTEMPTS + 1,
+            )
+        )
+        return to_job(row)
+
+    async def get(self, job_id: str) -> IngestionJob | None:
+        try:
+            parsed = UUID(job_id)
+        except ValueError:
+            return None
+        row = await self._queue.get(parsed)
+        return None if row is None else to_job(row)
+
+    async def find_by_key(self, idempotency_key: str) -> IngestionJob | None:
+        row = await self._queue.find_by_key(idempotency_key)
+        return None if row is None else to_job(row)
+
+    async def claim_pending(self) -> IngestionJob | None:
+        row = await self._queue.claim(self._worker)
+        if row is None:
+            return None
+        job = to_job(row)
+        self._beats[job.job_id] = asyncio.create_task(self._beat(row.id))
+        return job
+
+    async def _beat(self, job_id: UUID) -> None:
+        while True:
+            await asyncio.sleep(self._heartbeat_seconds)
+            if not await self._queue.heartbeat(job_id, self._worker):
+                _log.warning("lens.job.claim_lost")
+                return
+
+    async def _stop_beat(self, job_id: str) -> None:
+        task = self._beats.pop(job_id, None)
+        if task is None:
+            return
+        task.cancel()
+        await asyncio.wait([task])
+        if not task.cancelled() and (error := task.exception()) is not None:
+            # A heartbeat that failed only risks a reap; the outcome is still reported below.
+            _log.warning("lens.job.heartbeat_failed", extra={"error.type": type(error).__name__})
+
+    async def update(self, job: IngestionJob) -> None:
+        await self._stop_beat(job.job_id)
+        job_id = UUID(job.job_id)
+        failure = job.failure
+        if job.state is JobState.SUCCEEDED:
+            document_id, version = self._publications.take(job.collection_id, document_family(job))
+            held = await self._queue.complete(
+                job_id,
+                self._worker,
+                chunk_count=job.chunk_count,
+                document_id=document_id,
+                version_id=version,
+            )
+        elif job.state is JobState.FAILED and failure is not None:
+            held = (
+                await self._queue.fail(
+                    job_id,
+                    self._worker,
+                    error_code=failure.reason.value,
+                    detail=_detail(failure.detail_code),
+                )
+                is not None
+            )
+        elif job.state is JobState.QUARANTINED and failure is not None:
+            held = await self._queue.quarantine(
+                job_id,
+                self._worker,
+                error_code=failure.reason.value,
+                detail=_detail(failure.detail_code),
+            )
+        else:
+            raise ValueError(f"Lens reported no outcome for a job ({job.state})")
+        if not held:
+            _log.warning("lens.job.not_held", extra={"utinix.outcome": job.state.value})
+
+    async def list_quarantined(self, *, limit: int) -> tuple[IngestionJob, ...]:
+        return tuple(to_job(row) for row in await self._queue.quarantined(limit))
+
+
+ManifestHook = Callable[[UUID, UUID, str], None]
+
+
+class VaultChunkStore:
+    """`ChunkStorePort` over Vault: one family is one document, each write a new version.
+
+    Who may read the chunks is the collection's `default_audience` (I-5): retrieval filters on
+    it in SQL, so nothing about access is left to the caller or the model.
+    """
+
+    def __init__(  # noqa: PLR0913 - the ports it joins, keyword-only past the third
+        self,
+        chunks: ChunkRepository,
+        intake: KnowledgeIntake,
+        org_id: UUID,
+        *,
+        publications: Publications,
+        on_published: ManifestHook | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._chunks = chunks
+        self._intake = intake
+        self._org = org_id
+        self._publications = publications
+        self._on_published = on_published
+        self._clock = clock
+
+    def _start(self, effective_from: date | None) -> datetime:
+        if effective_from is None:
+            return self._clock()
+        return datetime.combine(effective_from, time(0), tzinfo=UTC)
+
+    async def write(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> None:
+        collection = await self._intake.collection(collection_id)
+        if collection is None:
+            raise UnknownCollection(collection_id)
+        title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
+        document_id = await self._intake.family_document(collection.id, doc_family_id, title)
+        version = await self._chunks.publish_version(
+            self._org,
+            document_id,
+            [
+                NewChunk(
+                    content=chunk.text,
+                    embedding=list(chunk.embedding.dense),
+                    audience=collection.audience,
+                )
+                for chunk in chunks
+            ],
+            self._start(meta.effective_from),
+            sha256=content_sha256,
+        )
+        self._publications.record(collection_id, doc_family_id, document_id, version)
+        if self._on_published is not None:
+            self._on_published(version, document_id, title)
+
+    async def has_content(
+        self, *, collection_id: str, doc_family_id: str, content_sha256: str
+    ) -> bool:
+        return await self._intake.has_content(UUID(collection_id), doc_family_id, content_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class CortexDocumentEmbedder:
+    """`EmbedPort` over Cortex: one batched call per document, as Lens asks."""
+
+    embedder: EmbedderPort
+
+    async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:
+        vectors = await self.embedder.embed(list(texts), kind="document")
+        return tuple(Embedding(dense=tuple(v), sparse={}) for v in vectors)
+
+
+@dataclass(frozen=True, slots=True)
+class VaultObjects:
+    """`ObjectStorePort` over Vault's object store. An unknown ref is a bad document."""
+
+    store: ObjectStore
+
+    async def fetch(self, object_ref: str) -> bytes:
+        return await self.store.get(UUID(object_ref))
+
+
+class LoggedAudit:
+    """`AuditPort` for P0: the outcome to the log until the audit database is wired.
+
+    Pulse lets only constant event names and allowlisted fields out (I-1): the outcome, the
+    chunk count and the failure reason survive; ids do not, and the job row keeps those.
+    """
+
+    async def record(self, entry: AuditEntry) -> None:
+        event = (
+            "lens.document_ingested"
+            if entry.event == "document_ingested"
+            else "lens.document_rejected"
+        )
+        _log.info(
+            event,
+            extra={
+                "utinix.outcome": entry.event,
+                "utinix.items": entry.chunk_count,
+                "error.type": None if entry.failure is None else entry.failure.reason.value,
+            },
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestWriter:
+    """Dev only: adds a published version to the manifest `ManifestSources` reads for titles.
+
+    Written whole to a temporary file and renamed, so the API never reads half a manifest.
+    """
+
+    path: Path
+
+    def __call__(self, version: UUID, document_id: UUID, title: str) -> None:
+        try:
+            manifest: dict[str, object] = json.loads(self.path.read_bytes())
+        except FileNotFoundError:
+            manifest = {}
+        manifest[str(version)] = {"document_id": str(document_id), "title": title}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        partial = self.path.with_name(f".{self.path.name}.{os.getpid()}")
+        partial.write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
+        partial.replace(self.path)
+
+
+class _NotInTheApi:
+    """The API process only queues jobs. A call here means a wiring mistake, so it fails."""
+
+    @staticmethod
+    def _refuse() -> RuntimeError:
+        return RuntimeError("the API does not ingest; the Lens worker does")
+
+    async def fetch(self, object_ref: str) -> bytes:
+        raise self._refuse()
+
+    async def mask(self, text: str) -> tuple[str, int]:
+        raise self._refuse()
+
+    async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:
+        raise self._refuse()
+
+    async def write(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> None:
+        raise self._refuse()
+
+    async def has_content(
+        self, *, collection_id: str, doc_family_id: str, content_sha256: str
+    ) -> bool:
+        raise self._refuse()
+
+    async def record(self, entry: AuditEntry) -> None:
+        raise self._refuse()
+
+
+def build_api_deps(queue: IngestionQueue, intake: KnowledgeIntake) -> IngestionDeps:
+    """The API's ingestion routes: real jobs, nothing else (the worker ingests)."""
+    refuse = _NotInTheApi()
+    return IngestionDeps(
+        objects=refuse,
+        mask=refuse,
+        embedder=refuse,
+        chunks=refuse,
+        jobs=VaultJobStore(queue, intake),
+        audit=refuse,
+        registry=default_registry(),
+    )
+
+
+def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker needs
+    *,
+    org_id: UUID,
+    worker: str,
+    queue: IngestionQueue,
+    intake: KnowledgeIntake,
+    chunks: ChunkRepository,
+    objects: ObjectStore,
+    embedder: EmbedderPort,
+    manifest: Path | None = None,
+) -> IngestionDeps:
+    """The Lens worker: every port real except masking (Lens's FakeMask until Shield lands)."""
+    publications = Publications()
+    return IngestionDeps(
+        objects=VaultObjects(objects),
+        mask=FakeMask(),
+        embedder=CortexDocumentEmbedder(embedder),
+        chunks=VaultChunkStore(
+            chunks,
+            intake,
+            org_id,
+            publications=publications,
+            on_published=None if manifest is None else ManifestWriter(manifest),
+        ),
+        jobs=VaultJobStore(queue, intake, worker=worker, publications=publications),
+        audit=LoggedAudit(),
+        registry=default_registry(),
+    )

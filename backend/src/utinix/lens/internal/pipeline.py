@@ -142,7 +142,7 @@ def _dependency(
         raise _DependencyDown(stage) from error
 
 
-def _family(job: IngestionJob) -> str:
+def document_family(job: IngestionJob) -> str:
     """The logical document this version belongs to.
 
     Absent an explicit family, derive a stable one by hashing the source rather than embedding
@@ -277,7 +277,7 @@ async def _embed_and_store(
     )
     await deps.chunks.write(
         collection_id=job.collection_id,
-        doc_family_id=_family(job),
+        doc_family_id=document_family(job),
         meta=replace(
             document.meta,
             effective_from=job.effective_from or document.meta.effective_from,
@@ -317,7 +317,7 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     with _dependency("dedup_lookup"):
         already_known = await deps.chunks.has_content(
             collection_id=job.collection_id,
-            doc_family_id=_family(job),
+            doc_family_id=document_family(job),
             content_sha256=content_sha256,
         )
     if already_known:
@@ -352,7 +352,7 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
                 if outcome.state is JobState.SUCCEEDED
                 else "document_rejected",
                 collection_id=job.collection_id,
-                doc_family_id=_family(job),
+                doc_family_id=document_family(job),
                 chunk_count=outcome.chunk_count,
                 redaction_count=outcome.redaction_count,
                 failure=outcome.failure,

@@ -59,6 +59,7 @@ from utinix.weave import (
     WeavePorts,
     run_chat_answer,
 )
+from utinix.weave.fakes import NoopAuditSink
 from utinix_server.main import DevLimits
 
 Emit = Callable[[dict[str, Any]], None]
@@ -444,6 +445,8 @@ async def trace(question: str, emit: Emit) -> None:
         generator=TracedGenerator(GatewayGenerator(gateway, principal), rec),
         verifier=TracedVerifier(WeaveQuoteVerifier(), rec),
         clock=UtcClock(),
+        # The trace is a dev panel with no audit database behind it: answers are not recorded.
+        audit=NoopAuditSink(),
     )
     try:
         async for event in run_chat_answer(request=request, ports=ports):

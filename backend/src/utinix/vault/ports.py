@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -87,7 +87,12 @@ class ChunkRepository(Protocol):
         document_id: UUID,
         chunks: Sequence[NewChunk],
         effective_from: datetime,
-    ) -> UUID: ...
+        *,
+        sha256: str | None = None,
+    ) -> UUID:
+        """`sha256` is the hash of the masked text this version was built from, if known; it
+        lets an ingester see that a family already holds exactly this content."""
+        ...
 
 
 def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) -> None:
@@ -353,3 +358,148 @@ class MessageRepository(Protocol):
         reason: str | None = None,
         comment: MaskedText | None = None,
     ) -> None: ...
+
+
+# Ingestion for Lens: the job queue, uploaded objects and knowledge intake.
+
+IngestionStatus = Literal["queued", "running", "failed", "done", "quarantined"]
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+MIME = re.compile(r"^[a-z]+/[a-z0-9.+-]+$")
+PrivacyClass = Literal["PUB", "ORG", "PER", "CPI", "RST"]
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionRef:
+    """A knowledge collection and who may read what is published into it (I-5)."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    audience: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class NewIngestionJob:
+    """An accepted ingestion, before a worker claims it. No filename: `source_ext` only."""
+
+    collection_id: UUID
+    object_id: UUID
+    idempotency_key: str
+    request_fingerprint: str
+    doc_family_id: str | None = None
+    source_ext: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    max_attempts: int = 3
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionJobRow:
+    """One row of `knowledge.ingestion_job`, as the queue reports it."""
+
+    id: UUID
+    collection_id: UUID | None
+    object_id: UUID
+    status: IngestionStatus
+    attempts: int
+    idempotency_key: str | None = None
+    request_fingerprint: str | None = None
+    doc_family_id: str | None = None
+    source_ext: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    error_code: str | None = None
+    failure_detail: str | None = None
+    failure_retryable: bool | None = None
+    chunk_count: int | None = None
+    document_id: UUID | None = None
+    document_version_id: UUID | None = None
+
+
+class IngestionQueue(Protocol):
+    """The ingestion queue of one organisation.
+
+    The API creates and reads jobs (`utinix_api`, as a knowledge owner); the worker claims and
+    finishes them (`utinix_worker`). Finishing checks the claim: a job reaped from a lost worker
+    and handed on cannot be finished twice.
+    """
+
+    async def create(self, job: NewIngestionJob) -> IngestionJobRow:
+        """Insert a queued job, or return the job already holding this idempotency key."""
+        ...
+
+    async def get(self, job_id: UUID) -> IngestionJobRow | None: ...
+    async def find_by_key(self, idempotency_key: str) -> IngestionJobRow | None: ...
+    async def claim(self, worker: str) -> IngestionJobRow | None: ...
+
+    async def heartbeat(self, job_id: UUID, worker: str) -> bool:
+        """Keep a claimed job from being reaped. False: the claim was lost."""
+        ...
+
+    async def complete(
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        chunk_count: int,
+        document_id: UUID | None,
+        version_id: UUID | None,
+    ) -> bool: ...
+
+    async def fail(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> IngestionStatus | None:
+        """Retry later with backoff (`queued`) or give up (`failed`). None: not this worker's."""
+        ...
+
+    async def quarantine(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> bool: ...
+
+    async def quarantined(self, limit: int) -> list[IngestionJobRow]:
+        """Jobs a human must look at, newest first: quarantined, or out of retries."""
+        ...
+
+    async def reap(self, stale_after: timedelta) -> int:
+        """Hand jobs held by a worker that stopped heartbeating back to the queue."""
+        ...
+
+
+class ObjectStore(Protocol):
+    """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
+
+    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
+        """Store bytes once per organisation and content; the same bytes return the same id."""
+        ...
+
+    async def get(self, object_id: UUID) -> bytes:
+        """The bytes, checked against their recorded sha256. LookupError when unknown."""
+        ...
+
+
+class KnowledgeIntake(Protocol):
+    """What an ingester needs beside `ChunkRepository` (runs as `utinix_worker`)."""
+
+    async def collection(self, ref: str) -> CollectionRef | None:
+        """A collection by id or by exact name."""
+        ...
+
+    async def family_document(self, collection_id: UUID, family: str, title: str) -> UUID:
+        """The document a family's versions belong to, created on first use."""
+        ...
+
+    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
+        """Whether the family's current version was built from exactly this content."""
+        ...
+
+
+def check_new_job(job: NewIngestionJob) -> None:
+    """Shared by the Postgres queue and its fake, so both refuse the same input."""
+    if not 1 <= len(job.idempotency_key) <= 255:  # the column's limit
+        raise ValueError("idempotency_key must be 1 to 255 characters")
+    if not SHA256.fullmatch(job.request_fingerprint):
+        raise ValueError("request_fingerprint must be a sha256 hex digest")
+    if job.source_ext is not None and not re.fullmatch(r"[a-z0-9]{1,10}", job.source_ext):
+        raise ValueError("source_ext must be 1 to 10 lowercase letters or digits")
+    if not 1 <= job.max_attempts <= 20:
+        raise ValueError("max_attempts must be 1 to 20")

@@ -19,7 +19,12 @@ from utinix.lens.internal.model import (
     ParsedDocument,
     Span,
 )
-from utinix.lens.internal.pipeline import IngestionDeps, ingest_object, run_pending_job
+from utinix.lens.internal.pipeline import (
+    IngestionDeps,
+    document_family,
+    ingest_object,
+    run_pending_job,
+)
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
@@ -76,6 +81,7 @@ __all__ = [
     "StoredChunk",
     "chunk_document",
     "default_registry",
+    "document_family",
     "ingest_object",
     "run_pending_job",
 ]

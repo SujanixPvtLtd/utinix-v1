@@ -6,6 +6,8 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -16,13 +18,21 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
+from utinix.vault.internal.ingestion import (
+    LocalObjectStore,
+    PostgresIngestionQueue,
+    PostgresKnowledgeIntake,
+)
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.ports import (
     AuditRepository,
     ChatRepository,
     ChunkRepository,
     GatewayRequestRepository,
+    IngestionQueue,
+    KnowledgeIntake,
     MessageRepository,
+    ObjectStore,
     RetrievalPort,
 )
 
@@ -65,3 +75,31 @@ def create_chat_repository(engine: AsyncEngine) -> ChatRepository:
 def create_message_repository(engine: AsyncEngine) -> MessageRepository:
     """For Weave. Text is `MaskedText` only (I-6). The engine's user must be in `utinix_api`."""
     return PostgresMessageRepository(engine)
+
+
+def create_ingestion_queue(
+    engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str] = ()
+) -> IngestionQueue:
+    """Lens's job queue for one organisation.
+
+    The API's engine is in `utinix_api` and passes the caller's roles (creating and reading jobs
+    needs `knowledge_owner` or `platform_admin`); the worker's engine is in `utinix_worker`.
+    """
+    return PostgresIngestionQueue(engine, org_id, roles)
+
+
+def create_knowledge_intake(
+    engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str] = ()
+) -> KnowledgeIntake:
+    """Collections and family documents. The worker (`utinix_worker`) uses all of it; the API
+    (`utinix_api`, with a knowledge owner's roles) only looks collections up."""
+    return PostgresKnowledgeIntake(engine, org_id, roles)
+
+
+def create_object_store(engine: AsyncEngine, org_id: uuid.UUID, root: Path) -> ObjectStore:
+    """Uploads on a local folder, recorded in `storage.stored_object` (P0, one machine).
+
+    Uploading needs `utinix_api` (new objects land in `ut-quarantine`); reading works for
+    `utinix_api` and `utinix_worker`.
+    """
+    return LocalObjectStore(engine, org_id, root)

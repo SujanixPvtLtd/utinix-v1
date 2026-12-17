@@ -18,11 +18,13 @@ from pathlib import Path
 from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
+from utinix.api.lens_adapters import build_api_deps
 from utinix.api.wiring import ChatServices, ManifestSources
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
+from utinix.lens.api import IngestionDeps
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 
@@ -84,6 +86,25 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     )
 
 
+def ingestion_deps_from_env(env: Mapping[str, str]) -> IngestionDeps | None:
+    """The ingestion routes on Vault's queue, or ``None`` (in-memory fakes) without a database.
+
+    P0: the dev principal stands in for Keystone, and ``UTINIX_DEV_ROLES`` (e.g.
+    ``knowledge_owner``) are its admin roles; the queue's row-level security checks them.
+    The API only queues jobs; the Lens worker (``utinix_server.lens_worker``) runs them.
+    """
+    database_url = env.get("UTINIX_DATABASE_URL")
+    principal = dev_principal_from_env(env)
+    if not database_url or principal is None:
+        return None
+    roles = tuple(r.strip() for r in env.get("UTINIX_DEV_ROLES", "").split(",") if r.strip())
+    engine = vault.create_engine(database_url)
+    return build_api_deps(
+        vault.create_ingestion_queue(engine, principal.org_id, roles),
+        vault.create_knowledge_intake(engine, principal.org_id, roles),
+    )
+
+
 class _NoSink:
     """No principal means no request can pass the gateway, so there is nothing to log."""
 
@@ -95,6 +116,6 @@ def main() -> None:
     import uvicorn  # noqa: PLC0415 - only needed when run as a script
 
     configure(PulseSettings.from_env("utinix-api", __version__))
-    app = create_app(chat_services_from_env(os.environ))
+    app = create_app(chat_services_from_env(os.environ), ingestion_deps_from_env(os.environ))
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)

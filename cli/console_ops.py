@@ -383,6 +383,13 @@ def definitions() -> list[ServiceDef]:
             False, "start sources-db", control="sources-db", container="utinix-sources-db",
         ),
         ServiceDef(
+            "lens.worker", "lens", "Lens ingestion worker",
+            "Turns queued files into masked, embedded chunks in Vault (lens add FILE --collection)",
+            "process", "Narasimha", None, None, None,
+            False, "lens start", control="lens-worker", log="lens-worker",
+            pattern="utinix-lens-worker",
+        ),
+        ServiceDef(
             "bedrock.synth-live", "bedrock", "Synthetic live feed",
             "Keeps the source systems moving: writes new events up to the clock every 5 minutes",
             "process", "Lourdu Raju", None, None, None,

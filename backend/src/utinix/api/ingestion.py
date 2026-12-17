@@ -212,7 +212,17 @@ def build_router(deps: IngestionDeps) -> APIRouter:
             effective_to=request.effective_to,
             request_fingerprint=fingerprint,
         )
-        created = await deps.jobs.create(job, idempotency_key=idempotency_key)
+        try:
+            created = await deps.jobs.create(job, idempotency_key=idempotency_key)
+        except LookupError:
+            # The job store could not resolve collection_id or object_ref for this org. Which
+            # one is said, but not the value: it is caller input (I-1).
+            return problem_response(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                title="Unknown collection or object",
+                code="unknown_reference",
+                detail="collection_id or object_ref does not name one of this organisation's.",
+            )
         return IngestionAccepted(job_id=created.job_id, state=created.state)
 
     @router.get(

@@ -101,6 +101,7 @@ def _c(words: str, title: str, group: str, flags: str = "", rule: str | None = N
 
 _ALL, _SVC, _MOD, _PUL, _API = "Everything", "Services", "Models", "Pulse", "API"
 _CHAT, _SYN, _CHK, _CON = "Chat", "Synthetic data", "Checks", "Console"
+_LEN = "Lens"
 
 # Everything in `utinix help`, except what would stop the console itself (see FORBIDDEN) and
 # `chat api`, which runs in the foreground and never returns.
@@ -111,7 +112,7 @@ COMMANDS: tuple[Command, ...] = (
     _c("help", "Every command of the CLI", _ALL),
     _c(
         "start",
-        "Start one service: a model, api, synth-live, dev-db, sources-db, pulse",
+        "Start one service: a model, api, lens-worker, synth-live, dev-db, sources-db, pulse",
         _SVC,
         "ms",
         "name",
@@ -147,6 +148,12 @@ COMMANDS: tuple[Command, ...] = (
     _c("chat stop", "Stop the API", _CHAT, "m"),
     _c("chat restart", "Stop and start the API with the dev identity", _CHAT, "m"),
     _c("chat ask", "Ask through the real chat endpoint", _CHAT, "s", "text"),
+    _c("lens start", "Start the Lens worker: queued files become searchable chunks", _LEN, "m"),
+    _c("lens stop", "Stop the Lens worker (a job in flight finishes first)", _LEN, "m"),
+    _c("lens restart", "Stop and start the Lens worker", _LEN, "m"),
+    _c("lens status", "Is the Lens worker running", _LEN),
+    _c("lens jobs", "Recent ingestion jobs: state, attempts, chunks, failure code", _LEN),
+    _c("lens logs", "Last lines of the Lens worker's log", _LEN, "", "n"),
     _c("synth up", "Build HRMS, billing and TrueRead, sync staff, publish documents", _SYN, "ms"),
     _c("synth reset", "Drop the three source databases and build them again", _SYN, "ms"),
     _c("synth live", "Start the live feed", _SYN, "m", "live"),

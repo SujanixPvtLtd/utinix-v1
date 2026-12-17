@@ -7,28 +7,37 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import hashlib
 import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    MIME,
     RRF_K,
+    SHA256,
     AssistantReply,
     AuditEvent,
     ChatSummary,
+    CollectionRef,
     GatewayRequestRow,
+    IngestionJobRow,
+    IngestionStatus,
     MessageRef,
     NewChunk,
+    NewIngestionJob,
+    PrivacyClass,
     Requester,
     RetrievalScope,
     RetrievedChunk,
     StoredMessage,
     ToolCall,
+    check_new_job,
     require_aware,
     require_masked,
     validate_new_chunks,
@@ -122,6 +131,12 @@ class FakeChunkRepository:
     retrieval: FakeRetrieval
     documents: dict[UUID, UUID] = field(default_factory=lambda: {})  # document id -> org id
     _current: dict[UUID, tuple[UUID, datetime]] = field(default_factory=lambda: {})
+    version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
+    version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
+
+    def current_version(self, document_id: UUID) -> UUID | None:
+        current = self._current.get(document_id)
+        return None if current is None else current[0]
 
     async def publish_version(
         self,
@@ -129,8 +144,12 @@ class FakeChunkRepository:
         document_id: UUID,
         chunks: Sequence[NewChunk],
         effective_from: datetime,
+        *,
+        sha256: str | None = None,
     ) -> UUID:
         validate_new_chunks(chunks, effective_from)
+        if sha256 is not None and not SHA256.fullmatch(sha256):
+            raise ValueError("sha256 must be a hex digest")
         if self.documents.get(document_id) != org_id:
             raise LookupError("document not found for this org")
         current = self._current.get(document_id)
@@ -159,6 +178,8 @@ class FakeChunkRepository:
             for c in chunks
         ]
         self._current[document_id] = (version, effective_from)
+        self.version_sha256[version] = sha256
+        self.version_document[version] = document_id
         return version
 
 
@@ -299,3 +320,196 @@ class FakeConversations:
         chat.messages.append(message)
         chat.updated_at = message.ref.created_at
         return message.ref
+
+
+@dataclass
+class FakeIngestionQueue:
+    """`IngestionQueue` in memory, with the SQL functions' claim, backoff and lock rules."""
+
+    jobs: dict[UUID, IngestionJobRow] = field(default_factory=lambda: {})
+    locked_by: dict[UUID, str] = field(default_factory=lambda: {})
+    not_before: dict[UUID, datetime] = field(default_factory=lambda: {})
+    finished: dict[UUID, datetime] = field(default_factory=lambda: {})
+    max_attempts: dict[UUID, int] = field(default_factory=lambda: {})
+
+    async def create(self, job: NewIngestionJob) -> IngestionJobRow:
+        check_new_job(job)
+        existing = await self.find_by_key(job.idempotency_key)
+        if existing is not None:
+            return existing
+        row = IngestionJobRow(
+            id=uuid.uuid4(),
+            collection_id=job.collection_id,
+            object_id=job.object_id,
+            status="queued",
+            attempts=0,
+            idempotency_key=job.idempotency_key,
+            request_fingerprint=job.request_fingerprint,
+            doc_family_id=job.doc_family_id,
+            source_ext=job.source_ext,
+            effective_from=job.effective_from,
+            effective_to=job.effective_to,
+        )
+        self.jobs[row.id] = row
+        self.max_attempts[row.id] = job.max_attempts
+        return row
+
+    async def get(self, job_id: UUID) -> IngestionJobRow | None:
+        return self.jobs.get(job_id)
+
+    async def heartbeat(self, job_id: UUID, worker: str) -> bool:
+        return self._held(job_id, worker) is not None
+
+    async def find_by_key(self, idempotency_key: str) -> IngestionJobRow | None:
+        return next((j for j in self.jobs.values() if j.idempotency_key == idempotency_key), None)
+
+    async def claim(self, worker: str) -> IngestionJobRow | None:
+        now = datetime.now(UTC)
+        for job in self.jobs.values():
+            if job.status == "queued" and self.not_before.get(job.id, now) <= now:
+                claimed = replace(job, status="running", attempts=job.attempts + 1, error_code=None)
+                self.jobs[job.id] = claimed
+                self.locked_by[job.id] = worker
+                return claimed
+        return None
+
+    def _held(self, job_id: UUID, worker: str) -> IngestionJobRow | None:
+        job = self.jobs.get(job_id)
+        if job is None or job.status != "running" or self.locked_by.get(job_id) != worker:
+            return None
+        return job
+
+    def _release(self, row: IngestionJobRow, *, terminal: bool) -> None:
+        self.jobs[row.id] = row
+        self.locked_by.pop(row.id, None)
+        if terminal:
+            self.finished[row.id] = datetime.now(UTC)
+
+    async def complete(
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        chunk_count: int,
+        document_id: UUID | None,
+        version_id: UUID | None,
+    ) -> bool:
+        job = self._held(job_id, worker)
+        if job is None:
+            return False
+        done = replace(
+            job,
+            status="done",
+            chunk_count=chunk_count,
+            document_id=document_id or job.document_id,
+            document_version_id=version_id,
+        )
+        self._release(done, terminal=True)
+        return True
+
+    async def fail(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> IngestionStatus | None:
+        job = self._held(job_id, worker)
+        if job is None:
+            return None
+        status: IngestionStatus = (
+            "failed" if job.attempts >= self.max_attempts[job_id] else "queued"
+        )
+        if status == "queued":
+            backoff = min(900, 30 * 2 ** (max(job.attempts, 1) - 1))
+            self.not_before[job_id] = datetime.now(UTC) + timedelta(seconds=backoff)
+        failed = replace(
+            job,
+            status=status,
+            error_code=error_code,
+            failure_detail=detail,
+            failure_retryable=status == "queued",
+        )
+        self._release(failed, terminal=status == "failed")
+        return status
+
+    async def quarantine(
+        self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
+    ) -> bool:
+        job = self._held(job_id, worker)
+        if job is None:
+            return False
+        held = replace(
+            job,
+            status="quarantined",
+            error_code=error_code,
+            failure_detail=detail,
+            failure_retryable=False,
+        )
+        self._release(held, terminal=True)
+        return True
+
+    async def quarantined(self, limit: int) -> list[IngestionJobRow]:
+        held = [j for j in self.jobs.values() if j.status in ("quarantined", "failed")]
+        held.sort(key=lambda j: self.finished.get(j.id, datetime.min.replace(tzinfo=UTC)))
+        return list(reversed(held))[: max(1, min(limit, 500))]
+
+    async def reap(self, stale_after: timedelta) -> int:
+        del stale_after  # the fake has no heartbeats: nothing is ever stale
+        return 0
+
+
+@dataclass
+class FakeObjectStore:
+    """`ObjectStore` in memory: one id per content, bytes checked on the way out."""
+
+    objects: dict[UUID, bytes] = field(default_factory=lambda: {})
+    privacy: dict[UUID, PrivacyClass] = field(default_factory=lambda: {})
+
+    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
+        if not MIME.fullmatch(mime):
+            raise ValueError("mime must look like type/subtype")
+        digest = hashlib.sha256(data).hexdigest()
+        for object_id, stored in self.objects.items():
+            if hashlib.sha256(stored).hexdigest() == digest:
+                return object_id
+        object_id = uuid.uuid4()
+        self.objects[object_id] = data
+        self.privacy[object_id] = privacy_class
+        return object_id
+
+    async def get(self, object_id: UUID) -> bytes:
+        try:
+            return self.objects[object_id]
+        except KeyError:
+            raise LookupError("no such object") from None
+
+
+@dataclass
+class FakeKnowledgeIntake:
+    """`KnowledgeIntake` over a `FakeChunkRepository`, so published versions are visible."""
+
+    chunks: FakeChunkRepository
+    org_id: UUID
+    collections: dict[UUID, CollectionRef] = field(default_factory=lambda: {})
+    families: dict[tuple[UUID, str], UUID] = field(default_factory=lambda: {})
+    titles: dict[UUID, str] = field(default_factory=lambda: {})
+
+    async def collection(self, ref: str) -> CollectionRef | None:
+        for found in self.collections.values():
+            if str(found.id) == ref or found.name == ref:
+                return found
+        return None
+
+    async def family_document(self, collection_id: UUID, family: str, title: str) -> UUID:
+        if not family or len(family) > 200:  # the job column's limit
+            raise ValueError("family must be 1 to 200 characters")
+        document_id = self.families.setdefault((collection_id, family), uuid.uuid4())
+        self.chunks.documents[document_id] = self.org_id
+        self.titles[document_id] = title
+        return document_id
+
+    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
+        if not SHA256.fullmatch(sha256):
+            return False
+        document_id = self.families.get((collection_id, family))
+        if document_id is None:
+            return False
+        version = self.chunks.current_version(document_id)
+        return version is not None and self.chunks.version_sha256.get(version) == sha256
