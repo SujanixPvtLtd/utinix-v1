@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/callout.schema.json",
+  "title": "callout block",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "tone", "text"],
+  "properties": {
+    "type": { "const": "callout" },
+    "tone": { "type": "string", "enum": ["info", "warn", "success"] },
+    "text": { "type": "string" }
+  }
+}
