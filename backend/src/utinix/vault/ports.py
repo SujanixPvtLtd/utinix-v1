@@ -12,6 +12,8 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from utinix.contracts.text import MaskedText
+
 RRF_K = 60  # reciprocal-rank fusion constant, shared by the SQL function and the fake
 
 
@@ -231,3 +233,123 @@ class AuditRepository(Protocol):
     async def record(self, event: AuditEvent) -> None: ...
 
     async def record_tool_call(self, call: ToolCall) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Requester:
+    """Whose chats these are. Built by Keystone from the verified session only (I-2)."""
+
+    org_id: UUID
+    user_id: UUID
+
+
+def require_masked(value: object, what: str) -> None:
+    """Only `MaskedText` may be stored (I-6); a plain `str` is refused even from untyped code."""
+    if not isinstance(value, MaskedText):
+        raise TypeError(
+            f"{what} must be MaskedText (masked at ingress), not {type(value).__name__}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatSummary:
+    id: UUID
+    title: MaskedText | None
+    pinned: bool
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRef:
+    """A message's key: messages are partitioned by month, so the time is part of it."""
+
+    id: UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class NewCitation:
+    """A verified quote (CH-32). `quote` is document text, not user text."""
+
+    chunk_id: UUID
+    document_version_id: UUID
+    quote: str
+    clause_id: UUID | None = None
+
+
+RefusalReason = Literal[
+    "not_found", "out_of_scope", "other_person_data", "blocked_input", "unsafe_output",
+    "no_permission",
+]  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantReply:
+    status: Literal["answered", "refused", "error"]
+    text: MaskedText | None = None
+    refusal_reason: RefusalReason | None = None
+    citations: Sequence[NewCitation] = ()
+    model: str | None = None
+    latency_ms: int | None = None
+    first_token_ms: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.text is not None:
+            require_masked(self.text, "reply text")
+        if (self.status == "refused") != (self.refusal_reason is not None):
+            raise ValueError("a refusal needs a reason, and only a refusal has one (I-4)")
+
+
+@dataclass(frozen=True, slots=True)
+class StoredMessage:
+    ref: MessageRef
+    role: Literal["user", "assistant"]
+    text: MaskedText | None
+    status: str | None
+    refusal_reason: str | None
+    citations: tuple[NewCitation, ...]
+
+
+class ChatRepository(Protocol):
+    """A user's own chats (CH-17/18/19). Runs as `utinix_api`; RLS keeps each user to their rows.
+
+    Unknown or other people's chats behave as missing: `False`, `[]` or `LookupError`.
+    """
+
+    async def create(self, who: Requester, title: MaskedText | None = None) -> UUID: ...
+
+    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]: ...
+
+    async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool: ...
+
+    async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool: ...
+
+    async def delete(self, who: Requester, chat_id: UUID) -> bool: ...
+
+
+class MessageRepository(Protocol):
+    """Messages, citations and thumbs (CH-25/26/32). Text is `MaskedText` only (I-6).
+
+    Messages are append-only. An assistant reply and its citations are written in one transaction.
+    """
+
+    async def add_user_message(
+        self, who: Requester, chat_id: UUID, text: MaskedText, request_id: UUID | None = None
+    ) -> MessageRef: ...
+
+    async def add_reply(
+        self, who: Requester, chat_id: UUID, reply: AssistantReply, request_id: UUID | None = None
+    ) -> MessageRef: ...
+
+    async def history(
+        self, who: Requester, chat_id: UUID, limit: int = 200
+    ) -> list[StoredMessage]: ...
+
+    async def rate(
+        self,
+        who: Requester,
+        message: MessageRef,
+        rating: Literal["up", "down"],
+        reason: str | None = None,
+        comment: MaskedText | None = None,
+    ) -> None: ...

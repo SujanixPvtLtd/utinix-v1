@@ -12,7 +12,10 @@ module, in the composition root, is the only place that knows both sides:
 
 Ports are built per request, because the gateway needs the verified caller (I-2).
 
-Owner: Weave (Madhan).
+This module also builds the Lens **ingestion** pipeline's dependencies (`build_ingestion_deps`),
+which today are in-memory fakes; see that function and its deployed-profile guard below.
+
+Owner: Weave (Madhan); the ingestion-deps section is owned by Lens (Narashimha).
 """
 
 from __future__ import annotations
@@ -20,11 +23,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import os
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -33,6 +37,15 @@ from utinix.api.dev_identity import Principal
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import ChatAlias, Message, OutputSchema, TextDelta
 from utinix.cortex.ports import EmbedderPort, RerankerPort
+from utinix.lens.api import IngestionDeps, default_registry
+from utinix.lens.fakes import (
+    FakeAudit,
+    FakeChunkStore,
+    FakeEmbedder,
+    FakeJobStore,
+    FakeMask,
+    FakeObjectStore,
+)
 from utinix.vault.ports import AuditEvent, AuditRepository, RetrievalPort, RetrievalScope
 from utinix.weave import (
     Answered,
@@ -258,7 +271,8 @@ _ANSWER_PROMPT = (
     "addresses the question at all.\n"
     "If the sources answer the question, reply kind=answered with:\n"
     "- quotes: the exact sentences that support the answer, copied character for character "
-    "from one source each, with that source's label as chunk_id;\n"
+    "from one source each, with that source's label as chunk_id. Never shorten a quote with "
+    "'...' and never join pieces: quote a shorter exact part instead;\n"
     "- refs: the citation number of each quote, 1 for the first quote, 2 for the second;\n"
     "- answer: a short answer in the language of the question that cites with [1], [2].\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
@@ -266,7 +280,10 @@ _ANSWER_PROMPT = (
 )
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
-    "verify_failed": "A quote in your last reply was not copied exactly from its source.",
+    "verify_failed": (
+        "A quote in your last reply was not copied exactly from its source. Copy each quote "
+        "exactly, with no '...'; drop a quote rather than refuse if another supports the answer."
+    ),
     "refs_quotes_mismatch": "Give exactly one ref for each quote.",
 }
 
@@ -534,3 +551,50 @@ class ChatServices:
             clock=self.clock,
             audit=audit_sink,
         )
+
+
+# ---------------------------------------------------------------------------- ingestion
+
+ENV_VAR: Final = "UTINIX_ENV"
+# Profiles that mean "a real deployment on a Spark", where per-process state is wrong. Staging
+# is included: it runs the same signed bundle as production (AGENTS.md, "Where things run").
+DEPLOYED_PROFILES: Final = frozenset({"production", "prod", "staging"})
+
+
+def build_ingestion_deps() -> IngestionDeps:
+    """Assemble the Lens ingestion pipeline's dependencies from in-memory fakes.
+
+    **For local development and tests only. Not deployable.** `FakeJobStore` and
+    `FakeChunkStore` are plain per-process dicts, so behind `uvicorn --workers N` a job created
+    by one worker is invisible to the other N-1: polling a job id 404s (N-1)/N of the time and
+    Idempotency-Key stops deduplicating at all. Nothing here is durable across a restart either.
+
+    Raises `RuntimeError` when `UTINIX_ENV` names a deployed profile (one of `DEPLOYED_PROFILES`),
+    so that unsafe wiring cannot reach a Spark. Unset or any other value - the local and CI
+    default - builds as before. Remove the guard only together with the fakes it protects.
+
+    Replace, in order of arrival:
+      objects  -> SeaweedFS reader        (Relay: Joel, Ajith)
+      mask     -> Shield masking port     (Shield: Kartick)
+      embedder -> bge-m3 via vLLM         (Cortex/Forge: Lourdu Raju)
+      chunks   -> Postgres + pgvector     (Vault: Indra)
+      jobs     -> Postgres job queue      (Vault: Indra)
+      audit    -> append-only audit log   (Audit)
+    """
+    profile = os.environ.get(ENV_VAR, "").strip().lower()
+    if profile in DEPLOYED_PROFILES:
+        raise RuntimeError(
+            f"{ENV_VAR}={profile!r} asks for a deployed profile, but every ingestion port here "
+            "is an in-memory fake: job state would not survive a restart and would not be "
+            "shared between uvicorn workers. Wire the real adapters in "
+            "utinix.api.wiring before deploying."
+        )
+    return IngestionDeps(
+        objects=FakeObjectStore(),
+        mask=FakeMask(),
+        embedder=FakeEmbedder(),
+        chunks=FakeChunkStore(),
+        jobs=FakeJobStore(),
+        audit=FakeAudit(),
+        registry=default_registry(),
+    )
