@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/heading.schema.json",
+  "title": "heading block",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "text", "level"],
+  "properties": {
+    "type": { "const": "heading" },
+    "text": { "type": "string" },
+    "level": { "type": "integer", "enum": [2, 3] }
+  }
+}

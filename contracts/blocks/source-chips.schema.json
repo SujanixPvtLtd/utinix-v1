@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/source-chips.schema.json",
+  "title": "source-chips block",
+  "description": "Row of source chips rendered under an answer. Each id resolves against the stream's citation events. Opens the source drawer on click (I-4).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "ids"],
+  "properties": {
+    "type": { "const": "source-chips" },
+    "ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 20 }
+  }
+}
