@@ -19,10 +19,10 @@ from utinix.vault.internal.conversations import (
 )
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
 from utinix.vault.internal.ingestion import (
-    LocalObjectStore,
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.objects import LocalObjectStore
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.ports import (
     AuditRepository,

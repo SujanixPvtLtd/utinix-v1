@@ -10,13 +10,10 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Final, cast, get_args
 
 from sqlalchemy import RowMapping
@@ -24,7 +21,6 @@ from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.vault.ports import (
-    MIME,
     CollectionRef,
     IngestionJobRow,
     IngestionStatus,
@@ -334,80 +330,3 @@ class PostgresKnowledgeIntake:
                 {"o": self._org, "c": collection_id, "f": family, "s": sha256},
             )
             return bool(hit.scalar_one())
-
-
-class LocalObjectStore:
-    """`ObjectStore` on a local folder, recorded in `storage.stored_object`.
-
-    The file lives at `root/<object_key>`, where the key is `sha256/ab/cd/<sha256>` (the table's
-    own check). P0 only: one machine, no replication. SeaweedFS replaces the folder, not the rows.
-    """
-
-    def __init__(self, engine: AsyncEngine, org_id: uuid.UUID, root: Path) -> None:
-        self._engine = engine
-        self._org = org_id
-        self._root = root
-
-    def _path(self, object_key: str) -> Path:
-        path = (self._root / object_key).resolve()
-        if self._root.resolve() not in path.parents:
-            raise ValueError("object key escapes the store")
-        return path
-
-    @staticmethod
-    def _write(path: Path, data: bytes) -> None:
-        """Write once, atomically: a reader sees the whole file or none of it."""
-        if path.exists():
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(f".partial.{uuid.uuid4().hex}")
-        partial.write_bytes(data)
-        partial.replace(path)
-
-    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> uuid.UUID:
-        if not MIME.fullmatch(mime):
-            raise ValueError("mime must look like type/subtype")
-        digest = hashlib.sha256(data).hexdigest()
-        key = f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
-        await asyncio.to_thread(self._write, self._path(key), data)
-        async with _scoped(self._engine, self._org) as conn:
-            found = (
-                await conn.execute(
-                    sql(
-                        "SELECT id FROM storage.stored_object WHERE org_id = :o "
-                        "AND sha256 = :s AND deleted_at IS NULL ORDER BY created_at LIMIT 1"
-                    ),
-                    {"o": self._org, "s": digest},
-                )
-            ).first()
-            if found is not None:
-                return cast("uuid.UUID", found.id)
-            created = uuid.uuid4()
-            await conn.execute(
-                sql(
-                    "INSERT INTO storage.stored_object (id, org_id, bucket, object_key, sha256, "
-                    "size_bytes, sniffed_mime, privacy_class) VALUES (:i, :o, 'ut-quarantine', "
-                    ":k, :s, :n, :m, :p)"
-                ),
-                {"i": created, "o": self._org, "k": key, "s": digest, "n": len(data),
-                 "m": mime, "p": privacy_class},
-            )  # fmt: skip
-            return created
-
-    async def get(self, object_id: uuid.UUID) -> bytes:
-        async with _scoped(self._engine, self._org) as conn:
-            row = (
-                await conn.execute(
-                    sql(
-                        "SELECT object_key, sha256 FROM storage.stored_object "
-                        "WHERE id = :i AND deleted_at IS NULL"
-                    ),
-                    {"i": object_id},
-                )
-            ).first()
-        if row is None:
-            raise LookupError("no such object")
-        data = await asyncio.to_thread(self._path(str(row.object_key)).read_bytes)
-        if hashlib.sha256(data).hexdigest() != row.sha256:
-            raise ValueError("stored bytes do not match their recorded sha256")
-        return data
