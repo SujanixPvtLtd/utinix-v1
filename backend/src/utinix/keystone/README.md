@@ -31,8 +31,10 @@ Test users (dev): `hr-staff`, `commercial-staff`, `hr-commercial` (both), `platf
 `knowledge-owner`. Passwords are random, in `~/.local/state/utinix-dev`.
 
 Still to do: JWKS signature check when the token endpoint is off-host; the web apps' 401 and
-CSRF handling, `app=console` and the step-up in the admin console; Directory & SSO settings
-API (AD-US-28); sign-in audit events; Playwright storage check (I-3).
+CSRF handling, `app=console` and the step-up in the admin console; editing the Directory & SSO
+settings through a ChangeRequest (I-9; `GET /admin/v1/directory` is read-only); Playwright
+storage check (I-3). Sign-in audit events reach `utinix_audit` once the server wires the audit
+repository into the chat services (#145).
 
 ## Where you work
 
