@@ -50,10 +50,18 @@ from utinix.weave.internal.events import (
 # CitationBuffer was removed with the FSM rewrite (see ADR 0018): the FSM
 # now emits citations directly from the verified Answered.quotes, so a
 # separate hint buffer is no longer needed.
-from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
+from utinix.weave.ports import (
+    AuditSink,
+    Clock,
+    Generator,
+    LaneClassifier,
+    QuoteVerifier,
+    Retriever,
+)
 
 __all__ = [
     "Answered",
+    "AuditSink",
     "BlockEvent",
     "ChatAnswerRequest",
     "Citation",
