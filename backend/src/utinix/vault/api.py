@@ -18,6 +18,7 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
+from utinix.vault.internal.identity import PostgresSessionStore
 from utinix.vault.internal.ingestion import (
     LocalObjectStore,
     PostgresIngestionQueue,
@@ -34,6 +35,7 @@ from utinix.vault.ports import (
     MessageRepository,
     ObjectStore,
     RetrievalPort,
+    SessionStore,
 )
 
 
@@ -103,3 +105,8 @@ def create_object_store(engine: AsyncEngine, org_id: uuid.UUID, root: Path) -> O
     `utinix_api` and `utinix_worker`.
     """
     return LocalObjectStore(engine, org_id, root)
+
+
+def create_session_store(engine: AsyncEngine) -> SessionStore:
+    """Keystone's sessions. The engine's user must be in `utinix_api`."""
+    return PostgresSessionStore(engine)
