@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/action.schema.json",
+  "title": "action block",
+  "description": "A pending write action card. The approver is never the AI (I-8). Approval endpoints at /messages/:mid/actions/:idx:approve|:cancel; large batches require a second approver (UI dropdown).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "system", "title", "fields", "state"],
+  "properties": {
+    "type": { "const": "action" },
+    "system": { "type": "string", "description": "Where the action lands (ServiceNow, NIC e-Office, SMS gateway, …)" },
+    "title": { "type": "string" },
+    "fields": {
+      "type": "array",
+      "items": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 }
+    },
+    "state": { "type": "string", "enum": ["pending", "busy", "done", "cancelled"] },
+    "ref": { "type": "string", "description": "External system reference once the action succeeds." },
+    "secondApproverRequired": { "type": "boolean", "default": false }
+  }
+}

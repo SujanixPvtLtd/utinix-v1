@@ -86,12 +86,18 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
     """
     emitter = EventEmitter(message_id=request.message_id, clock=ports.clock)
     try:
+        await ports.audit.record_started(
+            chat_id=request.chat_id,
+            message_id=request.message_id,
+            actor_hmac=request.actor_hmac,
+        )
         yield emitter.started(model_alias=request.model_alias, assistant_id=request.assistant_id)
 
         try:
             lane, as_of = await _resolve_lane(request=request, ports=ports)
 
             if lane in OUT_OF_SCOPE_LANES:
+                await _record_refused(request, ports, RefusalType.OUT_OF_SCOPE)
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.OUT_OF_SCOPE,
@@ -110,6 +116,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 )
             )
             if not evidence:
+                await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.NOT_FOUND,
@@ -118,6 +125,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 return
 
             if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+                await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.NOT_FOUND,
@@ -152,9 +160,11 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 verdict = output.verdict
 
                 if isinstance(verdict, Refused):
+                    refusal = RefusalType(verdict.refusal_type)
+                    await _record_refused(request, ports, refusal)
                     yield emitter.message_completed(
                         outcome="refused",
-                        refusal_type=RefusalType(verdict.refusal_type),
+                        refusal_type=refusal,
                         usage=None,
                     )
                     return
@@ -194,14 +204,23 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         page=chunk.page,
                         quote=original_span(chunk.text, citation.quote),
                     )
+                output_tokens = len(answer_text)
+                await ports.audit.record_answered(
+                    chat_id=request.chat_id,
+                    message_id=request.message_id,
+                    actor_hmac=request.actor_hmac,
+                    quote_count=len(citations),
+                    output_tokens=output_tokens,
+                )
                 yield emitter.message_completed(
                     outcome="answered",
                     refusal_type=None,
-                    usage={"input_tokens": 0, "output_tokens": len(answer_text)},
+                    usage={"input_tokens": 0, "output_tokens": output_tokens},
                 )
                 return
 
             # Both attempts failed verify / parse.
+            await _record_refused(request, ports, RefusalType.NOT_FOUND)
             yield emitter.message_completed(
                 outcome="refused",
                 refusal_type=RefusalType.NOT_FOUND,
@@ -216,6 +235,8 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 refusal = None  # the gateway was busy or down; the error code says which
             else:
                 raise
+            if refusal is not None:
+                await _record_refused(request, ports, refusal)
             yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
             yield emitter.message_completed(outcome="refused", refusal_type=refusal, usage=None)
     except asyncio.CancelledError:
@@ -223,6 +244,23 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
         # caller may never send another __anext__. api.chat is responsible
         # for emitting message.stopped{user} to the SSE client.
         raise
+
+
+async def _record_refused(
+    request: ChatAnswerRequest, ports: WeavePorts, refusal_type: RefusalType
+) -> None:
+    """Ship one ``refused`` audit row.
+
+    Factored out because every refusal path (out-of-scope, no evidence,
+    sufficiency fail, model refusal, two verify fails, port failure) ends
+    with this call followed by a ``message.completed`` yield.
+    """
+    await ports.audit.record_refused(
+        chat_id=request.chat_id,
+        message_id=request.message_id,
+        actor_hmac=request.actor_hmac,
+        refusal_type=refusal_type,
+    )
 
 
 async def _resolve_lane(
