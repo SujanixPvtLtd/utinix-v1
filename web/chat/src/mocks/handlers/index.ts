@@ -1,3 +1,4 @@
+import { realChat } from "config";
 import { meHandlers } from "./me";
 import { chatHandlers } from "./chats";
 import { resourceHandlers } from "./resources";
@@ -47,6 +48,10 @@ const areaHandlers = [
   ...workspaceHandlers,
 ].filter((h) => {
   const info = h.info as { method?: string; path?: unknown };
+  // Let the real backend serve the message stream when VITE_REAL_CHAT=1.
+  if (realChat && info.method === "POST" && typeof info.path === "string" && /\/chats\/:[a-z]+\/messages$/.test(info.path)) {
+    return false;
+  }
   if (info.method !== "GET" || typeof info.path !== "string") return true;
   return !LIST_ROOTS.has(info.path.replace(/^.*\/api\/v1/, "").replace(/^\/api\/v1/, ""));
 });
