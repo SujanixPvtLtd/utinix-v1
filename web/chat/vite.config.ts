@@ -1,11 +1,22 @@
-import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tsconfigPaths from "vite-tsconfig-paths";
 
-// Utinix AI SPA. Static bundle only: no Node server in production; the API pod serves it.
+// Static bundle only (web/AGENTS.md). In dev, MSW intercepts /api/* so the SPA runs
+// without a backend; `make mock-api` still runs Prism against contracts/openapi/chat.yaml
+// on :4010 for integration work.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tsconfigPaths()],
   server: {
-    // Until endpoints land, run the Prism mock of contracts/openapi on :4010 (make mock-api).
-    proxy: { "/api": "http://127.0.0.1:4010", "/admin": "http://127.0.0.1:4010" },
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      "/api": "http://127.0.0.1:4010",
+      "/admin": "http://127.0.0.1:4010",
+    },
+  },
+  build: {
+    sourcemap: true,
+    chunkSizeWarningLimit: 900,
   },
 });
