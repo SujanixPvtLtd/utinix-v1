@@ -1,10 +1,12 @@
 // Knowledge › Quarantine (/knowledge/quarantine). Live: GET /admin/v1/ingestions/quarantine.
 // Documents the first-read pipeline could not ingest. Reasons are typed codes; the list never
 // carries document text, filenames or identifiers (I-1).
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link as RouterLink } from "react-router";
 import { listQuarantined, type IngestionStatus } from "../../api/live/ingestions";
 import type { Column } from "../../components";
 import { DataTable, PageHeader, RichCell, Section, StatusChip } from "../../components";
@@ -13,7 +15,8 @@ import { failureText, stateLabel } from "./IngestionLabels";
 type Row = IngestionStatus & { id: string };
 
 const columns: Column<Row>[] = [
-  { label: "Job", width: "26%", render: (r) => <RichCell text={r.job_id} to={`/knowledge/ingestions?job=${encodeURIComponent(r.job_id)}`} code /> },
+  // Body-coloured and underlined: the brand red fails 4.5:1 on the dark table (axe).
+  { label: "Job", width: "26%", render: (r) => <Link component={RouterLink} to={`/knowledge/ingestions?job=${encodeURIComponent(r.job_id)}`} color="inherit" underline="always" sx={{ fontFamily: "ui-monospace, monospace", fontSize: 12.5 }}>{r.job_id}</Link> },
   { label: "Collection", width: "26%", render: (r) => <RichCell text={r.collection_id} code /> },
   { label: "State", width: "14%", render: (r) => <StatusChip label={stateLabel[r.state].label} tone={stateLabel[r.state].tone} /> },
   {

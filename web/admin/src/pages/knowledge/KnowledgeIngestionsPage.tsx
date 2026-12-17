@@ -115,7 +115,8 @@ export default function KnowledgeIngestionsPage() {
         <Panel title="Job progress">
           <Box component="form" onSubmit={check} sx={{ display: "flex", gap: 1, mb: 2 }}>
             <TextField size="small" label="Job id" value={lookup} onChange={(e) => { setLookup(e.target.value); }} sx={{ flex: 1 }} />
-            <Button type="submit" variant="outlined">Check</Button>
+            {/* inherit: the brand red outline fails 4.5:1 in dark mode (axe) */}
+            <Button type="submit" variant="outlined" color="inherit">Check</Button>
           </Box>
           {jobId ? <JobStatus jobId={jobId} /> : <Text muted>Queue a document, or enter a job id, to follow its progress.</Text>}
         </Panel>

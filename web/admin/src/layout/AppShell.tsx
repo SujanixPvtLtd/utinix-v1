@@ -6,6 +6,7 @@ import Chip from "@mui/material/Chip";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import List from "@mui/material/List";
+import ListItem from "@mui/material/ListItem";
 import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
@@ -16,7 +17,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
@@ -66,20 +67,23 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
           const header = it.group && it.group !== items[i - 1]?.group ? <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "32px", mt: 1 }}>{it.group}</ListSubheader> : null;
           const selected = section.key !== "overview" && it.key === page;
           return (
-            <Box key={it.key}>
+            // A <ul> may hold only <li>: the subheader is one, and each link sits in a ListItem.
+            <Fragment key={it.key}>
               {header}
-              <ListItemButton
-                component={RouterLink}
-                to={it.to}
-                selected={selected}
-                onClick={onNavigate}
-                aria-current={selected ? "page" : undefined}
-                sx={{ borderRadius: 2, mb: 0.25, "&.Mui-selected": { bgcolor: "action.selected", fontWeight: 700 } }}
-              >
-                <ListItemIcon sx={{ minWidth: 32 }}><Icon name={it.icon} fontSize="small" /></ListItemIcon>
-                <ListItemText primary={it.label} slotProps={{ primary: { sx: { fontSize: 14, fontWeight: selected ? 700 : 500 } } }} />
-              </ListItemButton>
-            </Box>
+              <ListItem disablePadding>
+                <ListItemButton
+                  component={RouterLink}
+                  to={it.to}
+                  selected={selected}
+                  onClick={onNavigate}
+                  aria-current={selected ? "page" : undefined}
+                  sx={{ borderRadius: 2, mb: 0.25, "&.Mui-selected": { bgcolor: "action.selected", fontWeight: 700 } }}
+                >
+                  <ListItemIcon sx={{ minWidth: 32 }}><Icon name={it.icon} fontSize="small" /></ListItemIcon>
+                  <ListItemText primary={it.label} slotProps={{ primary: { sx: { fontSize: 14, fontWeight: selected ? 700 : 500 } } }} />
+                </ListItemButton>
+              </ListItem>
+            </Fragment>
           );
         })}
       </List>
