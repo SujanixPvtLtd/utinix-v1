@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
+from uuid import UUID
 
 from utinix.weave.api import (
     Citation,
@@ -19,6 +20,7 @@ from utinix.weave.api import (
     Lane,
     LaneDecision,
     ModelOutput,
+    RefusalType,
     VerificationResult,
 )
 
@@ -119,3 +121,44 @@ class QuoteVerifier(Protocol):
     async def verify(
         self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
     ) -> VerificationResult: ...
+
+
+@runtime_checkable
+class AuditSink(Protocol):
+    """Records one audit row per FSM transition for CERT-In (I-11, 180-day retention).
+
+    The FSM calls one of these per chat answer:
+    - ``record_started`` once, as the answer run begins;
+    - ``record_answered`` on a verified answer (with quote count + output tokens);
+    - ``record_refused`` on a typed refusal (with the ``refusal_type``).
+
+    Implementers write to ``utinix_audit`` via Vault's ``AuditRepository``; the
+    adapter in ``api/wiring.py`` is the only piece that bridges the two walls.
+    A sink that raises must be caught by the adapter — a failure to write an
+    audit row does not abort the answer in P0 (PR #55 G1 tightening is tracked
+    in the playbook's uncertain-points section).
+
+    Identity: ``actor_hmac`` comes from Keystone's HMAC over the user id (I-1, I-2);
+    the FSM passes it opaque, the sink turns it into the Vault row.
+    """
+
+    async def record_started(self, *, chat_id: UUID, message_id: UUID, actor_hmac: str) -> None: ...
+
+    async def record_answered(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        quote_count: int,
+        output_tokens: int,
+    ) -> None: ...
+
+    async def record_refused(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        refusal_type: RefusalType,
+    ) -> None: ...
