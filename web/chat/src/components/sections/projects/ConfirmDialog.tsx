@@ -46,7 +46,7 @@ const ConfirmDialog = ({
         </>
       }
     >
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>{body}</Typography>
+      <Typography sx={{ fontSize: 15, color: "var(--color-text2)" }}>{body}</Typography>
     </Dialog>
   );
 };

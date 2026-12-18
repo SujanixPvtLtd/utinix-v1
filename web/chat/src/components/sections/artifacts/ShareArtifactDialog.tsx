@@ -1,16 +1,11 @@
 import { useState } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
-import FormControl from "@mui/material/FormControl";
-import InputLabel from "@mui/material/InputLabel";
+import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
-import Select from "@mui/material/Select";
-import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import { Icon } from "@iconify/react";
+import Dialog from "components/common/Dialog";
 
 export interface ShareInvitee {
   id: string;
@@ -49,47 +44,41 @@ const ShareArtifactDialog = ({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ fontWeight: 700 }}>Share artifact</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <Autocomplete
-            multiple
-            options={candidates}
-            value={selected}
-            onChange={(_, v) => { setSelected(v); }}
-            getOptionLabel={(o) => o.name}
-            renderInput={(params) => (
-              <TextField {...params} label="Invite people" placeholder="Name or email" />
-            )}
-          />
-          <FormControl fullWidth>
-            <InputLabel>Permission</InputLabel>
-            <Select
-              label="Permission"
-              value={permission}
-              onChange={(e) => { setPermission(e.target.value); }}
-            >
-              <MenuItem value="view">View</MenuItem>
-              <MenuItem value="comment">View + comment</MenuItem>
-              <MenuItem value="edit">Edit</MenuItem>
-            </Select>
-          </FormControl>
-          {url !== null && (
-            <TextField variant="outlined" label="Share link" value={url} slotProps={{ input: { readOnly: true } }} fullWidth />
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Close</Button>
-        <Button
-          variant="contained"
-          disabled={busy || selected.length === 0}
-          onClick={() => void submit()}
-        >
-          Share
-        </Button>
-      </DialogActions>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Share artifact"
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="contained" disabled={busy || selected.length === 0} onClick={() => void submit()}>
+            Share
+          </Button>
+        </>
+      }
+    >
+      <Autocomplete
+        multiple
+        options={candidates}
+        value={selected}
+        onChange={(_, v) => { setSelected(v); }}
+        getOptionLabel={(o) => o.name}
+        renderInput={(params) => <TextField {...params} label="Add people" placeholder="Name or email" />}
+      />
+      <TextField select label="They can" value={permission} onChange={(e) => { setPermission(e.target.value as "view" | "comment" | "edit"); }}>
+        <MenuItem value="view">View</MenuItem>
+        <MenuItem value="comment">View and comment</MenuItem>
+        <MenuItem value="edit">Edit (creates a new version)</MenuItem>
+      </TextField>
+      {url !== null && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <TextField value={url} slotProps={{ htmlInput: { readOnly: true, "aria-label": "Share link" } }} />
+          <Button onClick={() => void navigator.clipboard.writeText(url)}>
+            <Icon icon="material-symbols:link-rounded" width={16} />
+            Copy
+          </Button>
+        </Box>
+      )}
     </Dialog>
   );
 };
