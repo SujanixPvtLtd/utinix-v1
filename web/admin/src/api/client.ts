@@ -32,6 +32,18 @@ export function setTransport(next: (request: Request) => Promise<Response>) {
   transport = next;
 }
 
+/**
+ * Where to send the browser when the API says this needs a (console) sign-in, or null.
+ * 401: no session. 403 `console_sign_in_required`: a chat session, but admin work needs a console
+ * sign-in, with its 30-minute idle sign-out and second factor (ADR 0011, AD-SH-01).
+ * `/auth/login` is a top-level navigation to the identity provider, never a fetch.
+ */
+export function signInUrl(status: number, code: string | undefined, here: { pathname: string; search: string }): string | null {
+  if (status !== 401 && !(status === 403 && code === "console_sign_in_required")) return null;
+  const query = new URLSearchParams({ app: "console", return_to: here.pathname + here.search });
+  return `/auth/login?${query.toString()}`;
+}
+
 export type QueryParams = Record<string, string | number | boolean | undefined>;
 
 /** Fill `{name}` placeholders in a path; values are URL-encoded. */
@@ -66,6 +78,8 @@ export async function apiFetch<T>(method: Method, path: string, options: { query
   );
   if (!res.ok) {
     const problem = (await res.json().catch(() => ({}))) as Partial<Problem>;
+    const signIn = signInUrl(res.status, problem.code, window.location);
+    if (signIn !== null) window.location.assign(signIn);
     throw new ApiError(res.status, problem);
   }
   if (res.status === 204) return undefined as T;
