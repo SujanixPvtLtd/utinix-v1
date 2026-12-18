@@ -24,6 +24,14 @@ export interface ProjectOverviewProps {
 
 type Sort = "recent" | "oldest" | "name";
 
+// "Most recent" is newest first by last activity, whatever order the server sends.
+export const sortChats = (chats: ChatSummary[], sort: Sort): ChatSummary[] => {
+  const byTime = (x: ChatSummary, y: ChatSummary): number => Date.parse(y.updatedAt) - Date.parse(x.updatedAt);
+  if (sort === "name") return [...chats].sort((x, y) => x.title.localeCompare(y.title));
+  const recent = [...chats].sort(byTime);
+  return sort === "oldest" ? recent.reverse() : recent;
+};
+
 const ProjectOverview = ({
   projectName,
   instructions,
@@ -36,10 +44,7 @@ const ProjectOverview = ({
   onOpenFile,
 }: ProjectOverviewProps): JSX.Element => {
   const [sort, setSort] = useState<Sort>("recent");
-  // "Most recent" keeps the order the server returns (newest first).
-  const shown = sort === "recent" ? chats
-    : sort === "oldest" ? [...chats].reverse()
-      : [...chats].sort((x, y) => x.title.localeCompare(y.title));
+  const shown = sortChats(chats, sort);
   return (
     <Box sx={splitSx}>
       <Stack spacing={2.25} sx={{ minWidth: 0 }}>
