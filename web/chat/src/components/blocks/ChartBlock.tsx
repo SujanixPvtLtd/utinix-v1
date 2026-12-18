@@ -60,7 +60,8 @@ const ChartBlock = ({ block }: { block: ChartBlockData }): JSX.Element => {
     // bar + line share axis setup
     const series = (block.series ?? []).map((s, i) => ({
       name: s.name,
-      type: block.chartType,
+      type: block.chartType === "stack" ? "bar" : block.chartType,
+      ...(block.chartType === "stack" ? { stack: "total" } : {}),
       data: s.values,
       smooth: true,
       itemStyle: { color: s.color ?? colors[i % colors.length] },

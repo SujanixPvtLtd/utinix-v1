@@ -15,6 +15,7 @@ import { sourcesHandlers } from "./sources";
 import { streamHandlers } from "./stream";
 import { tasksHandlers } from "./tasks";
 import { uploadsHandlers } from "./uploads";
+import { useCaseHandlers } from "./usecases";
 import { workspaceHandlers } from "./workspace";
 
 // Area handlers (rich detail payloads) take precedence over the generic resource handlers,
@@ -36,6 +37,7 @@ const MESSAGE_POST_PATH = /\/chats\/:[A-Za-z_]\w*\/messages$/;
 const STORED_CHAT_PATH = /\/v1\/chats(\/:[A-Za-z_]\w*)?$/;
 const STORED_CHAT_METHODS = new Set(["GET", "POST", "DELETE"]);
 const areaHandlers = [
+  ...useCaseHandlers,
   ...meHandlers,
   ...chatHandlers,
   ...agentsHandlers,

@@ -33,7 +33,7 @@ export interface ChartSeries { name: string; values: number[]; color?: string; d
 export interface ChartItem { name: string; value: number; color?: string }
 export interface ChartBlockData {
   type: "chart";
-  chartType: "bar" | "line" | "donut" | "hbar";
+  chartType: "bar" | "line" | "donut" | "hbar" | "stack";
   title: string;
   sub?: string;
   unit?: string;
