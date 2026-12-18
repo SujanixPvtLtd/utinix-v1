@@ -1,17 +1,7 @@
-import { useState } from "react";
-import Button from "@mui/material/Button";
-import FormControl from "@mui/material/FormControl";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import InputLabel from "@mui/material/InputLabel";
-import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
-import Select from "@mui/material/Select";
-import Slider from "@mui/material/Slider";
-import Stack from "@mui/material/Stack";
-import Switch from "@mui/material/Switch";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
+import { Icon } from "@iconify/react";
+import { Section, Seg, SetRow, Toggle } from "components/sections/settings/settingsUi";
 
 export interface AppearanceValues {
   theme: "light" | "dark" | "system";
@@ -21,6 +11,15 @@ export interface AppearanceValues {
   showThinking: boolean;
 }
 
+const THEMES: { key: AppearanceValues["theme"]; label: string; bg: string; side: string; ink: string }[] = [
+  { key: "light", label: "Light", bg: "#FDFBFB", side: "#F3F1F1", ink: "#272424" },
+  { key: "dark", label: "Dark", bg: "#171515", side: "#211E1E", ink: "#F3F1F1" },
+  { key: "system", label: "Match system", bg: "linear-gradient(90deg,#FDFBFB 50%,#171515 50%)", side: "#888", ink: "#888" },
+];
+const FONTS: [string, string][] = [["Default", "Noto Sans"], ["System", "System"], ["Dyslexia-friendly", "Dyslexia-friendly"]];
+const SIZES: [string, number][] = [["Small", 13], ["Medium", 15], ["Large", 17]];
+
+// Every control applies straight away, like the reference.
 const SettingsAppearance = ({
   initial,
   onSave,
@@ -28,59 +27,55 @@ const SettingsAppearance = ({
   initial: AppearanceValues;
   onSave: (v: AppearanceValues) => Promise<void> | void;
 }): JSX.Element => {
-  const [v, setV] = useState(initial);
-  const dirty = JSON.stringify(v) !== JSON.stringify(initial);
+  const set = (patch: Partial<AppearanceValues>): void => { void onSave({ ...initial, ...patch }); };
+  const font = FONTS.find(([, v]) => v === initial.fontFamily)?.[0] ?? "Default";
+  const size = [...SIZES].sort((a, b) => Math.abs(a[1] - initial.fontSize) - Math.abs(b[1] - initial.fontSize))[0]?.[0] ?? "Medium";
   return (
-    <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
-      <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>Appearance</Typography>
-      <Stack spacing={3}>
-        <Stack spacing={1}>
-          <Typography variant="body2" sx={{ fontWeight: 500 }}>Theme</Typography>
-          <ToggleButtonGroup
-            exclusive
-            value={v.theme}
-            onChange={(_, value) => { if (value !== null) setV((s) => ({ ...s, theme: value as AppearanceValues["theme"] })); }}
-          >
-            <ToggleButton value="light">Light</ToggleButton>
-            <ToggleButton value="dark">Dark</ToggleButton>
-            <ToggleButton value="system">System</ToggleButton>
-          </ToggleButtonGroup>
-        </Stack>
-        <FormControl>
-          <InputLabel>Font</InputLabel>
-          <Select
-            label="Font"
-            value={v.fontFamily}
-            onChange={(e) => { setV((s) => ({ ...s, fontFamily: e.target.value })); }}
-          >
-            <MenuItem value="Noto Sans">Noto Sans</MenuItem>
-            <MenuItem value="Inter">Inter</MenuItem>
-            <MenuItem value="DM Sans">DM Sans</MenuItem>
-          </Select>
-        </FormControl>
-        <Stack>
-          <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>Text size: {v.fontSize}px</Typography>
-          <Slider
-            min={13}
-            max={18}
-            value={v.fontSize}
-            onChange={(_, value) => { setV((s) => ({ ...s, fontSize: value })); }}
-          />
-        </Stack>
-        <FormControlLabel
-          control={<Switch checked={v.enterToSend} onChange={(_, on) => { setV((s) => ({ ...s, enterToSend: on })); }} />}
-          label="Enter sends the message (Shift + Enter for a new line)"
-        />
-        <FormControlLabel
-          control={<Switch checked={v.showThinking} onChange={(_, on) => { setV((s) => ({ ...s, showThinking: on })); }} />}
-          label="Show the assistant's thinking by default"
-        />
-      </Stack>
-      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end", mt: 3 }}>
-        <Button disabled={!dirty} onClick={() => { setV(initial); }}>Discard</Button>
-        <Button variant="contained" disabled={!dirty} onClick={() => void onSave(v)}>Save</Button>
-      </Stack>
-    </Paper>
+    <Section title="Appearance">
+      <Typography component="div" sx={{ fontSize: 13, fontWeight: 600, mt: "6px" }}>Theme</Typography>
+      <Box sx={{ display: "grid", gap: "16px", m: "8px 0 10px", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" } }}>
+        {THEMES.map((t) => {
+          const on = initial.theme === t.key;
+          return (
+            <Box
+              key={t.key}
+              component="button"
+              type="button"
+              aria-pressed={on}
+              onClick={() => { set({ theme: t.key }); }}
+              sx={{
+                textAlign: "left", display: "flex", flexDirection: "column", gap: "10px", p: "18px", borderRadius: "14px", cursor: "pointer", font: "inherit", color: "inherit",
+                bgcolor: "var(--color-surface)", border: on ? "2px solid var(--color-primary)" : "1px solid var(--color-line)", ...(on && { p: "17px" }),
+              }}
+            >
+              <Box sx={{ height: 70, borderRadius: "8px", background: t.bg, border: "1px solid var(--color-line2)", display: "flex", gap: "6px", p: "8px" }}>
+                <Box sx={{ width: "18%", bgcolor: t.side, borderRadius: "4px" }} />
+                <Box sx={{ flex: 1, display: "flex", flexDirection: "column", gap: "5px", pt: "4px" }}>
+                  <Box sx={{ height: 5, width: "60%", bgcolor: "#9E3B3B", borderRadius: "2px" }} />
+                  <Box sx={{ height: 4, width: "85%", bgcolor: t.ink, opacity: 0.4, borderRadius: "2px" }} />
+                </Box>
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center" }}>
+                <Typography component="b" sx={{ flex: 1, fontSize: 13, fontWeight: 700 }}>{t.label}</Typography>
+                {on && <Icon icon="material-symbols:check-rounded" width={16} />}
+              </Box>
+            </Box>
+          );
+        })}
+      </Box>
+      <SetRow title="Chat font" sub="Used for messages and artifacts">
+        <Seg label="Chat font" options={FONTS.map(([l]) => l)} value={font} onChange={(l) => { set({ fontFamily: FONTS.find(([k]) => k === l)?.[1] ?? "Noto Sans" }); }} />
+      </SetRow>
+      <SetRow title="Text size">
+        <Seg label="Text size" options={SIZES.map(([l]) => l)} value={size} onChange={(l) => { set({ fontSize: SIZES.find(([k]) => k === l)?.[1] ?? 15 }); }} />
+      </SetRow>
+      <SetRow title="Send with Enter" sub="Use Shift + Enter for a new line">
+        <Toggle checked={initial.enterToSend} label="Send with Enter" onChange={(on) => { set({ enterToSend: on }); }} />
+      </SetRow>
+      <SetRow title="Show thinking by default" sub="Expand the reasoning and tool steps on new answers">
+        <Toggle checked={initial.showThinking} label="Show thinking" onChange={(on) => { set({ showThinking: on }); }} />
+      </SetRow>
+    </Section>
   );
 };
 

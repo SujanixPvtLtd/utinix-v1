@@ -96,3 +96,15 @@ export const exportMyData = async (): Promise<JobRef> =>
 export const deleteAllChats = async (): Promise<void> => {
   await axiosInstance.delete("/chats");
 };
+
+export interface PrivacySettings {
+  archiveDays: number;
+  neverArchiveStarred: boolean;
+  memoryOn: boolean;
+  pastChats: boolean;
+}
+
+// Mock-only until the contract gains /me/privacy (see the parity notes).
+export const patchPrivacy = async (patch: Partial<PrivacySettings>): Promise<void> => {
+  await axiosInstance.patch("/me/privacy", patch);
+};

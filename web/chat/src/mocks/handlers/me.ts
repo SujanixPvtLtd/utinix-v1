@@ -121,7 +121,7 @@ export const meHandlers = [
     }),
   ),
   http.patch(api("/me/privacy"), async ({ request }) => {
-    const body = (await request.json()) as Partial<{ memoryOn: boolean; pastChats: boolean; neverArchiveStarred: boolean }>;
+    const body = (await request.json()) as Partial<{ memoryOn: boolean; pastChats: boolean; neverArchiveStarred: boolean; archiveDays: number }>;
     Object.assign(settingsStore, body);
     return HttpResponse.json({ ok: true });
   }),
