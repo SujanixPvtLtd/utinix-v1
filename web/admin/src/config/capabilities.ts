@@ -17,6 +17,7 @@ export const liveRoutes: readonly string[] = [
   "/guardrails/decisions",
   "/monitoring/audit",
   "/monitoring/health",
+  "/",
 ];
 
 /** Built on the real API (or mocks on). Which of these a person may open: config/access.tsx. */

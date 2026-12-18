@@ -1,6 +1,7 @@
 // Overview › overview (/).
 // Data: overview.getOverviewSummary.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+import { lazy } from "react";
 import * as api from "../../api/endpoints/overview";
 import { useApiQuery } from "../../api/hooks";
 import {
@@ -22,8 +23,16 @@ import {
   StatGrid,
   Text,
 } from "../../components";
+import { mocksOn } from "../../config/capabilities";
 
+const OverviewLive = lazy(() => import("./OverviewLive"));
+
+/** The real overview (AD-SH-11); on mocks, the mockup's full overview for demos. */
 export default function OverviewPage() {
+  return mocksOn ? <MockOverview /> : <OverviewLive />;
+}
+
+function MockOverview() {
   const summary = useApiQuery(api.getOverviewSummary);
   return (
     <Section>

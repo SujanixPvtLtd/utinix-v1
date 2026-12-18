@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from utinix import __version__
 from utinix.api.admin import AdminReadsFor, AuditReadsFor
 from utinix.api.admin import build_router as build_admin_router
+from utinix.api.admin_overview import build_router as build_overview_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
 from utinix.api.console_me import router as console_me_router
@@ -182,6 +183,7 @@ def create_app(  # noqa: PLR0913 - one injectable adapter per route family
     app.include_router(
         build_admin_router(admin_reads_for or _empty_reads, audit_reads_for),
     )
+    app.include_router(build_overview_router(admin_reads_for or _empty_reads))
     app.include_router(console_me_router)
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone

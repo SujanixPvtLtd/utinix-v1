@@ -70,3 +70,46 @@ async def test_the_request_log_pages_newest_first(
     rest = await auditor.gateway_requests(2, (first[-1].started_at, first[-1].request_id))
     assert [r.started_at for r in rest] == [T0]
     assert await auditor.ping()
+
+
+async def test_overview_counts_follow_the_policies(
+    api_engine: AsyncEngine, migrated_engine: Engine
+) -> None:
+    org = uuid.uuid4()
+    now = datetime.now(UTC)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    with migrated_engine.begin() as c:
+        for at, who, first in (
+            (day, "k3J9xQ2mT8vW1zYb", 700),
+            (day, "Zp4LmQ8rT2vW9xYa", 900),
+            (day - timedelta(days=2), "k3J9xQ2mT8vW1zYb", None),
+        ):
+            c.execute(
+                text(
+                    "INSERT INTO gateway.gateway_request (request_id, org_id, started_at, "
+                    "route, alias, user_hmac, reserved_tokens, prompt_tokens, "
+                    "completion_tokens, latency_ms, first_token_ms, outcome) VALUES (:r, :o, "
+                    ":t, 'general', 'reason', :u, 10, 5, 5, 900, :f, 'ok')"
+                ),
+                {"r": uuid.uuid4(), "o": org, "t": at, "u": who, "f": first},
+            )
+        c.execute(
+            text("INSERT INTO governance.shield_decision (id, org_id, at, request_id, stage, "
+                 "rule, action, mode) VALUES (:i, :o, :t, :r, 'ingress', 'pii.aadhaar', "
+                 "'block', 'enforce')"),
+            {"i": uuid.uuid4(), "o": org, "t": day, "r": uuid.uuid4()},
+        )  # fmt: skip
+
+    auditor = vault.create_admin_reads(api_engine, org, ("auditor",))
+    stats = await auditor.request_stats(day, now)
+    assert (stats.today, stats.answered_today, stats.active_staff_30d) == (2, 2, 2)
+    assert stats.first_token_p95_ms == 900
+    assert len(stats.per_day) == 30
+    assert (stats.per_day[-1], stats.per_day[-3]) == (2, 1)
+    shield = await auditor.shield_stats(day)
+    assert (shield.checked_in, shield.blocked) == (1, 1)
+
+    # A knowledge owner reads neither log: the policies leave nothing to count.
+    owner = vault.create_admin_reads(api_engine, org, ("knowledge_owner",))
+    assert (await owner.request_stats(day, now)).today == 0
+    assert (await owner.shield_stats(day)).blocked == 0

@@ -717,6 +717,27 @@ class ShieldDecisionView:
 
 
 @dataclass(frozen=True, slots=True)
+class RequestStats:
+    """Gateway request counts for the console overview (AD-SH-11). Counts only (I-1)."""
+
+    today: int
+    same_day_last_week: int
+    answered_today: int
+    first_token_p95_ms: int | None
+    active_staff_30d: int  # distinct caller pseudonyms, never the callers
+    per_day: tuple[int, ...]  # the last 30 days, oldest first, today last
+
+
+@dataclass(frozen=True, slots=True)
+class ShieldStats:
+    """Today's Shield decisions for the overview: requests checked in and out, blocks enforced."""
+
+    checked_in: int
+    checked_out: int
+    blocked: int
+
+
+@dataclass(frozen=True, slots=True)
 class AuditEventView:
     id: UUID
     at: datetime
@@ -747,6 +768,12 @@ class AdminReads(Protocol):
     async def gateway_requests(
         self, limit: int, before: Before | None
     ) -> list[GatewayRequestView]: ...
+
+    async def request_stats(self, day_start: datetime, now: datetime) -> RequestStats:
+        """`day_start` is local midnight today; days run from local midnight to midnight."""
+        ...
+
+    async def shield_stats(self, day_start: datetime) -> ShieldStats: ...
 
     async def shield_decisions(
         self, limit: int, before: Before | None

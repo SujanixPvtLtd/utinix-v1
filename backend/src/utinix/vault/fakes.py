@@ -45,11 +45,13 @@ from utinix.vault.ports import (
     ObjectUsage,
     PrivacyClass,
     Requester,
+    RequestStats,
     RetrievalScope,
     RetrievedChunk,
     ScanVerdict,
     SessionRecord,
     ShieldDecisionView,
+    ShieldStats,
     SignIn,
     StoredMessage,
     ToolCall,
@@ -669,6 +671,7 @@ class FakeAdminReads:
     groups_: list[GroupView] = field(default_factory=list[GroupView])
     requests_: list[GatewayRequestView] = field(default_factory=list[GatewayRequestView])
     decisions_: list[ShieldDecisionView] = field(default_factory=list[ShieldDecisionView])
+    active_staff_: int = 0  # views carry no caller pseudonym, so the fake is told the count
     up: bool = True
 
     def _may(self, allowed: frozenset[str]) -> bool:
@@ -698,6 +701,36 @@ class FakeAdminReads:
             return []
         rows = [r for r in self.requests_ if _older(r.started_at, r.request_id, before)]
         return sorted(rows, key=lambda r: (r.started_at, r.request_id), reverse=True)[:limit]
+
+    async def request_stats(self, day_start: datetime, now: datetime) -> RequestStats:
+        rows = self.requests_ if self._may(_REQUEST_READERS) else []
+        today = [r for r in rows if r.started_at >= day_start]
+        week = timedelta(days=7)
+        timings = sorted(r.first_token_ms for r in today if r.first_token_ms is not None)
+        p95 = timings[max(0, -(-len(timings) * 95 // 100) - 1)] if timings else None
+        starts = [day_start - timedelta(days=29 - i) for i in range(30)]
+        return RequestStats(
+            today=len(today),
+            same_day_last_week=sum(day_start - week <= r.started_at < now - week for r in rows),
+            answered_today=sum(r.outcome == "ok" for r in today),
+            first_token_p95_ms=p95,
+            active_staff_30d=self.active_staff_ if rows else 0,
+            per_day=tuple(
+                sum(d <= r.started_at < d + timedelta(days=1) for r in rows) for d in starts
+            ),
+        )
+
+    async def shield_stats(self, day_start: datetime) -> ShieldStats:
+        rows = (
+            [d for d in self.decisions_ if d.at >= day_start]
+            if self._may(_DECISION_READERS)
+            else []
+        )
+        return ShieldStats(
+            checked_in=len({d.request_id for d in rows if d.stage == "ingress"}),
+            checked_out=len({d.request_id for d in rows if d.stage == "post_model"}),
+            blocked=sum(d.action == "block" and d.mode == "enforce" for d in rows),
+        )
 
     async def shield_decisions(self, limit: int, before: Before | None) -> list[ShieldDecisionView]:
         if not self._may(_DECISION_READERS):

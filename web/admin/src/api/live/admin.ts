@@ -78,6 +78,22 @@ export interface AuditEvent {
   request_id?: string | null;
 }
 
+/** The overview's figures (AD-SH-11). Null: the person's roles may not read that log. */
+export interface Overview {
+  as_of: string;
+  questions_today: number | null;
+  /** Against the same time last week; null when there was nothing then. */
+  questions_change_pct: number | null;
+  answered_today: number | null;
+  first_token_p95_ms: number | null;
+  active_staff_30d: number | null;
+  checked_in_today: number | null;
+  checked_out_today: number | null;
+  blocked_today: number | null;
+  /** Last 30 days, oldest first, today last. */
+  questions_per_day: number[] | null;
+}
+
 export interface ConsoleMe {
   /** Display name from the identity provider; shown to this person only. */
   name: string;
@@ -93,6 +109,8 @@ export interface ConsoleMe {
 
 export interface Items<T> { items: T[] }
 export interface Page<T> extends Items<T> { next_cursor: string | null }
+
+export const getOverview = () => apiFetch<Overview>("GET", "/admin/v1/overview");
 
 export const getConsoleMe = () => apiFetch<ConsoleMe>("GET", "/admin/v1/me");
 
