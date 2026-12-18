@@ -29,6 +29,8 @@ from utinix.vault.ports import (
     DocumentView,
     GatewayRequestView,
     GroupView,
+    ModelView,
+    RouteView,
     ShieldDecisionView,
 )
 
@@ -50,6 +52,15 @@ _DOCUMENTS = sql(
 _GROUPS = sql(
     "SELECT g.id, g.name, g.source, (SELECT count(*) FROM identity.group_member m "
     "WHERE m.group_id = g.id) AS member_count FROM identity.user_group g ORDER BY g.name "
+    "LIMIT :limit"
+)
+# Register and routes are organisation-wide reference data: RLS checks the org only.
+_MODELS = sql(
+    "SELECT id, alias, kind, served_model, digest, licence, status, created_at, updated_at "
+    "FROM gateway.model_register ORDER BY kind, alias LIMIT :limit"
+)
+_ROUTES = sql(
+    "SELECT id, name, alias, enabled, created_at FROM gateway.model_route ORDER BY name "
     "LIMIT :limit"
 )
 # `CAST(:t AS timestamptz) IS NULL` makes the first page and later pages one statement.
@@ -170,6 +181,14 @@ class PostgresAdminReads:
             )
             for m in await self._rows(_GROUPS, {"limit": limit})
         ]
+
+    async def models(self, limit: int) -> list[ModelView]:
+        rows = await self._rows(_MODELS, {"limit": limit})
+        return [ModelView(**cast("dict[str, Any]", dict(m))) for m in rows]
+
+    async def routes(self, limit: int) -> list[RouteView]:
+        rows = await self._rows(_ROUTES, {"limit": limit})
+        return [RouteView(**cast("dict[str, Any]", dict(m))) for m in rows]
 
     async def gateway_requests(self, limit: int, before: Before | None) -> list[GatewayRequestView]:
         return [

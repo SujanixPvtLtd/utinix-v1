@@ -45,6 +45,8 @@ PAGES: Final[dict[str, Rule]] = {
     "/guardrails/decisions": _roles(*DECISION_READERS),
     "/monitoring/audit": _permission(Permission.VIEW_AUDIT_LOG),
     "/monitoring/health": _permission(Permission.VIEW_DASHBOARDS),
+    "/models/catalog": _permission(Permission.VIEW_DASHBOARDS),
+    "/gateway/routing": _permission(Permission.VIEW_DASHBOARDS),
 }
 
 

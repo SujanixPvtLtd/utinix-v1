@@ -689,6 +689,32 @@ class GroupView:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelView:
+    """One row of the model register (AD-MD-01)."""
+
+    id: UUID
+    alias: str
+    kind: Literal["reason", "embed", "rerank", "guard", "ocr"]
+    served_model: str
+    status: Literal["candidate", "active", "retired"]
+    created_at: datetime
+    updated_at: datetime
+    digest: str | None = None
+    licence: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RouteView:
+    """A gateway route and the model alias it serves (AD-GW-02)."""
+
+    id: UUID
+    name: str
+    alias: str
+    enabled: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class GatewayRequestView:
     request_id: UUID
     started_at: datetime
@@ -743,6 +769,14 @@ class AdminReads(Protocol):
         ...
 
     async def groups(self, limit: int) -> list[GroupView]: ...
+
+    async def models(self, limit: int) -> list[ModelView]:
+        """The model register, by kind then alias."""
+        ...
+
+    async def routes(self, limit: int) -> list[RouteView]:
+        """Gateway routes, by name."""
+        ...
 
     async def gateway_requests(
         self, limit: int, before: Before | None

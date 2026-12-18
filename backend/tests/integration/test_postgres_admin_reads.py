@@ -70,3 +70,33 @@ async def test_the_request_log_pages_newest_first(
     rest = await auditor.gateway_requests(2, (first[-1].started_at, first[-1].request_id))
     assert [r.started_at for r in rest] == [T0]
     assert await auditor.ping()
+
+
+async def test_the_register_and_routes_are_the_organisations_own(
+    api_engine: AsyncEngine, migrated_engine: Engine
+) -> None:
+    org = uuid.uuid4()
+    with migrated_engine.begin() as c:
+        c.execute(
+            text("INSERT INTO gateway.model_register (org_id, alias, kind, served_model, status) "
+                 "VALUES (:o, 'reason', 'reason', 'reason-v1', 'active'), "
+                 "(:o, 'bge-m3', 'embed', 'bge-m3', 'active')"),
+            {"o": org},
+        )  # fmt: skip
+        c.execute(
+            text("INSERT INTO gateway.model_route (org_id, name, alias) "
+                 "VALUES (:o, 'general', 'reason')"),
+            {"o": org},
+        )  # fmt: skip
+
+    owner = vault.create_admin_reads(api_engine, org, ("knowledge_owner",))
+    assert [(m.kind, m.alias) for m in await owner.models(50)] == [
+        ("embed", "bge-m3"),
+        ("reason", "reason"),
+    ]
+    assert [(r.name, r.alias, r.enabled) for r in await owner.routes(50)] == [
+        ("general", "reason", True)
+    ]
+    elsewhere = vault.create_admin_reads(api_engine, uuid.uuid4(), ("platform_admin",))
+    assert await elsewhere.models(50) == []
+    assert await elsewhere.routes(50) == []
