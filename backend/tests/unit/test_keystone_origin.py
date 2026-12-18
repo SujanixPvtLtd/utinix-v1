@@ -47,3 +47,19 @@ def test_allowed_origins_come_from_the_configured_callbacks() -> None:
 
     config = replace(CONFIG, redirect_uris=("https://192.168.0.127:5444/auth/callback",))
     assert config.allowed_origins == {"https://testserver", "https://192.168.0.127:5444"}
+
+
+def test_a_default_port_in_a_callback_still_matches_the_browser_origin() -> None:
+    config = replace(
+        CONFIG,
+        redirect_uris=(
+            "https://Spark.Local:443/auth/callback",
+            "http://127.0.0.1:80/auth/callback",
+            "https://[::1]:8443/auth/callback",
+        ),
+    )
+    assert {
+        "https://spark.local",
+        "http://127.0.0.1",
+        "https://[::1]:8443",
+    } <= config.allowed_origins
