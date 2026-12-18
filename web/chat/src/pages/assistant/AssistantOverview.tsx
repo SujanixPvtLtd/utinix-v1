@@ -1,102 +1,171 @@
+import { Link as RouterLink, useNavigate } from "react-router";
+import { Icon } from "@iconify/react";
 import Box from "@mui/material/Box";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { Icon } from "@iconify/react";
+import AvatarBubble from "components/common/AvatarBubble";
+import { Callout, Kpi, KpiRow, RefCard, SmBtn, personColor } from "components/sections/assistants/ui";
+import { paths } from "routes/paths";
 
-interface Kpi { label: string; value: string }
+interface KpiDto { label: string; value: string }
 interface Gap { question: string; asked: number; last: string }
 interface Feedback { user: string; thumb: "up" | "down"; question: string; note?: string; date: string }
 interface Change { at: string; by: string; summary: string }
 
 export interface AssistantOverviewProps {
-  kpis: Kpi[];
+  kpis: KpiDto[];
   gaps: Gap[];
   feedback: Feedback[];
-  knowledgeSummary: string;
+  knowledge: { collectionsSearched: number; ownDocuments: number; curatedAnswers: number; lastUpdated: string };
   recentChanges: Change[];
+  assistantId: string;
 }
+
+const kpiMeta: Array<{ icon: string; tone: "pri" | "ok" | "warn" | "sec" }> = [
+  { icon: "material-symbols:chat-bubble-outline-rounded", tone: "pri" },
+  { icon: "material-symbols:thumb-up-outline-rounded", tone: "ok" },
+  { icon: "material-symbols:search-rounded", tone: "warn" },
+  { icon: "material-symbols:check-rounded", tone: "sec" },
+];
 
 const AssistantOverview = ({
   kpis,
   gaps,
   feedback,
-  knowledgeSummary,
+  knowledge,
   recentChanges,
-}: AssistantOverviewProps): JSX.Element => (
-  <Stack spacing={3}>
-    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" } }}>
-      {kpis.map((k) => (
-        <Paper key={k.label} elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-          <Typography variant="caption" sx={{ color: "text.secondary", textTransform: "uppercase" }}>
-            {k.label}
-          </Typography>
-          <Typography variant="h5" sx={{ fontWeight: 700, mt: 0.5 }}>{k.value}</Typography>
-        </Paper>
-      ))}
-    </Box>
-
-    <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "2fr 1fr" } }}>
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="h6" sx={{ fontWeight: 700 }}>Questions it can't answer yet</Typography>
-        <Stack divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />} sx={{ mt: 2 }}>
-          {gaps.map((g, i) => (
-            <Stack key={i} direction="row" sx={{ alignItems: "center", py: 1.5 }} spacing={2}>
-              <Icon icon="material-symbols:help-outline-rounded" width={18} />
-              <Stack sx={{ flex: 1 }}>
-                <Typography variant="body2" sx={{ fontWeight: 500 }}>{g.question}</Typography>
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                  Asked {g.asked} times · last {g.last}
-                </Typography>
-              </Stack>
-            </Stack>
-          ))}
-          {gaps.length === 0 && (
-            <Typography variant="body2" sx={{ color: "text.secondary", py: 1 }}>No open gaps.</Typography>
-          )}
-        </Stack>
-      </Paper>
-
-      <Stack spacing={2}>
-        <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Knowledge</Typography>
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>{knowledgeSummary}</Typography>
-        </Paper>
-        <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Recent changes</Typography>
-          <Stack spacing={1}>
-            {recentChanges.map((c, i) => (
-              <Typography key={i} variant="body2">
-                <b>{c.by}</b> · {c.summary} <Typography component="span" variant="caption" sx={{ color: "text.secondary" }}>{c.at}</Typography>
-              </Typography>
-            ))}
-          </Stack>
-        </Paper>
-      </Stack>
-    </Box>
-
-    <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-      <Typography variant="h6" sx={{ fontWeight: 700 }}>Recent feedback</Typography>
-      <Stack divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />} sx={{ mt: 2 }}>
-        {feedback.map((f, i) => (
-          <Stack key={i} direction="row" spacing={2} sx={{ alignItems: "flex-start", py: 1.5 }}>
-            <Icon
-              icon={f.thumb === "up" ? "material-symbols:thumb-up-rounded" : "material-symbols:thumb-down-rounded"}
-              width={18}
-              color={f.thumb === "up" ? "var(--color-ok-t)" : "var(--color-err-t)"}
-            />
-            <Stack sx={{ flex: 1 }}>
-              <Typography variant="body2"><b>{f.user}</b> on “{f.question}”</Typography>
-              {f.note !== undefined && (
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>{f.note}</Typography>
-              )}
-            </Stack>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>{f.date}</Typography>
-          </Stack>
+  assistantId,
+}: AssistantOverviewProps): JSX.Element => {
+  const navigate = useNavigate();
+  const closeGap = (q: string, mode: "qa" | "doc"): void => {
+    void navigate(`${paths.assistantKnowledge(assistantId)}?for=${encodeURIComponent(q)}&mode=${mode}`);
+  };
+  return (
+    <>
+      <KpiRow>
+        {kpis.map((k, i) => (
+          <Kpi key={k.label} icon={kpiMeta[i]?.icon ?? ""} tone={kpiMeta[i]?.tone ?? "pri"} value={k.value} label={k.label} />
         ))}
-      </Stack>
-    </Paper>
-  </Stack>
-);
+      </KpiRow>
+
+      <Box sx={{ display: "flex", gap: "24px", alignItems: "flex-start", flexWrap: "wrap" }}>
+        <Stack sx={{ flex: "999 1 520px", minWidth: 0, gap: "16px" }}>
+          <RefCard>
+            <Stack direction="row" sx={{ alignItems: "center" }}>
+              <Typography component="h3" sx={{ flex: 1, fontSize: 16, fontWeight: 600 }}>Questions it couldn't answer</Typography>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>Last 30 days</Typography>
+            </Stack>
+            <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
+              Nothing in its documents covered these. Add a document or a curated answer to close the gap.
+            </Typography>
+            {gaps.length > 0 ? (
+              <Box sx={{ border: "1px solid var(--color-line)", borderRadius: "14px", overflow: "hidden" }}>
+                {gaps.map((g) => (
+                  <Stack
+                    key={g.question}
+                    direction="row"
+                    sx={{ alignItems: "center", gap: "14px", p: "14px 18px", borderBottom: "1px solid var(--color-line)", "&:last-child": { borderBottom: 0 } }}
+                  >
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{g.question}</Typography>
+                      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                        Asked {g.asked} times · last {g.last}
+                      </Typography>
+                    </Box>
+                    <SmBtn variant="outlined" onClick={() => { closeGap(g.question, "qa"); }}>
+                      Write an answer
+                    </SmBtn>
+                    <SmBtn
+           
+           variant="contained"
+           startIcon={<Icon icon="material-symbols:add-rounded" width={14} />}
+           onClick={() => { closeGap(g.question, "doc"); }}
+          >
+                      Add a document
+                    </SmBtn>
+                  </Stack>
+                ))}
+              </Box>
+            ) : (
+              <Typography sx={{ fontSize: 13, color: "text.secondary" }}>No gaps right now.</Typography>
+            )}
+          </RefCard>
+
+          <RefCard>
+            <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>What people said</Typography>
+            {feedback.map((f) => {
+              const c = personColor(f.user);
+              return (
+                <Stack key={`${f.user}${f.question}`} direction="row" spacing={1.25} sx={{ alignItems: "flex-start", fontSize: 13 }}>
+                  <AvatarBubble name={f.user} size={28} bg={c.bg} fg={c.fg} />
+                  <Box sx={{ flex: 1 }}>
+                    <b>{f.user}</b> <Box component="span" sx={{ color: "text.secondary" }}>on “{f.question}”</Box>
+                    {f.note !== undefined && f.note !== "" && <Box sx={{ display: "block" }}>{f.note}</Box>}
+                  </Box>
+                  <Box sx={{ color: f.thumb === "up" ? "var(--color-ok-t)" : "var(--color-err-t)", display: "flex" }}>
+                    <Icon
+                      icon="material-symbols:thumb-up-outline-rounded"
+                      width={18}
+                      style={f.thumb === "down" ? { transform: "scaleY(-1)" } : undefined}
+                    />
+                  </Box>
+                  <Box sx={{ width: 50, textAlign: "right", fontSize: 12, color: "var(--color-text3)" }}>{f.date}</Box>
+                </Stack>
+              );
+            })}
+          </RefCard>
+        </Stack>
+
+        <Stack sx={{ flex: "1 1 320px", minWidth: 0, gap: "16px" }}>
+          <RefCard outlined={false}>
+            <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>Knowledge</Typography>
+            <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 14px", fontSize: 14 }}>
+              <Box sx={{ color: "text.secondary" }}>Collections</Box>
+              <span>{knowledge.collectionsSearched} searched</span>
+              <Box sx={{ color: "text.secondary" }}>Own documents</Box>
+              <span>{knowledge.ownDocuments}</span>
+              <Box sx={{ color: "text.secondary" }}>Curated answers</Box>
+              <span>{knowledge.curatedAnswers}</span>
+              <Box sx={{ color: "text.secondary" }}>Last updated</Box>
+              <span>{knowledge.lastUpdated}</span>
+            </Box>
+            <SmBtn
+       
+       variant="outlined"
+       component={RouterLink}
+       to={paths.assistantKnowledge(assistantId)}
+       startIcon={<Icon icon="material-symbols:add-rounded" width={14} />}
+       sx={{ alignSelf: "flex-start" }}
+      >
+              Add knowledge
+            </SmBtn>
+          </RefCard>
+          <RefCard outlined={false}>
+            <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>Recent changes</Typography>
+            {recentChanges.map((c) => {
+              const col = personColor(c.by);
+              const m = /^(v\d+)\s(.*)$/.exec(c.summary);
+              return (
+                <Stack key={c.summary} direction="row" spacing={1.25} sx={{ alignItems: "flex-start", fontSize: 13 }}>
+                  <AvatarBubble name={c.by} size={26} bg={col.bg} fg={col.fg} />
+                  <Box sx={{ flex: 1 }}>
+                    <b>{m?.[1] ?? ""}</b> {m?.[2] ?? c.summary}
+                    <Box sx={{ display: "block", fontSize: 12, color: "var(--color-text3)" }}>{c.at}</Box>
+                  </Box>
+                </Stack>
+              );
+            })}
+            <Typography component={RouterLink} to={paths.assistantHistory(assistantId)} sx={{ fontSize: 13, color: "primary.main", textDecoration: "none" }}>
+              All versions
+            </Typography>
+          </RefCard>
+          <Callout icon="material-symbols:shield-outline-rounded">
+            Your organisation's guardrails apply to every version. Who can use the assistant and which systems it can write to are set by IT.
+          </Callout>
+        </Stack>
+      </Box>
+    </>
+  );
+};
 
 export default AssistantOverview;

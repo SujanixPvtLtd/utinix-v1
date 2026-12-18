@@ -86,11 +86,17 @@ const detailOf = (a: AsstRecord): AssistantDetail => {
     kpis: [
       { label: "Questions this month", value: a.stats.q.toLocaleString("en-IN") },
       { label: "Rated helpful", value: `${String(a.stats.help)}%` },
-      { label: "Could not answer", value: String(a.gaps.length) },
-      { label: "Test questions correct", value: s.total === 0 ? "-" : `${String(s.passPct)}%` },
+      { label: "Could not answer", value: String(a.stats.unans) },
+      { label: "Test questions correct", value: (a.stats.score ?? s.passPct) > 0 ? `${String(a.stats.score ?? s.passPct)}%` : "-" },
     ],
     gaps: a.gaps,
     feedback: a.feedback,
+    knowledgeStats: {
+      collectionsSearched: a.collections.filter((c) => c.on).length,
+      ownDocuments: a.docs.filter((d) => d.stage !== "superseded").length,
+      curatedAnswers: a.qa.length,
+      lastUpdated: lastUpdate,
+    },
     knowledgeSummary: `${String(a.collections.filter((c) => c.on).length)} collections searched, ${String(
       a.docs.filter((d) => d.stage !== "superseded").length,
     )} own documents, ${String(a.qa.length)} curated answers. Last updated ${lastUpdate}.`,
@@ -169,6 +175,17 @@ export const assistantsHandlers = [
     mockAssistants.unshift(copy);
     return HttpResponse.json(toCard(copy), { status: 201 });
   }),
+  // Mock-only: POST /assistants/:id/discard-draft (chat.yaml has /assistants/{id}:discardDraft).
+  http.post(api("/assistants/:id/discard-draft"), ({ params }) => {
+    const a = assistantById(String(params.id));
+    if (!a) return notFound();
+    a.draftChanges = [];
+    return new HttpResponse(null, { status: 204 });
+  }),
+  // Mock-only: POST /assistants/:id/suggestions (see parity notes); not in chat.yaml yet.
+  http.post(api("/assistants/:id/suggestions"), ({ params }) =>
+    assistantById(String(params.id)) ? new HttpResponse(null, { status: 204 }) : notFound(),
+  ),
   http.post(api("/assistants/:id/request-publish"), ({ params }) => {
     const a = assistantById(String(params.id));
     if (!a) return notFound();

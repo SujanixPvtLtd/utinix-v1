@@ -1,4 +1,7 @@
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
+import IconButton from "@mui/material/IconButton";
+import { Icon } from "@iconify/react";
+import { Callout } from "components/sections/assistants/ui";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import { useSnackbar } from "notistack";
@@ -54,7 +57,8 @@ export const AssistantOverviewRoute = (): JSX.Element => {
       kpis={data.kpis}
       gaps={data.gaps}
       feedback={data.feedback}
-      knowledgeSummary={data.knowledgeSummary}
+      knowledge={data.knowledgeStats}
+      assistantId={data.id}
       recentChanges={data.recentChanges}
     />
   );
@@ -84,8 +88,23 @@ export const AssistantKnowledgeRoute = (): JSX.Element => {
   const { id, data, act } = useAssistant((d) =>
     d.docs.some((x) => ["uploading", "reading", "checkingPii", "indexing"].includes(x.stage)),
   );
+  const [sp, setSp] = useSearchParams();
+  const forQ = sp.get("for");
   if (data === undefined) return <Loading />;
   return (
+    <>
+    {forQ !== null && (
+      <Callout
+        icon="material-symbols:search-rounded"
+        action={
+          <IconButton aria-label="Dismiss" size="small" onClick={() => { setSp({}); }}>
+            <Icon icon="material-symbols:close-rounded" width={16} />
+          </IconButton>
+        }
+      >
+        Adding knowledge to answer: <b>“{forQ}”</b>
+      </Callout>
+    )}
     <AssistantKnowledge
       docs={data.docs}
       qa={data.qa}
@@ -97,6 +116,7 @@ export const AssistantKnowledgeRoute = (): JSX.Element => {
       onAddQa={(q, a) => act(() => api.addQa(id, { q, a }), "Curated answer added")}
       onToggleCollection={(cid, on) => void act(() => api.toggleCollection(id, cid, on))}
     />
+    </>
   );
 };
 

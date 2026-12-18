@@ -9,8 +9,10 @@ import { Icon } from "@iconify/react";
 import { useSnackbar } from "notistack";
 import useSWR from "swr";
 import { paths } from "routes/paths";
-import StatusChip, { type StatusTone } from "components/common/StatusChip";
-import { duplicateAssistant, type AssistantDetail } from "services/api/assistants";
+import AssistantDrawer from "components/sections/assistants/AssistantDrawer";
+import { Bdg, Callout, IconBox, PageShell, RefCard, SmBtn } from "components/sections/assistants/ui";
+import SuggestDialog from "components/sections/assistants/SuggestDialog";
+import { discardAssistantDraft, type AssistantDetail } from "services/api/assistants";
 import { useChat } from "providers/ChatProvider";
 
 const NavLinkEl = NavLink as unknown as ElementType;
@@ -25,12 +27,6 @@ const tabs = [
   { key: "history", name: "History", to: paths.assistantHistory },
 ] as const;
 
-const tone: Record<string, StatusTone> = {
-  live: "live",
-  pilot: "pilot",
-  private: "private",
-  pendingApproval: "pendingApproval",
-};
 const label: Record<string, string> = {
   live: "Live",
   pilot: "Pilot",
@@ -43,63 +39,89 @@ const AssistantLayout = (): React.ReactElement => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const { setAssistant } = useChat();
-  const { data, error } = useSWR<AssistantDetail, Error>(id ? `/assistants/${id}` : null);
-  const [busy, setBusy] = useState(false);
-
-  const duplicate = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const copy = await duplicateAssistant(id);
-      enqueueSnackbar("Duplicated as a private copy", { variant: "success" });
-      void navigate(paths.assistant(copy.id, "setup"));
-    } catch {
-      enqueueSnackbar("Could not duplicate the assistant", { variant: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { data, error, mutate } = useSWR<AssistantDetail, Error>(id ? `/assistants/${id}` : null);
+  const [viewing, setViewing] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
 
   const tryIt = (): void => {
     setAssistant(id);
     void navigate("/");
   };
 
+  const discard = async (): Promise<void> => {
+    try {
+      await discardAssistantDraft(id);
+      await mutate();
+      enqueueSnackbar("Draft discarded", { variant: "success" });
+    } catch {
+      enqueueSnackbar("Could not discard the draft", { variant: "error" });
+    }
+  };
+
   const draftCount = data?.draftChanges.length ?? 0;
 
-  return (
-    <Box sx={{ px: { xs: 2, md: 4 }, py: 3, maxWidth: 1280, mx: "auto", width: "100%" }}>
-      <Button
-        component={NavLinkEl}
-        to={paths.assistants()}
-        size="small"
-        startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
-        sx={{ textTransform: "none", color: "text.secondary", mb: 1 }}
-      >
-        Assistants
-      </Button>
-      {error !== undefined && <Alert severity="error">This assistant could not be loaded.</Alert>}
-      <Stack
-        direction={{ xs: "column", md: "row" }}
-        spacing={2}
-        sx={{ alignItems: { md: "flex-start" }, justifyContent: "space-between", mb: 2 }}
-      >
-        <Box>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", mb: 0.5 }}>
-            {data !== undefined && <StatusChip tone={tone[data.status] ?? "neutral"} label={label[data.status] ?? data.status} />}
-            {data?.ver !== undefined && <StatusChip tone="neutral" label={`Version ${String(data.ver)}`} />}
-            {data?.dept !== undefined && <StatusChip tone="neutral" label={data.dept} />}
-            {data?.canEdit === true && <StatusChip tone="review" label={`You are the ${data.ownedByMe === true ? "owner" : "editor"}`} />}
-          </Stack>
-          <Typography variant="h4" sx={{ fontWeight: 700 }}>
-            {data?.name ?? "Assistant"}
+  if (error !== undefined) {
+    return (
+      <PageShell>
+        <Alert severity="error">This assistant could not be loaded.</Alert>
+      </PageShell>
+    );
+  }
+
+  if (data !== undefined && !data.canEdit) {
+    return (
+      <PageShell>
+        <RefCard outlined={false} sx={{ alignItems: "center", textAlign: "center", p: "48px 20px", gap: "10px", color: "text.secondary" }}>
+          <Icon icon="material-symbols:lock-outline" width={24} />
+          <Typography component="h2" sx={{ fontSize: 20, fontWeight: 700, color: "text.primary" }}>
+            Only the owner can change this assistant
           </Typography>
-          {data !== undefined && <Typography sx={{ color: "text.secondary" }}>{data.desc}</Typography>}
-        </Box>
+          <Typography sx={{ m: 0 }}>
+            {data.name} is owned by {data.ownerName}. You can suggest a change and they'll be notified.
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button variant="outlined" onClick={() => { setViewing(true); }}>View details</Button>
+            <Button variant="contained" onClick={() => { setSuggesting(true); }}>Suggest a change</Button>
+          </Stack>
+        </RefCard>
+        <AssistantDrawer
+          id={viewing ? id : null}
+          onClose={() => { setViewing(false); }}
+          onChat={(aid) => { setAssistant(aid); void navigate("/"); }}
+          onSuggest={() => { setViewing(false); setSuggesting(true); }}
+        />
+        <SuggestDialog target={suggesting ? data : null} onClose={() => { setSuggesting(false); }} />
+      </PageShell>
+    );
+  }
+
+  return (
+    <PageShell>
+      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 2, flexWrap: "wrap" }}>
+        <Stack direction="row" spacing={1.75} sx={{ alignItems: "flex-start" }}>
+          {data !== undefined && <IconBox icon={data.icon} size={52} tone={data.staffBuilt === true ? "sec" : "pri"} />}
+          <Box>
+            <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+              {data !== undefined && (
+                <Bdg tone={data.status === "live" ? "ok" : data.status === "private" ? "neutral" : "warn"}>
+                  {label[data.status] ?? data.status}
+                </Bdg>
+              )}
+              {data?.dept !== undefined && <Bdg>{data.dept}</Bdg>}
+              {data?.canEdit === true && (
+                <Bdg tone="pri" icon="material-symbols:key-outline-rounded">
+                  You are the {data.ownedByMe === true ? "owner" : "editor"}
+                </Bdg>
+              )}
+            </Stack>
+            <Typography component="h1" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.25, mt: 0.75 }}>
+              {data?.name ?? "Assistant"}
+            </Typography>
+            {data !== undefined && <Typography sx={{ mt: 0.75, color: "text.secondary", fontSize: 14 }}>{data.desc}</Typography>}
+          </Box>
+        </Stack>
         <Stack direction="row" spacing={1}>
-          <Button variant="outlined" disabled={busy} onClick={() => void duplicate()}>
-            Duplicate
-          </Button>
-          <Button variant="outlined" onClick={tryIt}>
+          <Button variant="outlined" startIcon={<Icon icon="material-symbols:chat-bubble-outline-rounded" width={16} />} onClick={tryIt}>
             Try it
           </Button>
           <Button
@@ -107,39 +129,38 @@ const AssistantLayout = (): React.ReactElement => {
             disabled={draftCount === 0}
             component={NavLinkEl}
             to={paths.assistantHistory(id)}
+            startIcon={<Icon icon="material-symbols:arrow-upward-rounded" width={16} />}
           >
             Publish changes
           </Button>
         </Stack>
-      </Stack>
-
-      {data !== undefined && !data.canEdit && (
-        <Alert severity="info">
-          Only the owner can change this assistant. It is owned by {data.ownerName}. You can start a chat with it from the
-          assistants list.
-        </Alert>
-      )}
+      </Box>
 
       {draftCount > 0 && (
-        <Alert
-          severity="info"
-          sx={{ mb: 2 }}
+        <Callout
+          icon="material-symbols:edit-outline-rounded"
+          tone="pri"
           action={
-            <Button color="inherit" size="small" component={NavLinkEl} to={paths.assistantHistory(id)}>
-              Review
-            </Button>
+            <>
+              <SmBtn variant="outlined" component={NavLinkEl} to={paths.assistantHistory(id)}>
+                Review
+              </SmBtn>
+              <SmBtn color="inherit" onClick={() => void discard()}>
+                Discard
+              </SmBtn>
+            </>
           }
         >
           <b>{draftCount} unpublished change{draftCount > 1 ? "s" : ""}.</b> People keep using version {data?.ver} until you
           publish. Publishing runs the test questions first.
-        </Alert>
+        </Callout>
       )}
 
-      {(data === undefined || data.canEdit) && (<>
       <Stack
+        component="nav"
+        aria-label="Assistant sections"
         direction="row"
-        spacing={3}
-        sx={{ borderBottom: "1px solid", borderColor: "divider", overflowX: "auto" }}
+        sx={{ gap: "24px", borderBottom: "1px solid var(--color-line)", overflowX: "auto" }}
       >
         {tabs.map((t) => (
           <Box
@@ -147,7 +168,7 @@ const AssistantLayout = (): React.ReactElement => {
             component={NavLink}
             to={t.to(id)}
             sx={{
-              pb: 1.5,
+              pb: "12px",
               fontSize: 15,
               color: "text.secondary",
               borderBottom: "2px solid transparent",
@@ -165,11 +186,8 @@ const AssistantLayout = (): React.ReactElement => {
         ))}
       </Stack>
 
-      <Box sx={{ pt: 3 }}>
-        <Outlet />
-      </Box>
-      </>)}
-    </Box>
+      <Outlet />
+    </PageShell>
   );
 };
 

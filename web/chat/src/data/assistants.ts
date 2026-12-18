@@ -15,14 +15,15 @@ export const ME: AssistantPerson = { id: "u1", name: "Priya Sen", email: "priya.
 
 export const people: AssistantPerson[] = [
   ME,
-  { id: "u2", name: "Rahim Sheikh" },
-  { id: "u3", name: "Meera Nair" },
-  { id: "u4", name: "Kavita Rao" },
-  { id: "u6", name: "Dev Malhotra" },
+  { id: "u2", name: "Arjun Kumar" },
+  { id: "u3", name: "Rina Mondal" },
+  { id: "u4", name: "Sourav Das" },
+  { id: "u5", name: "Neha Bose" },
+  { id: "u6", name: "Imran Sheikh" },
   { id: "u7", name: "Ananya Ghosh" },
-  { id: "u8", name: "Sana Iqbal" },
-  { id: "u9", name: "Tarun Das" },
-  { id: "u10", name: "Leela Bose" },
+  { id: "u8", name: "Vikram Rao" },
+  { id: "u9", name: "Meera Pillai" },
+  { id: "u10", name: "Tapas Dutta" },
 ];
 export const personById = (id: string): AssistantPerson => people.find((p) => p.id === id) ?? ME;
 
@@ -47,7 +48,7 @@ export interface AsstRecord extends AssistantCardData {
   starters: string[];
   length: "short" | "medium" | "long";
   languages: string[];
-  stats: { q: number; help: number; unans: number };
+  stats: { q: number; help: number; unans: number; score?: number };
   gaps: AssistantGap[];
   feedback: AssistantFeedback[];
   versions: AssistantVersionDto[];
@@ -117,12 +118,12 @@ const build = (s: Seed): AsstRecord => ({
   starters: s.starters,
   length: "short",
   languages: ["en", "hi", "bn"],
-  stats: { q: Math.round(s.uses / 3), help: 88, unans: 2 },
+  stats: { q: s.uses, help: 88, unans: 2 },
   gaps: [],
   feedback: [],
   versions: [
     { ver: 3, at: "Nov 20", by: "Priya Sen", summary: "Refreshed starter questions", status: "live" },
-    { ver: 2, at: "Aug 2", by: "Rahim Sheikh", summary: "Added approved documents", status: "superseded" },
+    { ver: 2, at: "Aug 2", by: "Arjun Kumar", summary: "Added approved documents", status: "superseded" },
     { ver: 1, at: "Jun 11", by: "Priya Sen", summary: "First version", status: "superseded" },
   ],
   draftChanges: [],
@@ -167,7 +168,7 @@ export const mockAssistants: AsstRecord[] = [
     ownerId: "u1",
     extra: {
       ver: 9,
-      stats: { q: 2480, help: 91, unans: 3 },
+      stats: { q: 7440, help: 91, unans: 29, score: 93 },
       editorIds: ["u7"],
       groups: ["Commercial - all staff", "Billing Operations", "Regulatory cell"],
       collections: [
@@ -182,6 +183,7 @@ export const mockAssistants: AsstRecord[] = [
         doc("d3", "Supply Code 2025 (consolidated).pdf", "2.1 MB", 94, "Priya Sen", "1 Jul 2025"),
         doc("d4", "Supply Code amendment 3.pdf", "380 KB", 8, "Ananya Ghosh", "1 Nov 2026"),
         doc("d5", "Standards of Performance Regulations.pdf", "1.4 MB", 46, "Priya Sen", "1 Feb 2024"),
+        doc("d7", "Commission FAQ on net metering", "Web page", 1, "Priya Sen", "Checked weekly"),
         doc("d6", "EV charging tariff note.docx", "96 KB", 4, "Ananya Ghosh", "9 Dec 2026"),
       ],
       qa: [
@@ -201,10 +203,10 @@ export const mockAssistants: AsstRecord[] = [
         { question: "Can a tenant apply for a new connection?", asked: 6, last: "Dec 5" },
       ],
       feedback: [
-        { user: "Meera Nair", thumb: "down", question: "Load enhancement fees", note: "Gave last year's fee", date: "Dec 10" },
+        { user: "Rina Mondal", thumb: "down", question: "Load enhancement fees", note: "Gave last year's fee", date: "Dec 10" },
         { user: "Ananya Ghosh", thumb: "up", question: "Fixed charge above 5 kW", note: "Exactly what I needed", date: "Dec 10" },
-        { user: "Tarun Das", thumb: "down", question: "Prompt payment rebate", note: "Missed the 1% for online payment", date: "Dec 7" },
-        { user: "Kavita Rao", thumb: "up", question: "Theft assessment", date: "Dec 6" },
+        { user: "Meera Pillai", thumb: "down", question: "Prompt payment rebate", note: "Missed the 1% for online payment", date: "Dec 7" },
+        { user: "Sourav Das", thumb: "up", question: "Theft assessment", date: "Dec 6" },
       ],
       versions: [
         { ver: 9, at: "Nov 28", by: "Priya Sen", summary: "Added Supply Code amendment 3; marked Tariff Order 2025-26 as superseded", status: "live" },
@@ -218,7 +220,7 @@ export const mockAssistants: AsstRecord[] = [
     id: "bill",
     name: "Bill Explainer",
     dept: "Commercial",
-    icon: "material-symbols:receipt-long-outline-rounded",
+    icon: "material-symbols:description-outline-rounded",
     desc: "A disputed bill explained line by line.",
     starters: [
       "Why is this consumer's October bill so high?",
@@ -232,13 +234,19 @@ export const mockAssistants: AsstRecord[] = [
     ownerId: "u1",
     extra: {
       ver: 3,
-      stats: { q: 576, help: 84, unans: 2 },
+      stats: { q: 576, help: 88, unans: 9, score: 91 },
       groups: ["Billing Operations (pilot)"],
       collections: [
         { id: "col1", name: "Tariff orders and supply code", on: true },
-        { id: "col2", name: "Commercial circulars", on: false },
+        { id: "col2", name: "Commercial circulars", on: true },
+        { id: "col7", name: "Billing exception codes", on: true },
       ],
-      docs: [doc("d1", "Estimated billing SOP.pdf", "880 KB", 22, "Meera Nair", "1 Nov 2026")],
+      docs: [
+        doc("d1", "Bill format explained.pdf", "620 KB", 12, "Priya Sen", "1 Oct 2026"),
+        doc("d2", "Exception codes E01-E19.xlsx", "48 KB", 1, "Priya Sen", "1 Oct 2026"),
+        doc("d3", "Estimated billing SOP.docx", "210 KB", 9, "Rina Mondal", "1 Nov 2026"),
+      ],
+      qa: [{ id: "q1", q: "Why does the bill show arrears after I paid?", a: "Payments after the bill date appear on the next bill (Supply Code Cl. 6.4)." }],
       tests: [
         { id: "t1", question: "Explain an estimated bill", goodAnswer: "Mentions Cl. 6.11 adjustment", result: "pass" },
         { id: "t2", question: "Instalments for arrears", goodAnswer: "Up to 6 instalments with DE approval", result: "pass" },
@@ -249,12 +257,12 @@ export const mockAssistants: AsstRecord[] = [
         { question: "Why is there a meter rent on my bill?", asked: 4, last: "Dec 6" },
       ],
       feedback: [
-        { user: "Meera Nair", thumb: "up", question: "October bill explained", note: "Clear and quick", date: "Dec 11" },
-        { user: "Tarun Das", thumb: "down", question: "Duty on agriculture bill", note: "Did not know the rate", date: "Dec 10" },
+        { user: "Rina Mondal", thumb: "up", question: "October bill explained", note: "Clear and quick", date: "Dec 11" },
+        { user: "Meera Pillai", thumb: "down", question: "Duty on agriculture bill", note: "Did not know the rate", date: "Dec 10" },
       ],
       versions: [
         { ver: 3, at: "Nov 20", by: "Priya Sen", summary: "Pilot opened to Billing Operations", status: "live" },
-        { ver: 2, at: "Nov 2", by: "Meera Nair", summary: "Added Estimated billing SOP", status: "superseded" },
+        { ver: 2, at: "Nov 2", by: "Rina Mondal", summary: "Added Estimated billing SOP", status: "superseded" },
         { ver: 1, at: "Oct 20", by: "Priya Sen", summary: "First version", status: "superseded" },
       ],
     },
@@ -273,18 +281,23 @@ export const mockAssistants: AsstRecord[] = [
     ownerId: "u1",
     extra: {
       ver: 5,
-      stats: { q: 5900, help: 93, unans: 1 },
+      stats: { q: 17700, help: 93, unans: 7, score: 92 },
       collections: [
-        { id: "col2", name: "Commercial circulars", on: true },
-        { id: "col3", name: "HR rules and circulars", on: false },
+        { id: "col8", name: "Circular register", on: true },
+        { id: "col9", name: "House style guide", on: true },
+        { id: "col10", name: "Office order templates", on: true },
       ],
-      docs: [doc("d1", "House style guide.pdf", "1.2 MB", 30, "Priya Sen", "1 Mar 2026")],
+      docs: [
+        doc("d1", "House style guide 2025.pdf", "880 KB", 22, "Priya Sen", "1 Mar 2025"),
+        doc("d2", "Office order templates.docx", "140 KB", 14, "Priya Sen", "1 Mar 2025"),
+        doc("d3", "Hindi glossary of official terms.xlsx", "64 KB", 1, "Priya Sen", "8 Jul 2026"),
+      ],
       tests: [
         { id: "t1", question: "Office order for a transfer", goodAnswer: "Uses template OO-4", result: "pass" },
         { id: "t2", question: "Reply to vendor delay", goodAnswer: "Cites contract clause, formal tone", result: "pass" },
       ],
       gaps: [{ question: "Draft a show-cause notice", asked: 7, last: "Dec 9" }],
-      feedback: [{ user: "Kavita Rao", thumb: "up", question: "Circular on reading cycles", date: "Dec 9" }],
+      feedback: [{ user: "Sourav Das", thumb: "up", question: "Circular on reading cycles", date: "Dec 9" }],
       versions: [
         { ver: 5, at: "Jul 8", by: "Priya Sen", summary: "Added Hindi glossary", status: "live" },
         { ver: 4, at: "Mar 3", by: "Priya Sen", summary: "New house style guide", status: "superseded" },
@@ -321,7 +334,7 @@ export const mockAssistants: AsstRecord[] = [
     id: "minutes",
     name: "Meeting Minutes",
     dept: "Administration",
-    icon: "material-symbols:forum-outline-rounded",
+    icon: "material-symbols:chat-bubble-outline-rounded",
     desc: "Minutes, decisions and actions from notes or recordings.",
     starters: ["Turn these notes into minutes", "List the actions and owners", "Summarise decisions for the MD"],
     know: "None",
@@ -347,7 +360,7 @@ export const mockAssistants: AsstRecord[] = [
     id: "bhasha",
     name: "Bhasha Translator",
     dept: "Customer Care",
-    icon: "material-symbols:translate-rounded",
+    icon: "material-symbols:language",
     desc: "Notices and replies between English and regional languages.",
     starters: ["Translate this notice to Bengali", "Make a Hindi SMS version", "Translate this complaint to English"],
     know: "None",
@@ -397,21 +410,151 @@ export const mockAssistants: AsstRecord[] = [
     staffBuilt: true,
   }),
   build({
+    id: "train",
+    name: "Training Builder",
+    dept: "Human Resources",
+    icon: "material-symbols:book-outline-rounded",
+    desc: "Lessons, quizzes and training calendars from your manuals.",
+    starters: ["Make a 10-question quiz on the Permit to Work SOP", "Which mandatory modules is a new JE missing?", "Draft next quarter's training calendar"],
+    know: "Training manuals, SOPs, HR training records",
+    toolsText: "Training records lookup (read)",
+    uses: 3140,
+    status: "live",
+    ownerId: "u6",
+  }),
+  build({
+    id: "wo",
+    name: "Work-Order Insights",
+    dept: "Operations",
+    icon: "material-symbols:bar-chart-outline-rounded",
+    desc: "Maintenance, outages and work orders, summarised by asset and division.",
+    starters: ["Which transformers failed more than twice this year?", "Summarise pending work orders in North division", "Show reliability indices for November"],
+    know: "Work orders, outage logs, asset register",
+    toolsText: "Work order and outage data (read)",
+    uses: 6210,
+    status: "live",
+    ownerId: "u10",
+  }),
+  build({
+    id: "outage",
+    name: "Outage Notices",
+    dept: "Operations",
+    icon: "material-symbols:bolt-outline-rounded",
+    desc: "Planned and unplanned outage messages in the consumer's language.",
+    starters: ["Draft a planned shutdown notice for Sector 12", "Write a restoration update for feeder F-22", "Translate this notice into Bengali"],
+    know: "Shutdown register, message templates",
+    toolsText: "Affected consumer lookup (read)",
+    uses: 4820,
+    status: "live",
+    ownerId: "u4",
+  }),
+  build({
+    id: "ppa",
+    name: "Contract and PPA Summaries",
+    dept: "Legal",
+    icon: "material-symbols:description-outline-rounded",
+    desc: "Power purchase agreements and contracts, clause by clause.",
+    starters: ["What is the rebate clause in the state genco PPA?", "List termination clauses in this contract", "Compare two PPAs on payment security"],
+    know: "PPAs, contracts, standard terms",
+    toolsText: "Contract register (read)",
+    uses: 1980,
+    status: "live",
+    ownerId: "u5",
+  }),
+  build({
+    id: "complaint",
+    name: "Complaint Router",
+    dept: "Customer Care",
+    icon: "material-symbols:filter-alt-outline-rounded",
+    desc: "Classifies complaints and grievances and routes them with the right time limit.",
+    starters: ["Classify these five complaints", "Which complaints are close to the time limit?", "Draft a reply to this grievance"],
+    know: "Supply code, standards of performance",
+    toolsText: "CRM dockets (read, create)",
+    uses: 12450,
+    status: "live",
+    ownerId: "u9",
+  }),
+  build({
+    id: "cc",
+    name: "Call-Centre Assist",
+    dept: "Customer Care",
+    icon: "material-symbols:mic-outline-rounded",
+    desc: "Helps call-centre agents answer bill, payment and outage questions live.",
+    starters: ["Caller says power is off since morning on feeder F-22", "Explain the fixed charge to a caller", "Summarise this call and open a docket"],
+    know: "Call scripts, tariff order, outage status",
+    toolsText: "Billing, outage and CRM lookup",
+    uses: 21870,
+    status: "live",
+    ownerId: "u9",
+  }),
+  build({
+    id: "invoice",
+    name: "Invoice Extraction",
+    dept: "Finance",
+    icon: "material-symbols:description-outline-rounded",
+    desc: "Reads invoices and bills into fields and checks them against orders.",
+    starters: ["Extract this vendor invoice", "Check this bill against PO 4500123", "Find duplicate invoices this month"],
+    know: "Purchase orders, contracts, GST rules",
+    toolsText: "ERP (read)",
+    uses: 5390,
+    status: "live",
+    ownerId: "u8",
+  }),
+  build({
+    id: "data",
+    name: "Ask-Your-Data",
+    dept: "Finance",
+    icon: "material-symbols:database-outline-rounded",
+    desc: "Plain-language questions over approved data, with the query shown.",
+    starters: ["Collections by division this month", "Top 20 arrears accounts", "Cash position for the next 8 weeks"],
+    know: "Approved data marts",
+    toolsText: "Billing, ERP and energy data (read)",
+    uses: 8930,
+    status: "live",
+    ownerId: "u7",
+  }),
+  build({
+    id: "incident",
+    name: "Safety Incident Analysis",
+    dept: "Safety",
+    icon: "material-symbols:warning-outline-rounded",
+    desc: "Accident reports, root causes and patterns across incidents.",
+    starters: ["Draft the statutory report for yesterday's accident", "Root causes of accidents this year", "Which sections have repeat incidents?"],
+    know: "Accident register, CEA safety regulations",
+    toolsText: "Accident register (read)",
+    uses: 1270,
+    status: "live",
+    ownerId: "u10",
+  }),
+  build({
+    id: "rti",
+    name: "RTI and Compliance Drafter",
+    dept: "Legal",
+    icon: "material-symbols:shield-outline-rounded",
+    desc: "RTI replies, court-order compliance and statutory filings, with deadlines.",
+    starters: ["Draft a reply to RTI/2026/431", "Which compliance filings are due this month?", "Extract directions from this court order"],
+    know: "RTI Act, case register, compliance calendar",
+    toolsText: "Case and RTI registers (read)",
+    uses: 2610,
+    status: "live",
+    ownerId: "u5",
+  }),
+  build({
     id: "exc",
     name: "Exception code explainer",
-    dept: "Billing Operations",
+    dept: "Commercial",
     icon: "material-symbols:auto-awesome-outline-rounded",
     desc: "Explains spot-billing exception codes E01-E19 from the SOP.",
-    starters: [],
-    know: "Meter Reading SOP v3 (project)",
+    starters: ["What does E11 mean?", "Which exceptions block billing?"],
+    know: "Meter Reading SOP v3",
     toolsText: "None",
-    uses: 0,
+    uses: 42,
     status: "private",
     ownerId: "u1",
     extra: {
       ver: 1,
       madeByMe: true,
-      stats: { q: 0, help: 0, unans: 0 },
+      stats: { q: 42, help: 100, unans: 1, score: 0 },
       groups: ["Only me"],
       collections: [{ id: "col6", name: "Meter Reading SOP v3 (project)", on: true }],
       docs: [doc("d1", "Meter Reading SOP v3.pdf", "1.1 MB", 38, "Priya Sen", "1 Dec 2026")],
@@ -443,14 +586,28 @@ export const listAssistantCards = (params: URLSearchParams): AssistantCardData[]
   const q = (params.get("q") ?? "").toLowerCase();
   return mockAssistants
     .filter((a) => {
-      if (scope !== "mine" && a.madeByMe === true && a.status !== "live") return false;
+      if (scope !== "mine" && scope !== "owned" && a.madeByMe === true && a.status !== "live") return false;
       if (scope === "mine" && a.madeByMe !== true) return false;
       if (scope === "owned" && a.ownerId !== ME.id) return false;
       if (dept !== null && dept !== "" && a.dept !== dept) return false;
       if (q !== "" && !`${a.name} ${a.desc} ${a.dept}`.toLowerCase().includes(q)) return false;
       return true;
     })
-    .map(toCard);
+    .map((a) =>
+      scope === "owned"
+        ? {
+            ...toCard(a),
+            ownedStats: {
+              version: a.ver,
+              questions: a.stats.q,
+              helpfulPct: a.stats.help,
+              documents: a.docs.filter((d) => d.stage !== "superseded").length,
+              unanswered: a.gaps.length,
+              unpublished: a.draftChanges.length,
+            },
+          }
+        : toCard(a),
+    );
 };
 
 export const newAssistantRecord = (name: string, desc: string, instructions: string): AsstRecord => {
@@ -472,7 +629,7 @@ export const newAssistantRecord = (name: string, desc: string, instructions: str
     ver: 1,
     madeByMe: true,
     instructions: instructions === "" ? base.instructions : instructions,
-    stats: { q: 0, help: 0, unans: 0 },
+    stats: { q: 0, help: 0, unans: 0, score: 0 },
     groups: ["Only me"],
     versions: [{ ver: 1, at: "Today", by: ME.name, summary: "Created", status: "live" }],
     docs: [],
@@ -482,3 +639,6 @@ export const newAssistantRecord = (name: string, desc: string, instructions: str
     feedback: [],
   };
 };
+
+const ORDER = ["hr", "sop", "reg", "bill", "draft", "minutes", "itsd", "bhasha", "tender", "code", "route4", "train", "wo", "outage", "ppa", "complaint", "cc", "invoice", "data", "incident", "rti", "exc"];
+mockAssistants.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
