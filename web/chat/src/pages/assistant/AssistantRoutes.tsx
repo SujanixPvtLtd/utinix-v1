@@ -1,7 +1,4 @@
 import { useParams, useSearchParams } from "react-router";
-import IconButton from "@mui/material/IconButton";
-import { Icon } from "@iconify/react";
-import { Callout } from "components/sections/assistants/ui";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import { useSnackbar } from "notistack";
@@ -13,6 +10,7 @@ import AssistantTools from "pages/assistant/AssistantTools";
 import AssistantTests from "pages/assistant/AssistantTests";
 import AssistantAccess from "pages/assistant/AssistantAccess";
 import AssistantHistory from "pages/assistant/AssistantHistory";
+import { useMe } from "hooks/useMe";
 import * as api from "services/api/assistants";
 import type { AssistantDetail } from "services/api/assistants";
 
@@ -70,6 +68,7 @@ export const AssistantSetupRoute = (): JSX.Element => {
   return (
     <AssistantSetup
       key={`${id}-${data.instructions}-${data.name}-${data.welcome}-${data.starters.join("|")}-${data.length}-${data.languages.join(",")}`}
+      icon={data.icon}
       initial={{
         name: data.name,
         desc: data.desc,
@@ -89,34 +88,27 @@ export const AssistantKnowledgeRoute = (): JSX.Element => {
     d.docs.some((x) => ["uploading", "reading", "checkingPii", "indexing"].includes(x.stage)),
   );
   const [sp, setSp] = useSearchParams();
-  const forQ = sp.get("for");
   if (data === undefined) return <Loading />;
   return (
-    <>
-    {forQ !== null && (
-      <Callout
-        icon="material-symbols:search-rounded"
-        action={
-          <IconButton aria-label="Dismiss" size="small" onClick={() => { setSp({}); }}>
-            <Icon icon="material-symbols:close-rounded" width={16} />
-          </IconButton>
-        }
-      >
-        Adding knowledge to answer: <b>“{forQ}”</b>
-      </Callout>
-    )}
     <AssistantKnowledge
       docs={data.docs}
       qa={data.qa}
       collections={data.collections}
-      canEdit={data.canEdit}
-      onUpload={(f) => void act(() => api.uploadDoc(id, f), `${f.name} is uploading`)}
-      onDeleteDoc={(did) => void act(() => api.deleteDoc(id, did), "Document removed")}
-      onMaskDoc={(did) => void act(() => api.maskDoc(id, did), "Personal data masked, re-checking")}
-      onAddQa={(q, a) => act(() => api.addQa(id, { q, a }), "Curated answer added")}
+      forQuestion={sp.get("for")}
+      openQa={sp.get("mode") === "qa"}
+      onClearFor={() => { setSp({}); }}
+      onUpload={(fs) => void act(async () => { await Promise.all(fs.map((f) => api.uploadDoc(id, f))); },
+        `${String(fs.length)} file${fs.length > 1 ? "s" : ""} uploading`)}
+      onDeleteDoc={(did) => void act(() => api.deleteDoc(id, did), "Removed")}
+      onMaskDoc={(did) => void act(() => api.maskDoc(id, did), "Personal data masked · document ready")}
+      onSupersede={(did, on) => void act(() => api.setDocSuperseded(id, did, on))}
+      onSaveQa={(qid, q, a) =>
+        act(() => (qid === null ? api.addQa(id, { q, a }) : api.editQa(id, qid, { q, a })), "Curated answer saved to draft")}
+      onDeleteQa={(qid) => void act(() => api.deleteQa(id, qid))}
       onToggleCollection={(cid, on) => void act(() => api.toggleCollection(id, cid, on))}
+      onRequestCollection={(name, reason) =>
+        act(() => api.requestCollection(id, { name, reason }), "Request sent to the knowledge owner and IT")}
     />
-    </>
   );
 };
 
@@ -127,7 +119,7 @@ export const AssistantToolsRoute = (): JSX.Element => {
     <AssistantTools
       tools={data.tools}
       onToggle={(key, on) => void act(() => api.toggleTool(id, key, on))}
-      onRequestAccess={(key) => void act(() => api.requestTool(id, key), "Request sent to IT")}
+      onRequestAccess={(key, body) => act(() => api.requestTool(id, key ?? "other", body), "Request sent to IT")}
     />
   );
 };
@@ -138,11 +130,9 @@ export const AssistantTestsRoute = (): JSX.Element => {
   return (
     <AssistantTests
       tests={data.tests}
-      passPct={data.passPct}
-      threshold={data.threshold}
-      onAdd={(question, goodAnswer) => act(() => api.addTest(id, { question, goodAnswer }), "Test added")}
+      onAdd={(question, goodAnswer) => act(() => api.addTest(id, { question, goodAnswer }))}
       onDelete={(tid) => void act(() => api.deleteTest(id, tid))}
-      onRun={() => act(() => api.runTests(id), "Tests finished")}
+      onRun={() => act(() => api.runTests(id), "Test run finished on the draft")}
     />
   );
 };
@@ -152,35 +142,38 @@ export const AssistantAccessRoute = (): JSX.Element => {
   if (data === undefined) return <Loading />;
   return (
     <AssistantAccess
+      name={data.name}
+      pilot={data.status === "pilot"}
+      isOwner={data.ownedByMe === true}
       owner={data.owner}
       editors={data.editors}
       candidates={data.candidates}
       groups={data.groups}
-      onAddEditor={(uid) => act(() => api.addEditor(id, uid), "Editor added")}
-      onRemoveEditor={(uid) => act(() => api.removeEditor(id, uid))}
-      onEditGroups={() => void act(() => api.requestMoreAccess(id), "Request sent to IT")}
+      onAddEditor={(uid) => act(() => api.addEditor(id, uid), `${data.candidates.find((c) => c.id === uid)?.name ?? "They"} can now edit ${data.name}`)}
+      onRemoveEditor={(uid) => act(() => api.removeEditor(id, uid), `${data.editors.find((c) => c.id === uid)?.name ?? "Editor"} removed as editor`)}
+      onRequestAudience={(body) => act(() => api.requestMoreAccess(id, body), "Request sent to IT")}
+      onHandOver={(uid) => act(() => api.handOver(id, uid), "Ownership request sent")}
     />
   );
 };
 
 export const AssistantHistoryRoute = (): JSX.Element => {
   const { id, data, act } = useAssistant();
-  const { enqueueSnackbar } = useSnackbar();
+  const { me } = useMe();
   if (data === undefined) return <Loading />;
   return (
     <AssistantHistory
       versions={data.versions}
-      hasDraft={data.draftChanges.length > 0}
+      draftChanges={data.draftChanges}
+      testCount={data.tests.length}
+      meName={me?.user.name ?? data.ownerName}
       onCheck={() => api.releaseCheck(id)}
-      onPublish={async (comment) => {
-        const out = await api.publishAssistant(id, comment);
-        enqueueSnackbar(
-          out.pendingApproval
-            ? `Version ${String(out.liveVersion)} sent to admins for approval`
-            : `Version ${String(out.liveVersion)} is live`,
-          { variant: "success" },
-        );
+      onPublish={async () => {
+        const out = await api.publishAssistant(id, "");
         await act(async () => {});
+        return out.pendingApproval
+          ? `Version ${String(out.liveVersion)} was sent to IT for approval.`
+          : `Version ${String(out.liveVersion)} is live. People get it in their next chat.`;
       }}
       onRestore={(ver) => void act(() => api.restoreVersion(id, ver), `Draft created from v${String(ver)}`)}
     />
