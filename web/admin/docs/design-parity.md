@@ -54,28 +54,29 @@ search text with a PATCH), and tables show their own search box where the mockup
 ## Backend each P0 screen needs
 
 P0 admin scope is the 34 features in `docs/plans/03-utility-implementation-plan.pdf` (P0 key
-features). Status: **live** (on main), **202** (in PR 202), **todo**.
+features). Status: **live** (on main), **PR n** (open pull request), **todo**.
 
 | Feature | Screen | Endpoint(s) | Status |
 |---|---|---|---|
 | AD-KN-17, KN-13 | Knowledge › Add documents, Quarantine | `/admin/v1/ingestions*` | live |
-| AD-KN-01 | Knowledge › Collections | `GET /admin/v1/collections` | 202 |
-| AD-KN-15 | Collection › Documents | `GET /admin/v1/collections/{id}/documents` | 202 |
-| AD-US-28 (groups) | Users & access › Groups | `GET /admin/v1/groups` | 202 |
-| AD-GW-10 | AI gateway › Request log | `GET /admin/v1/gateway/requests` | 202 |
-| AD-SF-11 | Guardrails › Decision log | `GET /admin/v1/guardrails/decisions` | 202 |
-| AD-MO-05 | Monitoring › Audit log | `GET /admin/v1/audit/events` | 202 |
-| AD-SH-05 | Health footer | `GET /admin/v1/health` | 202 |
-| AD-SH-01/02 | Shell: signed-in person, role-based menu | `GET /admin/v1/me` | todo |
-| AD-SH-11 | Overview KPIs and pipeline | `GET /admin/v1/overview` | todo |
+| AD-KN-01 | Knowledge › Collections | `GET /admin/v1/collections` | PR 202 |
+| AD-KN-15 | Collection › Documents | `GET /admin/v1/collections/{id}/documents` | PR 202 |
+| AD-US-28 (groups) | Users & access › Groups | `GET /admin/v1/groups` | PR 202 |
+| AD-GW-10 | AI gateway › Request log | `GET /admin/v1/gateway/requests` | PR 202 |
+| AD-SF-11 | Guardrails › Decision log | `GET /admin/v1/guardrails/decisions` | PR 202 |
+| AD-MO-05 | Monitoring › Audit log | `GET /admin/v1/audit/events` | PR 202 |
+| AD-SH-05 | Health footer | `GET /admin/v1/health` | PR 202 |
+| AD-SH-01/02 | Shell: signed-in person, role-based menu | `GET /admin/v1/me` | PR 248 |
+| AD-SH-11 | Overview KPIs and pipeline | `GET /admin/v1/overview` | PR 254 |
 | AD-US-17 | Users & access › Admin roles (seeded) | `GET /admin/v1/roles` | todo |
 | AD-US-28 | Directory and SSO (one OIDC provider, group mapping) | `GET /admin/v1/directory` | todo |
 | AD-US-22 | Collection › Access, Document permissions | `GET/PUT /admin/v1/collections/{id}/access` | todo |
 | AD-KN-02/03/10/12 | New collection wizard | `POST /admin/v1/collections` | todo |
 | AD-KN-06 | Windows file share source | `POST /admin/v1/collections/{id}/sources` | todo |
 | AD-SF-04 | Guardrails › Personal data (built-ins, read-only) | `GET /admin/v1/guardrails/pii` | todo |
-| AD-GW-02, GW-11 | Gateway › Models & routing, Gateway policies (read-only) | `GET /admin/v1/gateway/routes`, `/gateway/policies` | todo |
-| AD-MD-01 | Models › Model register | `GET /admin/v1/models` | todo |
+| AD-GW-02 | Gateway › Models & routing (read-only) | `GET /admin/v1/gateway/routes` | PR 250 |
+| AD-GW-11 | Gateway › Gateway policies (sovereign locked, 180-day retention fixed) | `GET /admin/v1/gateway/policies` | todo |
+| AD-MD-01 | Models › Model register | `GET /admin/v1/models` | PR 250 |
 | AD-AS-01/09 | Assistants › Library, Tests tab | `GET /admin/v1/assistants`, `/assistants/{id}/scorecard` | todo |
 | AD-AS-11 | Promote with gate | `POST /admin/v1/assistants/{id}:promote` (ActionRequest, I-8) | todo |
 | AD-PF-01/03/04/06 | Testing & release › gates, scorecard, test sets, runs | `GET /admin/v1/proof/*` | todo |
