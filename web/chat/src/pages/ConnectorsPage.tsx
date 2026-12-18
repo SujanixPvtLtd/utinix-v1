@@ -2,14 +2,10 @@ import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import useSWR from "swr";
 import { useSnackbar } from "notistack";
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
-import InputAdornment from "@mui/material/InputAdornment";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import PageHeader from "components/common/PageHeader";
@@ -29,22 +25,23 @@ import { axiosInstance } from "services/axios/client";
 
 type Category = ConnectorCardData["category"];
 const categories = Object.keys(categoryLabel) as Category[];
-const isCategory = (v: string | undefined): v is Category => categories.some((c) => c === v);
+/** Route segment to category: accepts the slug ("work-tracking") or the label ("Work tracking"). */
+const toCategory = (v: string | undefined): Category | null =>
+  categories.find((c) => c === v || categoryLabel[c].toLowerCase() === (v ?? "").toLowerCase()) ?? null;
 
 const ConnectorsPage = (): JSX.Element => {
   const { category } = useParams<{ category?: string }>();
   const nav = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
-  const [status, setStatus] = useState<"all" | "connected" | "available">(
-    category === "connected" ? "connected" : "all",
-  );
   const [query, setQuery] = useState("");
   const [pickedId, setOpenId] = useState<string | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmMode | null>(null);
 
   // /connectors/<id> (links from search and banners) opens that connector's drawer.
-  const routeId = category === undefined || isCategory(category) || category === "connected" ? null : category;
+  const filter = toCategory(category);
+  const onlyConnected = category === "connected";
+  const routeId = category === undefined || filter !== null || onlyConnected ? null : category;
   const openId = pickedId ?? routeId;
 
   const { data, isLoading, mutate } = useSWR<{ items: ConnectorCardData[] }>("/connectors");
@@ -52,17 +49,15 @@ const ConnectorsPage = (): JSX.Element => {
     openId === null ? null : `/connectors/${openId}`,
   );
 
-  const filter: Category | null = isCategory(category) ? category : null;
-
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data?.items ?? []).filter(
       (c) =>
         (filter === null || c.category === filter) &&
-        (status === "all" || (status === "connected" ? c.status === "connected" : c.status !== "connected")) &&
+        (!onlyConnected || c.status === "connected") &&
         (q === "" || `${c.name} ${c.desc}`.toLowerCase().includes(q)),
     );
-  }, [data, filter, status, query]);
+  }, [data, filter, onlyConnected, query]);
 
   const refresh = async (): Promise<void> => {
     await Promise.all([mutate(), mutateDetail()]);
@@ -109,49 +104,33 @@ const ConnectorsPage = (): JSX.Element => {
         }
       />
 
-      <Alert
-        severity="info"
-        icon={<Icon icon="material-symbols:shield-outline-rounded" width={20} />}
-        sx={{ mb: 2.5, borderRadius: 2 }}
+      <Stack
+        direction="row"
+        sx={{ gap: 1.25, p: "12px 14px", borderRadius: "12px", bgcolor: "var(--color-secondary-l)", color: "var(--color-secondary-t)", fontSize: 14, lineHeight: 1.5, mb: 3 }}
       >
-        Your administrator decides which connectors are available and whether write actions are allowed.
-        Every tool call is logged.
-      </Alert>
-
-      <TextField
-        size="small"
-        placeholder="Search connectors"
-        value={query}
-        onChange={(e) => { setQuery(e.target.value); }}
-        slotProps={{
-          htmlInput: { "aria-label": "Search connectors" },
-          input: {
-            startAdornment: (
-              <InputAdornment position="start">
-                <Icon icon="material-symbols:search-rounded" width={18} />
-              </InputAdornment>
-            ),
-          },
-        }}
-        sx={{ width: { xs: "100%", sm: 420 }, mb: 2 }}
-      />
-
-      <Stack direction="row" sx={{ mb: 3, flexWrap: "wrap", gap: 1 }}>
-        <Chip label="All" variant={filter === null ? "filled" : "outlined"} color={filter === null ? "primary" : "default"} onClick={() => { goCategory(null); }} />
-        {categories.map((c) => (
-          <Chip
-            key={c}
-            label={categoryLabel[c]}
-            variant={filter === c ? "filled" : "outlined"}
-            color={filter === c ? "primary" : "default"}
-            onClick={() => { goCategory(c); }}
-          />
-        ))}
-        <Box sx={{ flex: 1 }} />
-        <Chip label="All statuses" variant={status === "all" ? "filled" : "outlined"} onClick={() => { setStatus("all"); }} />
-        <Chip label="Connected" variant={status === "connected" ? "filled" : "outlined"} onClick={() => { setStatus("connected"); }} />
-        <Chip label="Available" variant={status === "available" ? "filled" : "outlined"} onClick={() => { setStatus("available"); }} />
+        <Box sx={{ display: "flex", pt: "2px" }}><Icon icon="material-symbols:shield-outline-rounded" width={16} /></Box>
+        <div>
+          Your administrator decides which connectors are available and whether write actions are allowed. Every tool call is logged.
+        </div>
       </Stack>
+
+      <Box
+        component="label"
+        sx={{
+          display: "flex", alignItems: "center", gap: 1, height: 40, px: 1.75, mb: 3, maxWidth: 420, minWidth: 240, borderRadius: "20px",
+          bgcolor: "var(--color-bg3)", color: "var(--color-text2)",
+        }}
+      >
+        <Icon icon="material-symbols:search-rounded" width={16} />
+        <Box
+          component="input"
+          placeholder="Search connectors"
+          aria-label="Search connectors"
+          value={query}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setQuery(e.target.value); }}
+          sx={{ border: 0, bgcolor: "transparent", outline: "none", width: "100%", fontSize: 14, fontFamily: "inherit", color: "var(--color-text)" }}
+        />
+      </Box>
 
       <Box
         sx={{
@@ -166,7 +145,7 @@ const ConnectorsPage = (): JSX.Element => {
         {!isLoading && items.map((c) => <ConnectorCard key={c.id} connector={c} onOpen={setOpenId} />)}
       </Box>
       {!isLoading && items.length === 0 && (
-        <Typography sx={{ color: "text.secondary", textAlign: "center", py: 6 }}>No connectors match.</Typography>
+        <Typography sx={{ color: "var(--color-text2)", textAlign: "center", py: 6, px: 2.5 }}>No connectors match.</Typography>
       )}
 
       <ConnectorDetailDrawer

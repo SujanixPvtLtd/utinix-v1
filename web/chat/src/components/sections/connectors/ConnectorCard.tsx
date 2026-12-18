@@ -2,7 +2,6 @@ import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import StatusChip, { type StatusTone } from "components/common/StatusChip";
 
 export type ConnectorTone = "pri" | "sec" | "ok" | "mut";
 
@@ -18,10 +17,10 @@ export interface ConnectorCardData {
   tools: { tool: string }[];
 }
 
-const statusTone: Record<ConnectorCardData["status"], StatusTone> = {
-  connected: "ok",
-  expired: "warn",
-  available: "neutral",
+const badgeTone: Record<ConnectorCardData["status"], { bgcolor: string; color: string }> = {
+  connected: { bgcolor: "var(--color-ok-l)", color: "var(--color-ok-t)" },
+  expired: { bgcolor: "var(--color-warn-l)", color: "var(--color-warn-t)" },
+  available: { bgcolor: "var(--color-bg2)", color: "var(--color-text2)" },
 };
 
 const statusLabel: Record<ConnectorCardData["status"], string> = {
@@ -50,11 +49,11 @@ export const ConnectorBadge = ({ short, tone, size = 44 }: { short: string; tone
     sx={{
       width: size,
       height: size,
-      borderRadius: 1.5,
+      borderRadius: "10px",
       flex: "none",
       display: "grid",
       placeItems: "center",
-      fontSize: size > 40 ? 13 : 11,
+      fontSize: 10,
       fontWeight: 700,
       bgcolor: toneColors[tone].bg,
       color: toneColors[tone].fg,
@@ -78,7 +77,7 @@ const ConnectorCard = ({ connector, onOpen }: ConnectorCardProps): JSX.Element =
     sx={{
       textAlign: "left",
       p: 2.25,
-      borderRadius: 3,
+      borderRadius: "14px",
       bgcolor: "var(--color-surface)",
       border: "1px solid var(--color-line)",
       color: "var(--color-text)",
@@ -92,11 +91,13 @@ const ConnectorCard = ({ connector, onOpen }: ConnectorCardProps): JSX.Element =
   >
     <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
       <ConnectorBadge short={connector.short} tone={connector.tone} />
-      <StatusChip tone={statusTone[connector.status]} label={statusLabel[connector.status]} />
+      <Box component="span" sx={{ display: "inline-flex", alignItems: "center", fontSize: 12, fontWeight: 500, lineHeight: 1.5, px: "9px", py: "2px", borderRadius: "99px", whiteSpace: "nowrap", ...badgeTone[connector.status] }}>
+        {statusLabel[connector.status]}
+      </Box>
     </Stack>
-    <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{connector.name}</Typography>
-    <Typography variant="body2" sx={{ color: "text.secondary", flex: 1 }}>{connector.desc}</Typography>
-    <Typography variant="caption" sx={{ color: "text.disabled" }}>
+    <Typography sx={{ fontWeight: 700, fontSize: 16, lineHeight: 1.5 }}>{connector.name}</Typography>
+    <Typography sx={{ color: "var(--color-text2)", flex: 1, fontSize: 13, lineHeight: 1.5 }}>{connector.desc}</Typography>
+    <Typography sx={{ color: "var(--color-text3)", fontSize: 12, lineHeight: 1.5 }}>
       {categoryLabel[connector.category]} · {connector.tools.length} tools
       {connector.custom === true ? " · MCP" : ""}
     </Typography>
