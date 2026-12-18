@@ -1,4 +1,3 @@
-import { Icon } from "@iconify/react";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -25,6 +24,7 @@ import {
   relativeTime,
 } from "components/sections/chat/list/ListParts";
 import { colorToFg, colorToTone } from "components/sections/projects/ProjectCard";
+import StrokeIcon from "components/common/StrokeIcon";
 import EmptyState from "components/common/EmptyState";
 import { useAuth } from "providers/AuthProvider";
 import { paths } from "routes/paths";
@@ -70,6 +70,9 @@ const ChatListPage = (): JSX.Element => {
   const { data: all } = useSWR<ChatPage>("/chats?tab=active");
   const { data: archived } = useSWR<ChatPage>("/chats?tab=archived");
   const { data: projects } = useSWR<ProjectPage>("/projects");
+  // Use-case demos (mock-only library); absent from the real backend, so nothing renders then.
+  const { data: useCases } = useSWR<{ total: number }>("/usecases");
+  const demos = useCases?.total ?? 0;
   const items = useMemo(() => data?.items ?? [], [data]);
   const projectOf = (id?: string | null): ProjectSummary | undefined =>
     projects?.items.find((p) => p.id === id);
@@ -105,13 +108,21 @@ const ChatListPage = (): JSX.Element => {
           </Typography>
           <Typography sx={{ mt: "6px", color: "var(--color-text2)", fontSize: 15 }}>
             {all?.items.length ?? 0} conversations in {workspaceName}
+            {demos > 0 ? (
+              <>
+                {" · plus "}
+                <Box component={Link} to={paths.useCases} sx={{ color: "var(--color-primary)", textDecoration: "none" }}>
+                  {demos} use-case demos
+                </Box>
+              </>
+            ) : null}
           </Typography>
         </Box>
         <Button
           component={Link}
           to={paths.newChat}
           variant="contained"
-          startIcon={<Icon icon="material-symbols:add-rounded" width={18} />}
+          startIcon={<StrokeIcon name="plus" />}
           sx={{ height: 38, px: "14px", borderRadius: "8px", fontSize: 14, fontWeight: 500, boxShadow: "none" }}
         >
           New chat
@@ -120,12 +131,12 @@ const ChatListPage = (): JSX.Element => {
 
       <ListTabs
         active="active"
-        activeCount={all?.items.length ?? 0}
+        activeCount={(all?.items.length ?? 0) + demos}
         archivedCount={archived?.items.length ?? 0}
         to={{ active: paths.chats, archived: paths.chatsArchived }}
       />
 
-      <Callout icon="material-symbols:inventory-2-outline-rounded" action={<GhostLink to={paths.chatsArchived}>View archived</GhostLink>}>
+      <Callout icon="archive" action={<GhostLink to={paths.chatsArchived}>View archived</GhostLink>}>
         Chats with no activity for <b>{ARCHIVE_DAYS} days</b> move to Archived automatically.
         {soonCount > 0 ? (
           <>
@@ -184,7 +195,7 @@ const ChatListPage = (): JSX.Element => {
                         {soon > 0 ? (
                           <>
                             <Badge sx={{ bgcolor: "var(--color-warn-l)", color: "var(--color-warn-t)" }}>
-                              <Icon icon="material-symbols:schedule-outline-rounded" width={12} />
+                              <StrokeIcon name="clock" size="xs" />
                               Archives in {soon} days
                             </Badge>
                             <Button size="small" onClick={() => { run(chatsApi.patch(c.id, { keepActive: true })); }} sx={{ height: 32, color: "var(--color-text)", fontSize: 13, fontWeight: 500 }}>
@@ -202,12 +213,12 @@ const ChatListPage = (): JSX.Element => {
                         </Box>
                         <IconBtn
                           label={c.starred === true ? "Unstar" : "Star"}
-                          icon={c.starred === true ? "material-symbols:star-rounded" : "material-symbols:star-outline-rounded"}
+                          icon="star"
                           on={c.starred === true}
                           onClick={() => { star(c); }}
                         />
                         <ChatRowMenu
-                          icon="material-symbols:more-horiz"
+                          dots
                           starred={c.starred}
                           onStar={() => { star(c); }}
                           onRename={() => { setRenameFor(c); }}

@@ -10,6 +10,7 @@ import {
   Badge,
   Callout,
   GroupLabel,
+  IconBtn,
   ListTabs,
   Row,
   RowCheck,
@@ -18,6 +19,7 @@ import {
   Segmented,
 } from "components/sections/chat/list/ListParts";
 import { colorToFg, colorToTone } from "components/sections/projects/ProjectCard";
+import StrokeIcon from "components/common/StrokeIcon";
 import EmptyState from "components/common/EmptyState";
 import { paths } from "routes/paths";
 import * as chatsApi from "services/api/chats";
@@ -41,6 +43,7 @@ const ChatListArchivedPage = (): JSX.Element => {
   const { data: allArchived } = useSWR<ChatPage>("/chats?tab=archived");
   const { data: active } = useSWR<ChatPage>("/chats?tab=active");
   const { data: projects } = useSWR<ProjectPage>("/projects");
+  const { data: useCases } = useSWR<{ total: number }>("/usecases");
   const { data: assistants } = useSWR<{ items: Array<{ id: string; name: string; icon: string }> }>("/assistants");
   const soonCount = (active?.items ?? []).filter((c) => archivesInDays(c.idleDays) > 0).length;
 
@@ -87,7 +90,7 @@ const ChatListArchivedPage = (): JSX.Element => {
       sx={{ display: "flex", gap: "14px", alignItems: "center", p: "18px", borderRadius: "14px", bgcolor: "var(--color-bg2)", color: "inherit", textDecoration: "none" }}
     >
       <Box sx={{ width: 44, height: 44, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", flex: "none", bgcolor: bg, color: fg }}>
-        <Icon icon={icon} width={22} />
+        <StrokeIcon name={icon} size="m" />
       </Box>
       <Box>
         <Box sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{value}</Box>
@@ -109,7 +112,7 @@ const ChatListArchivedPage = (): JSX.Element => {
         </Box>
         <Button
           variant="outlined"
-          startIcon={<Icon icon="material-symbols:download-rounded" width={18} />}
+          startIcon={<StrokeIcon name="dl" />}
           onClick={() => {
             exportCsv(allArchived?.items ?? []);
           }}
@@ -121,18 +124,18 @@ const ChatListArchivedPage = (): JSX.Element => {
 
       <ListTabs
         active="archived"
-        activeCount={active?.items.length ?? 0}
+        activeCount={(active?.items.length ?? 0) + (useCases?.total ?? 0)}
         archivedCount={total}
         to={{ active: paths.chats, archived: paths.chatsArchived }}
       />
 
       <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(3, minmax(0, 1fr))" } }}>
-        {kpi("material-symbols:schedule-outline-rounded", "var(--color-primary-l)", "var(--color-primary-t)", autoCount, `Archived automatically after ${String(ARCHIVE_DAYS)} days`)}
-        {kpi("material-symbols:inventory-2-outline-rounded", "var(--color-secondary-l)", "var(--color-secondary-t)", total - autoCount, "Archived by you")}
-        {kpi("material-symbols:warning-outline-rounded", "var(--color-warn-l)", "var(--color-warn-t)", soonCount, "Will be archived in the next 7 days", paths.chats)}
+        {kpi("clock", "var(--color-primary-l)", "var(--color-primary-t)", autoCount, `Archived automatically after ${String(ARCHIVE_DAYS)} days`)}
+        {kpi("archive", "var(--color-secondary-l)", "var(--color-secondary-t)", total - autoCount, "Archived by you")}
+        {kpi("alert", "var(--color-warn-l)", "var(--color-warn-t)", soonCount, "Will be archived in the next 7 days", paths.chats)}
       </Box>
 
-      <Callout icon="material-symbols:info-outline-rounded" top>
+      <Callout icon="info" top>
         <b>How archiving works.</b> When a chat has had no new messages for {ARCHIVE_DAYS} days it moves here, with its
         files and artifacts. Nothing is deleted: your organisation keeps archived chats for 7 years under its records
         policy. Starred chats and chats in shared projects are never archived automatically.{" "}
@@ -223,7 +226,7 @@ const ChatListArchivedPage = (): JSX.Element => {
                         {asst ? (
                           <Box sx={{ display: { xs: "none", md: "inline-flex" } }}>
                             <Badge>
-                              <Icon icon={asst.icon} width={12} />
+                              <Icon icon={asst.icon} width={14} />
                               {asst.name}
                             </Badge>
                           </Box>
@@ -236,7 +239,7 @@ const ChatListArchivedPage = (): JSX.Element => {
                         <Button
                           size="small"
                           variant="outlined"
-                          startIcon={<Icon icon="material-symbols:restore-rounded" width={14} />}
+                          startIcon={<StrokeIcon name="retry" size="xs" />}
                           onClick={() => {
                             restore([c.id]);
                           }}
@@ -245,7 +248,7 @@ const ChatListArchivedPage = (): JSX.Element => {
                           Restore
                         </Button>
                         <ThreeDotMenu
-                          icon="material-symbols:more-horiz"
+                          renderTrigger={(open) => <IconBtn label="More actions" icon="more" onClick={open} />}
                           items={[
                             { key: "open", label: "Open", icon: "material-symbols:visibility-outline-rounded", onClick: () => { void navigate(paths.chat(c.id)); } },
                             { key: "restore", label: "Restore to active chats", icon: "material-symbols:restore-rounded", onClick: () => { restore([c.id]); } },

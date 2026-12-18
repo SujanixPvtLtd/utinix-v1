@@ -1,4 +1,5 @@
 import ThreeDotMenu, { type MenuItemSpec } from "components/common/ThreeDotMenu";
+import { IconBtn } from "./list/ListParts";
 
 export interface ChatRowMenuProps {
   starred?: boolean | undefined;
@@ -11,7 +12,8 @@ export interface ChatRowMenuProps {
   onArchive: () => void;
   onRestore?: () => void;
   onDelete: () => void;
-  icon?: string;
+  /** Render the reference's horizontal-dots trigger instead of the default kebab. */
+  dots?: boolean;
 }
 
 const ChatRowMenu = (props: ChatRowMenuProps): JSX.Element => {
@@ -48,7 +50,12 @@ const ChatRowMenu = (props: ChatRowMenuProps): JSX.Element => {
         },
     { key: "delete", label: "Delete", icon: "material-symbols:delete-outline-rounded", onClick: props.onDelete, danger: true },
   ];
-  return <ThreeDotMenu items={items} {...(props.icon !== undefined ? { icon: props.icon } : {})} />;
+  return <ThreeDotMenu
+      items={items}
+      {...(props.dots === true
+        ? { renderTrigger: (open: (e: React.MouseEvent<HTMLElement>) => void) => <IconBtn label="More actions" icon="more" onClick={open} /> }
+        : {})}
+    />;
 };
 
 export default ChatRowMenu;

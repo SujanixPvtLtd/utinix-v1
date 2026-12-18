@@ -1,4 +1,4 @@
-import { Icon } from "@iconify/react";
+import StrokeIcon from "components/common/StrokeIcon";
 import { Box, ButtonBase } from "@mui/material";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
@@ -102,7 +102,7 @@ export const Callout = ({
       "& a": { color: "inherit", textDecoration: "none" },
     }}
   >
-    <Icon icon={icon} width={18} style={{ flex: "none", marginTop: top === true ? 3 : 0 }} />
+    <Box component="span" sx={{ display: "inline-flex", mt: top === true ? "3px" : 0 }}><StrokeIcon name={icon} /></Box>
     <Box sx={{ flex: 1, lineHeight: 1.5 }}>{children}</Box>
     {action}
   </Box>
@@ -155,7 +155,7 @@ export const SearchPill = ({
       minWidth: 240,
     }}
   >
-    <Icon icon="material-symbols:search-rounded" width={18} />
+    <StrokeIcon name="search" />
     <Box
       component="input"
       aria-label={label}
@@ -298,7 +298,7 @@ export const IconBtn = ({
   label: string;
   icon: string;
   on?: boolean;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent<HTMLElement>) => void;
 }): JSX.Element => (
   <ButtonBase
     aria-label={label}
@@ -311,6 +311,6 @@ export const IconBtn = ({
       "&:hover": { bgcolor: "var(--color-bg2)", color: on === true ? "var(--color-primary)" : "var(--color-text)" },
     }}
   >
-    <Icon icon={icon} width={18} />
+    <StrokeIcon name={icon} />
   </ButtonBase>
 );
