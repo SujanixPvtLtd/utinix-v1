@@ -3,7 +3,6 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
-import type { SxProps, Theme } from "@mui/material/styles";
 
 // Building blocks that mirror the reference settings pages: a 20px section heading, 14px-padded
 // rows with a bottom rule, segmented controls, 40x24 switches and bordered lists.
@@ -51,7 +50,7 @@ export const Seg = ({ options, value, onChange, label }: { options: readonly str
   </Box>
 );
 
-export const switchSx: SxProps<Theme> = {
+export const switchSx = {
   width: 40,
   height: 24,
   p: 0,
@@ -88,14 +87,14 @@ export const ListRow = ({ children }: { children: ReactNode }): JSX.Element => (
 export const fieldLabelSx = { fontSize: 13, fontWeight: 600, color: "text.primary", display: "block", mb: "6px" } as const;
 
 // `.inp` / `.sel`: 40px high, 8px radius, 14px text, surface fill.
-export const inputSx: SxProps<Theme> = {
+export const inputSx = {
   "& .MuiOutlinedInput-root": { borderRadius: "8px", fontSize: 14, bgcolor: "var(--color-surface)", "& fieldset": { borderColor: "var(--color-line2)" } },
   "& .MuiOutlinedInput-input": { py: "10px", px: "12px", "&.Mui-disabled": { WebkitTextFillColor: "var(--color-text)" } },
   "& .MuiSelect-select": { py: "10px", px: "12px" },
 };
 
 // Bordered 12px table frame with a grey 13px header (same look as the Knowledge/Scheduled tables).
-export const tableFrameSx: SxProps<Theme> = {
+export const tableFrameSx = {
   border: "1px solid var(--color-line)",
   borderRadius: "12px",
   overflowX: "auto",
