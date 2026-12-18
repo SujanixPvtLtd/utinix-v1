@@ -5,21 +5,19 @@ import { useSnackbar } from "notistack";
 import { Icon } from "@iconify/react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import EmptyState from "components/common/EmptyState";
 import AvatarBubble from "components/common/AvatarBubble";
 import PublishDialog from "components/sections/artifacts/PublishDialog";
 import ShareArtifactDialog from "components/sections/artifacts/ShareArtifactDialog";
 import ArtifactPreview from "components/sections/artifacts/ArtifactPreview";
+import { btnNeutralSx } from "components/sections/projects/refStyles";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
 import { typeIcon } from "components/sections/artifacts/ArtifactCard";
 import { paths } from "routes/paths";
@@ -55,7 +53,7 @@ const DetailRow = ({ label, children }: { label: string; children: React.ReactNo
 );
 
 const linkSx = { color: "primary.main", textDecoration: "none" } as const;
-const cardSx = { p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" } as const;
+const cardSx = { p: 2.25, borderRadius: "14px", bgcolor: "var(--color-bg2)" } as const;
 
 const ArtifactDetailPage = (): JSX.Element => {
   const { id = "" } = useParams<{ id: string }>();
@@ -153,53 +151,59 @@ const ArtifactDetailPage = (): JSX.Element => {
 
   return (
     <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1400, mx: "auto" }}>
-      <Button
-        component={RouterLink}
-        to={paths.artifacts()}
-        size="small"
-        startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
-        sx={{ color: "text.secondary", mb: 1 }}
-      >
-        Artifacts
-      </Button>
-
-      <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { md: "flex-end" }, mb: 3 }}>
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "flex-end", justifyContent: "space-between", mb: 3 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Stack direction="row" sx={{ gap: 1.25, alignItems: "center" }}>
             {data !== undefined && (
-              <Chip size="small" icon={<Icon icon={typeIcon[data.type]} width={14} />} label={data.type} sx={{ bgcolor: "var(--color-primary-l)", color: "var(--color-primary-t)" }} />
+              <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: 12, fontWeight: 500, px: "9px", py: "2px", borderRadius: "99px", bgcolor: "var(--color-primary-l)", color: "var(--color-primary-t)" }}>
+                <Icon icon={typeIcon[data.type]} width={14} />{data.type}
+              </Box>
             )}
-            {data?.visibility !== undefined && <Chip size="small" label={data.visibility} />}
+            {data?.visibility !== undefined && (
+              <Box component="span" sx={{ display: "inline-flex", fontSize: 12, fontWeight: 500, px: "9px", py: "2px", borderRadius: "99px", bgcolor: "var(--color-bg2)", color: "var(--color-text2)" }}>{data.visibility}</Box>
+            )}
           </Stack>
-          <Typography variant="h3" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.2 }}>
+          <Typography component="h1" sx={{ mt: 1, fontSize: 30, fontWeight: 700, lineHeight: 1.25 }}>
             {data?.title ?? (isLoading ? "Loading..." : "Artifact")}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: { xs: "wrap", lg: "nowrap" }, alignItems: "center", flexShrink: 0 }}>
+        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", gap: 1.25 }}>
           {hasPreview && (
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={activeTab}
-              onChange={(_, v: ViewTab | null) => { if (v !== null) setTab(v); }}
-              aria-label="View"
-            >
-              <ToggleButton value="preview" sx={{ textTransform: "none", px: 2 }}>Preview</ToggleButton>
-              <ToggleButton value="source" sx={{ textTransform: "none", px: 2 }}>Source</ToggleButton>
-            </ToggleButtonGroup>
+            <Box role="tablist" aria-label="View" sx={{ display: "inline-flex", p: "3px", borderRadius: "10px", bgcolor: "var(--color-bg3)" }}>
+              {(["preview", "source"] as const).map((t) => (
+                <Box
+                  key={t}
+                  component="button"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === t}
+                  onClick={() => { setTab(t); }}
+                  sx={{
+                    height: 30, px: 1.5, border: 0, borderRadius: "8px", fontSize: 13, fontFamily: "inherit", cursor: "pointer",
+                    bgcolor: activeTab === t ? "var(--color-surface)" : "transparent",
+                    color: activeTab === t ? "var(--color-text)" : "var(--color-text2)",
+                    fontWeight: activeTab === t ? 600 : 400,
+                    boxShadow: activeTab === t ? "0 1px 2px rgba(0,0,0,.08)" : "none",
+                  }}
+                >
+                  {t === "preview" ? "Preview" : "Source"}
+                </Box>
+              ))}
+            </Box>
           )}
           <Button
             variant="outlined"
+            sx={btnNeutralSx}
             aria-haspopup="menu"
             onClick={(e) => { setVerAnchor(e.currentTarget); }}
-            endIcon={<Icon icon="material-symbols:keyboard-arrow-down-rounded" width={18} />}
+            endIcon={<Icon icon="material-symbols:keyboard-arrow-down-rounded" width={14} />}
           >
             Version {current}
           </Button>
-          <Button variant="outlined" onClick={(e) => { setDlAnchor(e.currentTarget); }} aria-haspopup="menu" startIcon={<Icon icon="material-symbols:download-rounded" width={18} />}>
+          <Button variant="outlined" sx={btnNeutralSx} onClick={(e) => { setDlAnchor(e.currentTarget); }} aria-haspopup="menu" startIcon={<Icon icon="material-symbols:download-rounded" width={16} />}>
             Download
           </Button>
-          <Button variant="outlined" onClick={() => { setShareOpen(true); }} startIcon={<Icon icon="material-symbols:share-outline-rounded" width={18} />}>
+          <Button variant="outlined" sx={btnNeutralSx} onClick={() => { setShareOpen(true); }} startIcon={<Icon icon="material-symbols:ios-share-rounded" width={16} />}>
             Share
           </Button>
           <Button variant="contained" onClick={() => { setPublishOpen(true); }}>Publish</Button>
@@ -207,7 +211,7 @@ const ArtifactDetailPage = (): JSX.Element => {
             <Icon icon="material-symbols:more-horiz" width={22} />
           </IconButton>
         </Stack>
-      </Stack>
+      </Box>
 
       <Menu anchorEl={verAnchor} open={verAnchor !== null} onClose={() => { setVerAnchor(null); }}>
         {versionList.map((v) => (
@@ -225,13 +229,15 @@ const ArtifactDetailPage = (): JSX.Element => {
         <MenuItem onClick={() => { setMoreAnchor(null); setDeleteOpen(true); }} sx={{ color: "error.main" }}>Delete</MenuItem>
       </Menu>
 
-      <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) 380px" }, alignItems: "start" }}>
-        <Paper elevation={0} sx={{ p: 3, minHeight: 520, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
+      <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) 320px" }, alignItems: "start" }}>
+        <Paper elevation={0} sx={{ p: 3, minHeight: 520, borderRadius: "14px", bgcolor: "var(--color-bg2)" }}>
           {activeTab === "preview" ? (
-            <ArtifactPreview
-              blocks={data?.preview ?? []}
-              {...(current !== latest && { versionLabel: `Showing version ${String(current)} of ${String(latest)}` })}
-            />
+            <Box sx={{ bgcolor: "var(--color-surface)", borderRadius: "6px", boxShadow: "0 1px 2px rgba(0,0,0,.08)", px: 6, py: 5.5, maxWidth: 680, mx: "auto", fontSize: 14.5, lineHeight: 1.65 }}>
+              <ArtifactPreview
+                blocks={data?.preview ?? []}
+                {...(current !== latest && { versionLabel: `Showing version ${String(current)} of ${String(latest)}` })}
+              />
+            </Box>
           ) : (
             <>
               <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1 }}>
@@ -258,7 +264,7 @@ const ArtifactDetailPage = (): JSX.Element => {
 
         <Stack spacing={2}>
           <Paper elevation={0} sx={cardSx}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>Details</Typography>
+            <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600, lineHeight: 1.25, mb: 1.25 }}>Details</Typography>
             <Stack spacing={1.25}>
               <DetailRow label="Created in">
                 {data?.chatId !== undefined && data.chatTitle !== undefined
@@ -284,7 +290,7 @@ const ArtifactDetailPage = (): JSX.Element => {
           </Paper>
 
           <Paper elevation={0} sx={cardSx}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>Versions</Typography>
+            <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600, lineHeight: 1.25, mb: 1.25 }}>Versions</Typography>
             <Stack spacing={0.5}>
               {versionList.map((v) => (
                 <Stack
@@ -317,7 +323,7 @@ const ArtifactDetailPage = (): JSX.Element => {
 
           <Paper elevation={0} sx={cardSx}>
             <Stack direction="row" spacing={1} sx={{ mb: 1.5, alignItems: "baseline" }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Comments</Typography>
+              <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600, lineHeight: 1.25 }}>Comments</Typography>
               <Typography sx={{ color: "var(--color-text3)" }}>{comments?.items.length ?? 0}</Typography>
             </Stack>
             <Stack spacing={1.5}>

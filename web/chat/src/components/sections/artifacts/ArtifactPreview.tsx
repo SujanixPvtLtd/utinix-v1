@@ -53,15 +53,15 @@ const Calculator = (): JSX.Element => {
 const Block = ({ b }: { b: ArtifactPreviewBlock }): JSX.Element => {
   switch (b.type) {
     case "eyebrow":
-      return <Typography sx={{ fontSize: 11, letterSpacing: 0.6, textTransform: "uppercase", color: "primary.main", fontWeight: 600 }}>{b.text}</Typography>;
+      return <Typography sx={{ fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: "primary.main", fontWeight: 600, lineHeight: 1.65 }}>{b.text}</Typography>;
     case "title":
-      return <Typography variant="h4" sx={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25 }}>{b.text}</Typography>;
+      return <Typography component="h2" sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.25, my: "6px" }}>{b.text}</Typography>;
     case "meta":
       return <Typography variant="body2" sx={{ color: "text.secondary", pb: 1.5, borderBottom: "1px solid var(--color-line)" }}>{b.text}</Typography>;
     case "heading":
-      return <Typography variant="h6" sx={{ fontSize: 18, fontWeight: 700, pt: 1 }}>{b.text}</Typography>;
+      return <Typography component="h3" sx={{ fontSize: 16, fontWeight: 700, lineHeight: 1.25, pt: 1.25 }}>{b.text}</Typography>;
     case "paragraph":
-      return <Typography sx={{ lineHeight: 1.7 }}>{b.text}</Typography>;
+      return <Typography sx={{ fontSize: 14.5, lineHeight: 1.65 }}>{b.text}</Typography>;
     case "list":
       return (
         <Box component={b.ordered === true ? "ol" : "ul"} sx={{ m: 0, pl: 3, lineHeight: 1.7 }}>
