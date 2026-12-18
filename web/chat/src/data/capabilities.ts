@@ -1,6 +1,7 @@
 import type { Capabilities } from "services/api/types";
 
 export const capabilities: Capabilities = {
+  artifacts: true,
   webSearch: false,
   codeExec: true,
   vision: true,

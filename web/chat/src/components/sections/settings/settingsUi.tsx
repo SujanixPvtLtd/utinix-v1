@@ -93,3 +93,16 @@ export const inputSx: SxProps<Theme> = {
   "& .MuiOutlinedInput-input": { py: "10px", px: "12px", "&.Mui-disabled": { WebkitTextFillColor: "var(--color-text)" } },
   "& .MuiSelect-select": { py: "10px", px: "12px" },
 };
+
+// Bordered 12px table frame with a grey 13px header (same look as the Knowledge/Scheduled tables).
+export const tableFrameSx: SxProps<Theme> = {
+  border: "1px solid var(--color-line)",
+  borderRadius: "12px",
+  overflowX: "auto",
+  bgcolor: "var(--color-surface)",
+  "& th, & td": { padding: "13px 14px", borderBottom: "1px solid var(--color-line)", textAlign: "left", fontSize: 14, color: "var(--color-text)" },
+  "& thead th": { bgcolor: "var(--color-bg2)", fontWeight: 600, fontSize: 13, color: "var(--color-text2)", whiteSpace: "nowrap" },
+  "& tbody tr:last-child td, & tbody tr:last-child th": { borderBottom: 0 },
+  "& tbody th": { fontWeight: 500 },
+  "& td.r, & th.r": { textAlign: "right" },
+};
