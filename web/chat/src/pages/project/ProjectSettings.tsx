@@ -1,15 +1,11 @@
 import { useState } from "react";
+import { Icon } from "@iconify/react";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import FormControl from "@mui/material/FormControl";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import InputLabel from "@mui/material/InputLabel";
-import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
-import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
-import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { btnNeutralSx, cardTitleSx, fieldLabelSx, inputSx } from "components/sections/projects/refStyles";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
 
 export interface ProjectSettingsValues {
@@ -38,98 +34,94 @@ const ProjectSettings = ({
   const [confirm, setConfirm] = useState<"archive" | "delete" | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const dirty = JSON.stringify(values) !== JSON.stringify(initial);
+  const field = (id: string, label: string, control: JSX.Element): JSX.Element => (
+    <Stack spacing={0.75}>
+      <Box component="label" htmlFor={id} sx={fieldLabelSx}>{label}</Box>
+      {control}
+    </Stack>
+  );
 
   return (
-    <Stack spacing={3}>
-      <Paper
-        elevation={0}
-        sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}
-      >
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
-          General
-        </Typography>
-        <Stack spacing={2}>
-          <TextField
-            label="Name"
-            value={values.name}
-            onChange={(e) => { setValues((v) => ({ ...v, name: e.target.value })); }}
-          />
-          <TextField
-            label="Description"
-            value={values.desc}
-            multiline
-            minRows={3}
-            onChange={(e) => { setValues((v) => ({ ...v, desc: e.target.value })); }}
-          />
-          <FormControl>
-            <InputLabel>Default model</InputLabel>
-            <Select
-              label="Default model"
-              value={values.defaultModelId}
-              onChange={(e) => { setValues((v) => ({ ...v, defaultModelId: e.target.value })); }
-              }
-            >
-              {models.map((m) => (
-                <MenuItem key={m.id} value={m.id}>{m.name}</MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={values.allowMemberPublish}
-                onChange={(_, v) => { setValues((s) => ({ ...s, allowMemberPublish: v })); }}
-              />
-            }
-            label="Allow members to publish artifacts from this project"
-          />
-        </Stack>
-        <Stack direction="row" sx={{ justifyContent: "flex-end", mt: 3 }} spacing={1}>
-          <Button disabled={!dirty} onClick={() => { setValues(initial); }}>
-            Discard
-          </Button>
+    <Stack spacing={2.5} sx={{ maxWidth: 640 }}>
+      {field("ps-name", "Project name", (
+        <Box
+          component="input"
+          id="ps-name"
+          value={values.name}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setValues((v) => ({ ...v, name: e.target.value })); }}
+          sx={{ ...inputSx, resize: "none" }}
+        />
+      ))}
+      {field("ps-desc", "Description", (
+        <Box
+          component="textarea"
+          id="ps-desc"
+          rows={3}
+          value={values.desc}
+          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => { setValues((v) => ({ ...v, desc: e.target.value })); }}
+          sx={inputSx}
+        />
+      ))}
+      {field("ps-model", "Default model", (
+        <Box
+          component="select"
+          id="ps-model"
+          value={values.defaultModelId}
+          onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setValues((v) => ({ ...v, defaultModelId: e.target.value })); }}
+          sx={{
+            ...inputSx, height: 40, py: 0, appearance: "none", pr: "30px", cursor: "pointer",
+            backgroundImage: "linear-gradient(45deg,transparent 50%,var(--color-text2) 50%),linear-gradient(135deg,var(--color-text2) 50%,transparent 50%)",
+            backgroundPosition: "calc(100% - 17px) 17px,calc(100% - 12px) 17px", backgroundSize: "5px 5px", backgroundRepeat: "no-repeat",
+          }}
+        >
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>{m.name}</option>
+          ))}
+        </Box>
+      ))}
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1.25 }}>
+        <Box component="span" sx={{ flex: 1 }}>
+          <Box component="b" sx={{ display: "block", fontSize: 13 }} id="ps-publish-label">Allow members to publish artifacts</Box>
+          <Box component="span" sx={{ display: "block", fontSize: 12, color: "var(--color-text2)" }}>
+            Published artifacts can be opened by the whole workspace.
+          </Box>
+        </Box>
+        <Switch
+          checked={values.allowMemberPublish}
+          onChange={(_, v) => { setValues((st) => ({ ...st, allowMemberPublish: v })); }}
+          slotProps={{ input: { "aria-labelledby": "ps-publish-label" } }}
+        />
+      </Stack>
+      <Stack direction="row" sx={{ justifyContent: "flex-end", gap: 1.25 }}>
+        <Button
+          variant="contained"
+          disabled={saving || values.name.trim() === ""}
+          onClick={() => {
+            setSaving(true);
+            void Promise.resolve(onSave(values)).finally(() => { setSaving(false); });
+          }}
+        >
+          Save changes
+        </Button>
+      </Stack>
+      <Box sx={{ height: "1px", bgcolor: "var(--color-line)" }} />
+      <Stack spacing={1.25} sx={{ bgcolor: "var(--color-surface)", border: "1px solid var(--color-err-l)", borderRadius: "14px", p: 2.25 }}>
+        <Typography component="h3" sx={{ ...cardTitleSx, color: "var(--color-err-t)" }}>Danger zone</Typography>
+        <Stack direction="row" sx={{ flexWrap: "wrap", alignItems: "center", gap: 1.25 }}>
+          <Box component="span" sx={{ flex: "1 1 240px", fontSize: 13, color: "var(--color-text2)" }}>
+            Archive hides the project but keeps its chats. Delete removes the project and its knowledge files.
+          </Box>
+          <Button variant="outlined" sx={btnNeutralSx} startIcon={<Icon icon="material-symbols:archive-outline-rounded" width={16} />} onClick={() => { setConfirm("archive"); }}>Archive</Button>
           <Button
-            variant="contained"
-            disabled={!dirty || saving || values.name.trim() === ""}
-            onClick={() => {
-              setSaving(true);
-              void Promise.resolve(onSave(values)).finally(() => { setSaving(false); });
-            }}
+            variant="outlined"
+            startIcon={<Icon icon="material-symbols:delete-outline-rounded" width={16} />}
+            onClick={() => { setConfirm("delete"); }}
+            sx={{ color: "var(--color-err-t)", borderColor: "var(--color-err-l)", "&:hover": { bgcolor: "var(--color-err-l)", borderColor: "var(--color-err-l)" } }}
           >
-            Save changes
+            Delete
           </Button>
         </Stack>
-      </Paper>
-
-      <Paper
-        elevation={0}
-        sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-err-l)", bgcolor: "var(--color-surface)" }}
-      >
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1, color: "var(--color-err-t)" }}>
-          Danger zone
-        </Typography>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between" }}>
-          <Stack>
-            <Typography variant="body2">Archive this project</Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              Hidden from Mine; chats stay but no new chats land here.
-            </Typography>
-          </Stack>
-          <Button onClick={() => { setConfirm("archive"); }}>Archive</Button>
-        </Stack>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between", mt: 2 }}>
-          <Stack>
-            <Typography variant="body2">Delete this project</Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              Permanent. Chats, files and instructions are removed.
-            </Typography>
-          </Stack>
-          <Button color="error" variant="outlined" onClick={() => { setConfirm("delete"); }}>
-            Delete project
-          </Button>
-        </Stack>
-      </Paper>
+      </Stack>
 
       <ConfirmDialog
         open={confirm === "archive"}
