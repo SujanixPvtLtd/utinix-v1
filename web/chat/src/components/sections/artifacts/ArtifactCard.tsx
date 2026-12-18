@@ -27,7 +27,7 @@ export const typeIcon: Record<ArtifactType, string> = {
   Code: "material-symbols:code-rounded",
   Diagram: "material-symbols:account-tree-outline-rounded",
   App: "material-symbols:widgets-outline-rounded",
-  Report: "material-symbols:assessment-outline-rounded",
+  Report: "material-symbols:analytics-outline-rounded",
 };
 
 const thumbBg: Record<ArtifactType, string> = {

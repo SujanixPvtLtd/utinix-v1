@@ -12,6 +12,9 @@ import { NotistackProvider } from "providers/NotistackProvider";
 import SettingsPanelProvider from "providers/SettingsPanelProvider";
 import ChatProvider from "providers/ChatProvider";
 import { router } from "routes/router";
+import { registerIcons } from "icons/register";
+
+registerIcons();
 
 const boot = async (): Promise<void> => {
   // A static check, so production builds without the flag drop the whole mock layer (msw, handlers,
