@@ -1,7 +1,6 @@
 import { useState } from "react";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
-import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Dialog from "components/common/Dialog";
 import type { KnowledgeCreate } from "services/api/knowledge";
@@ -48,7 +47,7 @@ const NewCollectionDialog = ({ open, onClose, onCreate }: NewCollectionDialogPro
         </>
       }
     >
-      <Stack spacing={2} sx={{ pt: 1 }}>
+      <>
         <TextField label="Name" placeholder="e.g. Metering regulations" autoFocus value={name} onChange={(e) => { setName(e.target.value); }} />
         <TextField select label="Department" value={dept} onChange={(e) => { setDept(e.target.value); }}>
           {DEPTS.map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
@@ -57,7 +56,7 @@ const NewCollectionDialog = ({ open, onClose, onCreate }: NewCollectionDialogPro
           <MenuItem value="internal">Internal</MenuItem>
           <MenuItem value="restricted">Restricted</MenuItem>
         </TextField>
-      </Stack>
+      </>
     </Dialog>
   );
 };

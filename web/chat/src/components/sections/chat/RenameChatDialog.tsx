@@ -38,11 +38,15 @@ const RenameChatDialog = ({ open, initial, onClose, onSubmit }: Props): JSX.Elem
     >
       <TextField
         autoFocus
-        fullWidth
-        size="small"
+        label="Name"
         value={value}
         onChange={(e) => { setValue(e.target.value); }}
-        placeholder="Chat title"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && value.trim() !== "") {
+            onSubmit(value.trim());
+            onClose();
+          }
+        }}
       />
     </Dialog>
   );
