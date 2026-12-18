@@ -1,39 +1,27 @@
-// AI gateway › Request log (/gateway/requests).
-// Data: gateway.listRequests, gateway.exportAction.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/gateway";
-import { useApiQuery } from "../../api/hooks";
-import type { RequestsRow } from "../../api/types/gateway";
+// AI gateway › Request log (/gateway/requests). Live: GET /admin/v1/gateway/requests (#135).
+// Counts, timings and outcomes only: no prompt, answer or user id (I-1).
+import { listGatewayRequests, when, type GatewayRequest } from "../../api/live/admin";
 import type { Column } from "../../components";
-import { ActionButton, DataTable, PageHeader, RichCell, SearchBox, Section } from "../../components";
+import { DataTable, PageHeader, RichCell, Section, StatusChip, useCursorPages } from "../../components";
 
-const colsRequests: Column<RequestsRow>[] = [
-  { label: "Time", width: "9%", render: (r) => <RichCell text={r.time} /> },
-  { label: "Request", width: "11%", render: (r) => <RichCell text={r.request} code /> },
-  { label: "App", width: "17%", render: (r) => <RichCell text={r.app} /> },
-  { label: "Dept", width: "12%", render: (r) => <RichCell text={r.dept} /> },
-  { label: "Route → model", width: "21%", render: (r) => <RichCell text={r.routeModel} /> },
-  { label: "Tokens", width: "10%", align: "right", render: (r) => <RichCell text={r.tokens} /> },
-  { label: "Latency", width: "8%", align: "right", render: (r) => <RichCell text={r.latency} /> },
-  { label: "Status", width: "6%", align: "right", render: (r) => <RichCell status={r.status} /> },
-  { label: "Cost", width: "6%", align: "right", render: (r) => <RichCell text={r.cost} /> },
+type Row = GatewayRequest & { id: string };
+
+const columns: Column<Row>[] = [
+  { label: "Time", width: "15%", render: (r) => <RichCell text={when(r.started_at)} /> },
+  { label: "Request", width: "20%", render: (r) => <RichCell text={r.request_id.slice(0, 8)} code /> },
+  { label: "Dept", width: "13%", render: (r) => <RichCell text={r.department ?? ""} /> },
+  { label: "Route → model", width: "22%", render: (r) => <RichCell text={`${r.route} → ${r.model ?? r.alias}`} /> },
+  { label: "Tokens", width: "10%", align: "right", render: (r) => <RichCell text={String(r.prompt_tokens + r.completion_tokens)} /> },
+  { label: "Latency", width: "10%", align: "right", render: (r) => <RichCell text={`${(r.latency_ms / 1000).toFixed(1)} s`} /> },
+  { label: "Outcome", width: "10%", render: (r) => <StatusChip label={r.outcome} tone={r.outcome === "ok" ? "ok" : "warn"} /> },
 ];
 
 export default function GatewayRequestsPage() {
-  const qRequests = useApiQuery(api.listRequests);
+  const { query, pager } = useCursorPages("admin.gatewayRequests", listGatewayRequests, (r) => ({ ...r, id: r.request_id }));
   return (
     <Section>
-      <PageHeader
-        title={"Request log"}
-        subtitle={"Every call through the gateway. Prompts are stored masked."}
-        actions={
-          <>
-            <ActionButton ep={api.exportAction} label={"Export"} />
-          </>
-        }
-      />
-      <SearchBox placeholder={"Search request ID, app, department or model"} />
-      <DataTable query={qRequests} columns={colsRequests} />
+      <PageHeader title="Request log" subtitle="Every call through the gateway, newest first. Prompts and answers are never stored here." actions={pager} />
+      <DataTable query={query} columns={columns} />
     </Section>
   );
 }

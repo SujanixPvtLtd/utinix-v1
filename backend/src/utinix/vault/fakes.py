@@ -25,11 +25,17 @@ from utinix.vault.ports import (
     SHA256,
     AssistantReply,
     AuditEvent,
+    AuditEventView,
+    Before,
     BlockReason,
     ChatSummary,
     CleanBucket,
     CollectionRef,
+    CollectionView,
+    DocumentView,
     GatewayRequestRow,
+    GatewayRequestView,
+    GroupView,
     IngestionJobRow,
     IngestionStatus,
     MessageRef,
@@ -43,6 +49,7 @@ from utinix.vault.ports import (
     RetrievedChunk,
     ScanVerdict,
     SessionRecord,
+    ShieldDecisionView,
     SignIn,
     StoredMessage,
     ToolCall,
@@ -645,3 +652,77 @@ class FakeSessionStore:
 
     async def end(self, session_hash: bytes) -> bool:
         return self.sessions.pop(session_hash, None) is not None
+
+
+# Roles the row-level security policies check for each admin read (migrations 0006 and 0010).
+_KNOWLEDGE_READERS = frozenset({"knowledge_owner", "platform_admin", "auditor"})
+_REQUEST_READERS = frozenset({"platform_admin", "budget_owner", "auditor"})
+_DECISION_READERS = frozenset({"security_admin", "auditor"})
+
+
+def _older(at: datetime, key: UUID, before: Before | None) -> bool:
+    return before is None or (at, key) < before
+
+
+@dataclass
+class FakeAdminReads:
+    """`AdminReads` over lists, with the policies' role checks: a missing role sees no rows."""
+
+    roles: frozenset[str] = frozenset()
+    collections_: list[CollectionView] = field(default_factory=list[CollectionView])
+    documents_: dict[UUID, list[DocumentView]] = field(
+        default_factory=dict[UUID, list[DocumentView]]
+    )
+    groups_: list[GroupView] = field(default_factory=list[GroupView])
+    requests_: list[GatewayRequestView] = field(default_factory=list[GatewayRequestView])
+    decisions_: list[ShieldDecisionView] = field(default_factory=list[ShieldDecisionView])
+    up: bool = True
+
+    def _may(self, allowed: frozenset[str]) -> bool:
+        return not self.roles.isdisjoint(allowed)
+
+    async def ping(self) -> bool:
+        return self.up
+
+    async def collections(self, limit: int) -> list[CollectionView]:
+        if not self._may(_KNOWLEDGE_READERS):
+            return []
+        return sorted(self.collections_, key=lambda c: c.name)[:limit]
+
+    async def documents(self, collection_id: UUID, limit: int) -> list[DocumentView] | None:
+        if not self._may(_KNOWLEDGE_READERS) or collection_id not in {
+            c.id for c in self.collections_
+        }:
+            return None
+        docs = self.documents_.get(collection_id, [])
+        return sorted(docs, key=lambda d: (d.created_at, d.id), reverse=True)[:limit]
+
+    async def groups(self, limit: int) -> list[GroupView]:
+        return sorted(self.groups_, key=lambda g: g.name)[:limit]
+
+    async def gateway_requests(self, limit: int, before: Before | None) -> list[GatewayRequestView]:
+        if not self._may(_REQUEST_READERS):
+            return []
+        rows = [r for r in self.requests_ if _older(r.started_at, r.request_id, before)]
+        return sorted(rows, key=lambda r: (r.started_at, r.request_id), reverse=True)[:limit]
+
+    async def shield_decisions(self, limit: int, before: Before | None) -> list[ShieldDecisionView]:
+        if not self._may(_DECISION_READERS):
+            return []
+        rows = [d for d in self.decisions_ if _older(d.at, d.id, before)]
+        return sorted(rows, key=lambda d: (d.at, d.id), reverse=True)[:limit]
+
+
+@dataclass
+class FakeAuditReads:
+    """`AuditReads` over a list. The auditor login sees its organisation's whole log."""
+
+    events_: list[AuditEventView] = field(default_factory=list[AuditEventView])
+    up: bool = True
+
+    async def ping(self) -> bool:
+        return self.up
+
+    async def events(self, limit: int, before: Before | None) -> list[AuditEventView]:
+        rows = [e for e in self.events_ if _older(e.at, e.id, before)]
+        return sorted(rows, key=lambda e: (e.at, e.id), reverse=True)[:limit]

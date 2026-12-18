@@ -114,6 +114,11 @@ export const pageRoutes: PageRoute[] = [
     Component: lazy(() => import("./monitoring/MonitoringAuditPage")),
   },
   {
+    path: "/monitoring/health",
+    section: "monitoring",
+    Component: lazy(() => import("./monitoring/MonitoringHealthPage")),
+  },
+  {
     path: "/monitoring/feedback",
     section: "monitoring",
     Component: lazy(() => import("./monitoring/MonitoringFeedbackPage")),

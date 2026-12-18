@@ -107,11 +107,16 @@ export function Loading() {
 }
 
 /** A failed call. Signed out and not allowed are states of their own, not errors to retry. */
+/** The console's own sign-in (admin work needs `app=console`, AD-US-17), back to this page. */
+const signInHref = () =>
+  `/auth/login?app=console&return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+
 export function LoadError({ error }: { error: Error }) {
-  if (error instanceof ApiError && error.status === 401) {
+  const signedOut = error instanceof ApiError && (error.status === 401 || error.code === "console_sign_in_required");
+  if (signedOut) {
     return (
-      <Alert severity="warning" action={<Button color="inherit" size="small" href="/auth/login">Sign in</Button>}>
-        You are signed out. Sign in to see this page.
+      <Alert severity="warning" action={<Button color="inherit" size="small" href={signInHref()}>Sign in</Button>}>
+        {error.status === 401 ? "You are signed out." : "You are signed in to the chat, not the admin console."} Sign in to see this page.
       </Alert>
     );
   }

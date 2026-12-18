@@ -11,12 +11,27 @@ pnpm --filter @utinix/admin docs:api            # rewrite docs/api from the code
 pnpm --filter @utinix/admin build               # production bundle, no mocks
 ```
 
-Set `VITE_API_MOCKS=false` to send requests to a real backend (proxied to `VITE_API_TARGET`,
-default `127.0.0.1:4010`; the API on Spark A is `http://127.0.0.1:8000`). With mocks off, only the
-pages listed in `src/config/capabilities.ts` are shown: today Knowledge › Add documents and
-Quarantine, on the real `/admin/v1/ingestions` routes (`src/api/live`). Every other page stays
-hidden until its endpoints are in `contracts/openapi/admin.yaml`. Set `VITE_API_MOCKS=true` on a
-build to ship a demo that runs on mocks.
+Set `VITE_API_MOCKS=false` to send requests to a real backend, proxied to `VITE_API_TARGET`
+(default `http://127.0.0.1:4010`). With mocks off, only the pages listed in
+`src/config/capabilities.ts` are shown, each on real `/admin/v1` routes (`src/api/live`):
+Knowledge › Collections, a collection's Documents, Add documents and Quarantine; Users & access ›
+Groups; AI gateway › Request log; Guardrails › Decision log; Monitoring › Audit log and System
+health. Every other page stays hidden until its endpoints are in `contracts/openapi/admin.yaml`.
+The live pages also run with mocks on: Mock Service Worker passes them through to the target, so
+run `make mock-admin-api` and set `VITE_API_TARGET=http://127.0.0.1:4011` for contract examples.
+Mocks start only on localhost, and `make web-ci` fails if the production bundle carries them.
+
+To develop against the API on Spark A over the office LAN (#130), trust the dev CA once, then:
+
+```bash
+# web/admin/.env.local (not committed)
+VITE_API_MOCKS=false
+VITE_API_TARGET=https://192.168.0.127:8443
+```
+
+Run `pnpm dev:admin` and open http://localhost:5174/auth/login?app=console&return_to=/. The proxy
+keeps `localhost:5174` in `X-Forwarded-Host`, so Keycloak sends you back here and the session
+cookies are set on this origin.
 
 ## How a page gets its data
 

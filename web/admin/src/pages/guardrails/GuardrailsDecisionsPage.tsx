@@ -1,63 +1,33 @@
-// Guardrails › Decision log (/guardrails/decisions).
-// Data: guardrails.getDecisionsSummary, guardrails.updateDecisionsSettings, guardrails.listDecisions, guardrails.exportAction.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/guardrails";
-import { useApiQuery } from "../../api/hooks";
-import type { DecisionsRow } from "../../api/types/guardrails";
+// Guardrails › Decision log (/guardrails/decisions). Live: GET /admin/v1/guardrails/decisions (#135).
+// Which rule fired, where and what it did. No content.
+import { listShieldDecisions, when, type ShieldDecision } from "../../api/live/admin";
 import type { Column } from "../../components";
-import {
-  ActionButton,
-  DataTable,
-  Loadable,
-  PageHeader,
-  RichCell,
-  Section,
-  SettingInput,
-  SettingRow,
-} from "../../components";
+import { DataTable, PageHeader, RichCell, Section, StatusChip, useCursorPages } from "../../components";
 
-const colsDecisions: Column<DecisionsRow>[] = [
-  { label: "Time", width: "9%", render: (r) => <RichCell text={r.time} /> },
-  { label: "Request", width: "11%", render: (r) => <RichCell text={r.request} code /> },
-  { label: "Assistant", width: "18%", render: (r) => <RichCell text={r.assistant} /> },
-  { label: "Asked from", width: "15%", render: (r) => <RichCell note={r.asked} /> },
-  { label: "Check", width: "17%", render: (r) => <RichCell text={r.check} /> },
-  { label: "Decision", width: "9%", render: (r) => <RichCell status={r.decision} /> },
-  { label: "Reason", width: "21%", render: (r) => <RichCell text={r.reason} /> },
+const stageLabel: Record<ShieldDecision["stage"], string> = {
+  ingress: "Question in",
+  pre_model: "Before the model",
+  post_model: "Answer out",
+  tool_output: "Tool result",
+};
+const actionTone = { mask: "pri", block: "err", flag: "warn", log: "mut" } as const;
+
+const columns: Column<ShieldDecision>[] = [
+  { label: "Time", width: "15%", render: (r) => <RichCell text={when(r.at)} /> },
+  { label: "Request", width: "12%", render: (r) => <RichCell text={r.request_id.slice(0, 8)} code /> },
+  { label: "Where", width: "15%", render: (r) => <RichCell text={stageLabel[r.stage]} /> },
+  { label: "Rule", width: "26%", render: (r) => <RichCell text={r.rule} note={r.rule_version ?? undefined} code /> },
+  { label: "Decision", width: "12%", render: (r) => <StatusChip label={r.action} tone={actionTone[r.action]} /> },
+  { label: "Mode", width: "10%", render: (r) => <RichCell text={r.mode === "enforce" ? "Enforced" : r.mode === "shadow" ? "Shadow" : "Log only"} /> },
+  { label: "Score", width: "10%", align: "right", render: (r) => <RichCell text={r.score == null ? "" : r.score.toFixed(2)} /> },
 ];
 
 export default function GuardrailsDecisionsPage() {
-  const summary = useApiQuery(api.getDecisionsSummary);
-  const qDecisions = useApiQuery(api.listDecisions);
+  const { query, pager } = useCursorPages("admin.shieldDecisions", listShieldDecisions, (r) => r);
   return (
     <Section>
-      <Loadable query={summary}>
-        {(d) => (
-          <>
-            <PageHeader
-              title={"Decision log"}
-              subtitle={
-                "Every guardrail decision with its reason, rule version and request ID. Kept 180 days in India."
-              }
-              actions={
-                <>
-                  <ActionButton ep={api.exportAction} label={"Export"} />
-                </>
-              }
-            />
-            <SettingRow label={"All Pass Redact Retry Block"}>
-              <SettingInput
-                ep={api.updateDecisionsSettings}
-                field="passRedactRetryBlock"
-                value={d.settings.passRedactRetryBlock}
-                label={"All Pass Redact Retry Block"}
-                placeholder={"Search request ID, assistant or reason"}
-              />
-            </SettingRow>
-            <DataTable query={qDecisions} columns={colsDecisions} />
-          </>
-        )}
-      </Loadable>
+      <PageHeader title="Decision log" subtitle="Every guardrail decision with its rule, version and request ID, newest first. Kept 180 days in India." actions={pager} />
+      <DataTable query={query} columns={columns} />
     </Section>
   );
 }

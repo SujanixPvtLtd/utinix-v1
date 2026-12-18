@@ -646,3 +646,118 @@ class SessionStore(Protocol):
         ...
 
     async def end(self, session_hash: bytes) -> bool: ...
+
+
+# --- admin console reads (#135) ---------------------------------------------------------------
+# Metadata, counts and typed codes only: never document text, prompts, names or user ids (I-1).
+# Each adapter is built per caller with the caller's organisation and roles, so Vault's row-level
+# security checks the same roles the API checked (fail closed: no role, no rows).
+
+Before = tuple[datetime, UUID]
+"""Keyset cursor for the logs: rows strictly older than (time, id), newest first."""
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionView:
+    id: UUID
+    name: str
+    status: Literal["active", "archived"]
+    privacy_class: PrivacyClass
+    default_audience: tuple[str, ...]
+    document_count: int
+    created_at: datetime
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentView:
+    id: UUID
+    title: str
+    created_at: datetime
+    version_no: int | None = None
+    status: Literal["draft", "effective", "superseded", "withdrawn"] | None = None
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+    page_count: int | None = None
+    approved: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GroupView:
+    id: UUID
+    name: str
+    source: Literal["idp", "local"]
+    member_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayRequestView:
+    request_id: UUID
+    started_at: datetime
+    route: str
+    alias: str
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: int
+    outcome: str
+    model: str | None = None
+    department: str | None = None
+    first_token_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ShieldDecisionView:
+    id: UUID
+    at: datetime
+    request_id: UUID
+    stage: Literal["ingress", "pre_model", "post_model", "tool_output"]
+    rule: str
+    action: Literal["mask", "block", "flag", "log"]
+    mode: Literal["enforce", "shadow", "log_only"]
+    score: float | None = None
+    rule_version: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEventView:
+    id: UUID
+    at: datetime
+    actor_kind: Literal["user", "service", "system"]
+    action: str
+    object_type: str
+    outcome: Literal["success", "denied", "failure"]
+    actor_hmac: str | None = None
+    object_id: str | None = None
+    request_id: UUID | None = None
+
+
+class AdminReads(Protocol):
+    """What the admin console reads from the `utinix` database, for one caller."""
+
+    async def ping(self) -> bool:
+        """True when the database answers. Never raises."""
+        ...
+
+    async def collections(self, limit: int) -> list[CollectionView]: ...
+
+    async def documents(self, collection_id: UUID, limit: int) -> list[DocumentView] | None:
+        """Newest first; None when the collection is not one this caller can see."""
+        ...
+
+    async def groups(self, limit: int) -> list[GroupView]: ...
+
+    async def gateway_requests(
+        self, limit: int, before: Before | None
+    ) -> list[GatewayRequestView]: ...
+
+    async def shield_decisions(
+        self, limit: int, before: Before | None
+    ) -> list[ShieldDecisionView]: ...
+
+
+class AuditReads(Protocol):
+    """The audit log, read through the `utinix_auditor` login of `utinix_audit`."""
+
+    async def ping(self) -> bool: ...
+
+    async def events(self, limit: int, before: Before | None) -> list[AuditEventView]: ...

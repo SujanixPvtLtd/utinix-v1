@@ -244,6 +244,11 @@ export const navSections: NavSection[] = [
         label: "Audit log",
       },
       {
+        key: "health",
+        icon: "server",
+        label: "System health",
+      },
+      {
         key: "feedback",
         icon: "cmt",
         label: "Staff feedback",
