@@ -26,7 +26,17 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from utinix.api.problems import problem_response
-from utinix.keystone import Keystone, Principal, SignInError
+from utinix.keystone import (
+    ADMIN_ROLES,
+    CONSOLE,
+    WORKSPACE,
+    Keystone,
+    Level,
+    Permission,
+    Principal,
+    SignInError,
+    level_from_name,
+)
 
 _log = logging.getLogger("utinix.api.auth")
 
@@ -36,7 +46,6 @@ LOGIN_COOKIE: Final = "__Host-utinix_login"
 CSRF_HEADER: Final = "X-CSRF-Token"
 MUTATING: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LOGIN_COOKIE_SECONDS: Final = 600
-ADMIN_ROLES: Final = frozenset({"platform_admin", "security_admin"})
 
 router = APIRouter()
 
@@ -77,6 +86,27 @@ async def authenticate(request: Request) -> Principal | JSONResponse:
     return session.principal
 
 
+async def require_permission(request: Request, permission: Permission) -> Principal | JSONResponse:
+    """The caller, if their console session's roles allow `permission` (AD-US-17).
+
+    Admin work needs a console session (its 30-minute idle sign-out and second factor), even
+    for someone who holds the role; a role withheld for a weak sign-in allows nothing.
+    """
+    who = await authenticate(request)
+    if isinstance(who, JSONResponse):
+        return who
+    if _keystone(request) is not None and who.app != CONSOLE:
+        return problem_response(
+            status_code=403,
+            title="Sign in to the admin console",
+            code="console_sign_in_required",
+            detail="Admin work needs a console sign-in: /auth/login?app=console.",
+        )
+    if permission not in who.permissions:
+        return forbidden()
+    return who
+
+
 def _not_configured() -> JSONResponse:
     return problem_response(
         status_code=503,
@@ -100,11 +130,24 @@ def _origin_host(request: Request) -> str | None:
 async def start_sign_in(
     request: Request,
     return_to: Annotated[str | None, Query(max_length=512)] = None,
+    app: Annotated[str, Query(max_length=32)] = WORKSPACE,
+    level: Annotated[str | None, Query(max_length=8)] = None,
 ) -> Response:
     keystone = _keystone(request)
     if keystone is None:
         return _not_configured()
-    start = await keystone.begin_sign_in(return_to, host=_origin_host(request))
+    try:
+        wanted: Level | None = level_from_name(level) if level is not None else None
+        start = await keystone.begin_sign_in(
+            return_to, host=_origin_host(request), app=app, level=wanted
+        )
+    except (ValueError, SignInError):
+        return problem_response(
+            status_code=400,
+            title="Unknown sign-in option",
+            code="sign_in_option_unknown",
+            detail="Use app=workspace or app=console, and level=pwd, mfa or phr.",
+        )
     response = RedirectResponse(start.redirect_url, status_code=302)
     # Lax, not Strict: the provider sends the browser back here with a top-level GET, which
     # may be cross-site in production; the cookie must arrive with it.
@@ -152,6 +195,13 @@ async def complete_sign_in(
         )
     except SignInError as failure:
         _log.warning("auth.sign_in.refused", extra={"error.type": failure.code})
+        if failure.code == "stronger_sign_in_required":
+            return problem_response(
+                status_code=401,
+                title="A stronger sign-in is needed",
+                code=failure.code,
+                detail="This app needs a second factor or a security key. Sign in again.",
+            )
         inactive = failure.code == "account_inactive"
         return problem_response(
             status_code=403 if inactive else 400,
@@ -211,7 +261,14 @@ async def get_me(request: Request) -> Response:
     body: dict[str, object] = {
         "user": user,
         "workspaces": [],
-        "flags": {"groups": sorted(who.groups), "roles": sorted(who.roles)},
+        "flags": {
+            "groups": sorted(who.groups),
+            "roles": sorted(who.roles),
+            "app": who.app,
+            "level": who.level.acr,
+            "permissions": sorted(who.permissions),
+            "withheld_roles": sorted(who.withheld_roles),
+        },
     }
     return Response(
         json.dumps(body), media_type="application/json", headers={"Cache-Control": "no-store"}
