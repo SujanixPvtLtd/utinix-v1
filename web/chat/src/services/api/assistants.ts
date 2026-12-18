@@ -78,6 +78,7 @@ export interface AssistantDetail extends AssistantCardData {
   gaps: AssistantGap[];
   feedback: AssistantFeedback[];
   knowledgeSummary: string;
+  knowledgeStats: { collectionsSearched: number; ownDocuments: number; curatedAnswers: number; lastUpdated: string };
   recentChanges: Array<{ at: string; by: string; summary: string }>;
   docs: AssistantDocDto[];
   qa: AssistantQaDto[];
@@ -202,4 +203,17 @@ export const removeEditor = async (id: string, userId: string): Promise<void> =>
 };
 export const requestMoreAccess = async (id: string): Promise<void> => {
   await axiosInstance.post(`/assistants/${id}/request-access`);
+};
+
+export interface AssistantSuggestionBody {
+  kind: string;
+  details: string;
+  attachDocument: boolean;
+}
+export const suggestAssistantChange = async (id: string, body: AssistantSuggestionBody): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/suggestions`, body);
+};
+
+export const discardAssistantDraft = async (id: string): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/discard-draft`);
 };
