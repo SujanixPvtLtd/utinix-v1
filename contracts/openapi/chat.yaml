@@ -282,7 +282,7 @@ paths:
       tags: [chats]
       operationId: listChats
       parameters:
-        - { name: tab, in: query, schema: { type: string, enum: [active, archived] } }
+        - { name: tab, in: query, description: archived lists the caller's archived chats (#162), schema: { type: string, enum: [active, archived] } }
         - { name: starred, in: query, schema: { type: boolean } }
         - { name: project, in: query, schema: { type: string, enum: [in, out, all] } }
         - { name: q, in: query, schema: { type: string } }
@@ -339,13 +339,26 @@ paths:
     post:
       tags: [chats]
       operationId: archiveChat
-      responses: { "204": { description: archived } }
+      summary: Hide the caller's chat from the active list (#162)
+      description: |
+        Idempotent: re-archiving only moves the chat to the top of the archived tab. Nothing is
+        deleted; restore brings it back. Ownership is enforced by RLS: another user's chat
+        answers 404 (CH-35). One audit row per operation, codes and ids only (I-11, I-1).
+      responses:
+        "204": { description: archived }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: No such chat for this user (CH-35), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/chats/{id}:restore:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     post:
       tags: [chats]
       operationId: restoreChat
-      responses: { "204": { description: restored } }
+      summary: Undo archiveChat (#162)
+      description: Idempotent; restoring an active chat is a no-op. Another user's chat answers 404 (RLS).
+      responses:
+        "204": { description: restored }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: No such chat for this user (CH-35), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/chats/{id}:share:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     post:
@@ -366,12 +379,31 @@ paths:
       operationId: bulkMoveChats
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string } }, projectId: { type: string, nullable: true } } } } } }
       responses: { "204": { description: moved } }
+  /api/v1/chats:bulkArchive:
+    post:
+      tags: [chats]
+      operationId: bulkArchiveChats
+      summary: Archive the selected chats (#162)
+      description: |
+        Ids the caller does not own are skipped: RLS makes them invisible anyway, and a per-id
+        error would leak which ones exist. Always 204 on a valid body; one audit row with the
+        affected count (I-11).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BulkChats' } } } }
+      responses:
+        "204": { description: archived }
+        "400": { description: The body is not valid, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/chats:bulkDelete:
     post:
       tags: [chats]
       operationId: bulkDeleteChats
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string } } } } } } }
-      responses: { "204": { description: deleted } }
+      summary: Soft-delete the selected chats (#162)
+      description: Same skip-unowned rule as bulkArchiveChats; deletion stays soft (`deleted_at`), purged by retention.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BulkChats' } } } }
+      responses:
+        "204": { description: deleted }
+        "400": { description: The body is not valid, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   # ----- messages (SSE stream) -----------------------------------------
   # The P0 backend serves postChatMessage with NewMessage: the question as `content` (the CLI
@@ -1312,6 +1344,17 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/ChatSummary' } }
         nextCursor: { type: string }
+    BulkChats:
+      type: object
+      description: The chat ids a bulk operation applies to (#162). Ids the caller does not own are skipped, so the response never leaks which ones exist.
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { type: string, format: uuid }
     Message:
       type: object
       required: [id, role, createdAt]
