@@ -247,14 +247,17 @@ async def sign_out(request: Request) -> Response:
     if keystone is None:
         return _not_configured()
     token = request.cookies.get(SESSION_COOKIE)
-    live = await keystone.session(token)
-    if live is not None:
+    who: Principal | None = None  # who signs out; None when the session had already ended
+    if await keystone.session(token) is not None:
         # A live session must prove the request is the page's own (CSRF), so another site
         # cannot sign the user out.
-        who = await authenticate(request)
-        if isinstance(who, JSONResponse):
-            return who
-    # Expired or unknown: nothing to protect, so just clear the cookies (#82).
+        verified = await authenticate(request)
+        if isinstance(verified, JSONResponse):
+            return verified
+        who = verified
+    if who is None:
+        # Expired or unknown: nothing to protect, so just clear the cookies (#82).
+        _log.info("auth.sign_out.no_session")
     logout_url = await keystone.sign_out(token, host=_origin_host(request))
     _log.info("auth.sign_out")
     response = JSONResponse({"logout_url": logout_url} if logout_url else {})
