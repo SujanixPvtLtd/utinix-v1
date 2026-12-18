@@ -68,6 +68,7 @@ export const router = createBrowserRouter([
             element: <PhaseGate />,
             children: [
             { path: "projects", element: <ProjectsPage /> },
+            { path: "projects/:tab", element: <ProjectsPage /> },
             { path: "project/:id/:tab?", element: <ProjectDetailPage /> },
 
             { path: "artifacts", element: <ArtifactsPage /> },

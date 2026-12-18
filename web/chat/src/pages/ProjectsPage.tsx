@@ -1,46 +1,45 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Navigate, useNavigate, useParams } from "react-router";
 import useSWR, { useSWRConfig } from "swr";
 import { useSnackbar } from "notistack";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import InputAdornment from "@mui/material/InputAdornment";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
 import { Icon } from "@iconify/react";
 import PageHeader from "components/common/PageHeader";
 import Tabs from "components/common/Tabs";
-import EmptyState from "components/common/EmptyState";
 import ProjectCard from "components/sections/projects/ProjectCard";
 import NewProjectDialog, {
   type NewProjectFormValues,
 } from "components/sections/projects/NewProjectDialog";
-import { useDebouncedValue } from "hooks/useDebouncedValue";
 import { createProject } from "services/api/projects";
 import { paths } from "routes/paths";
 import type { ProjectPage } from "services/api/types";
 
 type TabValue = "mine" | "shared" | "archived";
 
-const emptyCopy: Record<TabValue, { title: string; subtitle: string; icon: string }> = {
-  mine: { title: "No projects yet", subtitle: "Create a project to group chats, files and instructions.", icon: "material-symbols:folder-open-outline-rounded" },
-  shared: { title: "Nothing shared with you", subtitle: "Projects other people invite you to appear here.", icon: "material-symbols:group-outline-rounded" },
-  archived: { title: "No archived projects.", subtitle: "Archived projects keep their chats and can be restored.", icon: "material-symbols:archive-outline-rounded" },
+const tabPath: Record<TabValue, string> = { mine: "/projects", shared: "/projects/shared", archived: "/projects/archived" };
+
+const emptyCopy: Record<TabValue, { text: string; icon: string }> = {
+  mine: { text: "No projects yet.", icon: "material-symbols:folder-open-outline-rounded" },
+  shared: { text: "Nothing shared with you.", icon: "material-symbols:group-outline-rounded" },
+  archived: { text: "No archived projects.", icon: "material-symbols:archive-outline-rounded" },
 };
 
 const ProjectsPage = (): JSX.Element => {
-  const [tab, setTab] = useState<TabValue>("mine");
-  const [q, setQ] = useState("");
+  const { tab: tabParam } = useParams<{ tab?: string }>();
+  const tab: TabValue = tabParam === "shared" || tabParam === "archived" ? tabParam : "mine";
   const [dialogOpen, setDialogOpen] = useState(false);
-  const debouncedQ = useDebouncedValue(q, 200);
   const navigate = useNavigate();
   const { mutate } = useSWRConfig();
   const { enqueueSnackbar } = useSnackbar();
 
-  const key = `/projects?tab=${tab}${debouncedQ.trim() === "" ? "" : `&q=${encodeURIComponent(debouncedQ.trim())}`}`;
+  const key = `/projects?tab=${tab}`;
   const { data, isLoading } = useSWR<ProjectPage>(key);
   const items = data?.items ?? [];
+
+  if (tabParam !== undefined && tabParam !== "shared" && tabParam !== "archived") return <Navigate to="/projects" replace />;
 
   const handleCreate = async (values: NewProjectFormValues): Promise<void> => {
     const p = await createProject(values);
@@ -65,40 +64,15 @@ const ProjectsPage = (): JSX.Element => {
         }
       />
 
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        spacing={2}
-        sx={{ justifyContent: "space-between", alignItems: { xs: "stretch", sm: "flex-end" }, borderBottom: "1px solid var(--color-line)" }}
-      >
-        <Box sx={{ "& .MuiTabs-root": { borderBottom: 0 } }}>
-          <Tabs
-            value={tab}
-            onChange={(v) => { setTab(v as TabValue); }}
-            items={[
-              { value: "mine", label: "My projects" },
-              { value: "shared", label: "Shared with me" },
-              { value: "archived", label: "Archived" },
-            ]}
-          />
-        </Box>
-        <TextField
-          size="small"
-          placeholder="Search projects"
-          value={q}
-          onChange={(e) => { setQ(e.target.value); }}
-          sx={{ mb: 1, width: { xs: "100%", sm: 280 } }}
-          slotProps={{
-            htmlInput: { "aria-label": "Search projects" },
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Icon icon="material-symbols:search-rounded" width={18} />
-                </InputAdornment>
-              ),
-            },
-          }}
-        />
-      </Stack>
+      <Tabs
+        value={tab}
+        onChange={(v) => { void navigate(tabPath[v as TabValue]); }}
+        items={[
+          { value: "mine", label: "My projects" },
+          { value: "shared", label: "Shared with me" },
+          { value: "archived", label: "Archived" },
+        ]}
+      />
 
       <Box
         sx={{
@@ -112,7 +86,7 @@ const ProjectsPage = (): JSX.Element => {
           <Skeleton key={i} variant="rounded" height={170} />
         ))}
         {!isLoading && items.map((p) => <ProjectCard key={p.id} project={p} />)}
-        {!isLoading && tab === "mine" && q.trim() === "" && (
+        {!isLoading && tab === "mine" && (
           <Box
             component="button"
             type="button"
@@ -140,9 +114,10 @@ const ProjectsPage = (): JSX.Element => {
       </Box>
 
       {!isLoading && items.length === 0 && (
-        <EmptyState
-          {...(q.trim() === "" ? emptyCopy[tab] : { title: "No matches", subtitle: `No projects match "${q.trim()}".`, icon: "material-symbols:search-off-rounded" })}
-        />
+        <Stack sx={{ py: 6, px: 2.5, alignItems: "center", gap: 1.5, color: "var(--color-text2)", textAlign: "center" }}>
+          <Icon icon={emptyCopy[tab].icon} width={28} />
+          <p style={{ margin: 0 }}>{emptyCopy[tab].text}</p>
+        </Stack>
       )}
 
       <NewProjectDialog

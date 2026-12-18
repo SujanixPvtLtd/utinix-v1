@@ -49,7 +49,7 @@ const projectName = (id: string): string => mockProjects.find((p) => p.id === id
 export const mockScheduled: MockScheduled[] = [
   {
     id: "t1", name: "Daily zero-consumption alert", sched: "Every weekday at 08:30", repeat: "weekday", time: "08:30",
-    projectId: "p_spot", projectName: projectName("p_spot"), on: true, nextAt: "Mon 8:30 AM", lastStatus: "ok", lastAt: "Today 8:30 AM",
+    projectId: "p1", projectName: projectName("p1"), on: true, nextAt: "Mon 8:30 AM", lastStatus: "ok", lastAt: "Today 8:30 AM",
     prompt: "Check yesterday’s readings for new zero-consumption accounts with low OCR confidence. Post a short summary to the Billing Ops Teams channel and list the top 5 routes.",
     notify: ["Teams", "In-app"],
     runs: [
@@ -61,7 +61,7 @@ export const mockScheduled: MockScheduled[] = [
   },
   {
     id: "t2", name: "Weekly collection-efficiency digest", sched: "Weekly at 09:00", repeat: "weekly", time: "09:00",
-    projectId: "p_revenue", projectName: projectName("p_revenue"), on: true, nextAt: "Mon 9:00 AM", lastStatus: "ok", lastAt: "Dec 7 9:00 AM",
+    projectId: "p5", projectName: projectName("p5"), on: true, nextAt: "Mon 9:00 AM", lastStatus: "ok", lastAt: "Dec 7 9:00 AM",
     prompt: "Compute collection efficiency by division for last week, compare with the target of 98%, and email me a one-page digest.",
     notify: ["Email"],
     runs: [
@@ -71,14 +71,14 @@ export const mockScheduled: MockScheduled[] = [
   },
   {
     id: "t3", name: "Month-end OCR accuracy report", sched: "Monthly at 07:00", repeat: "monthly", time: "07:00",
-    projectId: "p_spot", projectName: projectName("p_spot"), on: true, nextAt: "Jan 1 7:00 AM", lastStatus: "ok", lastAt: "Dec 1 7:00 AM",
+    projectId: "p1", projectName: projectName("p1"), on: true, nextAt: "Jan 1 7:00 AM", lastStatus: "ok", lastAt: "Dec 1 7:00 AM",
     prompt: "Refresh the OCR accuracy dashboard with last month’s data and summarise changes.",
     notify: ["In-app"],
     runs: [{ status: "ok", when: "Dec 1 7:00 AM", summary: "Dashboard refreshed: 96.4%" }],
   },
   {
     id: "t4", name: "Regulatory deadline watch", sched: "Weekly at 16:00", repeat: "weekly", time: "16:00",
-    projectId: "p_reg", projectName: projectName("p_reg"), on: false, nextAt: "Paused", lastStatus: "ok", lastAt: "Nov 28 4:00 PM",
+    projectId: "p2", projectName: projectName("p2"), on: false, nextAt: "Paused", lastStatus: "ok", lastAt: "Nov 28 4:00 PM",
     prompt: "Scan new commission orders in SharePoint and list any filing deadlines in the next 30 days.",
     notify: ["In-app"],
     runs: [{ status: "ok", when: "Nov 28 4:00 PM", summary: "No new deadlines" }],
