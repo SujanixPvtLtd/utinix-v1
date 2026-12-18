@@ -256,11 +256,14 @@ def _client(admin: Admin) -> None:
         "webOrigins": [],
         "attributes": {
             "pkce.code.challenge.method": "S256",
-            # Keystone's sign-out sends the browser back to the root of the origin it used.
-            "post.logout.redirect.uris": "##".join(sorted(_origins_root())),
+            "post.logout.redirect.uris": "+",  # the same list as redirectUris
         },
         "protocolMappers": mappers,
     }
+
+    # Keystone's sign-out sends the browser back to the root of the origin it used (#82).
+    attributes: dict[str, str] = client["attributes"]  # pyright: ignore[reportAssignmentType] - the literal above
+    attributes["post.logout.redirect.uris"] = "##".join(sorted(_origins_root()))
     found = admin.http.get(f"/{REALM}/clients", params={"clientId": CLIENT_ID}).json()
     if found:
         client_id = found[0]["id"]
