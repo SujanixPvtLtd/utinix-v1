@@ -22,7 +22,7 @@ import {
   type SendMessageHandle,
 } from "services/api/chats";
 import { uploadFile } from "services/api/uploads";
-import type { SseEnvelope } from "services/sse/consume";
+import { SseHttpError, type SseEnvelope } from "services/sse/consume";
 import type { Message } from "components/blocks/types";
 import type { FileRef, MessageOutcome, SendMessageBody, Source, ToolCall } from "services/api/types";
 
@@ -332,6 +332,17 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   // Set the moment a terminal event arrives. stateRef lags until React renders, so a stream that
   // closes right after message.completed would otherwise read as incomplete.
   const endedRef = useRef(false);
+  // Bounded reconnect (#127): retry a dropped stream from its last seq, never more than twice,
+  // and reset on every new question. A 409 is terminal — resuming there would ask twice.
+  const resumeRef = useRef(0);
+  const maxResumes = 2;
+  // The stream runner refers to itself to resume; the ref lets the closure stay stable.
+  const runStreamRef = useRef<((chatId: string, body: SendMessageBody, resumeFrom?: number) => void) | null>(
+    null,
+  );
+  // The last seq applied, kept in a ref: stateRef lags until React renders, and a resume must
+  // not replay frames the client already applied (#127).
+  const seqRef = useRef(0);
   const tmpCounter = useRef(0);
 
   useEffect(() => {
@@ -341,7 +352,10 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const appendSSEEvent = useCallback((evt: SseEnvelope) => {
     const d = (evt.data ?? {}) as Record<string, unknown>;
     const seq = typeof d.seq === "number" ? d.seq : undefined;
-    if (seq !== undefined) dispatch({ type: "setSeq", seq });
+    if (seq !== undefined) {
+      seqRef.current = seq;
+      dispatch({ type: "setSeq", seq });
+    }
     const mid = typeof d.message_id === "string" ? d.message_id : "";
     if (evt.type === "message.completed" || evt.type === "message.stopped" || evt.type === "error") {
       endedRef.current = true;
@@ -435,27 +449,49 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   }, []);
 
   const runStream = useCallback(
-    (chatId: string, body: SendMessageBody) => {
+    (chatId: string, body: SendMessageBody, resumeFrom?: number) => {
       handleRef.current?.abort();
       endedRef.current = false;
-      const handle = apiSendMessage(chatId, body, appendSSEEvent);
+      // A fresh question has no Last-Event-ID: only a resume re-POSTs with one (#127).
+      const handle = apiSendMessage(chatId, body, appendSSEEvent, resumeFrom);
       handleRef.current = handle;
+
+      const resume = (fallback: string): void => {
+        const seq = seqRef.current;
+        if (resumeRef.current >= maxResumes || seq <= 0) {
+          dispatch({ type: "fail", code: fallback });
+          return;
+        }
+        resumeRef.current += 1;
+        log.warn("stream interrupted, resuming", { seq });
+        runStreamRef.current?.(chatId, body, seq);
+      };
+
       handle.wait.then(
         () => {
-          // The stream closed cleanly but no terminal event arrived: do not stay on "Stop".
-          if (handleRef.current === handle && !endedRef.current) {
-            dispatch({ type: "fail", code: "stream_incomplete" });
-          }
+          if (handleRef.current !== handle || endedRef.current) return;
+          // Clean close without a terminal event: resume from the buffer before giving up.
+          resume("stream_incomplete");
         },
         (e: unknown) => {
           if (isAbort(e) || handleRef.current !== handle) return;
+          // A 409 means the buffer is gone or exhausted. Resuming there would ask again, so
+          // surface it as a typed error instead (I-2: no question is ever resubmitted).
+          if (e instanceof SseHttpError && e.code === "replay_unavailable") {
+            log.warn("stream resume unavailable", e);
+            dispatch({ type: "fail", code: "replay_unavailable" });
+            return;
+          }
           log.warn("stream failed", e);
-          dispatch({ type: "fail", code: "stream_failed" });
+          resume("stream_failed");
         },
       );
     },
     [appendSSEEvent],
   );
+  useEffect(() => {
+    runStreamRef.current = runStream;
+  }, [runStream]);
 
   const buildBody = useCallback((text: string, files?: FileRef[]): SendMessageBody => {
     const s = stateRef.current;
@@ -490,6 +526,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
       dispatch({ type: "addMessage", message: userMessage });
       dispatch({ type: "setDraft", text: "" });
       dispatch({ type: "clearAttachments" });
+      // A new question starts a new stream: fresh resume budget and seq (#127).
+      resumeRef.current = 0;
+      dispatch({ type: "setSeq", seq: 0 });
       runStream(chatId, body);
     },
     [buildBody, runStream],

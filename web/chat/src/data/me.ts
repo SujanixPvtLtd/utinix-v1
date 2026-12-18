@@ -19,7 +19,14 @@ export const buildMe = (): Me => ({
   activeWorkspaceId: workspaceState.activeId,
   defaults: { modelId: "reason", styleId: settingsStore.defaultStyleId },
   usage: settingsStore.usage,
-  flags: {},
+  flags: {
+    groups: [],
+    roles: [],
+    app: "workspace",
+    level: "phr",
+    permissions: [],
+    withheld_roles: [],
+  },
 });
 
 export interface NotifPref {

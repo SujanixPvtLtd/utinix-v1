@@ -24,6 +24,7 @@ from utinix.api.chats import router as chats_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.problems import problem_response
+from utinix.api.replay import ReplayBuffer
 from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
@@ -170,6 +171,7 @@ def create_app(
     app.include_router(chats_router)
     app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for))
     app.state.chat = chat  # None: the chat endpoint answers 503
+    app.state.replay = ReplayBuffer()  # SSE resume buffer (#127); per-process, in memory
     app.state.keystone = keystone
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal
     app.add_middleware(TelemetryMiddleware)

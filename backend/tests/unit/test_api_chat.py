@@ -277,7 +277,7 @@ def test_the_endpoint_is_in_the_contract() -> None:
     spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
     operation = spec["paths"]["/api/v1/chats/{chat_id}/messages"]["post"]
     assert operation["operationId"] == "postChatMessage"
-    assert set(operation["responses"]) == {"200", "400", "401", "404", "503"}
+    assert set(operation["responses"]) == {"200", "400", "401", "404", "409", "503"}
 
 
 class _BrokenEmbedder:
@@ -503,6 +503,81 @@ async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:
     assert await ManifestSources(path).describe({VERSION, uuid4()}) == {
         VERSION: Source(DOCUMENT, "T")
     }
+
+
+async def _same_app_post(
+    app: Any, body: object, chat_id: str, last_event_id: str | None = None
+) -> httpx.Response:
+    """Two posts through one app instance, so in-memory state (the replay buffer) is shared."""
+    transport = httpx.ASGITransport(app=app)
+    headers = {"Content-Type": "application/json"}
+    if last_event_id is not None:
+        headers["Last-Event-ID"] = last_event_id
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post(
+            f"/api/v1/chats/{chat_id}/messages", content=json.dumps(body), headers=headers
+        )
+
+
+async def test_last_event_id_replays_only_newer_frames_without_asking_twice() -> None:
+    """#127: a reconnect resumes from the buffer; the question is never resubmitted."""
+    chat = await services(LANE, answer())
+    app = create_app(chat)
+    chat_id = str(uuid4())
+    first = await _same_app_post(app, {"content": QUESTION}, chat_id)
+    streamed = events(first)
+    assert streamed[-1]["outcome"] == "answered"
+
+    # Resume after the first frame: the client already saw message.started.
+    resumed = await _same_app_post(app, {"content": QUESTION}, chat_id, "0")
+    assert resumed.status_code == 200
+    got = events(resumed)
+    assert [e["seq"] for e in got] == [e["seq"] for e in streamed if e["seq"] > 0]
+    assert got[-1]["outcome"] == "answered"
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    assert len(model.calls) == 2  # lane + generation, from the FIRST post only
+
+
+async def test_stale_and_exhausted_replay_answers_409_without_resubmitting() -> None:
+    """Neither an unknown seq nor an already-complete stream may ask the question again."""
+    chat = await services(LANE, answer())
+    app = create_app(chat)
+    chat_id = str(uuid4())
+    await _same_app_post(app, {"content": QUESTION}, chat_id)
+
+    exhausted = await _same_app_post(app, {"content": QUESTION}, chat_id, "9999")
+    assert exhausted.status_code == 409
+    assert exhausted.json()["code"] == "replay_unavailable"
+
+    other_chat = await _same_app_post(app, {"content": QUESTION}, str(uuid4()), "0")
+    assert other_chat.status_code == 409
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    assert len(model.calls) == 2  # nothing reran on either resume attempt
+
+
+def test_replay_buffer_expires_and_scopes_by_caller() -> None:
+    """The buffer is per caller, bounded in time, and a new question clears the old stream."""
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = [now]
+
+    def tick() -> datetime:
+        return clock[0]
+
+    from utinix.api.replay import ReplayBuffer  # noqa: PLC0415
+
+    buf = ReplayBuffer(clock=tick)
+    buf.store("org:user:chat", 0, "id: 0\n\n")
+    assert buf.replay("org:user:chat", -1) == ["id: 0\n\n"]
+    assert buf.replay("other:user:chat", -1) is None
+
+    clock[0] = now + timedelta(minutes=6)
+    assert buf.replay("org:user:chat", -1) is None  # expired, not replayed
+
+    buf.store("org:user:chat", 0, "id: 0\n\n")
+    buf.clear("org:user:chat")
+    assert buf.replay("org:user:chat", -1) is None  # a new question wipes it
 
 
 def test_dev_identity_is_off_unless_asked_and_complete() -> None:

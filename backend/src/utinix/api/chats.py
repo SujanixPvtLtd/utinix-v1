@@ -13,6 +13,8 @@ Owner: Weave (Madhan).
 
 from __future__ import annotations
 
+import base64
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,7 +32,13 @@ from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.shield import api as shield
-from utinix.vault.ports import ChatRepository, ChatSummary, MessageRepository, StoredMessage
+from utinix.vault.ports import (
+    ChatCursor,
+    ChatRepository,
+    ChatSummary,
+    MessageRepository,
+    StoredMessage,
+)
 
 router = APIRouter()
 
@@ -96,9 +104,12 @@ def _when(updated: datetime, now: datetime) -> str:
     return "thisWeek" if days < 7 else "older"  # within a week
 
 
-def summary_json(chat: ChatSummary, now: datetime) -> dict[str, Any]:
-    """``#/components/schemas/ChatSummary``."""
-    return {
+def summary_json(
+    chat: ChatSummary, now: datetime, message_count: int | None = None
+) -> dict[str, Any]:
+    """``#/components/schemas/ChatSummary``. ``messageCount`` is #240: callers that know the
+    count pass it; the list route asks Vault, a fresh chat is 0."""
+    out: dict[str, Any] = {
         "id": str(chat.id),
         "title": chat.title.value if chat.title is not None else _UNTITLED,
         "starred": chat.pinned,
@@ -106,6 +117,28 @@ def summary_json(chat: ChatSummary, now: datetime) -> dict[str, Any]:
         "when": _when(chat.updated_at, now),
         "updatedAt": chat.updated_at.isoformat(),
     }
+    if message_count is not None:
+        out["messageCount"] = message_count
+    return out
+
+
+def _cursor_of(chat: ChatSummary) -> str:
+    """An opaque keyset token: the position after this chat in ``recent``'s order (#240)."""
+    raw = json.dumps({"p": chat.pinned, "u": chat.updated_at.isoformat(), "i": str(chat.id)})
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _cursor_after(raw: str) -> ChatCursor | None:
+    """Decode a cursor from a previous page, or ``None`` when it is not one of ours."""
+    try:
+        padded = raw + "=" * (-len(raw) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded))
+        stamp = datetime.fromisoformat(str(data["u"]))
+        if stamp.tzinfo is None:  # the keyset compares against aware timestamps only
+            return None
+        return ChatCursor(pinned=bool(data["p"]), updated_at=stamp, id=UUID(str(data["i"])))
+    except (ValueError, KeyError, TypeError):
+        return None  # includes bad base64, bad JSON and a bad UUID
 
 
 def _message_json(message: StoredMessage) -> dict[str, Any]:
@@ -124,6 +157,16 @@ def _message_json(message: StoredMessage) -> dict[str, Any]:
     return out
 
 
+# The label behind each ``Source.kind`` (#240), so no client hard-codes one.
+_KIND_LABELS: Mapping[str, str] = {
+    "db-table": "Database table",
+    "pdf-project": "PDF",
+    "pdf-attached": "Attached PDF",
+    "sharepoint-doc": "SharePoint document",
+    "knowledge-article": "Knowledge article",
+}
+
+
 def chat_json(
     chat: ChatSummary, history: Sequence[StoredMessage], titles: Mapping[UUID, str], now: datetime
 ) -> dict[str, Any]:
@@ -131,26 +174,35 @@ def chat_json(
 
     Source ids are ``<message id>#<ref>``, the key the chat SPA gives a live citation, so each
     answer's [1] opens its own quote. ``citations`` maps a number to a source id; a later
-    answer's [1] replaces an earlier one's there (kept for older clients).
+    answer's [1] replaces an earlier one's there (kept for older clients). Each message also
+    carries its own ``citations`` map (#240), which never collides across answers.
     """
     citations: dict[str, str] = {}
     sources: dict[str, dict[str, Any]] = {}
+    messages: list[dict[str, Any]] = []
     for message in history:
+        own: dict[str, str] = {}
         for ref, cite in enumerate(message.citations, start=1):
             source_id = f"{message.ref.id}#{ref}"
             citations[str(ref)] = source_id
+            own[str(ref)] = source_id
             sources[source_id] = {
                 "id": source_id,
                 "title": titles.get(cite.document_version_id, "Source"),
                 "kind": "knowledge-article",
+                "kindLabel": _KIND_LABELS["knowledge-article"],
                 "via": str(cite.clause_id or cite.chunk_id),
                 "excerpt": cite.quote,
                 "accessOk": True,
                 "retrievedAt": message.ref.created_at.isoformat(),
             }
+        body = _message_json(message)
+        if own:
+            body["citations"] = own
+        messages.append(body)
     return {
-        **summary_json(chat, now),
-        "messages": [_message_json(m) for m in history],
+        **summary_json(chat, now, len(history)),
+        "messages": messages,
         "citations": citations,
         "sources": sources,
     }
@@ -171,7 +223,51 @@ async def create_chat(request: Request) -> Response:
     created = await bound.chats.get(who, chat_id)
     if created is None:  # RLS hid a row this transaction wrote: a wiring bug, fail closed
         return problem(503, "chat_unavailable", "The chat could not be stored")
-    return JSONResponse(summary_json(created, bound.services.clock.now()), status_code=201)
+    # A fresh chat holds no messages yet (#240).
+    return JSONResponse(summary_json(created, bound.services.clock.now(), 0), status_code=201)
+
+
+@dataclass(frozen=True, slots=True)
+class _ListFilters:
+    """listChats' validated query (#240)."""
+
+    limit: int
+    tab: str
+    project: str
+    starred: bool | None
+    needle: str
+    after: ChatCursor | None
+
+
+def _list_filters(query: Mapping[str, str]) -> _ListFilters | JSONResponse:
+    """Parse the filters; an unknown value is a 400, never silently ignored (#240)."""
+    try:
+        limit = max(1, min(int(query.get("limit", "50")), 200))
+    except ValueError:
+        return problem(400, "invalid_request", "limit must be a number")
+    tab = query.get("tab", "active")
+    if tab not in ("active", "archived"):
+        return problem(400, "invalid_request", "tab must be active or archived")
+    starred = query.get("starred")
+    if starred is not None and starred not in ("true", "false"):
+        return problem(400, "invalid_request", "starred must be true or false")
+    project = query.get("project", "all")
+    if project not in ("in", "out", "all"):
+        return problem(400, "invalid_request", "project must be in, out or all")
+    after: ChatCursor | None = None
+    raw_cursor = query.get("cursor")
+    if raw_cursor:
+        after = _cursor_after(raw_cursor)
+        if after is None:
+            return problem(400, "invalid_request", "cursor is not valid")
+    return _ListFilters(
+        limit=limit,
+        tab=tab,
+        project=project,
+        starred=None if starred is None else starred == "true",
+        needle=query.get("q", "").strip().casefold(),
+        after=after,
+    )
 
 
 @router.get("/api/v1/chats", operation_id="listChats")
@@ -179,21 +275,31 @@ async def list_chats(request: Request) -> Response:
     bound = await _bind(request)
     if isinstance(bound, JSONResponse):
         return bound
-    query = request.query_params
-    try:
-        limit = max(1, min(int(query.get("limit", "50")), 200))
-    except ValueError:
-        return problem(400, "invalid_request", "limit must be a number")
-    if query.get("tab") == "archived":  # archiving is #162
+    filters = _list_filters(request.query_params)
+    if isinstance(filters, JSONResponse):
+        return filters
+    if filters.tab == "archived":  # archiving is #162
         return JSONResponse({"items": []})
-    chats = await bound.chats.recent(bound.services.requester_for(bound.principal), limit)
-    if query.get("starred") == "true":
-        chats = [c for c in chats if c.pinned]
-    needle = query.get("q", "").strip().casefold()
-    if needle:
-        chats = [c for c in chats if c.title is not None and needle in c.title.value.casefold()]
+    if filters.project == "in":  # no chat carries a project until #166 lands
+        return JSONResponse({"items": []})
+    # Keyset page, then the filters narrow it: the cursor walks the unfiltered order, so a
+    # filtered page can hold fewer items than `limit` without skipping anything.
+    who = bound.services.requester_for(bound.principal)
+    page = await bound.chats.recent(who, filters.limit + 1, filters.after)
+    chats = page[: filters.limit]
+    next_cursor = _cursor_of(chats[-1]) if len(page) > filters.limit and chats else None
+    if filters.starred is not None:
+        chats = [c for c in chats if c.pinned == filters.starred]
+    if filters.needle:
+        chats = [
+            c for c in chats if c.title is not None and filters.needle in c.title.value.casefold()
+        ]
     now = bound.services.clock.now()
-    return JSONResponse({"items": [summary_json(c, now) for c in chats]})
+    items = [summary_json(c, now, await bound.messages.count(who, c.id)) for c in chats]
+    body: dict[str, Any] = {"items": items}
+    if next_cursor is not None:
+        body["nextCursor"] = next_cursor
+    return JSONResponse(body)
 
 
 def _chat_id(raw: str) -> UUID | None:

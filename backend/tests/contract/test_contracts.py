@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -53,6 +54,63 @@ async def test_health_matches_contract(name: str, path: str) -> None:
     assert response.status_code == 200
     body = cast("dict[str, object]", response.json())
     assert set(body) == {"status", "version"}
+
+
+def _served_operation_ids() -> set[str]:
+    """operationIds the app actually registers, not the ones the document promises."""
+    ids: set[str] = set()
+    for included in create_app().routes:
+        original = getattr(included, "original_router", None)
+        routes = cast("Sequence[Any]", getattr(original, "routes", ()))
+        for route in routes:
+            path = cast("str", getattr(route, "path", ""))
+            if path.startswith("/admin/"):
+                continue  # admin.yaml owns those operations, not chat.yaml
+            operation_id = getattr(route, "operation_id", None)
+            if isinstance(operation_id, str):
+                ids.add(operation_id)
+    return ids
+
+
+def test_real_operations_match_the_served_app() -> None:
+    """#155: every marked P0 operation has a route, and every route is marked."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "chat.yaml")
+    declared = set(spec["x-p0-real-operations"])
+    served = _served_operation_ids()
+    assert declared == served, (
+        f"contract-only operations: {sorted(declared - served)}; "
+        f"unmarked routes: {sorted(served - declared)}"
+    )
+
+
+def test_me_flags_are_typed_in_the_contract() -> None:
+    """#155/#127: /me flags have one explicit shape, not additionalProperties: true."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "chat.yaml")
+    flags = spec["components"]["schemas"]["Me"]["properties"]["flags"]
+    expected = {"groups", "roles", "app", "level", "permissions", "withheld_roles"}
+    assert flags["additionalProperties"] is False
+    assert set(flags["required"]) == expected
+    assert set(flags["properties"]) == expected
+    assert flags["properties"]["app"]["enum"] == ["workspace", "console"]
+    assert flags["properties"]["level"]["enum"] == ["pwd", "mfa", "phr"]
+
+
+def test_chat_parity_fields_are_typed_in_the_contract() -> None:
+    """#240: the fields the chat screens render are declared here, never invented client-side."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "chat.yaml")
+    schemas = spec["components"]["schemas"]
+    assert "messageCount" in schemas["ChatSummary"]["properties"]
+    assert {"citations", "thinkingSecs", "styleName"} <= set(schemas["Message"]["properties"])
+    assert "kindLabel" in schemas["Source"]["properties"]
+    assert "nextCursor" in schemas["ChatPage"]["properties"]
+
+
+def test_tool_detail_is_declared_in_the_sse_schema() -> None:
+    """#240: a tool call may carry one more human line; the event schema allows it."""
+    schema = json.loads((CONTRACTS / "sse" / "events.schema.json").read_text(encoding="utf-8"))
+    tool = cast("dict[str, Any]", schema["$defs"]["tool.started"])
+    assert "detail" in cast("dict[str, Any]", tool["properties"])
+    assert "detail" not in cast("list[str]", tool["required"])  # optional, as declared
 
 
 def test_gates_only_ratchet_upward() -> None:

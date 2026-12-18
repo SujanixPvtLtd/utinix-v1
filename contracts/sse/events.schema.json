@@ -125,7 +125,8 @@
         "type": { "const": "tool.started" },
         "call_id": { "type": "string" },
         "tool": { "type": "string" },
-        "label": { "type": "string" }
+        "label": { "type": "string" },
+        "detail": { "type": "string", "description": "One more line about what the tool is doing (#240); emitted once Weave's tool events carry it" }
       },
       "required": ["call_id", "tool", "label"],
       "unevaluatedProperties": false

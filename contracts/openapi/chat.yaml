@@ -35,6 +35,23 @@ tags:
   - name: uploads
   - name: health
 
+# The only operations the P0 backend actually serves. Every other operation in `paths` is
+# scaffold-only: a planned surface kept in the contract for the owning layer, hidden from the
+# SPA by a capability flag until it lands. A drift test compares this list with the app's
+# registered operationIds (issue #155); do not add an id here without a route to serve it.
+x-p0-real-operations:
+  - getHealth
+  - startSignIn
+  - completeSignIn
+  - signOut
+  - getMe
+  - postChatMessage
+  - createChat
+  - listChats
+  - getChat
+  - deleteChat
+# Ingestion routes are /admin/v1 and are declared in admin.yaml, not here.
+
 paths:
   /api/v1/healthz:
     get:
@@ -281,6 +298,13 @@ paths:
     get:
       tags: [chats]
       operationId: listChats
+      summary: The caller's chats, newest first (#240 filters and cursor pagination)
+      description: |
+        Filters: `tab=active|archived` (archiving is #162, so `archived` is empty until then),
+        `starred=true|false`, `project=in|out|all` (no chat carries a project until #166 lands,
+        so `in` is empty and `out`/`all` return everything), and `q` (case-insensitive title
+        match). `cursor`/`limit` page through the list; `nextCursor` is present only when more
+        items remain. An unknown filter value is a 400, never silently ignored.
       parameters:
         - { name: tab, in: query, schema: { type: string, enum: [active, archived] } }
         - { name: starred, in: query, schema: { type: boolean } }
@@ -288,7 +312,11 @@ paths:
         - { name: q, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPage' } } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPage' } } } }
+        "400": { description: A filter value is not valid, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: Chats are not stored on this server, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       tags: [chats]
       operationId: createChat
@@ -390,8 +418,11 @@ paths:
         general questions get a plain reply with no citations (ADR 0021).
         Identity comes from the session (I-2); retrieval is filtered by the caller's groups in
         SQL (I-5). The chat must be the caller's (createChat); the question and the answer
-        with its citations are stored, masked (I-6). P0: the server keeps no replay buffer, so
-        Last-Event-ID is not honoured.
+        with its citations are stored, masked (I-6). On reconnect a client sends Last-Event-ID
+        with the last `seq` it saw; the server replays buffered frames from that point for five
+        minutes, scoped to the verified session. A replay never asks the question again. If the
+        buffer is gone or already exhausted the server answers 409 replay_unavailable — the
+        client must show an error, not resubmit.
       parameters:
         - name: chat_id
           in: path
@@ -399,6 +430,13 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Resume an interrupted stream after this `seq` (five-minute buffer).
+          schema:
+            type: integer
+            minimum: 0
         - name: Idempotency-Key
           in: header
           required: false
@@ -433,6 +471,12 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "404":
           description: No such chat for this user (CH-35)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Last-Event-ID cannot be replayed; do not resubmit the question (#127)
           content:
             application/problem+json:
               schema:
@@ -1159,11 +1203,20 @@ components:
         usage: { $ref: '#/components/schemas/Usage' }
         flags:
           type: object
-          additionalProperties: true
+          additionalProperties: false
+          required: [groups, roles, app, level, permissions, withheld_roles]
+          properties:
+            groups: { type: array, items: { type: string } }
+            roles: { type: array, items: { type: string } }
+            app: { type: string, enum: [workspace, console] }
+            level: { type: string, enum: [pwd, mfa, phr] }
+            permissions: { type: array, items: { type: string } }
+            withheld_roles: { type: array, items: { type: string } }
           description: |
-            From the session: groups and roles; app (workspace or console) and level (pwd, mfa
-            or phr), what the sign-in proved; permissions, what the roles allow (AD-US-17); and
-            withheld_roles, roles held but not in force until a stronger sign-in (admins need
+            Exactly the six keys /api/v1/me serves from the verified session (I-2). groups and
+            roles are what the session holds; app (workspace or console) and level (pwd, mfa or
+            phr) say what the sign-in proved; permissions are what the roles allow (AD-US-17);
+            withheld_roles are roles held but not in force until a stronger sign-in (admins need
             level phr). Admin routes answer 403 console_sign_in_required to a workspace session.
     Profile:
       type: object
@@ -1277,6 +1330,10 @@ components:
         projectId: { type: string, nullable: true }
         when: { type: string, enum: [today, yesterday, thisWeek, older] }
         updatedAt: { type: string, format: date-time }
+        messageCount:
+          type: integer
+          minimum: 0
+          description: Messages in the chat, both roles (#240). Served by listChats and getChat.
         idleDays: { type: integer }
         assistantId: { type: string }
         archived:
@@ -1330,6 +1387,24 @@ components:
         feedback: { type: string, enum: [up, down] }
         outcome: { type: string, enum: [answered, partial, refused, stopped] }
         refusalType: { type: string, enum: [not_found, not_permitted, out_of_scope] }
+        citations:
+          description: >
+            This answer's citation number to source id, the keys of the Chat `sources` map
+            (#240). Each answer numbers its own from [1]. getChat serves it; the SSE stream
+            builds the same map live.
+          type: object
+          additionalProperties: { type: string }
+        thinkingSecs:
+          type: number
+          minimum: 0
+          description: >
+            Seconds the model spent thinking before this answer (#240). The stream reports the
+            thinking live; the stored value arrives when Weave starts persisting it.
+        styleName:
+          type: string
+          description: >
+            Display name of the answer style (#240). Served once postChatMessage accepts
+            styleId; until then the SPA falls back to its style list.
         usage:
           type: object
           properties:
@@ -1819,6 +1894,9 @@ components:
         id: { type: string }
         title: { type: string }
         kind: { type: string, enum: [db-table, pdf-project, pdf-attached, sharepoint-doc, knowledge-article] }
+        kindLabel:
+          type: string
+          description: Human label for `kind` (#240), served by the API so no client hard-codes it.
         via: { type: string }
         excerpt: { type: string }
         accessOk: { type: boolean }

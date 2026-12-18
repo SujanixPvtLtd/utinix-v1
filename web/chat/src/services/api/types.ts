@@ -22,13 +22,25 @@ export interface Workspace {
   name: string;
 }
 
+// Mirrors `Me.flags` in contracts/openapi/chat.yaml. The old
+// `Record<string, boolean | string | number>` let any key through, so the SPA could never
+// catch a missing or renamed field from the session (issues #155, #127).
+export interface MeFlags {
+  groups: string[];
+  roles: string[];
+  app: "workspace" | "console";
+  level: "pwd" | "mfa" | "phr";
+  permissions: string[];
+  withheld_roles: string[];
+}
+
 export interface Me {
   user: UserRef;
   workspaces: Workspace[];
   activeWorkspaceId?: string;
   defaults?: { modelId?: string; styleId?: string };
   usage?: Usage;
-  flags?: Record<string, boolean | string | number>;
+  flags?: MeFlags;
 }
 
 export interface Profile {
@@ -113,6 +125,8 @@ export interface ChatSummary {
   projectId?: string | null;
   when: WhenBucket;
   updatedAt: string;
+  /** Messages in the chat, both roles (served by the API, #240). */
+  messageCount?: number;
   idleDays?: number;
   assistantId?: string;
   archived?: { at: string; autoAt: string; auto: boolean };
@@ -151,6 +165,12 @@ export interface Message {
   feedback?: "up" | "down";
   outcome?: MessageOutcome;
   refusalType?: "not_found" | "not_permitted" | "out_of_scope";
+  /** This answer's citation number to source id; keys of the Chat `sources` map (#240). */
+  citations?: Record<string, string>;
+  /** Seconds the model spent thinking before this answer (#240). */
+  thinkingSecs?: number;
+  /** Display name of the answer style (#240); served once styleId is accepted. */
+  styleName?: string;
   usage?: { inputTokens?: number; outputTokens?: number };
   thinkingSummary?: string;
   toolCalls?: ToolCall[];
@@ -162,6 +182,8 @@ export interface ToolCall {
   callId: string;
   tool: string;
   label: string;
+  /** One more line about what the tool is doing (#240). */
+  detail?: string;
   status?: "ok" | "denied" | "failed";
 }
 
@@ -897,6 +919,8 @@ export interface Source {
     | "pdf-attached"
     | "sharepoint-doc"
     | "knowledge-article";
+  /** Human label for `kind`, served by the API so no client hard-codes it (#240). */
+  kindLabel?: string;
   via: string;
   excerpt: string;
   accessOk: boolean;

@@ -7,6 +7,18 @@ export interface SseEnvelope {
   data: unknown;
 }
 
+/** A non-OK HTTP response from the stream. `code` is the RFC 9457 code when the body is a Problem. */
+export class SseHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = "SseHttpError";
+  }
+}
+
 export const consumeEventStream = async (
   input: string,
   init: RequestInit,
@@ -16,13 +28,15 @@ export const consumeEventStream = async (
   const res = await fetch(input, { ...init, signal });
   if (!res.ok || !res.body) {
     let title = "";
+    let code = "";
     try {
-      const problem = (await res.json()) as { title?: unknown };
+      const problem = (await res.json()) as { title?: unknown; code?: unknown };
       if (typeof problem.title === "string") title = problem.title;
+      if (typeof problem.code === "string") code = problem.code;
     } catch {
       // body was not a Problem document; fall back to the status alone
     }
-    throw new Error(title || `stream failed: ${String(res.status)}`);
+    throw new SseHttpError(title || `stream failed: ${String(res.status)}`, res.status, code);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");

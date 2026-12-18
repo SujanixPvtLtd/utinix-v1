@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from utinix.api.auth import authenticate
+from utinix.api.replay import ReplayBuffer
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
 from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason, StoredMessage
@@ -153,9 +154,13 @@ def reply_from(
 
 
 async def _frames(
-    events: AsyncIterator[WeaveEvent], keep: Keep | None = None
+    events: AsyncIterator[WeaveEvent],
+    keep: Keep | None = None,
+    record: Callable[[int, str], None] | None = None,
 ) -> AsyncIterator[str]:
     """Stream Weave events as SSE frames.
+
+    ``record`` tees each frame into the replay buffer (#127) before it is sent.
 
     Last line of defence (issue #74): if ``run_chat_answer`` raises after any event has
     been yielded (a typed port error Weave did not know how to catch, or a bug), close
@@ -180,19 +185,65 @@ async def _frames(
                 if keep is not None:  # stored before the client hears the answer is complete
                     await keep(reply_from(event, "".join(text), citations))
                 _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
-            yield sse_frame(event)
+            frame = sse_frame(event)
+            if record is not None:
+                record(event.seq, frame)
+            yield frame
     except Exception:
         _log.exception("api.chat.unhandled", extra={"utinix.message_id": str(message_id)})
         if message_id is None:
             # Nothing has been yielded yet; let the ASGI layer turn this into 500.
             raise
         now = datetime.now(UTC)
-        yield sse_frame(
-            ErrorEvent(seq=next_seq, message_id=message_id, ts=now, code="internal_error")
+        fallback = (
+            (
+                next_seq,
+                ErrorEvent(seq=next_seq, message_id=message_id, ts=now, code="internal_error"),
+            ),
+            (
+                next_seq + 1,
+                MessageCompleted(
+                    seq=next_seq + 1, message_id=message_id, ts=now, outcome="refused"
+                ),
+            ),
         )
-        yield sse_frame(
-            MessageCompleted(seq=next_seq + 1, message_id=message_id, ts=now, outcome="refused")
-        )
+        for seq, event in fallback:
+            frame = sse_frame(event)
+            if record is not None:
+                record(seq, frame)
+            yield frame
+
+
+async def _replay(frames: Sequence[str]) -> AsyncIterator[str]:
+    """Yield buffered frames verbatim; already validated against the SSE schema when stored."""
+    for frame in frames:
+        yield frame
+
+
+def _resume(replay: ReplayBuffer | None, key: str, header: str | None) -> Response | None:
+    """Answer a reconnect from the buffer, or ``None`` when this is a new question.
+
+    A resume never re-runs the answer: replaying a question would ask it twice (#127). The key
+    carries the verified caller, so one session cannot replay another's stream (I-2).
+    """
+    if header is None:
+        return None
+    if replay is None:
+        return problem(409, "replay_unavailable", "This server cannot resume a stream")
+    try:
+        after = int(header)
+    except ValueError:
+        return problem(400, "invalid_request", "Last-Event-ID must be a number")
+    if after < 0:
+        return problem(400, "invalid_request", "Last-Event-ID must not be negative")
+    frames = replay.replay(key, after)
+    if not frames:
+        return problem(409, "replay_unavailable", "The stream cannot be resumed")
+    return StreamingResponse(
+        _replay(frames),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/api/v1/chats/{chat_id}/messages", operation_id="postChatMessage")
@@ -209,6 +260,15 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     except (ValueError, ValidationError):
         return problem(400, "invalid_request", "The chat id or the message is not valid")
 
+    replay: ReplayBuffer | None = getattr(request.app.state, "replay", None)
+    # The resume key includes the verified user, so a replay can never cross a session (I-2).
+    key = f"{principal.org_id}:{principal.user_id}:{chat}"
+    resumed = _resume(replay, key, request.headers.get("Last-Event-ID"))
+    if resumed is not None:
+        return resumed
+
+    if replay is not None:
+        replay.clear(key)  # a new question replaces the last stream for this chat
     message_id = uuid4()
     question = shield.mask(body.question)
     keep: Keep | None = None
@@ -243,8 +303,11 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     events = run_chat_answer(
         request=answer, ports=services.ports_for(principal, request_id=message_id)
     )
+    record: Callable[[int, str], None] | None = (
+        None if replay is None else lambda seq, frame: replay.store(key, seq, frame)
+    )
     return StreamingResponse(
-        _frames(events, keep),
+        _frames(events, keep, record),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

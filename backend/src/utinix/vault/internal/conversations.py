@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
     AssistantReply,
+    ChatCursor,
     ChatSummary,
     MessageRef,
     NewCitation,
@@ -72,13 +73,31 @@ class PostgresChatRepository:
                 None if r is None else ChatSummary(r.id, _masked(r.title), r.pinned, r.updated_at)
             )
 
-    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
+    async def recent(
+        self, who: Requester, limit: int = 50, after: ChatCursor | None = None
+    ) -> list[ChatSummary]:
+        # Keyset page after (pinned, updated_at, id) in the same descending order the list
+        # uses, so paging never skips or repeats a chat (#240). RLS still limits the rows.
+        # Both queries are complete literals: nothing is concatenated into SQL (S608).
+        n = max(1, min(limit, 200))
+        if after is None:
+            query = sql(
+                "SELECT id, title, pinned, updated_at FROM conversation.chat "
+                "WHERE deleted_at IS NULL "
+                "ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT :n"
+            )
+            params: dict[str, object] = {"n": n}
+        else:
+            query = sql(
+                "SELECT id, title, pinned, updated_at FROM conversation.chat "
+                "WHERE deleted_at IS NULL "
+                "AND (pinned < :ap OR (pinned = :ap AND updated_at < :au) "
+                "OR (pinned = :ap AND updated_at = :au AND id < :ai)) "
+                "ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT :n"
+            )
+            params = {"n": n, "ap": after.pinned, "au": after.updated_at, "ai": after.id}
         async with _as_user(self._engine, who) as conn:
-            rows = await conn.execute(
-                sql("SELECT id, title, pinned, updated_at FROM conversation.chat "
-                     "WHERE deleted_at IS NULL ORDER BY pinned DESC, updated_at DESC LIMIT :n"),
-                {"n": max(1, min(limit, 200))},
-            )  # fmt: skip
+            rows = await conn.execute(query, params)
             return [ChatSummary(r.id, _masked(r.title), r.pinned, r.updated_at) for r in rows]
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
@@ -182,6 +201,15 @@ class PostgresMessageRepository:
             )
             for r in rows
         ]
+
+    async def count(self, who: Requester, chat_id: UUID) -> int:
+        async with _as_user(self._engine, who) as conn:
+            # RLS hides another user's messages, so their chat counts 0 — as the fake does.
+            row = await conn.execute(
+                sql("SELECT count(*) FROM conversation.message WHERE chat_id = :c"),
+                {"c": chat_id},
+            )  # fmt: skip
+            return int(row.scalar_one())
 
     async def rate(
         self,

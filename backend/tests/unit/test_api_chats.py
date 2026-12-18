@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import yaml
@@ -58,6 +58,7 @@ async def new_chat(chat: ChatServices, prompt: str = QUESTION) -> str:
     assert body["title"]
     assert body["when"] == "today"
     assert body["starred"] is False
+    assert body["messageCount"] == 0  # a fresh chat holds nothing yet (#240)
     return str(body["id"])
 
 
@@ -128,6 +129,77 @@ async def test_a_deleted_chat_is_gone() -> None:
     assert (await call(chat, "GET", "/api/v1/chats")).json() == {"items": []}
 
 
+async def test_list_counts_messages_and_pages_with_a_cursor() -> None:
+    """#240: every summary carries its message count, and the cursor never skips or repeats."""
+    chat = await stored("{}", answer())
+    newest = await new_chat(chat)
+    middle = await new_chat(chat)
+    oldest = await new_chat(chat)
+    await call(chat, "POST", f"/api/v1/chats/{middle}/messages", {"text": QUESTION})
+    store = cast("FakeConversations", chat.chats)
+    now = datetime.now(UTC)  # fix the order: three chats created in one breath can tie
+    store.chats[UUID(newest)].updated_at = now
+    store.chats[UUID(middle)].updated_at = now - timedelta(minutes=1)
+    store.chats[UUID(oldest)].updated_at = now - timedelta(minutes=2)
+
+    first = (await call(chat, "GET", "/api/v1/chats?limit=2")).json()
+    assert [c["id"] for c in first["items"]] == [newest, middle]
+    assert first["items"][0]["messageCount"] == 0
+    assert first["items"][1]["messageCount"] == 2  # the question and its answer
+    cursor = first["nextCursor"]
+
+    second = (await call(chat, "GET", f"/api/v1/chats?limit=2&cursor={cursor}")).json()
+    assert [c["id"] for c in second["items"]] == [oldest]
+    assert second["items"][0]["messageCount"] == 0
+    assert "nextCursor" not in second  # the last page says so by its absence
+
+
+async def test_list_rejects_unknown_filter_values() -> None:
+    """#240: an unknown filter is a 400, never silently ignored."""
+    chat = await stored()
+    for path in [
+        "/api/v1/chats?tab=bogus",
+        "/api/v1/chats?starred=maybe",
+        "/api/v1/chats?project=bogus",
+        "/api/v1/chats?cursor=not-a-cursor",
+    ]:
+        response = await call(chat, "GET", path)
+        assert response.status_code == 400, path
+        assert response.json()["code"] == "invalid_request"
+    # No chat carries a project until #166 lands, so `in` is honestly empty.
+    assert (await call(chat, "GET", "/api/v1/chats?project=in")).json() == {"items": []}
+
+
+async def test_list_filters_starred_and_title() -> None:
+    chat = await stored()
+    keep = await new_chat(chat, "Penalty for tampering")
+    other = await new_chat(chat, "Reading cycles")
+    assert chat.principal is not None
+    store = cast("FakeConversations", chat.chats)
+    assert await store.pin(chat.requester_for(chat.principal), UUID(keep), True)
+
+    starred = (await call(chat, "GET", "/api/v1/chats?starred=true")).json()
+    assert [c["id"] for c in starred["items"]] == [keep]
+    unstarred = (await call(chat, "GET", "/api/v1/chats?starred=false")).json()
+    assert [c["id"] for c in unstarred["items"]] == [other]
+    found = (await call(chat, "GET", "/api/v1/chats?q=penalty")).json()
+    assert [c["id"] for c in found["items"]] == [keep]
+
+
+async def test_reopened_messages_carry_their_own_citations_and_kind_labels() -> None:
+    """#240: every answer keeps its own [1] -> source map, and sources are labelled."""
+    chat = await stored("{}", answer())
+    chat_id = await new_chat(chat)
+    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    body = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()
+    user, reply = body["messages"]
+    assert "citations" not in user  # only answers cite
+    assert reply["citations"]["1"] == f"{reply['id']}#1"
+    source = body["sources"][reply["citations"]["1"]]
+    assert source["kindLabel"] == "Knowledge article"
+    assert body["messageCount"] == 2
+
+
 async def test_titles_are_masked_and_short() -> None:
     title = title_from("Why was my bill high? My phone is 9876543210 and " + "word " * 30)
     assert title is not None
@@ -159,6 +231,9 @@ def test_the_chat_routes_are_in_the_contract() -> None:
     assert paths["/api/v1/chats/{id}"]["get"]["operationId"] == "getChat"
     assert "404" in paths["/api/v1/chats/{id}"]["get"]["responses"]
     assert "404" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
+    # #240: listChats answers bad filters with 400, and the #127 resume with 409.
+    assert {"200", "400", "401", "503"} <= set(paths["/api/v1/chats"]["get"]["responses"])
+    assert "409" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
 
 
 def _row(role: Literal["user", "assistant"], text: str, status: str | None = None) -> StoredMessage:

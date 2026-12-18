@@ -265,6 +265,19 @@ class ChatSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatCursor:
+    """Keyset position after a chat in ``(pinned desc, updated_at desc, id desc)`` order.
+
+    The list API pages with these (#240); the SPA never reads the parts, it just echoes the
+    opaque token the server gave back.
+    """
+
+    pinned: bool
+    updated_at: datetime
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRef:
     """A message's key: messages are partitioned by month, so the time is part of it."""
 
@@ -325,7 +338,12 @@ class ChatRepository(Protocol):
 
     async def get(self, who: Requester, chat_id: UUID) -> ChatSummary | None: ...
 
-    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]: ...
+    async def recent(
+        self, who: Requester, limit: int = 50, after: ChatCursor | None = None
+    ) -> list[ChatSummary]:
+        """Newest first (pinned, then updated_at, then id). ``after`` is the keyset position
+        of the last item of the previous page, so paging never skips or repeats a chat (#240)."""
+        ...
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool: ...
 
@@ -351,6 +369,11 @@ class MessageRepository(Protocol):
     async def history(
         self, who: Requester, chat_id: UUID, limit: int = 200
     ) -> list[StoredMessage]: ...
+
+    async def count(self, who: Requester, chat_id: UUID) -> int:
+        """How many messages the chat holds, both roles (#240). 0 when the chat is not the
+        caller's, like every other read here."""
+        ...
 
     async def rate(
         self,

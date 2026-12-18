@@ -12,6 +12,8 @@ export interface ChatSummary {
   when: string;
   pinned: boolean;
   snippet?: string;
+  /** Messages in the chat, both roles (served by the API, #240). */
+  messageCount?: number;
 }
 
 export interface ChatCreateInput {

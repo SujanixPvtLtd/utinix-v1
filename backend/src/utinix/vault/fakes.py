@@ -28,6 +28,7 @@ from utinix.vault.ports import (
     AuditEvent,
     BlockReason,
     Caller,
+    ChatCursor,
     ChatSummary,
     CleanBucket,
     CollectionRef,
@@ -247,6 +248,15 @@ class _FakeChat:
     messages: list[StoredMessage] = field(default_factory=list[StoredMessage])
 
 
+def _after_key(chat_id: UUID, chat: _FakeChat, after: ChatCursor) -> bool:
+    """True when the chat sorts strictly after the keyset position, in ``recent``'s order."""
+    return (chat.pinned, chat.updated_at, chat_id) < (
+        after.pinned,
+        after.updated_at,
+        after.id,
+    )
+
+
 @dataclass
 class FakeConversations:
     """Implements `ChatRepository` and `MessageRepository` in memory, with the adapter's rules:
@@ -275,9 +285,14 @@ class FakeConversations:
             return None
         return ChatSummary(chat_id, c.title, c.pinned, c.updated_at)
 
-    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
+    async def recent(
+        self, who: Requester, limit: int = 50, after: ChatCursor | None = None
+    ) -> list[ChatSummary]:
         mine = [(i, c) for i, c in self.chats.items() if c.owner == who and not c.deleted]
-        mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)
+        # id breaks ties so the order — and therefore the keyset page — is stable (#240).
+        mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at, ic[0]), reverse=True)
+        if after is not None:
+            mine = [ic for ic in mine if _after_key(ic[0], ic[1], after)]
         return [ChatSummary(i, c.title, c.pinned, c.updated_at) for i, c in mine[:limit]]
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
@@ -317,6 +332,12 @@ class FakeConversations:
             return self._chat(who, chat_id).messages[:limit]
         except LookupError:
             return []
+
+    async def count(self, who: Requester, chat_id: UUID) -> int:
+        try:
+            return len(self._chat(who, chat_id).messages)
+        except LookupError:
+            return 0
 
     async def rate(
         self,
