@@ -9,6 +9,7 @@ import HomePage from "pages/HomePage";
 import ConversationPage from "pages/ConversationPage";
 import ChatListPage from "pages/ChatListPage";
 import ChatListArchivedPage from "pages/ChatListArchivedPage";
+import UseCasesPage from "pages/UseCasesPage";
 import ProjectsPage from "pages/ProjectsPage";
 import ProjectDetailPage from "pages/ProjectDetailPage";
 import ArtifactsPage from "pages/ArtifactsPage";
@@ -67,6 +68,7 @@ export const router = createBrowserRouter([
           {
             element: <PhaseGate />,
             children: [
+            { path: "usecases", element: <UseCasesPage /> },
             { path: "projects", element: <ProjectsPage /> },
             { path: "project/:id/:tab?", element: <ProjectDetailPage /> },
 

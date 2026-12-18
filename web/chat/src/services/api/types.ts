@@ -963,3 +963,25 @@ export interface ApiError extends Error {
   title?: string | undefined;
   detail?: string | undefined;
 }
+
+// ----- use-case demos (mock-only: needs a Weave endpoint, see the parity notes) -----
+export type UseCaseKind = "Automate" | "Assist" | "New";
+export interface UseCase {
+  id: string;
+  n: number;
+  title: string;
+  summary: string;
+  dept: string;
+  deptName: string;
+  activity: string;
+  kind: UseCaseKind;
+  assistantId?: string;
+}
+export interface UseCasePage {
+  items: UseCase[];
+  /** Counts over the whole library, not the filtered page. */
+  total: number;
+  byKind: Record<UseCaseKind, number>;
+  assistantsUsed: number;
+  departments: Array<{ id: string; name: string }>;
+}
