@@ -1,50 +1,25 @@
-// Monitoring & audit › Audit log (/monitoring/audit).
-// Data: monitoring.listAudit, monitoring.siemStatus, monitoring.exportAction.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/monitoring";
-import { useApiQuery } from "../../api/hooks";
-import type { AuditRow } from "../../api/types/monitoring";
+// Monitoring & audit › Audit log (/monitoring/audit). Live: GET /admin/v1/audit/events (#135).
+// Read from the separate audit database through its read-only login. Actors are pseudonyms (I-1).
+import { listAuditEvents, when, type AuditEvent } from "../../api/live/admin";
 import type { Column } from "../../components";
-import {
-  ActionButton,
-  DataTable,
-  FilterSelect,
-  Inline,
-  PageHeader,
-  RichCell,
-  SearchBox,
-  Section,
-} from "../../components";
+import { DataTable, PageHeader, RichCell, Section, StatusChip, useCursorPages } from "../../components";
 
-const colsAudit: Column<AuditRow>[] = [
-  { label: "Time", width: "13%", render: (r) => <RichCell text={r.time} /> },
-  { label: "Actor", width: "20%", render: (r) => <RichCell text={r.actor} person={r.actor} /> },
-  { label: "Event", width: "20%", render: (r) => <RichCell text={r.event} code /> },
-  { label: "Target", width: "35%", render: (r) => <RichCell text={r.target} /> },
-  { label: "IP", width: "12%", render: (r) => <RichCell note={r.ip} /> },
+const outcomeTone = { success: "ok", denied: "warn", failure: "err" } as const;
+
+const columns: Column<AuditEvent>[] = [
+  { label: "Time", width: "15%", render: (r) => <RichCell text={when(r.at)} /> },
+  { label: "Actor", width: "18%", render: (r) => <RichCell text={r.actor_kind === "user" ? `Person ${(r.actor_hmac ?? "").slice(0, 8)}` : r.actor_kind} code={r.actor_kind === "user"} /> },
+  { label: "Event", width: "22%", render: (r) => <RichCell text={r.action} code /> },
+  { label: "Target", width: "25%", render: (r) => <RichCell text={r.object_type} note={r.object_id ?? undefined} /> },
+  { label: "Outcome", width: "20%", render: (r) => <StatusChip label={r.outcome} tone={outcomeTone[r.outcome]} /> },
 ];
 
 export default function MonitoringAuditPage() {
-  const qAudit = useApiQuery(api.listAudit);
+  const { query, pager } = useCursorPages("admin.auditEvents", listAuditEvents, (r) => r);
   return (
     <Section>
-      <PageHeader
-        title={"Audit log"}
-        subtitle={
-          "Every sign-in, admin change, tool call and decision. Kept 180 days in India, clocks synced to NIC time, sent to your security monitoring."
-        }
-        actions={
-          <>
-            <ActionButton ep={api.siemStatus} label={"SIEM status"} />
-            <ActionButton ep={api.exportAction} label={"Export"} variant="primary" />
-          </>
-        }
-      />
-      <Inline>
-        <SearchBox placeholder={"Search actor, event or target"} />
-        <FilterSelect label={"Range"} options={["Last 7 days", "Last 30 days", "Last 180 days"]} />
-      </Inline>
-      <DataTable query={qAudit} columns={colsAudit} />
+      <PageHeader title="Audit log" subtitle="Every sign-in, admin change, tool call and decision, newest first. Kept 180 days in India." actions={pager} />
+      <DataTable query={query} columns={columns} />
     </Section>
   );
 }

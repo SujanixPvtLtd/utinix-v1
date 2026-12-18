@@ -51,10 +51,12 @@ leak: ## Cross-group permission leak suite (gate: zero leaks)
 	$(UV) run pytest -m leak
 
 .PHONY: web-ci
-web-ci: ## Web typecheck, lint and build
+web-ci: ## Web typecheck, lint and build; fail if the admin bundle carries the mock server (#54)
 	$(PNPM) typecheck
 	$(PNPM) lint
 	$(PNPM) build
+	@! grep -rlE 'mockServiceWorker|onUnhandledFrame' $(WEB)/admin/dist \
+		|| (echo "web/admin/dist contains the mock server: build without VITE_API_MOCKS" && false)
 
 # ------------------------------------------------------------------ forge (model servers)
 CATALOGUE := deploy/cortex/catalogue.yaml
@@ -154,6 +156,10 @@ dev-api: ## Run the API on :8000 with Pulse (metrics on 127.0.0.1:19464, traces 
 .PHONY: mock-api
 mock-api: ## Prism mock of the chat contract on :4010 for web work before endpoints land
 	npx --yes @stoplight/prism-cli mock contracts/openapi/chat.yaml --port 4010
+
+.PHONY: mock-admin-api
+mock-admin-api: ## Prism mock of the admin contract on :4011 (VITE_API_TARGET=http://127.0.0.1:4011)
+	npx --yes @stoplight/prism-cli mock contracts/openapi/admin.yaml --port 4011
 
 # ------------------------------------------------------------------ added by owners as layers land
 # contracts   (Weave)        regenerate TS client and Pydantic models; fail on drift

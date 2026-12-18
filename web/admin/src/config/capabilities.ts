@@ -6,8 +6,18 @@
 /** Mock Service Worker answers the admin API (development, or a build made for a demo). */
 export const mocksOn: boolean = __API_MOCKS__;
 
-/** Routes backed by real /admin/v1 endpoints. */
-const liveRoutes: readonly string[] = ["/knowledge/ingestions", "/knowledge/quarantine"];
+/** Routes backed by real /admin/v1 endpoints (route patterns, as in pages/routes.ts). */
+const liveRoutes: readonly string[] = [
+  "/knowledge/collections",
+  "/collection/:id/documents",
+  "/knowledge/ingestions",
+  "/knowledge/quarantine",
+  "/access/groups",
+  "/gateway/requests",
+  "/guardrails/decisions",
+  "/monitoring/audit",
+  "/monitoring/health",
+];
 
 export const isLive = (path: string): boolean => mocksOn || liveRoutes.includes(path);
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from utinix.vault.internal.admin_reads import PostgresAdminReads, PostgresAuditReads
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
 from utinix.vault.internal.conversations import (
@@ -26,6 +27,8 @@ from utinix.vault.internal.ingestion import (
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.ports import (
+    AdminReads,
+    AuditReads,
     AuditRepository,
     ChatRepository,
     ChunkRepository,
@@ -68,6 +71,18 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
     login from the application engine.
     """
     return PostgresAuditRepository(audit_engine)
+
+
+def create_admin_reads(engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str]) -> AdminReads:
+    """The admin console's reads for one caller (#135). The engine's user must be in
+    `utinix_api`; `roles` are the caller's, which the row-level security policies check."""
+    return PostgresAdminReads(engine, org_id, roles)
+
+
+def create_audit_reads(auditor_engine: AsyncEngine, org_id: uuid.UUID) -> AuditReads:
+    """The audit log for the console. Build `auditor_engine` with a `utinix_audit` URL whose
+    user is in `utinix_auditor` (SELECT only), never the writer's login."""
+    return PostgresAuditReads(auditor_engine, org_id)
 
 
 def create_chat_repository(engine: AsyncEngine) -> ChatRepository:

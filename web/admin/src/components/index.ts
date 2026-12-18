@@ -5,3 +5,4 @@ export * from "./notify";
 export * from "./table";
 export { Icon } from "./Icon";
 export { default as Divider } from "@mui/material/Divider";
+export * from "./pager";

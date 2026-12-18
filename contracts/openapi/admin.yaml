@@ -128,7 +128,190 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/health:
+    get:
+      operationId: getAdminReadiness
+      summary: Whether the admin API's dependencies answer
+      description: |
+        Readiness, unlike /admin/v1/healthz: each dependency the console reads from is checked.
+        Needs any admin role (permission `view-dashboards`) and a console sign-in.
+      responses:
+        "200":
+          description: Each dependency and whether it answered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/v1/collections:
+    get:
+      operationId: listCollections
+      summary: The organisation's knowledge collections
+      description: |
+        Metadata only: never document text, chunks or clauses (ADR 0006). Roles
+        `knowledge_owner`, `platform_admin` or `auditor`; the same roles are checked again by
+        row-level security in Vault.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The collections, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionList"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/collections/{collection_id}/documents:
+    get:
+      operationId: listCollectionDocuments
+      summary: The documents in one collection, each with its latest version
+      description: Roles as for listCollections. Titles are metadata; no document text.
+      parameters:
+        - name: collection_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The documents, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentList"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such collection in this organisation (`collection_not_found`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/groups:
+    get:
+      operationId: listGroups
+      summary: Access groups, which decide what each person may retrieve
+      description: |
+        Group names and member counts, never the members. Roles `platform_admin`,
+        `security_admin` or `auditor`.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The groups, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupList"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/gateway/requests:
+    get:
+      operationId: listGatewayRequests
+      summary: The AI gateway's request log (AD-GW-10)
+      description: |
+        Counts, timings and outcomes only: no prompt, answer or user id (I-1). Roles
+        `platform_admin`, `budget_owner` or `auditor`. Newest first; pass `next_cursor` back
+        as `cursor` for the next page.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayRequestPage"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/guardrails/decisions:
+    get:
+      operationId: listShieldDecisions
+      summary: The guardrail decision log (AD-SF-11)
+      description: |
+        Which rule fired, at which stage, and what it did. No content. Roles `security_admin`
+        or `auditor`. Newest first, cursor-paged.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of decisions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShieldDecisionPage"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/audit/events:
+    get:
+      operationId: listAuditEvents
+      summary: The audit log (I-11)
+      description: |
+        Read from the separate audit database with its read-only login. Actors are HMACs,
+        never user ids or names (I-1). Permission `view-audit-log` (`security_admin` or
+        `auditor`; platform admins do not read it). Newest first, cursor-paged.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventPage"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503":
+          description: This server has no audit reader configured (`audit_reader_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The `next_cursor` of the previous page. Opaque.
+      schema: { type: string, minLength: 1, maxLength: 200 }
+  responses:
+    Unauthenticated:
+      description: Not signed in (`unauthenticated`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: |
+        Signed in, but not to the console (`console_sign_in_required`) or without a role that
+        may read this (`forbidden`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Invalid:
+      description: A query parameter is out of range or the cursor is not one we issued
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
   securitySchemes:
     session:
       type: apiKey
@@ -243,5 +426,178 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IngestionStatus"
+    Readiness:
+      type: object
+      additionalProperties: false
+      required: [status, version, components]
+      properties:
+        status:
+          type: string
+          description: ok when every configured component answered
+          enum: [ok, degraded]
+        version: { type: string }
+        components:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, status]
+            properties:
+              name:
+                type: string
+                enum: [database, audit_database]
+              status:
+                type: string
+                enum: [ok, down, not_configured]
+    Collection:
+      type: object
+      additionalProperties: false
+      required: [id, name, status, privacy_class, default_audience, document_count, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        status: { type: string, enum: [active, archived] }
+        privacy_class: { type: string, enum: [PUB, ORG, PER, CPI, RST] }
+        default_audience:
+          type: array
+          description: Group names whose members may retrieve from this collection
+          items: { type: string }
+        document_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+    CollectionList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Collection" }
+    DocumentVersionStatus:
+      type: string
+      enum: [draft, effective, superseded, withdrawn]
+    Document:
+      type: object
+      additionalProperties: false
+      required: [id, title, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        created_at: { type: string, format: date-time }
+        version_no:
+          type: [integer, "null"]
+          description: The latest version; null while the first is still being read
+        status:
+          oneOf:
+            - $ref: "#/components/schemas/DocumentVersionStatus"
+            - type: "null"
+        effective_from: { type: [string, "null"], format: date-time }
+        effective_to: { type: [string, "null"], format: date-time }
+        page_count: { type: [integer, "null"] }
+        approved: { type: boolean, description: A second person approved the latest version }
+    DocumentList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Document" }
+    Group:
+      type: object
+      additionalProperties: false
+      required: [id, name, source, member_count]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        source: { type: string, enum: [idp, local] }
+        member_count: { type: integer, minimum: 0 }
+    GroupList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Group" }
+    GatewayRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - started_at
+        - route
+        - alias
+        - prompt_tokens
+        - completion_tokens
+        - latency_ms
+        - outcome
+      properties:
+        request_id: { type: string, format: uuid }
+        started_at: { type: string, format: date-time }
+        route: { type: string }
+        alias: { type: string }
+        model: { type: [string, "null"] }
+        department: { type: [string, "null"] }
+        prompt_tokens: { type: integer, minimum: 0 }
+        completion_tokens: { type: integer, minimum: 0 }
+        latency_ms: { type: integer, minimum: 0 }
+        first_token_ms: { type: [integer, "null"] }
+        outcome: { type: string, description: "ok, or a typed failure such as rate_limited" }
+    GatewayRequestPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayRequest" }
+        next_cursor: { type: [string, "null"] }
+    ShieldDecision:
+      type: object
+      additionalProperties: false
+      required: [id, at, request_id, stage, rule, action, mode]
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        request_id: { type: string, format: uuid }
+        stage: { type: string, enum: [ingress, pre_model, post_model, tool_output] }
+        rule: { type: string }
+        action: { type: string, enum: [mask, block, flag, log] }
+        mode: { type: string, enum: [enforce, shadow, log_only] }
+        score: { type: [number, "null"], minimum: 0, maximum: 1 }
+        rule_version: { type: [string, "null"] }
+    ShieldDecisionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ShieldDecision" }
+        next_cursor: { type: [string, "null"] }
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, at, actor_kind, action, object_type, outcome]
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        actor_kind: { type: string, enum: [user, service, system] }
+        actor_hmac: { type: [string, "null"], description: A pseudonym; never a user id (I-1) }
+        action: { type: string }
+        object_type: { type: string }
+        object_id: { type: [string, "null"] }
+        outcome: { type: string, enum: [success, denied, failure] }
+        request_id: { type: [string, "null"], format: uuid }
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEvent" }
+        next_cursor: { type: [string, "null"] }
 security:
   - session: []

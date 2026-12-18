@@ -18,15 +18,18 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
+from utinix.api.admin import AdminReadsFor, AuditReadsFor
+from utinix.api.admin import build_router as build_admin_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.problems import problem_response
 from utinix.api.wiring import ChatServices, build_ingestion_deps
-from utinix.keystone import Keystone
+from utinix.keystone import Keystone, Principal
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
+from utinix.vault.fakes import FakeAdminReads
 
 health = APIRouter()
 
@@ -128,12 +131,18 @@ async def get_admin_health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
-def create_app(
+def _empty_reads(who: Principal) -> FakeAdminReads:
+    return FakeAdminReads(roles=who.roles)
+
+
+def create_app(  # noqa: PLR0913 - one injectable adapter per route family
     chat: ChatServices | None = None,
     ingestion_deps: IngestionDeps | None = None,
     *,
     keystone: Keystone | None = None,
     jobs_for: JobsFor | None = None,
+    admin_reads_for: AdminReadsFor | None = None,
+    audit_reads_for: AuditReadsFor | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -141,7 +150,9 @@ def create_app(
     adapters; omitted, the chat endpoint answers 503 and the ingestion routes use the fakes in
     `wiring`. With `keystone`, every route takes its caller from a signed-in session; without
     it, from the dev principal in `chat` (server configuration). `jobs_for` gives the ingestion
-    routes a job store scoped to each caller's organisation and roles.
+    routes a job store scoped to each caller's organisation and roles; `admin_reads_for` and
+    `audit_reads_for` do the same for the console's reads (omitted: empty fakes, and the audit
+    log answers 503).
     """
     app = FastAPI(
         title="Utinix AI",
@@ -167,6 +178,9 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(chat_router)
     app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for))
+    app.include_router(
+        build_admin_router(admin_reads_for or _empty_reads, audit_reads_for),
+    )
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal

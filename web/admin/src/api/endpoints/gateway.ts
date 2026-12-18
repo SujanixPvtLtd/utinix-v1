@@ -9,7 +9,6 @@ import type {
   OverviewSummary,
   PoliciesSettings,
   PoliciesSummary,
-  RequestsRow,
   RoutingRow,
   RoutingSettings,
   RoutingSummary,
@@ -186,18 +185,6 @@ export const createKey = defineEndpoint<ActionResult, ActionRequest>({
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/gateway/keys"],
-});
-
-export const listRequests = defineEndpoint<ListResponse<RequestsRow>>({
-  id: "gateway.listRequests",
-  method: "GET",
-  path: "/admin/v1/gateway/requests",
-  layer: "conduit",
-  kind: "list",
-  summary: 'Rows of the "Request log" table on AI gateway › Request log.',
-  response: "ListResponse<RequestsRow>",
-  mock: "gateway/requests.list.json",
-  usedBy: ["/gateway/requests"],
 });
 
 export const exportAction = defineEndpoint<ActionResult, ActionRequest>({

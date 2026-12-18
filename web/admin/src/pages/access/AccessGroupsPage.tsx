@@ -1,35 +1,27 @@
-// Users & access › Groups (/access/groups).
-// Data: access.listGroups, access.syncNow.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/access";
-import { useApiQuery } from "../../api/hooks";
-import type { GroupsRow } from "../../api/types/access";
+// Users & access › Groups (/access/groups). Live: GET /admin/v1/groups (#135).
+// Group names and member counts only, never the members. Groups decide which collections a
+// person's questions are searched in (I-5).
+import { useQuery } from "@tanstack/react-query";
+import { listGroups, type Group } from "../../api/live/admin";
 import type { Column } from "../../components";
-import { ActionButton, DataTable, PageHeader, RichCell, Section } from "../../components";
+import { DataTable, PageHeader, RichCell, Section } from "../../components";
 
-const colsGroups: Column<GroupsRow>[] = [
-  { label: "Group", width: "24%", render: (r) => <RichCell text={r.group} bold /> },
-  { label: "Source", width: "14%", render: (r) => <RichCell text={r.source} /> },
-  { label: "Members", width: "10%", align: "right", render: (r) => <RichCell text={r.members} /> },
-  { label: "Scope", width: "16%", render: (r) => <RichCell text={r.scope} /> },
-  { label: "Assistants", width: "20%", render: (r) => <RichCell note={r.assistants} /> },
-  { label: "Template", width: "16%", render: (r) => <RichCell text={r.template} /> },
+const columns: Column<Group>[] = [
+  { label: "Group", width: "50%", render: (r) => <RichCell text={r.name} bold /> },
+  { label: "Source", width: "30%", render: (r) => <RichCell text={r.source === "idp" ? "Directory (sign-in)" : "Made in Utinix"} /> },
+  { label: "Members", width: "20%", align: "right", render: (r) => <RichCell text={String(r.member_count)} /> },
 ];
 
 export default function AccessGroupsPage() {
-  const qGroups = useApiQuery(api.listGroups);
+  const query = useQuery({
+    queryKey: ["admin.groups"],
+    queryFn: () => listGroups(),
+    select: (d) => ({ items: d.items, total: d.items.length }),
+  });
   return (
     <Section>
-      <PageHeader
-        title={"Groups"}
-        subtitle={"Directory groups decide which assistants, collections and tools people get."}
-        actions={
-          <>
-            <ActionButton ep={api.syncNow} label={"Sync now"} />
-          </>
-        }
-      />
-      <DataTable query={qGroups} columns={colsGroups} />
+      <PageHeader title="Groups" subtitle="Directory groups decide which collections people can ask about." />
+      <DataTable query={query} columns={columns} />
     </Section>
   );
 }

@@ -21,6 +21,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from utinix import __version__
+from utinix.api.admin import AdminReadsFor, AuditReadsFor
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
@@ -43,7 +44,7 @@ from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository
+from utinix.vault.ports import AdminReads, AuditReads, AuditRepository
 
 _log = logging.getLogger("utinix.server")
 
@@ -301,6 +302,34 @@ def ingestion_from_env(
     return deps, jobs_for
 
 
+def admin_reads_from_env(
+    env: Mapping[str, str],
+) -> tuple[AdminReadsFor | None, AuditReadsFor | None]:
+    """The console's reads on Vault, built per caller so row-level security checks the caller.
+
+    `UTINIX_DATABASE_URL` backs collections, groups and the logs (`utinix_api`). The audit log
+    needs its own read-only login: `UTINIX_AUDIT_READER_DATABASE_URL`, a `utinix_audit` user in
+    `utinix_auditor`. Without it the audit route answers 503; the writer's login is never reused.
+    """
+    database_url = env.get("UTINIX_DATABASE_URL")
+    audit_url = env.get("UTINIX_AUDIT_READER_DATABASE_URL", "").strip()
+    engine = vault.create_engine(database_url) if database_url else None
+    audit_engine = vault.create_engine(audit_url) if audit_url else None
+
+    def reads_for(caller: Principal) -> AdminReads:
+        assert engine is not None  # noqa: S101 - only returned when the engine exists
+        return vault.create_admin_reads(engine, caller.org_id, tuple(sorted(caller.roles)))
+
+    def audit_for(caller: Principal) -> AuditReads:
+        assert audit_engine is not None  # noqa: S101 - only returned when the engine exists
+        return vault.create_audit_reads(audit_engine, caller.org_id)
+
+    return (
+        reads_for if engine is not None else None,
+        audit_for if audit_engine is not None else None,
+    )
+
+
 class _NoSink:
     """No principal means no request can pass the gateway, so there is nothing to log."""
 
@@ -313,11 +342,14 @@ def main() -> None:
 
     configure(PulseSettings.from_env("utinix-api", __version__))
     ingestion, jobs_for = ingestion_from_env(os.environ)
+    admin_reads_for, audit_reads_for = admin_reads_from_env(os.environ)
     app = create_app(
         chat_services_from_env(os.environ),
         ingestion,
         keystone=keystone_from_env(os.environ),
         jobs_for=jobs_for,
+        admin_reads_for=admin_reads_for,
+        audit_reads_for=audit_reads_for,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)

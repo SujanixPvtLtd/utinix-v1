@@ -4,7 +4,6 @@ import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
   ChecksRow,
-  DecisionsRow,
   DecisionsSettings,
   DecisionsSummary,
   LatestDecisionsRow,
@@ -148,18 +147,6 @@ export const updateDecisionsSettings = defineEndpoint<DecisionsSettings, Partial
   response: "DecisionsSettings",
   request: "Partial<DecisionsSettings>",
   mock: "guardrails/decisions.summary.json",
-  usedBy: ["/guardrails/decisions"],
-});
-
-export const listDecisions = defineEndpoint<ListResponse<DecisionsRow>>({
-  id: "guardrails.listDecisions",
-  method: "GET",
-  path: "/admin/v1/guardrails/decisions",
-  layer: "shield",
-  kind: "list",
-  summary: 'Rows of the "Decision log" table on Guardrails › Decision log.',
-  response: "ListResponse<DecisionsRow>",
-  mock: "guardrails/decisions.list.json",
   usedBy: ["/guardrails/decisions"],
 });
 
