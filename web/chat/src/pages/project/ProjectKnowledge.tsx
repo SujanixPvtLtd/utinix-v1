@@ -8,23 +8,24 @@ import MenuItem from "@mui/material/MenuItem";
 import MenuList from "@mui/material/MenuList";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import MenuItemText from "@mui/material/ListItemText";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
-import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import Dialog from "components/common/Dialog";
-import CapacityBar from "components/common/CapacityBar";
+import AvatarBubble from "components/common/AvatarBubble";
+import { btnNeutralSx, FileBox, tableWrapSx, UsageBar } from "components/sections/projects/refStyles";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
-import type { ProjectFile } from "services/api/types";
+import type { ProjectFile, UserRef } from "services/api/types";
 
 export interface ProjectKnowledgeProps {
   files: ProjectFile[];
+  /** Project members, used to show the adder's avatar. */
+  people?: UserRef[];
   capacityPct: number;
   onUploadFiles: (files: File[]) => Promise<void> | void;
   onAddText: (title: string, content: string) => Promise<void> | void;
@@ -33,27 +34,6 @@ export interface ProjectKnowledgeProps {
   onDelete: (file: ProjectFile) => Promise<void> | void;
   onOpenFile: (file: ProjectFile) => void;
 }
-
-const FileBox = ({ type }: { type: string }): JSX.Element => (
-  <Box
-    component="span"
-    sx={{
-      width: 30,
-      height: 30,
-      borderRadius: 1,
-      display: "inline-flex",
-      alignItems: "center",
-      justifyContent: "center",
-      fontSize: 9.5,
-      fontWeight: 700,
-      flexShrink: 0,
-      bgcolor: type === "XLS" || type === "CSV" ? "var(--color-ok-l)" : type === "DOC" ? "var(--color-secondary-l)" : "var(--color-primary-l)",
-      color: type === "XLS" || type === "CSV" ? "var(--color-ok-t)" : type === "DOC" ? "var(--color-secondary-t)" : "var(--color-primary-t)",
-    }}
-  >
-    {type}
-  </Box>
-);
 
 const SP_FOLDERS = [
   "Billing Operations / Monthly MIS",
@@ -65,6 +45,7 @@ type Modal = "text" | "sharepoint" | null;
 
 const ProjectKnowledge = ({
   files,
+  people = [],
   capacityPct,
   onUploadFiles,
   onAddText,
@@ -91,18 +72,20 @@ const ProjectKnowledge = ({
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" spacing={2} sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 1.5 }}>
-        <Box sx={{ flex: "1 1 300px", maxWidth: 520 }}>
-          <CapacityBar usedPct={capacityPct} detailText={`${String(capacityPct)}% of project capacity used - files are searched automatically in every chat in this project`} />
+      <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", gap: 1.25 }}>
+        <Box sx={{ flex: "1 1 300px" }}>
+          <UsageBar pct={capacityPct} maxWidth={420}>
+            {String(capacityPct)}% of project capacity used {"·"} files are searched automatically in every chat in this project
+          </UsageBar>
         </Box>
-        <Button startIcon={<Icon icon="material-symbols:sync-rounded" width={18} />} onClick={onSync}>
+        <Button variant="outlined" sx={btnNeutralSx} startIcon={<Icon icon="material-symbols:sync-rounded" width={16} />} onClick={onSync}>
           Sync SharePoint
         </Button>
         <Button
           variant="contained"
           aria-haspopup="menu"
           onClick={(e) => { setMenuEl(e.currentTarget); }}
-          startIcon={<Icon icon="material-symbols:add-rounded" width={18} />}
+          startIcon={<Icon icon="material-symbols:add-rounded" width={16} />}
         >
           Add content
         </Button>
@@ -125,46 +108,52 @@ const ProjectKnowledge = ({
         </MenuList>
       </Menu>
 
-      <Paper elevation={0} sx={{ borderRadius: 3, border: "1px solid var(--color-line)", overflow: "hidden", bgcolor: "var(--color-surface)" }}>
-        <TableContainer>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ width: "46%" }}>Name</TableCell>
-                <TableCell>Size</TableCell>
-                <TableCell>Added by</TableCell>
-                <TableCell>Date</TableCell>
-                <TableCell align="right"><span style={{ position: "absolute", left: -9999 }}>Actions</span></TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {files.map((f) => (
-                <TableRow key={f.id} hover onClick={() => { onOpenFile(f); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenFile(f); } }} sx={{ cursor: "pointer" }}>
-                  <TableCell>
-                    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+      <Box sx={tableWrapSx}>
+        <Table>
+          <TableHead>
+            <TableRow>
+              <TableCell scope="col" sx={{ width: "46%" }}>Name</TableCell>
+              <TableCell scope="col" sx={{ width: "14%" }}>Size</TableCell>
+              <TableCell scope="col" sx={{ width: "18%" }}>Added by</TableCell>
+              <TableCell scope="col" sx={{ width: "14%" }}>Date</TableCell>
+              <TableCell scope="col" sx={{ width: "8%" }}><span style={{ position: "absolute", left: -9999 }}>Actions</span></TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {files.map((f) => {
+              const adder = people.find((p) => p.name === f.addedBy);
+              return (
+                <TableRow key={f.id} className="click" onClick={() => { onOpenFile(f); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenFile(f); } }}>
+                  <TableCell component="th" scope="row">
+                    <Stack direction="row" sx={{ alignItems: "center", gap: 1.25 }}>
                       <FileBox type={f.type} />
                       <span>{f.name}</span>
                     </Stack>
                   </TableCell>
                   <TableCell>{f.size}</TableCell>
-                  <TableCell>{f.addedBy}</TableCell>
-                  <TableCell sx={{ color: "text.secondary" }}>{f.addedAt}</TableCell>
+                  <TableCell>
+                    <Stack direction="row" sx={{ alignItems: "center", gap: 1.25, fontSize: 13 }}>
+                      <AvatarBubble name={f.addedBy} size={24} bg={adder?.colorBg ?? "var(--color-bg3)"} fg={adder?.colorFg ?? "var(--color-text2)"} />
+                      {f.addedBy}
+                    </Stack>
+                  </TableCell>
+                  <TableCell sx={{ color: "var(--color-text2)" }}>{f.addedAt}</TableCell>
                   <TableCell align="right" onClick={(e) => { e.stopPropagation(); }}>
-                    <IconButton size="small" aria-label={`Remove ${f.name}`} onClick={() => { setToDelete(f); }}>
-                      <Icon icon="material-symbols:delete-outline-rounded" width={18} />
+                    <IconButton size="small" aria-label={`Remove ${f.name}`} onClick={() => { setToDelete(f); }} sx={{ width: 34, height: 34, borderRadius: "8px", color: "var(--color-text2)" }}>
+                      <Icon icon="material-symbols:delete-outline-rounded" width={16} />
                     </IconButton>
                   </TableCell>
                 </TableRow>
-              ))}
-              {files.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} sx={{ color: "text.secondary" }}>No files yet.</TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </Paper>
+              );
+            })}
+            {files.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} sx={{ color: "var(--color-text2)" }}>No files yet.</TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </Box>
 
       <Dialog
         open={modal === "text"}
