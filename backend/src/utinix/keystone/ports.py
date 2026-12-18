@@ -87,6 +87,14 @@ class KeystoneConfig:
                     return uri
         return self.redirect_uri
 
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        """The web origins this API serves: the scheme and host of each configured callback."""
+        return frozenset(
+            f"{parts.scheme}://{parts.netloc}".lower()
+            for parts in map(urlsplit, (self.redirect_uri, *self.redirect_uris))
+        )
+
     def allows_redirect(self, uri: str) -> bool:
         return uri in (self.redirect_uri, *self.redirect_uris)
 
