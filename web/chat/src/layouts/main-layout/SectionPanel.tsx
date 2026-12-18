@@ -332,7 +332,7 @@ const ArtifactsPanel = (): JSX.Element => {
   );
 };
 
-type AsstItem = { id: string; name: string; dept: string; icon: string; status: string; ownedByMe?: boolean; madeByMe?: boolean };
+type AsstItem = { id: string; name: string; dept: string; icon: string; status: string; ownedByMe?: boolean; madeByMe?: boolean; staffBuilt?: boolean };
 const AssistantsPanel = (): JSX.Element => {
   const { data } = useSWR<{ items: AsstItem[] }>("/assistants?scope=all");
   const { data: owned } = useSWR<{ items: AsstItem[] }>("/assistants?scope=owned");
@@ -340,7 +340,8 @@ const AssistantsPanel = (): JSX.Element => {
   const useCases = useUseCaseTotal();
   const items = data?.items ?? [];
   const depts = [...new Set(items.map((a) => a.dept))];
-  const yours = items.filter((a) => a.status !== "private");
+  // As in the mockup: official assistants plus your own; private ones and other staff's builds are left out.
+  const yours = items.filter((a) => a.status !== "private" && (a.staffBuilt !== true || a.madeByMe === true));
   return (
     <SimplePanel
       def={{
