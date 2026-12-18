@@ -24,12 +24,13 @@ const Tabs = ({ value, items, onChange }: TabsProps): JSX.Element => {
       slotProps={{ indicator: { style: { background: "var(--color-primary)", height: 2 } } }}
       sx={{
         borderBottom: "1px solid var(--color-line)",
-        minHeight: 40,
+        minHeight: 37,
         "& .MuiTab-root": {
           textTransform: "none",
           fontSize: 15,
           color: "var(--color-text2)",
-          minHeight: 40,
+          minHeight: 37,
+          lineHeight: 1.5,
           padding: "0 0 12px",
           marginRight: 3,
           minWidth: 0,

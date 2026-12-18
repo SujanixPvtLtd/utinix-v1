@@ -41,22 +41,21 @@ const ProjectCard = ({ project }: ProjectCardProps): JSX.Element => {
       sx={{
         display: "flex",
         flexDirection: "column",
-        gap: 1.25,
+        gap: 1,
         p: 2.25,
-        minHeight: 170,
-        borderRadius: 3,
+        borderRadius: "14px",
         bgcolor: "var(--color-bg2)",
         textDecoration: "none",
         color: "var(--color-text)",
         "&:hover": { bgcolor: "var(--color-bg3)" },
       }}
     >
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+      <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
         <Box
           sx={{
-            width: 40,
-            height: 40,
-            borderRadius: 1.5,
+            width: 36,
+            height: 36,
+            borderRadius: "50%",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -64,44 +63,39 @@ const ProjectCard = ({ project }: ProjectCardProps): JSX.Element => {
             color: colorToFg[project.color],
           }}
         >
-          <Icon icon="material-symbols:folder-outline-rounded" width={22} />
+          <Icon icon="material-symbols:folder-outline-rounded" width={18} />
         </Box>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>
-          {project.name}
-        </Typography>
         {project.starred === true && (
-          <Box sx={{ color: "var(--color-warn-t)", display: "flex" }} aria-label="Starred">
-            <Icon icon="material-symbols:star-rounded" width={18} />
+          <Box sx={{ color: "var(--color-secondary)", display: "flex" }} role="img" aria-label="Starred">
+            <Icon icon="material-symbols:star-outline-rounded" width={18} />
           </Box>
         )}
       </Stack>
+      <Typography sx={{ fontSize: 15, fontWeight: 700, mt: 0.5, lineHeight: 1.5 }}>{project.name}</Typography>
       <Typography
-        variant="body2"
         sx={{
-          color: "text.secondary",
+          fontSize: 13,
+          lineHeight: 1.5,
+          color: "var(--color-text2)",
           display: "-webkit-box",
           WebkitLineClamp: 2,
           // eslint-disable-next-line @typescript-eslint/no-deprecated -- required with WebkitLineClamp for multi-line clamp
           WebkitBoxOrient: "vertical",
           overflow: "hidden",
-          flex: 1,
         }}
       >
         {project.desc}
       </Typography>
-      <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          {plural(project.chats ?? 0, "chat")} - {plural(project.filesCount ?? 0, "file")} - {relativeTime(project.updatedAt)}
+      <Stack direction="row" sx={{ alignItems: "center", mt: 0.5, gap: 1.25 }}>
+        <Typography sx={{ flex: 1, fontSize: 12, lineHeight: 1.5, color: "var(--color-text2)" }}>
+          {plural(project.chats ?? 0, "chat")} {"·"} {plural(project.filesCount ?? 0, "file")} {"·"} {relativeTime(project.updatedAt)}
         </Typography>
         <Stack direction="row" sx={{ alignItems: "center" }}>
-          {members.slice(0, 4).map((m, i) => (
-            <Box key={m.id} sx={{ ml: i === 0 ? 0 : -0.75, border: "2px solid var(--color-bg2)", borderRadius: "50%", display: "inline-flex" }}>
+          {members.slice(0, 3).map((m, i) => (
+            <Box key={m.id} sx={{ ml: i === 0 ? 0 : "-8px", border: "2px solid var(--color-bg2)", borderRadius: "50%", display: "inline-flex" }}>
               <AvatarBubble name={m.name} size={24} bg={m.colorBg ?? "var(--color-primary-l)"} fg={m.colorFg ?? "var(--color-primary-t)"} />
             </Box>
           ))}
-          {members.length > 4 && (
-            <Typography variant="caption" sx={{ ml: 0.5, color: "text.secondary" }}>+{members.length - 4}</Typography>
-          )}
         </Stack>
       </Stack>
     </Paper>
