@@ -33,7 +33,7 @@ export const AgentSettingsRoute = (): JSX.Element => {
     <AgentSettings
       key={`${String(data.level)}-${data.trigger}-${JSON.stringify(data.limits)}`}
       initial={{ level: data.level, trigger: data.trigger, limits: data.limits }}
-      plan={data.plan}
+      dept={data.dept}
       onSave={async (v) => {
         try {
           const r = await patchAgent(id, v);

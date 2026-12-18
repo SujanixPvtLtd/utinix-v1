@@ -42,7 +42,7 @@ export const mockAgents: AgentRecord[] = [
     runs: 23,
     ok: 96,
     savedText: "6 h a week",
-    desc: "Finds consumers with arrears above Rs 50,000, leaves out disputed and court cases, drafts reminders in each consumer's language and asks before sending.",
+    desc: "Finds consumers with arrears above ₹50,000, leaves out disputed and court cases, drafts reminders in each consumer's language and asks before sending.",
     tools: [
       { system: "Billing DB replica", action: "Read", permitted: "No" },
       { system: "Legal case register", action: "Read", permitted: "No" },
@@ -50,7 +50,7 @@ export const mockAgents: AgentRecord[] = [
     ],
     limits: lim(40, 20, 150, 5000),
     plan: [
-      s("Find consumers with arrears above Rs 50,000", "read", "Billing DB, query", "2,184 consumers"),
+      s("Find consumers with arrears above ₹50,000", "read", "Billing DB, query", "2,184 consumers"),
       s("Leave out disputed and court cases", "read", "Legal case register", "1,962 left"),
       s("Group by preferred language", "read", "Consumer master", "EN 412, BN 1,288, HI 262"),
       s("Draft reminder notices", "think", "Approved templates", "1,962 drafts"),
@@ -284,6 +284,7 @@ export const newAgentRecord = (body: {
   level: AgentLevel;
   trigger: string;
   desc: string;
+  plan?: string[];
 }): AgentRecord => ({
   id: `ag${Date.now().toString(36).slice(-5)}`,
   name: body.name,
@@ -301,10 +302,15 @@ export const newAgentRecord = (body: {
     { system: "Outlook", action: "Draft email", permitted: "You send it" },
   ],
   limits: lim(30, 15, 100, 500),
-  plan: [
-    s("Gather the records", "read", "Your collections", "Found"),
-    s("Work through each item", "think", "Model", "Done"),
-    s("Check the results", "check", "Guardrails", "All passed"),
-    s("Prepare the output for you", "write", "Project files", ""),
-  ],
+  plan:
+    body.plan !== undefined
+      ? body.plan.map((t, i) =>
+          s(t, (["read", "read", "think", "check", "write"] as const)[i] ?? "think", ["Billing DB, query", "Consumer master", "Model", "Guardrails", "Outlook, send"][i] ?? "Model", "Done"),
+        )
+      : [
+          s("Gather the records", "read", "Your collections", "Found"),
+          s("Work through each item", "think", "Model", "Done"),
+          s("Check the results", "check", "Guardrails", "All passed"),
+          s("Prepare the output for you", "write", "Project files", ""),
+        ],
 });

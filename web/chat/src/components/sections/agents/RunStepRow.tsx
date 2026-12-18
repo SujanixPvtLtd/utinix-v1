@@ -1,7 +1,7 @@
 import { Icon } from "@iconify/react";
 import Box from "@mui/material/Box";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
+import type { ReactNode } from "react";
+import { KindBdg } from "components/sections/agents/refUi";
 
 export type StepState = "done" | "running" | "waiting" | "skipped" | "todo";
 
@@ -13,46 +13,32 @@ export interface RunStep {
   state: StepState;
 }
 
-const iconFor: Record<StepState, string> = {
-  done: "material-symbols:check-circle-rounded",
-  running: "material-symbols:progress-activity",
-  waiting: "material-symbols:pause-circle-rounded",
-  skipped: "material-symbols:do-not-disturb-on-outline-rounded",
-  todo: "material-symbols:radio-button-unchecked-rounded",
-};
-const toneFor: Record<StepState, string> = {
-  done: "var(--color-ok-t)",
-  running: "var(--color-primary-t)",
-  waiting: "var(--color-warn-t)",
-  skipped: "var(--color-text3)",
-  todo: "var(--color-text3)",
+const Lead = ({ state, n }: { state: StepState; n: number }): JSX.Element => {
+  if (state === "done") return <Box sx={{ color: "var(--color-ok-t)", display: "flex" }}><Icon icon="material-symbols:check-rounded" width={18} /></Box>;
+  if (state === "running") return <Icon icon="svg-spinners:ring-resize" width={18} />;
+  if (state === "waiting") return <Box sx={{ color: "var(--color-warn-t)", display: "flex" }}><Icon icon="material-symbols:schedule-outline-rounded" width={18} /></Box>;
+  if (state === "skipped") return <Box sx={{ color: "var(--color-text3)", display: "flex" }}><Icon icon="material-symbols:close-rounded" width={18} /></Box>;
+  return <Box sx={{ color: "var(--color-text3)", fontSize: 12, fontWeight: 700, width: 18, textAlign: "center" }}>{n}</Box>;
 };
 
-const RunStepRow = ({ step }: { step: RunStep }): JSX.Element => (
-  <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start", py: 1.25 }}>
-    <Icon icon={iconFor[step.state]} width={22} color={toneFor[step.state]} />
-    <Stack sx={{ flex: 1 }}>
-      <Typography variant="body2" sx={{ fontWeight: 500 }}>
-        {step.title}
-        <Box
-          component="span"
-          sx={{ ml: 1, fontSize: 11, fontWeight: 500, color: toneFor[step.state], textTransform: "uppercase", letterSpacing: 0.4 }}
-        >
-          {step.kind}
+const outText = (s: RunStep): string =>
+  s.state === "done" ? (s.out !== undefined && s.out !== "" ? s.out : "Done") : s.state === "running" ? "Working…" : s.state === "waiting" ? "Needs your approval" : s.state === "skipped" ? "Skipped" : "";
+
+const RunStepRow = ({ step, n, children }: { step: RunStep; n: number; children?: ReactNode }): JSX.Element => (
+  <Box component="li" sx={{ display: "flex", flexDirection: "column", gap: "2px", py: "12px", borderBottom: "1px solid var(--color-line)", "&:last-child": { borderBottom: 0 } }}>
+    <Box sx={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
+      <Lead state={step.state} n={n} />
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Box sx={{ fontSize: 13, fontWeight: step.state === "todo" ? 500 : 700, color: step.state === "todo" ? "var(--color-text3)" : "text.primary" }}>
+          {step.title}
         </Box>
-      </Typography>
-      {step.out !== undefined && (
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          {step.out}
-        </Typography>
-      )}
-      {step.tool !== undefined && (
-        <Typography variant="caption" sx={{ color: "text.secondary" }}>
-          via {step.tool}
-        </Typography>
-      )}
-    </Stack>
-  </Stack>
+        {step.tool !== undefined && <Box sx={{ fontSize: 12, color: "text.secondary" }}>{step.tool}</Box>}
+      </Box>
+      <KindBdg kind={step.kind} icon={false} />
+      <Box sx={{ width: 150, textAlign: "right", fontSize: 12, color: "text.secondary" }}>{outText(step)}</Box>
+    </Box>
+    {children}
+  </Box>
 );
 
 export default RunStepRow;

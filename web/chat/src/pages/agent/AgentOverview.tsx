@@ -1,111 +1,106 @@
 import Box from "@mui/material/Box";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
-import StatusChip, { type StatusTone } from "components/common/StatusChip";
-import type { AgentDetail, AgentPlanStep } from "services/api/agents";
+import { KindBdg } from "components/sections/agents/refUi";
+import { Callout, RefCard } from "components/sections/assistants/ui";
+import { tableSx } from "components/sections/agents/refUi";
+import type { AgentDetail } from "services/api/agents";
 
 export interface AgentOverviewProps {
   agent: AgentDetail;
 }
 
-const kindLabel: Record<AgentPlanStep["kind"], string> = {
-  read: "Read",
-  check: "Check",
-  write: "Change",
-  think: "Draft",
-};
-const kindTone: Record<AgentPlanStep["kind"], StatusTone> = {
-  read: "neutral",
-  check: "ok",
-  write: "warn",
-  think: "review",
-};
-
-const AgentOverview = ({ agent }: AgentOverviewProps): JSX.Element => (
-  <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "2fr 1fr" }, alignItems: "start" }}>
-    <Stack spacing={3}>
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>What it does</Typography>
-        <Typography>{agent.desc}</Typography>
-      </Paper>
-
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Plan</Typography>
-        <Stack component="ol" spacing={1} sx={{ m: 0, pl: 2.5 }}>
-          {agent.plan.map((s, i) => (
-            <li key={i}>
-              <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                <Typography variant="body2" sx={{ flex: 1, minWidth: 200 }}>{s.title}</Typography>
-                <StatusChip tone={kindTone[s.kind]} label={kindLabel[s.kind]} />
-                <Typography variant="caption" sx={{ color: "text.secondary", width: 170 }}>{s.tool}</Typography>
-              </Stack>
-            </li>
-          ))}
-        </Stack>
-        <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 1.5 }}>
-          Change steps stop for approval{agent.level >= 3 ? " unless they are in the approved plan and low-risk" : ""}.
-        </Typography>
-      </Paper>
-
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Tools and access</Typography>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>System</TableCell>
-              <TableCell>Can</TableCell>
-              <TableCell>Needs approval</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {agent.tools.map((t) => (
-              <TableRow key={t.system}>
-                <TableCell>{t.system}</TableCell>
-                <TableCell>{t.action}</TableCell>
-                <TableCell>{t.permitted}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Paper>
-    </Stack>
-
-    <Stack spacing={2}>
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Limits per run</Typography>
-        <KV k="Steps" v={String(agent.limits.maxSteps)} />
-        <KV k="Time" v={`${String(agent.limits.maxMinutes)} min`} />
-        <KV k="Cost" v={`Rs ${String(agent.limits.maxCostINR)}`} />
-        <KV k="Records" v={agent.limits.maxRecords === 0 ? "-" : agent.limits.maxRecords.toLocaleString("en-IN")} />
-        <KV k="Runs as" v={agent.ownerName} />
-      </Paper>
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Track record</Typography>
-        <KV k="Runs" v={String(agent.runs)} />
-        <KV k="Finished cleanly" v={agent.runs === 0 ? "-" : `${String(agent.ok)}%`} />
-        <KV k="Time saved" v={agent.savedText} />
-      </Paper>
-      <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          It can never release payments, disconnect consumers, delete records, email outside the organisation or touch grid
-          systems.
-        </Typography>
-      </Paper>
-    </Stack>
+const Kv = ({ rows }: { rows: Array<[string, string]> }): JSX.Element => (
+  <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 14px", fontSize: 14 }}>
+    {rows.map(([k, v]) => (
+      <Box key={k} sx={{ display: "contents" }}>
+        <Box sx={{ color: "text.secondary" }}>{k}</Box>
+        <span>{v}</span>
+      </Box>
+    ))}
   </Box>
 );
 
-const KV = ({ k, v }: { k: string; v: string }): JSX.Element => (
-  <Stack direction="row" sx={{ justifyContent: "space-between", py: 0.5 }}>
-    <Typography variant="body2" sx={{ color: "text.secondary" }}>{k}</Typography>
-    <Typography variant="body2">{v}</Typography>
-  </Stack>
+const H3 = ({ children }: { children: string }): JSX.Element => (
+  <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>{children}</Typography>
+);
+
+const AgentOverview = ({ agent }: AgentOverviewProps): JSX.Element => (
+  <Box sx={{ display: "flex", gap: "24px", alignItems: "flex-start", flexWrap: "wrap" }}>
+    <Stack sx={{ flex: "999 1 520px", minWidth: 0, gap: "16px" }}>
+      <RefCard>
+        <H3>What it does</H3>
+        <Typography sx={{ m: 0 }}>{agent.desc}</Typography>
+      </RefCard>
+      <RefCard>
+        <H3>Plan</H3>
+        <Box component="ol" sx={{ display: "flex", flexDirection: "column", gap: 1, m: 0, pl: "20px" }}>
+          {agent.plan.map((s) => (
+            <li key={s.title}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <Box sx={{ flex: 1, minWidth: 200 }}>{s.title}</Box>
+                <KindBdg kind={s.kind} />
+                <Box sx={{ width: 170, fontSize: 12, color: "text.secondary" }}>{s.tool}</Box>
+              </Box>
+            </li>
+          ))}
+        </Box>
+        <Typography sx={{ fontSize: 12, color: "var(--color-text3)" }}>
+          Change steps stop for approval{agent.level >= 3 ? " unless they are in the approved plan and low-risk" : ""}.
+        </Typography>
+      </RefCard>
+      <RefCard>
+        <H3>Tools and access</H3>
+        <Box sx={tableSx}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">System</th>
+                <th scope="col">Can</th>
+                <th scope="col">Needs approval</th>
+              </tr>
+            </thead>
+            <tbody>
+              {agent.tools.map((t) => (
+                <tr key={t.system}>
+                  <th scope="row">{t.system}</th>
+                  <td>{t.action}</td>
+                  <td>{t.permitted}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Box>
+      </RefCard>
+    </Stack>
+    <Stack sx={{ flex: "1 1 320px", minWidth: 0, gap: "16px" }}>
+      <RefCard outlined={false}>
+        <H3>Limits per run</H3>
+        <Kv
+          rows={[
+            ["Steps", String(agent.limits.maxSteps)],
+            ["Time", `${String(agent.limits.maxMinutes)} min`],
+            ["Cost", `₹ ${String(agent.limits.maxCostINR)}`],
+            ["Records", agent.limits.maxRecords > 0 ? agent.limits.maxRecords.toLocaleString("en-IN") : "-"],
+            ["Runs as", agent.ownerName],
+          ]}
+        />
+      </RefCard>
+      <RefCard outlined={false}>
+        <H3>Track record</H3>
+        <Kv
+          rows={[
+            ["Runs", String(agent.runs)],
+            ["Finished cleanly", agent.runs > 0 ? `${String(agent.ok)}%` : "-"],
+            ["Time saved", agent.savedText],
+          ]}
+        />
+      </RefCard>
+      <Callout icon="material-symbols:lock-outline">
+        It can never release payments, disconnect consumers, delete records, email outside the organisation or touch grid systems.
+      </Callout>
+    </Stack>
+  </Box>
 );
 
 export default AgentOverview;

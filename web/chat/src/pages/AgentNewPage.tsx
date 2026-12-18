@@ -1,22 +1,19 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import useSWR from "swr";
 import { useSnackbar } from "notistack";
+import { Icon } from "@iconify/react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Paper from "@mui/material/Paper";
+import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
-import Step from "@mui/material/Step";
-import StepLabel from "@mui/material/StepLabel";
-import Stepper from "@mui/material/Stepper";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import PageHeader from "components/common/PageHeader";
-import AgentLevelChip from "components/sections/agents/AgentLevelChip";
+import { KindBdg } from "components/sections/agents/refUi";
+import { Bdg, Callout, Fld, PageShell, PHead, RefCard } from "components/sections/assistants/ui";
+import { levelName } from "components/sections/agents/AgentLevelChip";
 import { paths } from "routes/paths";
-import { createAgent, type AgentTemplate } from "services/api/agents";
+import { createAgent, draftAgent, testRun, type AgentDraft } from "services/api/agents";
 
-const CUSTOM = "custom";
 const EXAMPLES = [
   "Every Friday, find new-connection applications pending more than 15 days in Division 4 and remind the section officers",
   "Each morning, check yesterday's collections against the bank statement and list differences",
@@ -24,137 +21,149 @@ const EXAMPLES = [
 ];
 
 const AgentNewPage = (): JSX.Element => {
-  const [step, setStep] = useState(0);
-  const [templateId, setTemplateId] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [goal, setGoal] = useState("");
-  const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
-  const { data } = useSWR<{ items: AgentTemplate[] }>("/agents/templates");
-  const templates = data?.items ?? [];
-  const tpl = templates.find((t) => t.id === templateId);
+  const [goal, setGoal] = useState("");
+  const [draft, setDraft] = useState<AgentDraft | null>(null);
+  const [name, setName] = useState("");
+  const [steps, setSteps] = useState<string[]>([]);
+  const [level, setLevel] = useState<1 | 2 | 3>(2);
+  const [trigger, setTrigger] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const choose = (id: string): void => {
-    setTemplateId(id);
-    const t = templates.find((x) => x.id === id);
-    if (t !== undefined) {
-      setName(t.name);
-      if (goal === "") setGoal(t.desc);
+  const makeDraft = async (): Promise<void> => {
+    if (goal.trim() === "") return;
+    setBusy(true);
+    try {
+      const d = await draftAgent(goal.trim());
+      setDraft(d);
+      setName(d.name);
+      setSteps(d.plan.map((p) => p.title));
+      setTrigger(d.trigger);
+      setLevel(2);
+    } catch {
+      enqueueSnackbar("Could not draft the agent", { variant: "error" });
+    } finally {
+      setBusy(false);
     }
   };
 
-  const create = async (): Promise<void> => {
+  const save = async (andTest: boolean): Promise<void> => {
     setBusy(true);
     try {
       const a = await createAgent({
         name: name.trim() === "" ? "My agent" : name.trim(),
         desc: goal.trim(),
-        ...(tpl !== undefined && { dept: tpl.dept, level: tpl.level }),
+        level,
+        trigger,
+        plan: steps,
       });
-      enqueueSnackbar("Saved as a draft. Test it on sample data before running.", { variant: "success" });
-      void navigate(paths.agent(a.id));
+      enqueueSnackbar("Saved as a draft", { variant: "success" });
+      if (andTest) {
+        const r = await testRun(a.id);
+        void navigate(paths.run(r.id));
+      } else {
+        void navigate(paths.agent(a.id));
+      }
     } catch {
-      enqueueSnackbar("Could not create the agent", { variant: "error" });
+      enqueueSnackbar("Could not save the agent", { variant: "error" });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 960, mx: "auto" }}>
-      <PageHeader
+    <PageShell narrow>
+      <PHead
         title="New agent"
-        description="Pick a starting point, describe the job in plain words, review. You test it on sample data before it touches real records."
+        description="Describe the job in plain words. Utinix drafts the plan, the tools it needs and safe limits. You test it on sample data before it touches real records."
       />
-
-      <Stepper activeStep={step} sx={{ mb: 4 }}>
-        <Step><StepLabel>Start from</StepLabel></Step>
-        <Step><StepLabel>Goal</StepLabel></Step>
-        <Step><StepLabel>Review</StepLabel></Step>
-      </Stepper>
-
-      {step === 0 && (
-        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)" } }}>
-          {[{ id: CUSTOM, name: "Describe your own", desc: "Write the job in plain words. Utinix drafts the plan and safe limits.", level: undefined as 1 | 2 | 3 | 4 | undefined }, ...templates].map((t) => (
-            <Paper
-              key={t.id}
-              component="button"
-              type="button"
-              elevation={0}
-              onClick={() => { choose(t.id); }}
-              sx={{
-                textAlign: "left",
-                font: "inherit",
-                color: "inherit",
-                p: 2.5,
-                borderRadius: 3,
-                border: templateId === t.id ? "1.5px solid var(--color-primary)" : "1px solid var(--color-line)",
-                bgcolor: "var(--color-surface)",
-                cursor: "pointer",
-              }}
+      <RefCard>
+        <Typography component="label" htmlFor="agg" sx={{ fontSize: 13, fontWeight: 600 }}>
+          What should the agent do?
+        </Typography>
+        <TextField id="agg" multiline minRows={4} size="small" placeholder="e.g. Every Friday, find…" value={goal} onChange={(e) => { setGoal(e.target.value); }} />
+        <Stack direction="row" sx={{ flexWrap: "wrap", gap: "6px" }}>
+          {EXAMPLES.map((e) => (
+            <Button
+              key={e}
+              variant="outlined"
+              color="inherit"
+              onClick={() => { setGoal(e); }}
+              sx={{ height: "auto", py: "6px", px: "12px", fontSize: 13, fontWeight: 400, borderRadius: "15px", textAlign: "left", whiteSpace: "normal", borderColor: "var(--color-line)" }}
             >
-              <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{t.name}</Typography>
-                {t.level !== undefined && <AgentLevelChip level={t.level} />}
-              </Stack>
-              <Typography variant="body2" sx={{ color: "text.secondary" }}>{t.desc}</Typography>
-            </Paper>
+              {e.length > 70 ? `${e.slice(0, 68)}…` : e}
+            </Button>
           ))}
-        </Box>
-      )}
-
-      {step === 1 && (
-        <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>What should it do?</Typography>
-          <Stack spacing={2}>
-            <TextField label="Name" value={name} onChange={(e) => { setName(e.target.value); }} />
-            <TextField
-              label="Goal"
-              value={goal}
-              onChange={(e) => { setGoal(e.target.value); }}
-              placeholder="Example: Every Monday at 9, find invoices overdue more than 14 days and draft SMS reminders."
-              multiline
-              minRows={5}
-              fullWidth
-            />
-            <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
-              {EXAMPLES.map((e) => (
-                <Button key={e} size="small" variant="outlined" sx={{ textTransform: "none", textAlign: "left" }} onClick={() => { setGoal(e); }}>
-                  {e.length > 70 ? `${e.slice(0, 68)}...` : e}
-                </Button>
-              ))}
-            </Stack>
-          </Stack>
-        </Paper>
-      )}
-
-      {step === 2 && (
-        <Paper elevation={0} sx={{ p: 3, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>Review</Typography>
-          <Typography variant="body2"><b>Name:</b> {name || "My agent"}</Typography>
-          <Typography variant="body2" sx={{ mt: 1 }}><b>Started from:</b> {tpl?.name ?? "Your own description"}</Typography>
-          <Typography variant="body2" sx={{ mt: 1 }}><b>Goal:</b> {goal || "-"}</Typography>
-          <Typography variant="body2" sx={{ mt: 1 }}><b>Autonomy:</b> Level 2, approve each action (change later, above level 2 needs IT approval)</Typography>
-          <Typography variant="body2" sx={{ mt: 1 }}><b>Default limits:</b> 30 steps, 15 minutes, Rs 100, 500 records</Typography>
-        </Paper>
-      )}
-
-      <Stack direction="row" sx={{ justifyContent: "space-between", mt: 3 }}>
-        <Button onClick={() => { setStep((s) => Math.max(0, s - 1)); }} disabled={step === 0}>Back</Button>
-        {step < 2 ? (
+        </Stack>
+        <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
           <Button
             variant="contained"
-            onClick={() => { setStep((s) => s + 1); }}
-            disabled={(step === 0 && templateId === null) || (step === 1 && goal.trim() === "")}
+            disabled={busy}
+            startIcon={<Icon icon="material-symbols:auto-awesome-outline-rounded" width={16} />}
+            onClick={() => void makeDraft()}
           >
-            Next
+            Draft the agent
           </Button>
-        ) : (
-          <Button variant="contained" disabled={busy} onClick={() => void create()}>Save as draft</Button>
-        )}
-      </Stack>
-    </Box>
+        </Stack>
+      </RefCard>
+
+      {draft !== null && (
+        <RefCard sx={{ gap: "14px" }}>
+          <Stack direction="row" sx={{ alignItems: "center" }}>
+            <Typography component="h3" sx={{ flex: 1, fontSize: 16, fontWeight: 600 }}>Draft</Typography>
+            <Bdg>Not saved yet</Bdg>
+          </Stack>
+          <Fld label="Name" htmlFor="agn">
+            <TextField id="agn" size="small" value={name} onChange={(e) => { setName(e.target.value); }} />
+          </Fld>
+          <Stack sx={{ gap: 1 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Plan</Typography>
+            {steps.map((st, i) => (
+              <Stack key={draft.plan[i]?.title ?? String(i)} direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                <Typography sx={{ fontSize: 12, color: "text.secondary", width: 18 }}>{i + 1}</Typography>
+                <TextField
+                  size="small"
+                  fullWidth
+                  value={st}
+                  slotProps={{ htmlInput: { "aria-label": `Step ${String(i + 1)}` } }}
+                  onChange={(e) => { setSteps((s) => s.map((x, j) => (j === i ? e.target.value : x))); }}
+                />
+                <KindBdg kind={draft.plan[i]?.kind ?? "think"} icon={false} />
+              </Stack>
+            ))}
+          </Stack>
+          <Box sx={{ display: "grid", gap: "16px", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" } }}>
+            <Fld label="Autonomy level" htmlFor="agnl">
+              <TextField id="agnl" select size="small" value={level} onChange={(e) => { setLevel(Number(e.target.value) as 1 | 2 | 3); }}>
+                <MenuItem value={1}>Level 1 · {levelName(1)}</MenuItem>
+                <MenuItem value={2}>Level 2 · {levelName(2)}</MenuItem>
+                <MenuItem value={3}>Level 3 · {levelName(3)} (needs IT approval)</MenuItem>
+              </TextField>
+            </Fld>
+            <Fld label="Runs" htmlFor="agnt">
+              <TextField id="agnt" select size="small" value={trigger} onChange={(e) => { setTrigger(e.target.value); }}>
+                {draft.triggerOptions.map((o) => (
+                  <MenuItem key={o} value={o}>{o}</MenuItem>
+                ))}
+              </TextField>
+            </Fld>
+          </Box>
+          <Callout icon="material-symbols:shield-outline-rounded">{draft.summary}</Callout>
+          <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end" }}>
+            <Button variant="outlined" disabled={busy} onClick={() => void save(false)}>Save as draft</Button>
+            <Button
+              variant="contained"
+              disabled={busy}
+              startIcon={<Icon icon="material-symbols:play-arrow-outline-rounded" width={16} />}
+              onClick={() => void save(true)}
+            >
+              Save and test on sample data
+            </Button>
+          </Stack>
+        </RefCard>
+      )}
+    </PageShell>
   );
 };
 

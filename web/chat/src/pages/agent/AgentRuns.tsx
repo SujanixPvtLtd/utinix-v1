@@ -1,60 +1,42 @@
 import { useNavigate } from "react-router";
-import Paper from "@mui/material/Paper";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
-import StatusChip from "components/common/StatusChip";
-import { runLabel, runTone } from "components/sections/agents/runStatus";
+import Box from "@mui/material/Box";
+import { Bdg } from "components/sections/assistants/ui";
+import { RunPill, tableSx } from "components/sections/agents/refUi";
 import { paths } from "routes/paths";
 import type { RunSummary } from "services/api/agents";
 
 const AgentRuns = ({ runs }: { runs: RunSummary[] }): JSX.Element => {
   const navigate = useNavigate();
   return (
-  <Paper elevation={0} sx={{ borderRadius: 3, border: "1px solid var(--color-line)", overflow: "hidden" }}>
-    <Table size="small">
-      <TableHead>
-        <TableRow>
-          <TableCell>Run</TableCell>
-          <TableCell>Started</TableCell>
-          <TableCell>By</TableCell>
-          <TableCell>Cost</TableCell>
-          <TableCell>Status</TableCell>
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {runs.map((r) => (
-          <TableRow
-            key={r.id}
-            hover
-            onClick={() => {
-              void navigate(paths.run(r.id));
-            }}
-            sx={{ cursor: "pointer", textDecoration: "none" }}
-          >
-            <TableCell>
-              {r.id.toUpperCase()} {r.test && <StatusChip tone="neutral" label="Test" />}
-            </TableCell>
-            <TableCell>{r.startedAt}</TableCell>
-            <TableCell>{r.by}</TableCell>
-            <TableCell>Rs {r.costINR}</TableCell>
-            <TableCell>
-              <StatusChip tone={runTone(r.status)} label={runLabel(r.status)} />
-            </TableCell>
-          </TableRow>
-        ))}
-        {runs.length === 0 && (
-          <TableRow>
-            <TableCell colSpan={5} sx={{ color: "text.secondary" }}>
-              No runs yet. Try a test run on sample data.
-            </TableCell>
-          </TableRow>
-        )}
-      </TableBody>
-    </Table>
-  </Paper>
+    <Box sx={tableSx}>
+      <table>
+        <thead>
+          <tr>
+            {[["Run", "22%"], ["Started", "22%"], ["By", "20%"], ["Cost", "18%"], ["Status", "18%"]].map(([h, w]) => (
+              <th key={h} scope="col" style={{ width: w }}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((r) => (
+            <tr key={r.id} className="click" onClick={() => void navigate(paths.run(r.id))}>
+              <th scope="row">
+                {r.id.toUpperCase()} {r.test && <Bdg>Test</Bdg>}
+              </th>
+              <td style={{ fontSize: 13 }}>{r.startedAt}</td>
+              <td style={{ fontSize: 13 }}>{r.by}</td>
+              <td style={{ fontSize: 13 }}>₹ {r.costINR}</td>
+              <td><RunPill status={r.status} /></td>
+            </tr>
+          ))}
+          {runs.length === 0 && (
+            <tr>
+              <td colSpan={5} style={{ color: "var(--color-text2)" }}>No runs yet. Try a test run on sample data.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </Box>
   );
 };
 

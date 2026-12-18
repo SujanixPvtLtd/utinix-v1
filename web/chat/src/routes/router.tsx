@@ -91,7 +91,7 @@ export const router = createBrowserRouter([
               ],
             },
 
-            { path: "agents", element: <Navigate to="/agents/gallery" replace /> },
+            { path: "agents", element: <AgentsPage /> },
             { path: "agents/new", element: <AgentNewPage /> },
             { path: "agents/:view", element: <AgentsPage /> },
             {

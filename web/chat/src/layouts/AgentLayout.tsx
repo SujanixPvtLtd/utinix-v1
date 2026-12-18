@@ -1,4 +1,4 @@
-import { useState, type ElementType } from "react";
+import { useState } from "react";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
@@ -8,11 +8,10 @@ import { Icon } from "@iconify/react";
 import { useSnackbar } from "notistack";
 import useSWR, { useSWRConfig } from "swr";
 import { paths } from "routes/paths";
-import StatusChip from "components/common/StatusChip";
+import { AgentIcon } from "components/sections/agents/refUi";
+import { Bdg, PageShell } from "components/sections/assistants/ui";
 import AgentLevelChip from "components/sections/agents/AgentLevelChip";
-import { pauseAgent, resumeAgent, runNow, testRun, type AgentDetail } from "services/api/agents";
-
-const NavLinkEl = NavLink as unknown as ElementType;
+import { runNow, testRun, type AgentDetail } from "services/api/agents";
 
 const tabs = [
   { key: "overview", name: "Overview", to: paths.agentOverview },
@@ -25,7 +24,8 @@ const AgentLayout = (): React.ReactElement => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const { mutate: globalMutate } = useSWRConfig();
-  const { data, mutate } = useSWR<AgentDetail>(id ? `/agents/${id}` : null);
+  const { data } = useSWR<AgentDetail>(id ? `/agents/${id}` : null);
+  const { data: runs } = useSWR<{ items: unknown[] }>(id ? `/runs?agentId=${id}` : null);
   const [busy, setBusy] = useState(false);
 
   const go = async (fn: () => Promise<{ id: string }>, msg?: string): Promise<void> => {
@@ -42,70 +42,57 @@ const AgentLayout = (): React.ReactElement => {
     }
   };
 
-  const toggle = async (): Promise<void> => {
-    if (data === undefined) return;
-    try {
-      if (data.on) await pauseAgent(id);
-      else await resumeAgent(id);
-      await mutate();
-      void globalMutate("/agents");
-      enqueueSnackbar(data.on ? `${data.name} paused` : `${data.name} turned on`, { variant: "success" });
-    } catch {
-      enqueueSnackbar("That did not work", { variant: "error" });
-    }
-  };
+  const runCount = runs?.items.length ?? 0;
 
   return (
-    <Box sx={{ px: { xs: 2, md: 4 }, py: 3, maxWidth: 1280, mx: "auto", width: "100%" }}>
-      <Button
-        component={NavLinkEl}
-        to={paths.agents()}
-        size="small"
-        startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
-        sx={{ textTransform: "none", color: "text.secondary", mb: 1 }}
-      >
-        Agents
-      </Button>
-      <Stack
-        direction={{ xs: "column", md: "row" }}
-        spacing={2}
-        sx={{ alignItems: { md: "flex-start" }, justifyContent: "space-between", mb: 2 }}
-      >
-        <Box>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
-            {data !== undefined && <AgentLevelChip level={data.level} />}
+    <PageShell>
+      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 2, flexWrap: "wrap" }}>
+        <Stack direction="row" spacing={1.75} sx={{ alignItems: "flex-start" }}>
+          <AgentIcon size={52} />
+          <Box>
+            <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+              {data !== undefined && <AgentLevelChip level={data.level} />}
+              {data !== undefined && (
+                <Bdg tone={data.on ? "ok" : "neutral"}>{data.on ? "On" : data.status === "draft" ? "Draft" : "Paused"}</Bdg>
+              )}
+              {data !== undefined && <Bdg>{data.dept}</Bdg>}
+            </Stack>
+            <Typography component="h1" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.25, mt: 0.75 }}>
+              {data?.name ?? "Agent"}
+            </Typography>
             {data !== undefined && (
-              <StatusChip
-                tone={data.status === "active" ? "ok" : data.status === "draft" ? "draft" : "warn"}
-                label={data.status === "active" ? "On" : data.status === "draft" ? "Draft" : "Paused"}
-              />
+              <Typography sx={{ mt: 0.75, color: "text.secondary", fontSize: 14, display: "flex", alignItems: "center", gap: 0.5 }}>
+                <Icon icon="material-symbols:schedule-outline-rounded" width={14} /> {data.trigger}
+              </Typography>
             )}
-            {data !== undefined && <StatusChip tone="neutral" label={data.dept} />}
-          </Stack>
-          <Typography variant="h4" sx={{ fontWeight: 700 }}>
-            {data?.name ?? "Agent"}
-          </Typography>
-          {data !== undefined && <Typography sx={{ color: "text.secondary" }}>{data.trigger}</Typography>}
-        </Box>
+          </Box>
+        </Stack>
         <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-          {data !== undefined && data.status !== "draft" && (
-            <Button variant="outlined" onClick={() => void toggle()}>
-              {data.on ? "Pause" : "Resume"}
-            </Button>
-          )}
-          <Button variant="outlined" disabled={busy} onClick={() => void go(() => testRun(id), "Test run on sample data, nothing is changed")}>
+          <Button
+            variant="outlined"
+            disabled={busy}
+            startIcon={<Icon icon="material-symbols:play-arrow-outline-rounded" width={16} />}
+            onClick={() => void go(() => testRun(id), "Test run on sample data, nothing is changed")}
+          >
             Test on sample data
           </Button>
-          <Button variant="contained" disabled={busy || data?.status === "draft"} onClick={() => void go(() => runNow(id))}>
+          <Button
+            variant="contained"
+            disabled={busy || data?.status === "draft"}
+            title={data?.status === "draft" ? "Run a test first" : undefined}
+            startIcon={<Icon icon="material-symbols:play-arrow-outline-rounded" width={16} />}
+            onClick={() => void go(() => runNow(id))}
+          >
             Run now
           </Button>
         </Stack>
-      </Stack>
+      </Box>
 
       <Stack
+        component="nav"
+        aria-label="Agent sections"
         direction="row"
-        spacing={3}
-        sx={{ borderBottom: "1px solid", borderColor: "divider", overflowX: "auto" }}
+        sx={{ gap: "24px", borderBottom: "1px solid var(--color-line)", overflowX: "auto" }}
       >
         {tabs.map((t) => (
           <Box
@@ -113,28 +100,26 @@ const AgentLayout = (): React.ReactElement => {
             component={NavLink}
             to={t.to(id)}
             sx={{
-              pb: 1.5,
+              pb: "12px",
               fontSize: 15,
               color: "text.secondary",
               borderBottom: "2px solid transparent",
               textDecoration: "none",
               whiteSpace: "nowrap",
-              "&.active": {
-                color: "primary.main",
-                fontWeight: 600,
-                borderBottomColor: "primary.main",
-              },
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.75,
+              "&.active": { color: "primary.main", fontWeight: 600, borderBottomColor: "primary.main" },
             }}
           >
             {t.name}
+            {t.key === "runs" && <Bdg>{runCount}</Bdg>}
           </Box>
         ))}
       </Stack>
 
-      <Box sx={{ pt: 3 }}>
-        <Outlet />
-      </Box>
-    </Box>
+      <Outlet />
+    </PageShell>
   );
 };
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link as RouterLink, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import useSWR, { useSWRConfig } from "swr";
 import { useSnackbar } from "notistack";
 import Alert from "@mui/material/Alert";
@@ -10,17 +10,14 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
 import DialogTitle from "@mui/material/DialogTitle";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
-import PageHeader from "components/common/PageHeader";
-import StatusChip from "components/common/StatusChip";
-import CapacityBar from "components/common/CapacityBar";
 import RunStepRow from "components/sections/agents/RunStepRow";
 import ApproveStepInline from "components/sections/agents/ApproveStepInline";
 import AgentLevelChip from "components/sections/agents/AgentLevelChip";
-import { runLabel, runTone } from "components/sections/agents/runStatus";
+import { AgentIcon, Bar, RunPill } from "components/sections/agents/refUi";
+import { Bdg, Callout, PageShell, RefCard } from "components/sections/assistants/ui";
 import { paths } from "routes/paths";
 import { approveStep, runNow, skipStep, stopRun, type RunDetail } from "services/api/agents";
 
@@ -69,70 +66,68 @@ const RunDetailPage = (): JSX.Element => {
   };
 
   return (
-    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto" }}>
-      <Button
-        component={RouterLink}
-        to={data === undefined ? paths.agents("runs") : paths.agent(data.agentId)}
-        size="small"
-        startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
-        sx={{ textTransform: "none", color: "text.secondary", mb: 1 }}
-      >
-        {data?.agentName ?? "Agents"}
-      </Button>
+    <PageShell>
       {error !== undefined && <Alert severity="error">This run could not be loaded.</Alert>}
-      <PageHeader
-        title={data?.agentName ?? "Agent run"}
-        description={
-          data === undefined ? undefined : `Run ${data.id.toUpperCase()}, started ${data.startedAt} by ${data.by}. Runs as Priya Sen.`
-        }
-        actions={
-          data === undefined ? undefined : (
-            <>
-              <StatusChip tone={runTone(data.status)} label={runLabel(data.status)} />
-              <AgentLevelChip level={data.level} />
-              {data.test && <StatusChip tone="neutral" label="Test run, sample data" />}
-              {active ? (
-                <Button
-                  color="error"
-                  startIcon={<Icon icon="material-symbols:stop-circle-outline-rounded" width={18} />}
-                  onClick={() => { setConfirmStop(true); }}
-                >
-                  Stop the run
-                </Button>
-              ) : (
-                <Button
-                  startIcon={<Icon icon="material-symbols:replay-rounded" width={18} />}
-                  onClick={() => void runAgain()}
-                >
-                  Run again
-                </Button>
-              )}
-            </>
-          )
-        }
-      />
+      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 2, flexWrap: "wrap" }}>
+        <Stack direction="row" spacing={1.75} sx={{ alignItems: "flex-start" }}>
+          <AgentIcon size={52} />
+          <Box>
+            {data !== undefined && (
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                <RunPill status={data.status} />
+                <AgentLevelChip level={data.level} />
+                {data.test && <Bdg>Test run · sample data</Bdg>}
+              </Stack>
+            )}
+            <Typography component="h1" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.25, mt: 0.75 }}>
+              {data?.agentName ?? "Agent run"}
+            </Typography>
+            {data !== undefined && (
+              <Typography sx={{ mt: 0.75, color: "text.secondary", fontSize: 14 }}>
+                Run {data.id.toUpperCase()} · started {data.startedAt} by {data.by} · runs as Priya Sen
+              </Typography>
+            )}
+          </Box>
+        </Stack>
+        {data !== undefined &&
+          (active ? (
+            <Button
+              variant="outlined"
+              color="inherit"
+              sx={{ color: "var(--color-err-t)" }}
+              startIcon={<Icon icon="material-symbols:stop-outline-rounded" width={16} />}
+              onClick={() => { setConfirmStop(true); }}
+            >
+              Stop the run
+            </Button>
+          ) : (
+            <Button variant="outlined" startIcon={<Icon icon="material-symbols:replay-rounded" width={16} />} onClick={() => void runAgain()}>
+              Run again
+            </Button>
+          ))}
+      </Box>
 
-      {data?.note !== undefined && <Alert severity="info" sx={{ mb: 2 }}>{data.note}</Alert>}
+      {data?.note !== undefined && <Callout>{data.note}</Callout>}
 
       {data !== undefined && (
-        <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "2fr 1fr" }, alignItems: "start" }}>
-          <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-            <Stack direction="row" spacing={2} sx={{ alignItems: "center", mb: 1 }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1 }}>Plan</Typography>
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
+        <Box sx={{ display: "flex", gap: "24px", alignItems: "flex-start", flexWrap: "wrap" }}>
+          <RefCard sx={{ flex: "999 1 520px", minWidth: 0, gap: 0 }}>
+            <Stack direction="row" sx={{ alignItems: "center" }}>
+              <Typography component="h3" sx={{ flex: 1, fontSize: 16, fontWeight: 600 }}>Plan</Typography>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
                 {data.plan.filter((s) => s.state === "done").length} of {data.plan.length} steps
               </Typography>
             </Stack>
-            {data.plan.map((s, i) => (
-              <Box key={i} sx={{ borderBottom: "1px solid var(--color-line)" }}>
-                <RunStepRow step={s} />
-                {data.waitingStep?.index === i && (
-                  <Box sx={{ ml: 4, mb: 2 }}>
+            <Box component="ol" sx={{ listStyle: "none", m: 0, p: 0 }}>
+              {data.plan.map((s, i) => (
+                <RunStepRow key={s.title} step={s} n={i + 1}>
+                  {data.waitingStep?.index === i && (
                     <ApproveStepInline
                       title={data.waitingStep.title}
                       fields={data.waitingStep.fields}
                       approvers={data.waitingStep.approvers}
                       requireSecond={data.waitingStep.requireSecondApprover}
+                      onStop={() => { setConfirmStop(true); }}
                       onApprove={async (overrides, second) => {
                         try {
                           await approveStep(id, i, {
@@ -155,57 +150,63 @@ const RunDetailPage = (): JSX.Element => {
                         }
                       }}
                     />
-                  </Box>
-                )}
-              </Box>
-            ))}
-          </Paper>
+                  )}
+                </RunStepRow>
+              ))}
+            </Box>
+          </RefCard>
 
-          <Stack spacing={2}>
-            <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Limits</Typography>
-              <Stack spacing={1.5}>
-                <CapacityBar label="Steps" usedPct={pct(...data.limits.steps)} detailText={`${String(data.limits.steps[0])} of ${String(data.limits.steps[1])}`} />
-                <CapacityBar label="Time" usedPct={pct(...data.limits.minutes)} detailText={`${String(data.limits.minutes[0])} of ${String(data.limits.minutes[1])} min`} />
-                <CapacityBar label="Cost" usedPct={pct(...data.limits.costINR)} detailText={`Rs ${String(data.limits.costINR[0])} of Rs ${String(data.limits.costINR[1])}`} />
-              </Stack>
-              <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 1 }}>
-                The run stops if any limit is reached.
-              </Typography>
-            </Paper>
+          <Stack sx={{ flex: "1 1 320px", minWidth: 0, gap: "16px" }}>
+            <RefCard outlined={false} sx={{ gap: "10px" }}>
+              <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>Limits</Typography>
+              {(
+                [
+                  ["Steps", data.limits.steps, "", ""],
+                  ["Time", data.limits.minutes, "", " min"],
+                  ["Cost", data.limits.costINR, "₹ ", ""],
+                ] as const
+              ).map(([label, [used, max], pre, post]) => (
+                <Stack key={label} sx={{ gap: "4px" }}>
+                  <Stack direction="row" sx={{ fontSize: 12 }}>
+                    <Box sx={{ flex: 1, color: "text.secondary" }}>{label}</Box>
+                    <b>{pre}{used}{post} of {pre}{max}{post}</b>
+                  </Stack>
+                  <Bar pct={pct(used, max)} />
+                </Stack>
+              ))}
+              <Typography sx={{ fontSize: 12, color: "var(--color-text3)" }}>The run stops if any limit is reached.</Typography>
+            </RefCard>
 
             {data.outputs.length > 0 && (
-              <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Results</Typography>
-                <Stack spacing={1}>
-                  {data.outputs.map((o, i) => (
-                    <Stack key={i} direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                      <Icon icon="material-symbols:description-outline-rounded" width={18} />
-                      <Stack sx={{ flex: 1 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{o.filename}</Typography>
-                        <Typography variant="caption" sx={{ color: "text.secondary" }}>{o.detail}</Typography>
-                      </Stack>
-                    </Stack>
-                  ))}
-                </Stack>
-              </Paper>
-            )}
-
-            <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>Checks on this run</Typography>
-              <Stack spacing={0.75}>
-                {data.checks.map((c, i) => (
-                  <Stack key={i} direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                    <Icon
-                      icon={c.ok ? "material-symbols:check-circle-rounded" : "material-symbols:error-rounded"}
-                      width={18}
-                      color={c.ok ? "var(--color-ok-t)" : "var(--color-err-t)"}
-                    />
-                    <Typography variant="body2"><b>{c.label}</b> <Box component="span" sx={{ color: "text.secondary" }}>{c.detail}</Box></Typography>
+              <RefCard outlined={false}>
+                <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>Results</Typography>
+                {data.outputs.map((o) => (
+                  <Stack key={o.filename} direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                    <Box sx={{ width: 34, height: 34, borderRadius: "10px", bgcolor: "var(--color-primary-l)", color: "var(--color-primary-t)", fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}>
+                      {o.type}
+                    </Box>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{o.filename}</Typography>
+                      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>{o.detail}</Typography>
+                    </Box>
                   </Stack>
                 ))}
-              </Stack>
-            </Paper>
+              </RefCard>
+            )}
+
+            <RefCard outlined={false}>
+              <Typography component="h3" sx={{ fontSize: 16, fontWeight: 600 }}>Checks on this run</Typography>
+              {data.checks.map((c) => (
+                <Stack key={c.label} direction="row" spacing={1} sx={{ alignItems: "center", fontSize: 13 }}>
+                  <Box sx={{ color: c.ok ? "var(--color-ok-t)" : "var(--color-err-t)", display: "flex" }}>
+                    <Icon icon={c.ok ? "material-symbols:check-rounded" : "material-symbols:error-outline-rounded"} width={18} />
+                  </Box>
+                  <Box sx={{ flex: 1 }}>
+                    <b>{c.label}</b> <Box component="span" sx={{ color: "text.secondary" }}>{c.detail}</Box>
+                  </Box>
+                </Stack>
+              ))}
+            </RefCard>
           </Stack>
         </Box>
       )}
@@ -222,7 +223,7 @@ const RunDetailPage = (): JSX.Element => {
           <Button color="error" variant="contained" onClick={() => void doStop()}>Stop the run</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </PageShell>
   );
 };
 

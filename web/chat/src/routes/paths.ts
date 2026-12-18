@@ -29,7 +29,7 @@ export const paths = {
   assistantAccess: (id: string): string => `/assistant/${id}/access`,
   assistantHistory: (id: string): string => `/assistant/${id}/history`,
   // agents
-  agents: (view = "gallery"): string => `/agents/${view}`,
+  agents: (view?: string): string => (view === undefined ? "/agents" : `/agents/${view}`),
   agentNew: "/agents/new",
   agent: (id: string, tab = "overview"): string => `/agent/${id}/${tab}`,
   agentOverview: (id: string): string => `/agent/${id}/overview`,
