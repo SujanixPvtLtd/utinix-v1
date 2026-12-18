@@ -3,8 +3,6 @@ import { useNavigate } from "react-router";
 import useSWR from "swr";
 import Box from "@mui/material/Box";
 import Dialog from "@mui/material/Dialog";
-import InputAdornment from "@mui/material/InputAdornment";
-import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import { useDebouncedValue } from "hooks/useDebouncedValue";
@@ -117,43 +115,41 @@ const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () => void 
     <Dialog
       open={open}
       onClose={close}
-      fullWidth
-      maxWidth="sm"
-      slotProps={{ paper: { sx: { alignSelf: "flex-start", mt: "12vh", borderRadius: 3 } } }}
-      aria-label="Search"
+      slotProps={{
+        backdrop: { sx: { bgcolor: "var(--scrim)" } },
+        container: { sx: { alignItems: "flex-start", pt: "9vh", px: 2, pb: 2 } },
+        paper: {
+          "aria-label": "Search",
+          sx: { width: 640, maxWidth: "100%", m: 0, borderRadius: "16px", bgcolor: "var(--color-surface)", backgroundImage: "none", boxShadow: "var(--shadow-4)", overflow: "hidden" },
+        },
+      }}
     >
-      <TextField
-        variant="outlined"
-        autoFocus
-        placeholder="Search chats, projects, artifacts or type a command"
-        value={q}
-        onChange={(e) => {
-          setQ(e.target.value);
-          setSel(0);
-        }}
-        onKeyDown={onKeyDown}
-        slotProps={{
-          htmlInput: { "aria-label": "Search", role: "combobox", "aria-expanded": true, "aria-controls": "cmd-list" },
-          input: {
-            startAdornment: (
-              <InputAdornment position="start">
-                <Icon icon="material-symbols:search-rounded" width={20} />
-              </InputAdornment>
-            ),
-            endAdornment: (
-              <InputAdornment position="end">
-                <Box component="kbd" sx={{ fontFamily: "ui-monospace, monospace", fontSize: 11, px: 0.75, borderRadius: 1, border: "1px solid var(--color-line2)" }}>
-                  Esc
-                </Box>
-              </InputAdornment>
-            ),
-          },
-        }}
-        sx={{ p: 2, pb: 1 }}
-      />
-      <Box id="cmd-list" ref={listRef} role="listbox" sx={{ maxHeight: 400, overflowY: "auto", pb: 1 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: "10px", p: "14px 18px", borderBottom: "1px solid var(--color-line)" }}>
+        <Icon icon="material-symbols:search-rounded" width={20} />
+        <Box
+          component="input"
+          autoFocus
+          autoComplete="off"
+          placeholder="Search chats, projects, artifacts or type a command"
+          value={q}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+            setQ(e.target.value);
+            setSel(0);
+          }}
+          onKeyDown={onKeyDown}
+          aria-label="Search"
+          role="combobox"
+          aria-expanded
+          aria-controls="cmd-list"
+          sx={{ flex: 1, border: 0, outline: "none", bgcolor: "transparent", font: "inherit", fontSize: 16, color: "var(--color-text)" }}
+        />
+        <Box component="kbd" sx={{ fontFamily: "inherit", fontSize: 11.5, px: "6px", py: "1px", borderRadius: "5px", border: "1px solid var(--color-line2)", bgcolor: "var(--color-bg)", color: "var(--color-text2)" }}>
+          Esc
+        </Box>
+      </Box>
+      <Box id="cmd-list" ref={listRef} role="listbox" sx={{ maxHeight: "56vh", overflowY: "auto", p: "6px" }}>
         {entries.length === 0 && (
-          <Typography variant="body2" sx={{ color: "text.secondary", px: 3, py: 2 }}>
+          <Typography sx={{ fontSize: 13, color: "var(--color-text2)", p: "16px 10px" }}>
             No matches. Press Enter to start a new chat.
           </Typography>
         )}
@@ -163,7 +159,7 @@ const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () => void 
           return (
             <Box key={`${e.group}|${e.title}|${String(i)}`}>
               {header && (
-                <Typography sx={{ px: 3, pt: 1, pb: 0.5, fontSize: 11.5, fontWeight: 600, color: "var(--color-text3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                <Typography sx={{ p: "6px 10px 2px", fontSize: 11, fontWeight: 600, color: "var(--color-text3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                   {e.group}
                 </Typography>
               )}
@@ -177,17 +173,15 @@ const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () => void 
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 1.5,
-                  mx: 1,
-                  px: 2,
-                  py: 1,
-                  borderRadius: 2,
+                  gap: "10px",
+                  p: "8px 10px",
+                  borderRadius: "8px",
                   cursor: "pointer",
-                  bgcolor: i === sel ? "var(--color-primary-l)" : "transparent",
-                  color: i === sel ? "var(--color-primary-t)" : "var(--color-text)",
+                  bgcolor: i === sel ? "var(--color-bg2)" : "transparent",
+                  color: "var(--color-text)",
                 }}
               >
-                <Icon icon={e.icon} width={18} />
+                <Icon icon={e.icon} width={16} />
                 <Box sx={{ minWidth: 0, flex: 1, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {e.title}
                   {e.subtitle !== undefined && (
@@ -197,6 +191,7 @@ const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () => void 
                     </Box>
                   )}
                 </Box>
+                {i === sel && <Icon icon="material-symbols:chevron-right-rounded" width={14} />}
               </Box>
             </Box>
           );

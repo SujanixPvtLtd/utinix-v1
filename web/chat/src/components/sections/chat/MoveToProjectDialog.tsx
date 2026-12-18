@@ -1,8 +1,9 @@
-import { Button, InputAdornment, List, ListItemButton, ListItemText, TextField } from "@mui/material";
-import { Icon } from "@iconify/react";
+import { Box, Button, Radio } from "@mui/material";
 import { useState } from "react";
 import useSWR from "swr";
 import Dialog from "components/common/Dialog";
+import { dialogListSx, dialogRowSx } from "components/common/dialogStyles";
+import { colorToFg } from "components/sections/projects/ProjectCard";
 import type { ProjectPage } from "services/api/types";
 
 interface Props {
@@ -11,62 +12,51 @@ interface Props {
   onPick: (projectId: string | null) => void;
 }
 
+const NONE = "";
+
 const MoveToProjectDialog = ({ open, onClose, onPick }: Props): JSX.Element => {
   const { data } = useSWR<ProjectPage>(open ? "/projects?tab=mine" : null);
-  const [q, setQ] = useState("");
-  const items = (data?.items ?? []).filter((p) => p.name.toLowerCase().includes(q.toLowerCase()));
+  const [pick, setPick] = useState<string | null>(null);
+  const close = (): void => {
+    setPick(null);
+    onClose();
+  };
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="Move to project"
       actions={
-        <Button
-          onClick={() => {
-            onPick(null);
-            onClose();
-          }}
-        >
-          Remove from project
-        </Button>
-      }
-    >
-      <TextField
-        variant="outlined"
-        autoFocus
-        fullWidth
-        size="small"
-        value={q}
-        onChange={(e) => { setQ(e.target.value); }}
-        placeholder="Find a project"
-        slotProps={{
-          input: {
-            startAdornment: (
-              <InputAdornment position="start">
-                <Icon icon="material-symbols:search-rounded" width={18} />
-              </InputAdornment>
-            ),
-          },
-        }}
-        sx={{ mb: 1 }}
-      />
-      <List dense sx={{ maxHeight: 360, overflowY: "auto" }}>
-        {items.map((p) => (
-          <ListItemButton
-            key={p.id}
+        <>
+          <Button onClick={close}>Cancel</Button>
+          <Button
+            variant="contained"
+            disabled={pick === null}
             onClick={() => {
-              onPick(p.id);
-              onClose();
+              if (pick === null) return;
+              onPick(pick === NONE ? null : pick);
+              close();
             }}
           >
-            <ListItemText
-              primary={p.name}
-              secondary={p.desc}
-              slotProps={{ primary: { fontWeight: 500, fontSize: 14 } }}
-            />
-          </ListItemButton>
+            Move
+          </Button>
+        </>
+      }
+    >
+      <Box role="radiogroup" aria-label="Project" sx={{ ...dialogListSx, maxHeight: 420 }}>
+        {(data?.items ?? []).map((p) => (
+          <Box component="label" key={p.id} sx={dialogRowSx}>
+            <Radio size="small" name="move-project" checked={pick === p.id} onChange={() => { setPick(p.id); }} />
+            <Box sx={{ width: 8, height: 8, borderRadius: "50%", flex: "none", bgcolor: colorToFg[p.color] }} />
+            <Box sx={{ flex: 1, minWidth: 0 }}>{p.name}</Box>
+            <Box sx={{ fontSize: 12, color: "var(--color-text2)" }}>{`${String(p.filesCount ?? 0)} files`}</Box>
+          </Box>
         ))}
-      </List>
+        <Box component="label" sx={dialogRowSx}>
+          <Radio size="small" name="move-project" checked={pick === NONE} onChange={() => { setPick(NONE); }} />
+          <Box sx={{ flex: 1, color: "var(--color-text2)" }}>No project</Box>
+        </Box>
+      </Box>
     </Dialog>
   );
 };

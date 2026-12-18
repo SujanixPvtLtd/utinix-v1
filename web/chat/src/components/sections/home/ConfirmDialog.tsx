@@ -32,9 +32,7 @@ const ConfirmDialog = ({ open, title, text, confirmLabel, danger = true, onClose
       </>
     }
   >
-    <Typography variant="body2" color="text.secondary">
-      {text}
-    </Typography>
+    <Typography sx={{ fontSize: 15, color: "var(--color-text2)" }}>{text}</Typography>
   </Dialog>
 );
 

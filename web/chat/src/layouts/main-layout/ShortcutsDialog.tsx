@@ -1,9 +1,6 @@
+import { Fragment } from "react";
 import Box from "@mui/material/Box";
-import Dialog from "@mui/material/Dialog";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
+import Dialog from "components/common/Dialog";
 
 const rows: Array<[string, string[]]> = [
   ["Search or jump to", ["Ctrl K", "/"]],
@@ -14,17 +11,21 @@ const rows: Array<[string, string[]]> = [
   ["Close dialog or panel", ["Esc"]],
 ];
 
+const cellSx = { p: "11px 14px", borderBottom: "1px solid var(--color-line)", textAlign: "left", verticalAlign: "middle" } as const;
+
+/** Mockup `kbd` (app.css): 11.5 px, 1 px 6 px padding, 5 px radius. */
 const Kbd = ({ children }: { children: string }): JSX.Element => (
   <Box
     component="kbd"
     sx={{
-      fontFamily: "ui-monospace, monospace",
-      fontSize: 11,
-      px: 0.75,
-      py: 0.25,
-      borderRadius: 1,
+      fontFamily: "inherit",
+      fontSize: 11.5,
+      px: "6px",
+      py: "1px",
+      borderRadius: "5px",
       border: "1px solid var(--color-line2)",
       bgcolor: "var(--color-bg)",
+      color: "var(--color-text2)",
     }}
   >
     {children}
@@ -32,29 +33,27 @@ const Kbd = ({ children }: { children: string }): JSX.Element => (
 );
 
 const ShortcutsDialog = ({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element => (
-  <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
-    <DialogTitle>Keyboard shortcuts</DialogTitle>
-    <DialogContent>
-      <Stack divider={<Box sx={{ borderBottom: "1px solid var(--color-line)" }} />}>
+  <Dialog open={open} onClose={onClose} title="Keyboard shortcuts">
+    <Box
+      component="table"
+      sx={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: 14, "& tr:last-of-type td": { borderBottom: 0 } }}
+    >
+      <tbody>
         {rows.map(([label, keys]) => (
-          <Stack key={label} direction="row" sx={{ py: 1, alignItems: "center", justifyContent: "space-between" }}>
-            <Typography variant="body2">{label}</Typography>
-            <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+          <tr key={label}>
+            <Box component="td" sx={cellSx}>{label}</Box>
+            <Box component="td" sx={{ ...cellSx, textAlign: "right" }}>
               {keys.map((k, i) => (
-                <Stack key={k} direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-                  {i > 0 && (
-                    <Typography variant="caption" color="text.secondary">
-                      or
-                    </Typography>
-                  )}
+                <Fragment key={k}>
+                  {i > 0 && " or "}
                   <Kbd>{k}</Kbd>
-                </Stack>
+                </Fragment>
               ))}
-            </Stack>
-          </Stack>
+            </Box>
+          </tr>
         ))}
-      </Stack>
-    </DialogContent>
+      </tbody>
+    </Box>
   </Dialog>
 );
 
