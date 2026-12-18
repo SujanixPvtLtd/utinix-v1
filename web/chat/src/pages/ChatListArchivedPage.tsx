@@ -1,25 +1,23 @@
 import { Icon } from "@iconify/react";
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  Chip,
-  MenuItem,
-  Select,
-  Stack,
-  Tab,
-  Tabs,
-  TextField,
-  InputAdornment,
-  Typography,
-} from "@mui/material";
+import { Box, Button, MenuItem, Select, Stack, Typography } from "@mui/material";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import useSWR from "swr";
 import ThreeDotMenu from "components/common/ThreeDotMenu";
 import ConfirmDialog from "components/sections/home/ConfirmDialog";
-import { ARCHIVE_DAYS, refreshChatLists, shortDate } from "components/sections/home/chatListShared";
+import { ARCHIVE_DAYS, archivesInDays, refreshChatLists, shortDate } from "components/sections/home/chatListShared";
+import {
+  Badge,
+  Callout,
+  GroupLabel,
+  ListTabs,
+  Row,
+  RowCheck,
+  RowList,
+  SearchPill,
+  Segmented,
+} from "components/sections/chat/list/ListParts";
+import { colorToFg, colorToTone } from "components/sections/projects/ProjectCard";
 import EmptyState from "components/common/EmptyState";
 import { paths } from "routes/paths";
 import * as chatsApi from "services/api/chats";
@@ -43,6 +41,8 @@ const ChatListArchivedPage = (): JSX.Element => {
   const { data: allArchived } = useSWR<ChatPage>("/chats?tab=archived");
   const { data: active } = useSWR<ChatPage>("/chats?tab=active");
   const { data: projects } = useSWR<ProjectPage>("/projects");
+  const { data: assistants } = useSWR<{ items: Array<{ id: string; name: string; icon: string }> }>("/assistants");
+  const soonCount = (active?.items ?? []).filter((c) => archivesInDays(c.idleDays) > 0).length;
 
   const items = (data?.items ?? [])
     .filter((c) => how === "all" || (how === "auto" ? c.archived?.auto === true : c.archived?.auto !== true))
@@ -81,73 +81,76 @@ const ChatListArchivedPage = (): JSX.Element => {
     }, 1000);
   };
 
+  const kpi = (icon: string, bg: string, fg: string, value: number, label: string, to?: string): JSX.Element => (
+    <Box
+      {...(to !== undefined ? { component: Link, to } : {})}
+      sx={{ display: "flex", gap: "14px", alignItems: "center", p: "18px", borderRadius: "14px", bgcolor: "var(--color-bg2)", color: "inherit", textDecoration: "none" }}
+    >
+      <Box sx={{ width: 44, height: 44, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", flex: "none", bgcolor: bg, color: fg }}>
+        <Icon icon={icon} width={22} />
+      </Box>
+      <Box>
+        <Box sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{value}</Box>
+        <Box sx={{ fontSize: 12, color: "var(--color-text2)" }}>{label}</Box>
+      </Box>
+    </Box>
+  );
+
   return (
-    <Box sx={{ maxWidth: 960, mx: "auto", px: { xs: 2, md: 3 }, py: 4, display: "flex", flexDirection: "column", gap: 2 }}>
-      <Stack direction="row" spacing={2} sx={{ alignItems: "flex-end", flexWrap: "wrap" }} useFlexGap>
-        <Stack sx={{ flex: 1, minWidth: 220 }}>
-          <Typography variant="h4" component="h1" sx={{ fontWeight: 700 }}>
+    <Box sx={{ px: { xs: 2.5, md: 5 }, pt: { xs: 3, md: 4 }, pb: 7, maxWidth: 1280, mx: "auto", display: "flex", flexDirection: "column", gap: 3 }}>
+      <Stack direction="row" spacing={2} sx={{ alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap" }} useFlexGap>
+        <Box>
+          <Typography variant="h1" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.25 }}>
             Archived chats
           </Typography>
-          <Typography variant="body2" color="text.secondary">
+          <Typography sx={{ mt: "6px", color: "var(--color-text2)", fontSize: 15 }}>
             {total} chats · readable and searchable; restore one to continue it
           </Typography>
-        </Stack>
+        </Box>
         <Button
           variant="outlined"
           startIcon={<Icon icon="material-symbols:download-rounded" width={18} />}
           onClick={() => {
             exportCsv(allArchived?.items ?? []);
           }}
+          sx={{ height: 38, px: "14px", borderRadius: "8px", fontSize: 14, fontWeight: 500, color: "var(--color-text)", borderColor: "var(--color-line)" }}
         >
           Export all
         </Button>
       </Stack>
 
-      <Tabs value="archived" aria-label="Chat lists" sx={{ minHeight: 40, borderBottom: "1px solid var(--color-line)", "& .MuiTab-root": { minHeight: 40, textTransform: "none" } }}>
-        <Tab value="active" label={`Active (${String(active?.items.length ?? 0)})`} component={Link} to={paths.chats} />
-        <Tab value="archived" label={`Archived (${String(total)})`} component={Link} to={paths.chatsArchived} />
-      </Tabs>
+      <ListTabs
+        active="archived"
+        activeCount={active?.items.length ?? 0}
+        archivedCount={total}
+        to={{ active: paths.chats, archived: paths.chatsArchived }}
+      />
 
-      <Alert severity="info" variant="outlined">
+      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(3, minmax(0, 1fr))" } }}>
+        {kpi("material-symbols:schedule-outline-rounded", "var(--color-primary-l)", "var(--color-primary-t)", autoCount, `Archived automatically after ${String(ARCHIVE_DAYS)} days`)}
+        {kpi("material-symbols:inventory-2-outline-rounded", "var(--color-secondary-l)", "var(--color-secondary-t)", total - autoCount, "Archived by you")}
+        {kpi("material-symbols:warning-outline-rounded", "var(--color-warn-l)", "var(--color-warn-t)", soonCount, "Will be archived in the next 7 days", paths.chats)}
+      </Box>
+
+      <Callout icon="material-symbols:info-outline-rounded" top>
         <b>How archiving works.</b> When a chat has had no new messages for {ARCHIVE_DAYS} days it moves here, with its
-        files and artifacts. Nothing is deleted. {autoCount} chats were archived automatically, {total - autoCount} by you.
-        Starred chats are never archived automatically.
-      </Alert>
+        files and artifacts. Nothing is deleted: your organisation keeps archived chats for 7 years under its records
+        policy. Starred chats and chats in shared projects are never archived automatically.{" "}
+        <Link to={paths.settings("privacy")}>Archive settings</Link>
+      </Callout>
 
       <Stack direction="row" spacing={1.5} sx={{ flexWrap: "wrap", alignItems: "center" }} useFlexGap>
-        <TextField
-          variant="outlined"
-          size="small"
-          placeholder="Search archived chats"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-          }}
-          sx={{ flex: "1 1 260px" }}
-          slotProps={{
-            htmlInput: { "aria-label": "Search archived chats" },
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Icon icon="material-symbols:search-rounded" width={18} />
-                </InputAdornment>
-              ),
-            },
-          }}
-        />
-        <Tabs
+        <SearchPill value={q} onChange={setQ} placeholder="Search archived chats" label="Search archived chats" />
+        <Segmented
           value={how}
-          variant="scrollable"
-          scrollButtons={false}
-          onChange={(_, v: How) => {
-            setHow(v);
-          }}
-          sx={{ minHeight: 40, "& .MuiTab-root": { minHeight: 40, textTransform: "none" } }}
-        >
-          <Tab value="all" label="All" />
-          <Tab value="auto" label="Automatically" />
-          <Tab value="me" label="By me" />
-        </Tabs>
+          items={[
+            ["all", "All"],
+            ["auto", "Automatically"],
+            ["me", "By me"],
+          ]}
+          onChange={setHow}
+          label="Archived how"
+        />
         <Select
           size="small"
           displayEmpty
@@ -156,7 +159,7 @@ const ChatListArchivedPage = (): JSX.Element => {
             setProject(e.target.value);
           }}
           inputProps={{ "aria-label": "Project" }}
-          sx={{ minWidth: 160 }}
+          sx={{ minWidth: 160, height: 40, borderRadius: "8px", fontSize: 14, bgcolor: "var(--color-surface)" }}
         >
           <MenuItem value="">All projects</MenuItem>
           {(projects?.items ?? []).map((p) => (
@@ -168,7 +171,7 @@ const ChatListArchivedPage = (): JSX.Element => {
       </Stack>
 
       {selected.length > 0 ? (
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", p: 1.25, border: "1px solid var(--color-line)", borderRadius: 2, bgcolor: "var(--color-surface)" }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", p: "10px 14px", borderRadius: "14px", bgcolor: "var(--color-surface)", border: "1px solid var(--color-line)" }}>
           <Typography variant="body2" sx={{ fontWeight: 600, flex: 1 }}>
             {selected.length} selected
           </Typography>
@@ -191,65 +194,58 @@ const ChatListArchivedPage = (): JSX.Element => {
           icon="material-symbols:inventory-2-outline-rounded"
         />
       ) : (
-        <Stack spacing={2}>
+        <>
           {months.map((m) => (
-            <Box key={m} component="section">
-              <Typography variant="caption" sx={{ color: "var(--color-text3)", fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase" }}>
-                Archived in {m}
-              </Typography>
-              <Stack sx={{ mt: 0.5, border: "1px solid var(--color-line)", borderRadius: 3, overflow: "hidden", bgcolor: "var(--color-surface)" }}>
+            <Stack key={m} component="section" spacing={1}>
+              <GroupLabel>Archived in {m}</GroupLabel>
+              <RowList>
                 {items
                   .filter((c) => monthKey(c.archived?.at ?? c.updatedAt) === m)
                   .map((c) => {
-                    const pName = projectName(c.projectId);
+                    const proj = projects?.items.find((p) => p.id === c.projectId);
+                    const asst = assistants?.items.find((x) => x.id === c.assistantId);
                     return (
-                      <Stack
-                        key={c.id}
-                        direction="row"
-                        spacing={1.5}
-                        sx={{
-                          alignItems: "center",
-                          px: 2,
-                          py: 1,
-                          borderBottom: "1px solid var(--color-line)",
-                          "&:last-of-type": { borderBottom: 0 },
-                          "&:hover": { background: "var(--color-bg2)" },
-                        }}
-                      >
-                        <Checkbox
-                          size="small"
-                          checked={selected.includes(c.id)}
-                          onChange={() => {
-                            toggle(c.id);
-                          }}
-                          slotProps={{ input: { "aria-label": `Select ${c.title}` } }}
-                        />
+                      <Row key={c.id}>
+                        <RowCheck checked={selected.includes(c.id)} onChange={() => { toggle(c.id); }} label={`Select ${c.title}`} />
                         <Box component={Link} to={paths.chat(c.id)} sx={{ flex: 1, minWidth: 0, color: "var(--color-text)", textDecoration: "none" }}>
-                          <Typography sx={{ fontWeight: 600, fontSize: 15 }} noWrap>
+                          <Box component="b" sx={{ display: "block", fontSize: 15, fontWeight: 700, lineHeight: 1.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                             {c.title}
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary" noWrap>
+                          </Box>
+                          <Box component="span" sx={{ display: "block", fontSize: 13, color: "var(--color-text2)", lineHeight: 1.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                             {c.previewText}
-                          </Typography>
-                          <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>
+                          </Box>
+                          <Box component="span" sx={{ fontSize: 12, color: "var(--color-text3)" }}>
                             Last active {shortDate(c.updatedAt)} · archived {shortDate(c.archived?.at ?? c.updatedAt)}{" "}
                             {c.archived?.auto === true ? "automatically" : "by you"}
-                          </Typography>
+                            {c.messageCount !== undefined ? ` · ${String(c.messageCount)} messages` : ""}
+                          </Box>
                         </Box>
-                        {pName ? (
-                          <Chip size="small" label={pName} sx={{ display: { xs: "none", md: "inline-flex" }, bgcolor: "var(--color-primary-l)", color: "var(--color-primary-t)" }} />
+                        {asst ? (
+                          <Box sx={{ display: { xs: "none", md: "inline-flex" } }}>
+                            <Badge>
+                              <Icon icon={asst.icon} width={12} />
+                              {asst.name}
+                            </Badge>
+                          </Box>
+                        ) : null}
+                        {proj ? (
+                          <Box component={Link} to={paths.project(proj.id)} sx={{ display: { xs: "none", md: "inline-flex" }, textDecoration: "none" }}>
+                            <Badge sx={{ bgcolor: colorToTone[proj.color], color: colorToFg[proj.color] }}>{proj.name}</Badge>
+                          </Box>
                         ) : null}
                         <Button
                           size="small"
                           variant="outlined"
-                          startIcon={<Icon icon="material-symbols:restore-rounded" width={16} />}
+                          startIcon={<Icon icon="material-symbols:restore-rounded" width={14} />}
                           onClick={() => {
                             restore([c.id]);
                           }}
+                          sx={{ height: 32, px: "10px", borderRadius: "8px", fontSize: 13, fontWeight: 500, color: "var(--color-text)", borderColor: "var(--color-line)" }}
                         >
                           Restore
                         </Button>
                         <ThreeDotMenu
+                          icon="material-symbols:more-horiz"
                           items={[
                             { key: "open", label: "Open", icon: "material-symbols:visibility-outline-rounded", onClick: () => { void navigate(paths.chat(c.id)); } },
                             { key: "restore", label: "Restore to active chats", icon: "material-symbols:restore-rounded", onClick: () => { restore([c.id]); } },
@@ -257,13 +253,13 @@ const ChatListArchivedPage = (): JSX.Element => {
                             { key: "delete", label: "Delete", icon: "material-symbols:delete-outline-rounded", onClick: () => { setPending([c.id]); }, danger: true, divider: true },
                           ]}
                         />
-                      </Stack>
+                      </Row>
                     );
                   })}
-              </Stack>
-            </Box>
+              </RowList>
+            </Stack>
           ))}
-        </Stack>
+        </>
       )}
 
       <ConfirmDialog

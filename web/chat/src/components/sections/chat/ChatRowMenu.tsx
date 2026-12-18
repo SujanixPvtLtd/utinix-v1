@@ -11,6 +11,7 @@ export interface ChatRowMenuProps {
   onArchive: () => void;
   onRestore?: () => void;
   onDelete: () => void;
+  icon?: string;
 }
 
 const ChatRowMenu = (props: ChatRowMenuProps): JSX.Element => {
@@ -47,7 +48,7 @@ const ChatRowMenu = (props: ChatRowMenuProps): JSX.Element => {
         },
     { key: "delete", label: "Delete", icon: "material-symbols:delete-outline-rounded", onClick: props.onDelete, danger: true },
   ];
-  return <ThreeDotMenu items={items} />;
+  return <ThreeDotMenu items={items} {...(props.icon !== undefined ? { icon: props.icon } : {})} />;
 };
 
 export default ChatRowMenu;

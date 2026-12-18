@@ -39,7 +39,7 @@ export const chatListHandlers = [
       .filter((c) => project !== "in" || (c.projectId ?? null) !== null)
       .filter((c) => project !== "out" || (c.projectId ?? null) === null)
       .filter((c) => q === "" || `${c.title} ${c.previewText ?? ""}`.toLowerCase().includes(q))
-      .sort(byRecent);
+      .sort(tab === "archived" ? byRecent : () => 0);
     return HttpResponse.json({ items });
   }),
   http.patch(api("/chats/:id"), async ({ params, request }) => {
