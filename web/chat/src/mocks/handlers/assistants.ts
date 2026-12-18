@@ -227,6 +227,23 @@ export const assistantsHandlers = [
     touch(a, "Added a curated answer");
     return HttpResponse.json({ ok: true }, { status: 201 });
   }),
+  // Mock-only (not in chat.yaml yet): edit/remove a curated answer, ask for a collection.
+  http.patch(api("/assistants/:id/qa/:qid"), async ({ params, request }) => {
+    const a = assistantById(String(params.id));
+    const x = a?.qa.find((q) => q.id === params.qid);
+    if (!a || !x) return notFound();
+    Object.assign(x, (await request.json()) as { q: string; a: string });
+    touch(a, `Edited curated answer "${x.q}"`);
+    return HttpResponse.json({ ok: true });
+  }),
+  http.delete(api("/assistants/:id/qa/:qid"), ({ params }) => {
+    const a = assistantById(String(params.id));
+    if (!a) return notFound();
+    a.qa = a.qa.filter((q) => q.id !== params.qid);
+    touch(a, "Removed a curated answer");
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.post(api("/assistants/:id/collection-requests"), () => new HttpResponse(null, { status: 204 })),
   http.patch(api("/assistants/:id/collections/:cid"), async ({ params, request }) => {
     const a = assistantById(String(params.id));
     if (!a) return notFound();
@@ -267,6 +284,16 @@ export const assistantsHandlers = [
     touch(a, "Removed a document");
     return new HttpResponse(null, { status: 204 });
   }),
+  // Mock-only: PATCH /assistants/:id/docs/:did { superseded } (not in chat.yaml yet).
+  http.patch(api("/assistants/:id/docs/:did"), async ({ params, request }) => {
+    const a = assistantById(String(params.id));
+    const d = a?.docs.find((x) => x.id === params.did);
+    if (!a || !d) return notFound();
+    const b = (await request.json()) as { superseded: boolean };
+    d.stage = b.superseded ? "superseded" : "live";
+    touch(a, `${b.superseded ? "Marked" : "Unmarked"} "${d.name}" as superseded`);
+    return HttpResponse.json({ ok: true });
+  }),
   http.post(api("/assistants/:id/docs/:did/mask"), ({ params }) => {
     const a = assistantById(String(params.id));
     const d = a?.docs.find((x) => x.id === params.did);
@@ -297,6 +324,8 @@ export const assistantsHandlers = [
     if (!a.editorIds.includes(b.userId)) a.editorIds.push(b.userId);
     return HttpResponse.json({ ok: true });
   }),
+  // Mock-only: POST /assistants/:id/handover { userId } (not in chat.yaml yet).
+  http.post(api("/assistants/:id/handover"), () => new HttpResponse(null, { status: 204 })),
   http.delete(api("/assistants/:id/editors/:uid"), ({ params }) => {
     const a = assistantById(String(params.id));
     if (!a) return notFound();

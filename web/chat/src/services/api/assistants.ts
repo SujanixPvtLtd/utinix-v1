@@ -9,6 +9,7 @@ export interface AssistantPerson {
   id: string;
   name: string;
   email?: string;
+  dept?: string;
 }
 export interface AssistantDocDto {
   id: string;
@@ -29,6 +30,9 @@ export interface AssistantCollectionDto {
   id: string;
   name: string;
   on: boolean;
+  /** mock-only: documents in the collection, and why it cannot be added */
+  docs?: number;
+  locked?: string;
 }
 export interface AssistantToolDto {
   key: string;
@@ -174,6 +178,15 @@ export const runTests = async (id: string): Promise<void> => {
 export const addQa = async (id: string, body: { q: string; a: string }): Promise<void> => {
   await axiosInstance.post(`/assistants/${id}/qa`, body);
 };
+export const editQa = async (id: string, qaId: string, body: { q: string; a: string }): Promise<void> => {
+  await axiosInstance.patch(`/assistants/${id}/qa/${qaId}`, body);
+};
+export const deleteQa = async (id: string, qaId: string): Promise<void> => {
+  await axiosInstance.delete(`/assistants/${id}/qa/${qaId}`);
+};
+export const requestCollection = async (id: string, body: { name: string; reason: string }): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/collection-requests`, body);
+};
 export const toggleCollection = async (id: string, collectionId: string, on: boolean): Promise<void> => {
   await axiosInstance.patch(`/assistants/${id}/collections/${collectionId}`, { on });
 };
@@ -184,6 +197,9 @@ export const uploadDoc = async (id: string, file: File): Promise<void> => {
 export const deleteDoc = async (id: string, docId: string): Promise<void> => {
   await axiosInstance.delete(`/assistants/${id}/docs/${docId}`);
 };
+export const setDocSuperseded = async (id: string, docId: string, superseded: boolean): Promise<void> => {
+  await axiosInstance.patch(`/assistants/${id}/docs/${docId}`, { superseded });
+};
 export const maskDoc = async (id: string, docId: string): Promise<void> => {
   await axiosInstance.post(`/assistants/${id}/docs/${docId}/mask`);
 };
@@ -191,8 +207,8 @@ export const maskDoc = async (id: string, docId: string): Promise<void> => {
 export const toggleTool = async (id: string, key: string, on: boolean): Promise<void> => {
   await axiosInstance.patch(`/assistants/${id}/tools/${key}`, { on });
 };
-export const requestTool = async (id: string, key: string): Promise<void> => {
-  await axiosInstance.post(`/assistants/${id}/tools/${key}/request`);
+export const requestTool = async (id: string, key: string, body: { system: string; purpose: string }): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/tools/${key}/request`, body);
 };
 
 export const addEditor = async (id: string, userId: string): Promise<void> => {
@@ -201,8 +217,11 @@ export const addEditor = async (id: string, userId: string): Promise<void> => {
 export const removeEditor = async (id: string, userId: string): Promise<void> => {
   await axiosInstance.delete(`/assistants/${id}/editors/${userId}`);
 };
-export const requestMoreAccess = async (id: string): Promise<void> => {
-  await axiosInstance.post(`/assistants/${id}/request-access`);
+export const requestMoreAccess = async (id: string, body: { audience: string; reason: string }): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/request-access`, body);
+};
+export const handOver = async (id: string, userId: string): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/handover`, { userId });
 };
 
 export interface AssistantSuggestionBody {

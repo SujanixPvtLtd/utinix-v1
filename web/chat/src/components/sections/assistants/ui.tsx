@@ -6,6 +6,10 @@ import type { BoxProps } from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 
 // Small presentational pieces shared by the Assistants and Agents screens.
 // Sizes follow the product prototype: badge 12px, card radius 14px, KPI icon 44px.
@@ -291,4 +295,125 @@ export const SmBtn = ({
   ...rest
 }: ButtonProps & { component?: ElementType; to?: string }): JSX.Element => (
   <Button size="small" {...rest} sx={[smBtn, ...(Array.isArray(sx) ? (sx as never[]) : [sx as never])]} />
+);
+
+/** .tw + .tbl: bordered, scrollable table; header on bg2, 11/14 cell padding. `.r` right-aligns a cell. */
+export const RefTable = ({ children, label }: { children: ReactNode; label?: string }): JSX.Element => (
+  <Box sx={{ overflowX: "auto", border: "1px solid var(--color-line)", borderRadius: "12px" }}>
+    <Box
+      component="table"
+      aria-label={label}
+      sx={{
+        width: "100%",
+        borderCollapse: "separate",
+        borderSpacing: 0,
+        fontSize: 14,
+        "& th, & td": { p: "11px 14px", borderBottom: "1px solid var(--color-line)", textAlign: "left", verticalAlign: "middle" },
+        "& thead th": { bgcolor: "var(--color-bg2)", fontWeight: 600, fontSize: 13, color: "var(--color-text2)", whiteSpace: "nowrap" },
+        "& tbody tr:last-child > *": { borderBottom: 0 },
+        "& th[scope=row]": { fontWeight: 500 },
+        "& .r": { textAlign: "right" },
+      }}
+    >
+      {children}
+    </Box>
+  </Box>
+);
+
+/** .sw.s: 34x20 switch */
+export const Sw = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }): JSX.Element => (
+  <Box
+    component="button"
+    type="button"
+    role="switch"
+    aria-checked={on}
+    aria-label={label}
+    onClick={() => { onChange(!on); }}
+    sx={{
+      width: 34,
+      height: 20,
+      borderRadius: "12px",
+      border: 0,
+      p: 0,
+      flex: "none",
+      position: "relative",
+      cursor: "pointer",
+      verticalAlign: "middle",
+      bgcolor: on ? "var(--color-primary)" : "var(--color-mute)",
+      transition: "background .15s",
+      "&::after": { content: '""', position: "absolute", top: 3, left: on ? 17 : 3, width: 14, height: 14, borderRadius: "50%", bgcolor: "#fff", transition: "left .15s" },
+      "&:focus-visible": { outline: "2px solid var(--color-primary)", outlineOffset: 2 },
+    }}
+  />
+);
+
+/** .lst / .lr: bordered list with 14/18 rows */
+export const Lst = ({ children }: { children: ReactNode }): JSX.Element => (
+  <Box sx={{ border: "1px solid var(--color-line)", borderRadius: "14px", overflow: "hidden" }}>{children}</Box>
+);
+export const lrSx = {
+  display: "flex",
+  alignItems: "center",
+  gap: "14px",
+  p: "14px 18px",
+  borderBottom: "1px solid var(--color-line)",
+  "&:last-of-type": { borderBottom: 0 },
+  "&:hover": { bgcolor: "var(--color-bg2)" },
+} as const;
+
+/** .ib: 34px icon button */
+export const ibSx = { width: 34, height: 34, borderRadius: "8px", color: "var(--color-text2)" } as const;
+
+/** h2 used for sections inside a tab (18px) with a muted line under it */
+export const SecHead = ({ title, sub, children }: { title: ReactNode; sub?: string; children?: ReactNode }): JSX.Element => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+    <Box sx={{ flex: "1 1 300px" }}>
+      <Typography component="h2" sx={{ fontSize: 18, fontWeight: 700, m: 0 }}>{title}</Typography>
+      {sub !== undefined && <Typography sx={{ fontSize: 13, color: "text.secondary" }}>{sub}</Typography>}
+    </Box>
+    {children}
+  </Box>
+);
+
+/** .split: main column (a) and side column (b) */
+export const Split = ({ a, b }: { a: ReactNode; b: ReactNode }): JSX.Element => (
+  <Box sx={{ display: "flex", gap: "24px", alignItems: "flex-start", flexWrap: "wrap", "& .MuiInputBase-root": { fontSize: 14 }, "& .MuiFormControlLabel-label": { fontSize: 13 } }}>
+    <Box sx={{ flex: "999 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px" }}>{a}</Box>
+    <Box sx={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: "16px" }}>{b}</Box>
+  </Box>
+);
+
+/** Small modal with Cancel + one primary action, styled like the prototype's modal(). */
+export const FormDlg = ({
+  open,
+  title,
+  onClose,
+  onOk,
+  ok,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  onOk: () => void;
+  ok: string;
+  children: ReactNode;
+}): JSX.Element => (
+  <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: "18px" } } }}>
+    <DialogTitle sx={{ fontWeight: 700, fontSize: 19 }}>{title}</DialogTitle>
+    <DialogContent>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: "16px", pt: 0.5, "& .MuiInputBase-root": { fontSize: 14 } }}>{children}</Box>
+    </DialogContent>
+    <DialogActions sx={{ p: "14px 22px 20px" }}>
+      <Button variant="outlined" onClick={onClose}>Cancel</Button>
+      <Button variant="contained" onClick={onOk}>{ok}</Button>
+    </DialogActions>
+  </Dialog>
+);
+
+/** Visually hidden text for screen readers (.sr) */
+export const Sr = ({ children }: { children: ReactNode }): JSX.Element => (
+  <Box component="span" sx={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>
+    {children}
+  </Box>
 );

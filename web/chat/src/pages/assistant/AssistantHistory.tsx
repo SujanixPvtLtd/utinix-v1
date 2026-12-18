@@ -1,13 +1,9 @@
 import { useState } from "react";
-import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import StatusChip, { type StatusTone } from "components/common/StatusChip";
-import PublishAssistantDialog, {
-  type ReleaseGate,
-} from "components/sections/assistants/PublishAssistantDialog";
+import AvatarBubble from "components/common/AvatarBubble";
+import PublishAssistantDialog, { type ReleaseGate } from "components/sections/assistants/PublishAssistantDialog";
+import { Bdg, FormDlg, RefTable, SmBtn, Sr, personColor } from "components/sections/assistants/ui";
 
 export interface AssistantVersion {
   ver: number;
@@ -19,72 +15,102 @@ export interface AssistantVersion {
 
 export interface AssistantHistoryProps {
   versions: AssistantVersion[];
-  hasDraft: boolean;
+  draftChanges: string[];
+  testCount: number;
+  meName: string;
   onCheck: () => Promise<ReleaseGate>;
-  onPublish: (comment: string) => Promise<void>;
+  onPublish: () => Promise<string>;
   onRestore: (ver: number) => void;
 }
 
-const toneFor: Record<AssistantVersion["status"], StatusTone> = {
-  draft: "draft",
-  live: "live",
-  superseded: "superseded",
-  pendingApproval: "pendingApproval",
+const Person = ({ name, label }: { name: string; label?: string }): JSX.Element => {
+  const c = personColor(name);
+  return (
+    <Stack direction="row" sx={{ gap: "8px", alignItems: "center", fontSize: 13 }}>
+      <AvatarBubble name={name} size={24} bg={c.bg} fg={c.fg} />
+      {label ?? name.split(" ")[0]}
+    </Stack>
+  );
 };
 
-const AssistantHistory = ({ versions, hasDraft, onCheck, onPublish, onRestore }: AssistantHistoryProps): JSX.Element => {
-  const [open, setOpen] = useState(false);
+const AssistantHistory = ({ versions, draftChanges, testCount, meName, onCheck, onPublish, onRestore }: AssistantHistoryProps): JSX.Element => {
+  // frozen when the dialog opens, so the list stays put after the publish clears the draft
+  const [publishing, setPublishing] = useState<{ ver: number; changes: string[] } | null>(null);
+  const [restore, setRestore] = useState<number | null>(null);
+  const draft = versions.find((v) => v.status === "draft");
+  const published = versions.filter((v) => v.status !== "draft");
+
   return (
-    <Stack spacing={2}>
-      <Paper
-        elevation={0}
-        sx={{
-          p: 2.5,
-          borderRadius: 3,
-          border: "1px solid var(--color-primary)",
-          bgcolor: "var(--color-primary-l)",
+    <>
+      <Typography sx={{ color: "text.secondary", m: 0 }}>
+        Every publish is a version. You can see what changed and go back to an earlier one.
+      </Typography>
+      <RefTable label="Versions">
+        <thead>
+          <tr>
+            <th scope="col" style={{ width: "10%" }}>Version</th>
+            <th scope="col" style={{ width: "46%" }}>What changed</th>
+            <th scope="col" style={{ width: "18%" }}>By</th>
+            <th scope="col" style={{ width: "12%" }}>Date</th>
+            <th scope="col" style={{ width: "14%" }}><Sr>Actions</Sr></th>
+          </tr>
+        </thead>
+        <tbody>
+          {draft !== undefined && (
+            <tr>
+              <th scope="row"><Bdg tone="pri">Draft</Bdg></th>
+              <td style={{ fontSize: 13 }}>{draftChanges.join("; ")}</td>
+              <td><Person name={meName} label="You" /></td>
+              <td style={{ color: "var(--color-text2)" }}>Now</td>
+              <td className="r">
+                <SmBtn variant="contained" onClick={() => { setPublishing({ ver: draft.ver, changes: draftChanges }); }}>Publish</SmBtn>
+              </td>
+            </tr>
+          )}
+          {published.map((v, i) => (
+            <tr key={v.ver}>
+              <th scope="row">
+                <b>v{v.ver}</b>
+                {v.status === "live" && <> <Bdg tone="ok">Live</Bdg></>}
+                {v.status === "pendingApproval" && <> <Bdg tone="warn">Waiting for IT</Bdg></>}
+              </th>
+              <td style={{ fontSize: 13 }}>{v.summary}</td>
+              <td><Person name={v.by} /></td>
+              <td style={{ color: "var(--color-text2)" }}>{v.at}</td>
+              <td className="r">
+                {i > 0 && v.status === "superseded" && (
+                  <SmBtn variant="outlined" onClick={() => { setRestore(v.ver); }}>Restore</SmBtn>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </RefTable>
+
+      <PublishAssistantDialog
+        open={publishing !== null}
+        version={publishing?.ver ?? 0}
+        changes={publishing?.changes ?? []}
+        testCount={testCount}
+        onClose={() => { setPublishing(null); }}
+        onCheck={onCheck}
+        onPublish={onPublish}
+      />
+      <FormDlg
+        open={restore !== null}
+        title={`Restore version ${String(restore ?? "")}?`}
+        ok="Create draft"
+        onClose={() => { setRestore(null); }}
+        onOk={() => {
+          if (restore !== null) onRestore(restore);
+          setRestore(null);
         }}
       >
-        <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "space-between" }}>
-          <Stack>
-            <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-              {hasDraft ? "Draft changes ready to publish" : "No unpublished changes"}
-            </Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              Runs tests + 118 safety checks + permission checks. Needs ≥ 90% pass and no permission leaks.
-            </Typography>
-          </Stack>
-          <Button variant="contained" disabled={!hasDraft} onClick={() => { setOpen(true); }}>
-            Publish
-          </Button>
-        </Stack>
-      </Paper>
-
-      <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 2 }}>
-          Version history
+        <Typography sx={{ color: "text.secondary" }}>
+          This creates a draft that matches that version. Nothing changes for people until you publish.
         </Typography>
-        <Stack divider={<Box sx={{ height: 1, bgcolor: "var(--color-line)" }} />}>
-          {versions.map((v) => (
-            <Stack key={v.ver} direction="row" sx={{ alignItems: "center", py: 1.5 }} spacing={2}>
-              <Box sx={{ width: 48, fontWeight: 700 }}>v{v.ver}</Box>
-              <Stack sx={{ flex: 1 }}>
-                <Typography variant="body2" sx={{ fontWeight: 500 }}>{v.summary}</Typography>
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                  {v.by} · {v.at}
-                </Typography>
-              </Stack>
-              <StatusChip tone={toneFor[v.status]} label={v.status === "pendingApproval" ? "Pending approval" : v.status} />
-              {v.status !== "live" && v.status !== "draft" && (
-                <Button size="small" onClick={() => { onRestore(v.ver); }}>Restore</Button>
-              )}
-            </Stack>
-          ))}
-        </Stack>
-      </Paper>
-
-      <PublishAssistantDialog open={open} onClose={() => { setOpen(false); }} onCheck={onCheck} onPublish={onPublish} />
-    </Stack>
+      </FormDlg>
+    </>
   );
 };
 

@@ -15,15 +15,15 @@ export const ME: AssistantPerson = { id: "u1", name: "Priya Sen", email: "priya.
 
 export const people: AssistantPerson[] = [
   ME,
-  { id: "u2", name: "Arjun Kumar" },
-  { id: "u3", name: "Rina Mondal" },
-  { id: "u4", name: "Sourav Das" },
-  { id: "u5", name: "Neha Bose" },
-  { id: "u6", name: "Imran Sheikh" },
-  { id: "u7", name: "Ananya Ghosh" },
-  { id: "u8", name: "Vikram Rao" },
-  { id: "u9", name: "Meera Pillai" },
-  { id: "u10", name: "Tapas Dutta" },
+  { id: "u2", name: "Arjun Kumar", dept: "IT" },
+  { id: "u3", name: "Rina Mondal", dept: "Revenue" },
+  { id: "u4", name: "Sourav Das", dept: "Field Operations" },
+  { id: "u5", name: "Neha Bose", dept: "Legal" },
+  { id: "u6", name: "Imran Sheikh", dept: "Commercial" },
+  { id: "u7", name: "Ananya Ghosh", dept: "Billing Operations" },
+  { id: "u8", name: "Vikram Rao", dept: "Finance" },
+  { id: "u9", name: "Meera Pillai", dept: "Customer Care" },
+  { id: "u10", name: "Tapas Dutta", dept: "Field Operations" },
 ];
 export const personById = (id: string): AssistantPerson => people.find((p) => p.id === id) ?? ME;
 
@@ -70,6 +70,15 @@ const defaultTools = (): AssistantToolDto[] => [
   { key: "ticket", tool: "Create ticket", system: "ServiceNow", action: "write", allowedByIt: false, on: false },
 ];
 
+const tool = (key: string, name: string, system: string, action: "read" | "write", allowedByIt: boolean, on: boolean): AssistantToolDto => ({
+  key,
+  tool: name,
+  system,
+  action,
+  allowedByIt,
+  on,
+});
+
 const defaultCollections = (): AssistantCollectionDto[] => [
   { id: "col1", name: "Tariff orders and supply code", on: false },
   { id: "col2", name: "Commercial circulars", on: false },
@@ -114,7 +123,7 @@ const build = (s: Seed): AsstRecord => ({
   toolsText: s.toolsText,
   ver: 3,
   instructions: `You are the ${s.name}. ${s.desc} Answer only from the approved documents and cite the document, clause and page for every fact. If the documents do not answer the question, say so plainly and suggest who to contact. Use simple English unless the person writes in another language.`,
-  welcome: `Hi, I am the ${s.name}. ${s.desc}`,
+  welcome: `Hi, I’m the ${s.name}. ${s.desc}`,
   starters: s.starters,
   length: "short",
   languages: ["en", "hi", "bn"],
@@ -172,10 +181,17 @@ export const mockAssistants: AsstRecord[] = [
       editorIds: ["u7"],
       groups: ["Commercial - all staff", "Billing Operations", "Regulatory cell"],
       collections: [
-        { id: "col1", name: "Tariff orders and supply code", on: true },
-        { id: "col2", name: "Commercial circulars", on: true },
-        { id: "col4", name: "CEA regulations", on: true },
-        { id: "col5", name: "Regulatory commission orders", on: false },
+        { id: "col1", name: "Tariff orders and supply code", on: true, docs: 214 },
+        { id: "col2", name: "Commercial circulars", on: true, docs: 388 },
+        { id: "col4", name: "CEA regulations", on: true, docs: 42 },
+        { id: "col5", name: "Regulatory commission orders", on: false, docs: 96 },
+        { id: "col11", name: "Legal opinions", on: false, docs: 61, locked: "Legal department only" },
+      ],
+      tools: [
+        tool("search", "Search documents", "Utinix AI", "read", true, true),
+        tool("billing", "Billing history lookup", "SAP IS-U", "read", true, false),
+        tool("consumer", "Look up consumer", "Meter data management", "read", true, false),
+        tool("eoffice", "Save draft to e-Office", "NIC e-Office", "write", false, false),
       ],
       docs: [
         doc("d1", "Tariff Order 2026-27.pdf", "4.2 MB", 186, "Priya Sen", "1 Apr 2026"),
@@ -237,9 +253,15 @@ export const mockAssistants: AsstRecord[] = [
       stats: { q: 576, help: 88, unans: 9, score: 91 },
       groups: ["Billing Operations (pilot)"],
       collections: [
-        { id: "col1", name: "Tariff orders and supply code", on: true },
-        { id: "col2", name: "Commercial circulars", on: true },
-        { id: "col7", name: "Billing exception codes", on: true },
+        { id: "col1", name: "Tariff orders and supply code", on: true, docs: 214 },
+        { id: "col2", name: "Commercial circulars", on: true, docs: 388 },
+        { id: "col7", name: "Billing exception codes", on: true, docs: 1 },
+      ],
+      tools: [
+        tool("search", "Search documents", "Utinix AI", "read", true, true),
+        tool("billing", "Billing history lookup", "SAP IS-U", "read", true, true),
+        tool("payments", "Payment history", "Billing DB replica", "read", true, true),
+        tool("sms", "Send SMS to consumer", "SMS gateway", "write", false, false),
       ],
       docs: [
         doc("d1", "Bill format explained.pdf", "620 KB", 12, "Priya Sen", "1 Oct 2026"),
@@ -283,9 +305,13 @@ export const mockAssistants: AsstRecord[] = [
       ver: 5,
       stats: { q: 17700, help: 93, unans: 7, score: 92 },
       collections: [
-        { id: "col8", name: "Circular register", on: true },
-        { id: "col9", name: "House style guide", on: true },
-        { id: "col10", name: "Office order templates", on: true },
+        { id: "col8", name: "Circular register", on: true, docs: 1240 },
+        { id: "col9", name: "House style guide", on: true, docs: 3 },
+        { id: "col10", name: "Office order templates", on: true, docs: 18 },
+      ],
+      tools: [
+        tool("search", "Search documents", "Utinix AI", "read", true, true),
+        tool("eoffice", "Save draft to e-Office", "NIC e-Office", "write", true, true),
       ],
       docs: [
         doc("d1", "House style guide 2025.pdf", "880 KB", 22, "Priya Sen", "1 Mar 2025"),
