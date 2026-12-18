@@ -1,18 +1,4 @@
-import { Icon } from "@iconify/react";
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  Chip,
-  IconButton,
-  InputAdornment,
-  Stack,
-  Tab,
-  Tabs,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import useSWR from "swr";
@@ -22,12 +8,28 @@ import MoveToProjectDialog from "components/sections/chat/MoveToProjectDialog";
 import RenameChatDialog from "components/sections/chat/RenameChatDialog";
 import ShareChatDialog from "components/sections/chat/ShareChatDialog";
 import ConfirmDialog from "components/sections/home/ConfirmDialog";
-import { ARCHIVE_DAYS, archivesInDays, refreshChatLists, shortDate } from "components/sections/home/chatListShared";
+import { ARCHIVE_DAYS, archivesInDays, refreshChatLists } from "components/sections/home/chatListShared";
+import {
+  Badge,
+  Callout,
+  GhostLink,
+  GroupLabel,
+  IconBtn,
+  ListTabs,
+  Row,
+  RowCheck,
+  RowList,
+  SearchPill,
+  Segmented,
+  relativeTime,
+} from "components/sections/chat/list/ListParts";
+import { colorToFg, colorToTone } from "components/sections/projects/ProjectCard";
+import StrokeIcon from "components/common/StrokeIcon";
 import EmptyState from "components/common/EmptyState";
 import { useAuth } from "providers/AuthProvider";
 import { paths } from "routes/paths";
 import * as chatsApi from "services/api/chats";
-import type { ChatPage, ChatSummary, ProjectPage } from "services/api/types";
+import type { ChatPage, ChatSummary, ProjectPage, ProjectSummary } from "services/api/types";
 
 type Filter = "all" | "starred" | "in-projects" | "no-project";
 const FILTERS: Array<[Filter, string]> = [
@@ -68,9 +70,12 @@ const ChatListPage = (): JSX.Element => {
   const { data: all } = useSWR<ChatPage>("/chats?tab=active");
   const { data: archived } = useSWR<ChatPage>("/chats?tab=archived");
   const { data: projects } = useSWR<ProjectPage>("/projects");
+  // Use-case demos (mock-only library); absent from the real backend, so nothing renders then.
+  const { data: useCases } = useSWR<{ total: number }>("/usecases");
+  const demos = useCases?.total ?? 0;
   const items = useMemo(() => data?.items ?? [], [data]);
-  const projectName = (id?: string | null): string | undefined =>
-    projects?.items.find((p) => p.id === id)?.name;
+  const projectOf = (id?: string | null): ProjectSummary | undefined =>
+    projects?.items.find((p) => p.id === id);
   const soonCount = (all?.items ?? []).filter((c) => archivesInDays(c.idleDays) > 0).length;
 
   const grouped = useMemo(() => {
@@ -95,41 +100,43 @@ const ChatListPage = (): JSX.Element => {
   };
 
   return (
-    <Box sx={{ maxWidth: 960, mx: "auto", px: { xs: 2, md: 3 }, py: 4, display: "flex", flexDirection: "column", gap: 2 }}>
-      <Stack direction="row" spacing={2} sx={{ alignItems: "flex-end", flexWrap: "wrap" }} useFlexGap>
-        <Stack sx={{ flex: 1, minWidth: 220 }}>
-          <Typography variant="h4" component="h1" sx={{ fontWeight: 700 }}>
+    <Box sx={{ px: { xs: 2.5, md: 5 }, pt: { xs: 3, md: 4 }, pb: 7, maxWidth: 1280, mx: "auto", display: "flex", flexDirection: "column", gap: 3 }}>
+      <Stack direction="row" spacing={2} sx={{ alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap" }} useFlexGap>
+        <Box>
+          <Typography variant="h1" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.25 }}>
             Chats
           </Typography>
-          <Typography variant="body2" color="text.secondary">
+          <Typography sx={{ mt: "6px", color: "var(--color-text2)", fontSize: 15 }}>
             {all?.items.length ?? 0} conversations in {workspaceName}
+            {demos > 0 ? (
+              <>
+                {" · plus "}
+                <Box component={Link} to={paths.useCases} sx={{ color: "var(--color-primary)", textDecoration: "none" }}>
+                  {demos} use-case demos
+                </Box>
+              </>
+            ) : null}
           </Typography>
-        </Stack>
+        </Box>
         <Button
           component={Link}
           to={paths.newChat}
           variant="contained"
-          startIcon={<Icon icon="material-symbols:add-rounded" width={18} />}
+          startIcon={<StrokeIcon name="plus" />}
+          sx={{ height: 38, px: "14px", borderRadius: "8px", fontSize: 14, fontWeight: 500, boxShadow: "none" }}
         >
           New chat
         </Button>
       </Stack>
 
-      <Tabs value="active" aria-label="Chat lists" sx={{ minHeight: 40, borderBottom: "1px solid var(--color-line)", "& .MuiTab-root": { minHeight: 40, textTransform: "none" } }}>
-        <Tab value="active" label={`Active (${String(all?.items.length ?? 0)})`} component={Link} to={paths.chats} />
-        <Tab value="archived" label={`Archived (${String(archived?.items.length ?? 0)})`} component={Link} to={paths.chatsArchived} />
-      </Tabs>
+      <ListTabs
+        active="active"
+        activeCount={(all?.items.length ?? 0) + demos}
+        archivedCount={archived?.items.length ?? 0}
+        to={{ active: paths.chats, archived: paths.chatsArchived }}
+      />
 
-      <Alert
-        severity="info"
-        variant="outlined"
-        icon={<Icon icon="material-symbols:inventory-2-outline-rounded" width={20} />}
-        action={
-          <Button component={Link} to={paths.chatsArchived} size="small" color="inherit">
-            View archived
-          </Button>
-        }
-      >
+      <Callout icon="archive" action={<GhostLink to={paths.chatsArchived}>View archived</GhostLink>}>
         Chats with no activity for <b>{ARCHIVE_DAYS} days</b> move to Archived automatically.
         {soonCount > 0 ? (
           <>
@@ -140,42 +147,11 @@ const ChatListPage = (): JSX.Element => {
             will be archived in the next 7 days.
           </>
         ) : null}
-      </Alert>
+      </Callout>
 
       <Stack direction="row" spacing={1.5} sx={{ flexWrap: "wrap", alignItems: "center" }} useFlexGap>
-        <TextField
-          variant="outlined"
-          size="small"
-          placeholder="Search your chats"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-          }}
-          sx={{ flex: "1 1 280px" }}
-          slotProps={{
-            htmlInput: { "aria-label": "Search chats" },
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Icon icon="material-symbols:search-rounded" width={18} />
-                </InputAdornment>
-              ),
-            },
-          }}
-        />
-        <Tabs
-          value={filter}
-          variant="scrollable"
-          scrollButtons={false}
-          onChange={(_, v: Filter) => {
-            setFilter(v);
-          }}
-          sx={{ minHeight: 40, "& .MuiTab-root": { minHeight: 40, textTransform: "none" } }}
-        >
-          {FILTERS.map(([v, l]) => (
-            <Tab key={v} label={l} value={v} />
-          ))}
-        </Tabs>
+        <SearchPill value={q} onChange={setQ} placeholder="Search your chats" label="Search chats" />
+        <Segmented value={filter} items={FILTERS} onChange={setFilter} label="Filter chats" />
       </Stack>
 
       <BulkActionsBar
@@ -196,125 +172,70 @@ const ChatListPage = (): JSX.Element => {
       {items.length === 0 ? (
         <EmptyState title="No chats match" subtitle="Change the filter or search, or start a new chat." icon="material-symbols:search-rounded" />
       ) : (
-        <Stack spacing={2}>
+        <>
           {WHEN_ORDER.map((w) =>
             grouped[w].length === 0 ? null : (
-              <Box key={w} component="section">
-                <Typography variant="caption" sx={{ color: "var(--color-text3)", fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase" }}>
-                  {WHEN_LABEL[w]}
-                </Typography>
-                <Stack sx={{ mt: 0.5, border: "1px solid var(--color-line)", borderRadius: 3, overflow: "hidden", bgcolor: "var(--color-surface)" }}>
+              <Stack key={w} component="section" spacing={1}>
+                <GroupLabel>{WHEN_LABEL[w]}</GroupLabel>
+                <RowList>
                   {grouped[w].map((c) => {
                     const soon = archivesInDays(c.idleDays);
-                    const pName = projectName(c.projectId);
+                    const proj = projectOf(c.projectId);
                     return (
-                      <Stack
-                        key={c.id}
-                        direction="row"
-                        spacing={1.5}
-                        sx={{
-                          alignItems: "center",
-                          px: 2,
-                          py: 1,
-                          borderBottom: "1px solid var(--color-line)",
-                          "&:last-of-type": { borderBottom: 0 },
-                          "&:hover": { background: "var(--color-bg2)" },
-                        }}
-                      >
-                        <Checkbox
-                          size="small"
-                          checked={selected.includes(c.id)}
-                          onChange={() => {
-                            toggleRow(c.id);
-                          }}
-                          slotProps={{ input: { "aria-label": `Select ${c.title}` } }}
-                        />
-                        <Box
-                          component={Link}
-                          to={paths.chat(c.id)}
-                          sx={{ flex: 1, minWidth: 0, color: "var(--color-text)", textDecoration: "none" }}
-                        >
-                          <Typography sx={{ fontWeight: 600, fontSize: 15 }} noWrap>
+                      <Row key={c.id}>
+                        <RowCheck checked={selected.includes(c.id)} onChange={() => { toggleRow(c.id); }} label={`Select ${c.title}`} />
+                        <Box component={Link} to={paths.chat(c.id)} sx={{ flex: 1, minWidth: 0, color: "var(--color-text)", textDecoration: "none" }}>
+                          <Box component="b" sx={{ display: "block", fontSize: 15, fontWeight: 700, lineHeight: 1.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                             {c.title}
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary" noWrap>
+                          </Box>
+                          <Box component="span" sx={{ fontSize: 13, color: "var(--color-text2)", lineHeight: 1.5 }}>
                             {c.previewText}
-                          </Typography>
+                          </Box>
                         </Box>
                         {soon > 0 ? (
                           <>
-                            <Chip
-                              size="small"
-                              color="warning"
-                              icon={<Icon icon="material-symbols:schedule-outline-rounded" width={14} />}
-                              label={`Archives in ${String(soon)} days`}
-                              sx={{ display: { xs: "none", md: "inline-flex" } }}
-                            />
-                            <Button
-                              size="small"
-                              onClick={() => {
-                                run(chatsApi.patch(c.id, { keepActive: true }));
-                              }}
-                            >
+                            <Badge sx={{ bgcolor: "var(--color-warn-l)", color: "var(--color-warn-t)" }}>
+                              <StrokeIcon name="clock" size="xs" />
+                              Archives in {soon} days
+                            </Badge>
+                            <Button size="small" onClick={() => { run(chatsApi.patch(c.id, { keepActive: true })); }} sx={{ height: 32, color: "var(--color-text)", fontSize: 13, fontWeight: 500 }}>
                               Keep active
                             </Button>
                           </>
                         ) : null}
-                        {pName ? (
-                          <Chip
-                            size="small"
-                            clickable
-                            component={Link}
-                            to={paths.project(c.projectId ?? "")}
-                            label={pName}
-                            sx={{ display: { xs: "none", md: "inline-flex" }, bgcolor: "var(--color-primary-l)", color: "var(--color-primary-t)" }}
-                          />
+                        {proj ? (
+                          <Box component={Link} to={paths.project(proj.id)} sx={{ display: { xs: "none", md: "inline-flex" }, textDecoration: "none" }}>
+                            <Badge sx={{ bgcolor: colorToTone[proj.color], color: colorToFg[proj.color] }}>{proj.name}</Badge>
+                          </Box>
                         ) : null}
-                        <Typography variant="caption" color="text.secondary" sx={{ width: 64, textAlign: "right", display: { xs: "none", md: "block" } }}>
-                          {shortDate(c.updatedAt)}
-                        </Typography>
-                        <IconButton
-                          size="small"
-                          onClick={() => {
-                            star(c);
-                          }}
-                          aria-label={c.starred === true ? "Unstar" : "Star"}
-                          sx={{ color: c.starred === true ? "var(--color-secondary)" : "var(--color-text3)" }}
-                        >
-                          <Icon icon={c.starred === true ? "material-symbols:star-rounded" : "material-symbols:star-outline-rounded"} width={18} />
-                        </IconButton>
-                        <ChatRowMenu
-                          starred={c.starred}
-                          onStar={() => {
-                            star(c);
-                          }}
-                          onRename={() => {
-                            setRenameFor(c);
-                          }}
-                          onMove={() => {
-                            setMoveFor([c.id]);
-                          }}
-                          onShare={() => {
-                            setShareFor(c);
-                          }}
-                          onExport={() => {
-                            window.open(`/api/v1/chats/${c.id}:export?fmt=md`, "_blank", "noopener");
-                          }}
-                          onArchive={() => {
-                            run(chatsApi.archive(c.id));
-                          }}
-                          onDelete={() => {
-                            setPending({ kind: "delete", ids: [c.id] });
-                          }}
+                        <Box component="span" sx={{ width: 80, textAlign: "right", fontSize: 12, color: "var(--color-text3)", display: { xs: "none", md: "block" } }}>
+                          {relativeTime(c.updatedAt)}
+                        </Box>
+                        <IconBtn
+                          label={c.starred === true ? "Unstar" : "Star"}
+                          icon="star"
+                          on={c.starred === true}
+                          onClick={() => { star(c); }}
                         />
-                      </Stack>
+                        <ChatRowMenu
+                          dots
+                          starred={c.starred}
+                          onStar={() => { star(c); }}
+                          onRename={() => { setRenameFor(c); }}
+                          onMove={() => { setMoveFor([c.id]); }}
+                          onShare={() => { setShareFor(c); }}
+                          onExport={() => { window.open(`/api/v1/chats/${c.id}:export?fmt=md`, "_blank", "noopener"); }}
+                          onArchive={() => { run(chatsApi.archive(c.id)); }}
+                          onDelete={() => { setPending({ kind: "delete", ids: [c.id] }); }}
+                        />
+                      </Row>
                     );
                   })}
-                </Stack>
-              </Box>
+                </RowList>
+              </Stack>
             ),
           )}
-        </Stack>
+        </>
       )}
 
       <RenameChatDialog

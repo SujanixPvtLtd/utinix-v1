@@ -115,6 +115,7 @@ export interface ChatSummary {
   updatedAt: string;
   idleDays?: number;
   assistantId?: string;
+  messageCount?: number;
   archived?: { at: string; autoAt: string; auto: boolean };
 }
 export interface Chat extends ChatSummary {

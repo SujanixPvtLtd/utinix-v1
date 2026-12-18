@@ -4,6 +4,7 @@ export const paths = {
   chat: (id: string): string => `/chat/${id}`,
   chats: "/chats",
   chatsArchived: "/chats/archived",
+  useCases: "/usecases",
   // projects
   projects: "/projects",
   project: (id: string, tab?: string): string =>
