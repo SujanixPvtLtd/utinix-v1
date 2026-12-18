@@ -62,7 +62,8 @@ async def test_archive_hides_and_restore_brings_back(api_engine: AsyncEngine) ->
     assert await chats.restore(alice, chat)
     assert [c.id for c in await chats.recent(alice)] == [chat]
     found = await chats.get(alice, chat)
-    assert found is not None and found.archived_at is None
+    assert found is not None
+    assert found.archived_at is None
     assert await chats.recent(alice, archived=True) == []
 
 
