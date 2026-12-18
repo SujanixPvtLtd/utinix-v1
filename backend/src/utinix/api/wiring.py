@@ -65,6 +65,7 @@ from utinix.weave import (
     LaneDecision,
     ModelOutput,
     PortFailure,
+    PriorTurn,
     RefusalType,
     VerificationResult,
     WeavePorts,
@@ -356,6 +357,35 @@ def _answer_schema(labels: Sequence[str]) -> OutputSchema:
     )
 
 
+_GENERAL_PROMPT = (
+    "You are Utinix, the assistant for staff of an Indian electricity distribution utility. "
+    "Reply briefly and helpfully to greetings and general questions, in the language and script "
+    "the user wrote in.\n"
+    "In this reply you have none of the utility's documents. Never state the utility's own "
+    "rules, tariffs, circulars, procedures, figures or anyone's personal details, and never "
+    "invent them. If asked about those, say you can answer them from the utility's documents "
+    "and ask the user to put the question that way."
+)
+
+
+@dataclass
+class GatewayGeneralResponder:
+    """Weave ``GeneralResponder`` over the ``reason`` alias: plain text, no sources (ADR 0021)."""
+
+    gateway: GatewayPort
+    caller: Caller
+    alias: ChatAlias = ChatAlias.REASON
+
+    async def stream(self, *, query: str) -> AsyncIterator[GenToken]:
+        messages = [Message("system", _GENERAL_PROMPT), Message("user", query)]
+        async for event in self.gateway.stream(
+            self.caller, self.alias, messages, max_tokens=ANSWER_MAX // 4
+        ):
+            if isinstance(event, TextDelta):
+                yield GenToken(kind="text", delta=event.text)
+        yield GenToken(kind="done")
+
+
 @dataclass
 class GatewayGenerator:
     """Weave ``Generator`` over the ``reason`` alias, through the gateway.
@@ -379,6 +409,7 @@ class GatewayGenerator:
         as_of: str | None = None,
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
+        history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
         del lane, mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
@@ -388,8 +419,12 @@ class GatewayGenerator:
         question = query if as_of is None else f"{query}\n(As of {as_of}.)"
         if regenerate_hint in _HINTS:
             question += f"\n\n{_HINTS[regenerate_hint]}"
+        # Prior turns sit between the system block and the current question, so the model
+        # treats them as the conversation so far. Text is already masked at ingress (I-6).
+        prior = [Message(turn.role, turn.text) for turn in history]
         messages = [
             Message("system", f"{_ANSWER_PROMPT}\n\nSources:\n\n{sources}"),
+            *prior,
             Message("user", question),
         ]
         return self._tokens(messages, _answer_schema(list(self._labels)))
@@ -536,6 +571,7 @@ class ChatServices:
     audit: AuditRepository | None = None
     chats: ChatRepository | None = None
     messages: MessageRepository | None = None
+    history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
 
     def caller_for(self, principal: Principal) -> Caller:
@@ -588,6 +624,7 @@ class ChatServices:
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
+            general=GatewayGeneralResponder(self.gateway, caller),
         )
 
 
