@@ -164,6 +164,26 @@ paths:
                 $ref: "#/components/schemas/ConsoleMe"
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/v1/overview:
+    get:
+      operationId: getOverview
+      summary: The console overview's figures and request path (AD-SH-11)
+      description: |
+        Counts for today (midnight to midnight IST), the change against the same time a week
+        ago, p95 time to the first word, distinct staff in 30 days (counted from pseudonyms, never
+        ids), Shield checks and blocks, and questions per day for 30 days. Any admin role; each
+        figure also needs the roles of the log it comes from (request log: `platform_admin`,
+        `budget_owner`, `auditor`; Shield decisions: `security_admin`, `auditor`) and is null
+        without them.
+      responses:
+        "200":
+          description: The overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Overview"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/v1/collections:
     get:
       operationId: listCollections
@@ -476,6 +496,27 @@ components:
           type: array
           description: Console routes (as in the console's route table) this person may open
           items: { type: string }
+    Overview:
+      type: object
+      additionalProperties: false
+      required: [as_of, questions_today, questions_change_pct, answered_today, first_token_p95_ms,
+        active_staff_30d, checked_in_today, checked_out_today, blocked_today, questions_per_day]
+      properties:
+        as_of: { type: string, format: date-time }
+        questions_today: { type: [integer, "null"] }
+        questions_change_pct:
+          type: [integer, "null"]
+          description: Percent against the same time last week; null when there was none then
+        answered_today: { type: [integer, "null"], description: Requests that ended `ok` }
+        first_token_p95_ms: { type: [integer, "null"] }
+        active_staff_30d: { type: [integer, "null"], description: Distinct caller pseudonyms }
+        checked_in_today: { type: [integer, "null"], description: Requests Shield checked on the way in }
+        checked_out_today: { type: [integer, "null"], description: Answers Shield checked on the way out }
+        blocked_today: { type: [integer, "null"], description: Blocks in enforce mode }
+        questions_per_day:
+          type: [array, "null"]
+          description: The last 30 days, oldest first, today last
+          items: { type: integer }
     Readiness:
       type: object
       additionalProperties: false

@@ -29,7 +29,9 @@ from utinix.vault.ports import (
     DocumentView,
     GatewayRequestView,
     GroupView,
+    RequestStats,
     ShieldDecisionView,
+    ShieldStats,
 )
 
 _log = logging.getLogger("utinix.vault")
@@ -71,6 +73,30 @@ _EVENTS = sql(
     "FROM audit.audit_event "
     "WHERE CAST(:t AS timestamptz) IS NULL OR (at, id) < (CAST(:t AS timestamptz), :k) "
     "ORDER BY at DESC, id DESC LIMIT :limit"
+)
+# Overview figures (AD-SH-11): counts, a percentile and distinct pseudonyms; no rows leave.
+_REQUEST_STATS = sql(
+    "SELECT count(*) FILTER (WHERE started_at >= :today) AS today, "
+    "count(*) FILTER (WHERE started_at >= :today - interval '7 days' "
+    "AND started_at < :now - interval '7 days') AS same_day_last_week, "
+    "count(*) FILTER (WHERE started_at >= :today AND outcome = 'ok') AS answered_today, "
+    "percentile_disc(0.95) WITHIN GROUP (ORDER BY first_token_ms) "
+    "FILTER (WHERE started_at >= :today) AS first_token_p95_ms, "
+    "count(DISTINCT user_hmac) FILTER (WHERE started_at >= :now - interval '30 days') "
+    "AS active_staff_30d FROM gateway.gateway_request "
+    "WHERE started_at >= least(:today - interval '29 days', :now - interval '30 days')"
+)
+_REQUESTS_PER_DAY = sql(
+    "SELECT d.day, count(r.request_id) AS n FROM generate_series(:today - interval '29 days', "
+    ":today, interval '1 day') AS d(day) LEFT JOIN gateway.gateway_request r "
+    "ON r.started_at >= d.day AND r.started_at < d.day + interval '1 day' "
+    "GROUP BY d.day ORDER BY d.day"
+)
+_SHIELD_STATS = sql(
+    "SELECT count(DISTINCT request_id) FILTER (WHERE stage = 'ingress') AS checked_in, "
+    "count(DISTINCT request_id) FILTER (WHERE stage = 'post_model') AS checked_out, "
+    "count(*) FILTER (WHERE action = 'block' AND mode = 'enforce') AS blocked "
+    "FROM governance.shield_decision WHERE at >= :today"
 )
 _CONTEXT = sql("SELECT set_config('app.org_id', :o, true), set_config('app.user_roles', :r, true)")
 
@@ -176,6 +202,29 @@ class PostgresAdminReads:
             GatewayRequestView(**cast("dict[str, Any]", dict(m)))
             for m in await self._rows(_REQUESTS, _page(limit, before))
         ]
+
+    async def request_stats(self, day_start: datetime, now: datetime) -> RequestStats:
+        times = {"today": day_start, "now": now}
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            m = (await conn.execute(_REQUEST_STATS, times)).mappings().one()
+            days = (await conn.execute(_REQUESTS_PER_DAY, times)).mappings().all()
+        p95 = m["first_token_p95_ms"]
+        return RequestStats(
+            today=int(m["today"]),
+            same_day_last_week=int(m["same_day_last_week"]),
+            answered_today=int(m["answered_today"]),
+            first_token_p95_ms=None if p95 is None else int(p95),
+            active_staff_30d=int(m["active_staff_30d"]),
+            per_day=tuple(int(d["n"]) for d in days),
+        )
+
+    async def shield_stats(self, day_start: datetime) -> ShieldStats:
+        m = (await self._rows(_SHIELD_STATS, {"today": day_start}))[0]
+        return ShieldStats(
+            checked_in=int(m["checked_in"]),
+            checked_out=int(m["checked_out"]),
+            blocked=int(m["blocked"]),
+        )
 
     async def shield_decisions(self, limit: int, before: Before | None) -> list[ShieldDecisionView]:
         rows = await self._rows(_DECISIONS, _page(limit, before))
