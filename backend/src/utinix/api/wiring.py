@@ -46,7 +46,14 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
-from utinix.vault.ports import AuditEvent, AuditRepository, RetrievalPort, RetrievalScope
+from utinix.vault.ports import (
+    AuditEvent,
+    AuditRepository,
+    MessageRepository,
+    Requester,
+    RetrievalPort,
+    RetrievalScope,
+)
 from utinix.weave import (
     Answered,
     AuditSink,
@@ -57,6 +64,7 @@ from utinix.weave import (
     LaneDecision,
     ModelOutput,
     PortFailure,
+    PriorTurn,
     RefusalType,
     VerificationResult,
     WeavePorts,
@@ -371,6 +379,7 @@ class GatewayGenerator:
         as_of: str | None = None,
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
+        history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
         del lane, mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
@@ -380,8 +389,12 @@ class GatewayGenerator:
         question = query if as_of is None else f"{query}\n(As of {as_of}.)"
         if regenerate_hint in _HINTS:
             question += f"\n\n{_HINTS[regenerate_hint]}"
+        # Prior turns sit between the system block and the current question, so the model
+        # treats them as the conversation so far. Text is already masked at ingress (I-6).
+        prior = [Message(turn.role, turn.text) for turn in history]
         messages = [
             Message("system", f"{_ANSWER_PROMPT}\n\nSources:\n\n{sources}"),
+            *prior,
             Message("user", question),
         ]
         return self._tokens(messages, _answer_schema(list(self._labels)))
@@ -523,10 +536,28 @@ class ChatServices:
     sources: SourceLookup
     hmac_key: bytes = field(repr=False)
     audit: AuditRepository | None = None
+    messages: MessageRepository | None = None
+    history_limit: int = 20
     clock: Clock = field(default_factory=UtcClock)
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
+
+    def requester_for(self, principal: Principal) -> Requester | None:
+        """Vault's ``Requester``, or ``None`` when the principal's id is not a UUID.
+
+        Keystone sessions always carry a UUID; a dev principal may not. When it does not,
+        chat persistence is skipped for this request and a warning is logged once — the
+        answer still runs. In a real deployment this is a configuration error.
+        """
+        try:
+            return Requester(org_id=principal.org_id, user_id=UUID(principal.user_id))
+        except ValueError:
+            _log.warning(
+                "chat.messages.user_not_uuid",
+                extra={"utinix.audit.action": "persist_message"},
+            )
+            return None
 
     def user_hash(self, principal: Principal) -> bytes:
         return hmac.new(self.hmac_key, principal.user_id.encode(), hashlib.sha256).digest()
