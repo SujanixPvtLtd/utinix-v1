@@ -151,6 +151,29 @@ async def test_bodies_that_are_not_chats_are_rejected() -> None:
     assert response.status_code == 400
 
 
+async def test_a_bad_request_answers_the_shared_problem_shape() -> None:
+    """#241: hand-written 400s use the shared type base, not about:blank."""
+    chat = await stored()
+    response = await call(chat, "POST", "/api/v1/chats", {"prompt": 7})
+    assert response.status_code == 400
+    body = response.json()
+    assert body["type"] == "https://utinix.invalid/problems/invalid_request"
+    assert body["code"] == "invalid_request"
+    assert body["title"]
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+async def test_the_openapi_document_is_off_unless_dev_asks() -> None:
+    """#241: the contract is the source of truth, but a dev loop may want the live document."""
+    for serve, expected in ((False, 404), (True, 200)):
+        transport = httpx.ASGITransport(app=create_app(None, serve_openapi=serve))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/openapi.json")
+        assert response.status_code == expected
+        if expected == 200:
+            assert "/api/v1/chats" in response.json()["paths"]
+
+
 def test_the_chat_routes_are_in_the_contract() -> None:
     spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
     paths = spec["paths"]
