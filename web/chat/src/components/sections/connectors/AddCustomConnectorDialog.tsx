@@ -2,16 +2,10 @@ import { Controller, useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
 import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
-import FormControl from "@mui/material/FormControl";
-import InputLabel from "@mui/material/InputLabel";
+import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
-import Select from "@mui/material/Select";
-import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import Dialog from "components/common/Dialog";
 
 export interface CustomConnectorValues {
   name: string;
@@ -46,52 +40,55 @@ const AddCustomConnectorDialog = ({ open, onClose, onCreate }: AddCustomConnecto
   });
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ fontWeight: 700 }}>Add custom MCP connector</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <Controller
-            name="name"
-            control={control}
-            render={({ field, fieldState }) => (
-              <TextField {...field} label="Display name" fullWidth error={fieldState.invalid} helperText={fieldState.error?.message} />
-            )}
-          />
-          <Controller
-            name="mcpUrl"
-            control={control}
-            render={({ field, fieldState }) => (
-              <TextField {...field} label="MCP server URL" placeholder="https://mcp.example.internal" fullWidth error={fieldState.invalid} helperText={fieldState.error?.message} />
-            )}
-          />
-          <Controller
-            name="auth"
-            control={control}
-            render={({ field }) => (
-              <FormControl fullWidth>
-                <InputLabel id="cc-auth">Authentication</InputLabel>
-                <Select {...field} labelId="cc-auth" label="Authentication">
-                  <MenuItem value="sso">Workspace SSO</MenuItem>
-                  <MenuItem value="none">No authentication</MenuItem>
-                </Select>
-              </FormControl>
-            )}
-          />
-          <Controller
-            name="audience"
-            control={control}
-            render={({ field }) => (
-              <TextField {...field} label="Audience / scope" placeholder="Optional, e.g. billing.read" fullWidth />
-            )}
-          />
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disabled={formState.isSubmitting} onClick={() => void submit()}>
-          Add connector
-        </Button>
-      </DialogActions>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Add custom connector"
+      subtitle={
+        <Box component="span" sx={{ display: "block", fontSize: 13, lineHeight: 1.5 }}>
+          Connect an internal tool that speaks the Model Context Protocol (MCP). Your admin may need to approve it.
+        </Box>
+      }
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="contained" disabled={formState.isSubmitting} onClick={() => void submit()}>
+            Add connector
+          </Button>
+        </>
+      }
+    >
+      <Controller
+        name="name"
+        control={control}
+        render={({ field, fieldState }) => (
+          <TextField {...field} label="Name" placeholder="e.g. Outage management system" error={fieldState.invalid} helperText={fieldState.error?.message} />
+        )}
+      />
+      <Controller
+        name="mcpUrl"
+        control={control}
+        render={({ field, fieldState }) => (
+          <TextField {...field} label="Server URL" placeholder="https://mcp.internal/oms" error={fieldState.invalid} helperText={fieldState.error?.message} />
+        )}
+      />
+      <Controller
+        name="auth"
+        control={control}
+        render={({ field }) => (
+          <TextField {...field} select label="Authentication">
+            <MenuItem value="sso">Single sign-on (OAuth)</MenuItem>
+            <MenuItem value="none">None (internal network only)</MenuItem>
+          </TextField>
+        )}
+      />
+      <Controller
+        name="audience"
+        control={control}
+        render={({ field }) => (
+          <TextField {...field} label="Audience / scope" placeholder="Optional, e.g. billing.read" />
+        )}
+      />
     </Dialog>
   );
 };

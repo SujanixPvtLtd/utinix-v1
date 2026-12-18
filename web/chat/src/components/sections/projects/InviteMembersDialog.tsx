@@ -1,16 +1,13 @@
 import { useState } from "react";
-import Autocomplete from "@mui/material/Autocomplete";
+import { Icon } from "@iconify/react";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
-import FormControl from "@mui/material/FormControl";
-import InputLabel from "@mui/material/InputLabel";
+import Checkbox from "@mui/material/Checkbox";
 import MenuItem from "@mui/material/MenuItem";
-import Select from "@mui/material/Select";
-import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import AvatarBubble from "components/common/AvatarBubble";
+import Dialog from "components/common/Dialog";
+import { dialogListSx, dialogRowSx, dialogSearchSx } from "components/common/dialogStyles";
 
 export interface InviteUserRef {
   id: string;
@@ -23,6 +20,8 @@ export interface InviteMembersDialogProps {
   open: boolean;
   onClose: () => void;
   candidates: InviteUserRef[];
+  /** Shown in the title, "Invite to <project>", as in the mockup. */
+  projectName?: string;
   onInvite: (userIds: string[], role: "owner" | "editor" | "chatter") => Promise<void> | void;
 }
 
@@ -30,20 +29,20 @@ const InviteMembersDialog = ({
   open,
   onClose,
   candidates,
+  projectName,
   onInvite,
 }: InviteMembersDialogProps): JSX.Element => {
-  const [selected, setSelected] = useState<InviteUserRef[]>([]);
-  const [role, setRole] = useState<"owner" | "editor" | "chatter">("chatter");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [q, setQ] = useState("");
+  const [role, setRole] = useState<"editor" | "chatter">("chatter");
   const [submitting, setSubmitting] = useState(false);
+  const shown = candidates.filter((u) => `${u.name} ${u.dept ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()));
 
   const submit = async (): Promise<void> => {
     if (selected.length === 0) return;
     setSubmitting(true);
     try {
-      await onInvite(
-        selected.map((u) => u.id),
-        role,
-      );
+      await onInvite(selected, role);
       setSelected([]);
       onClose();
     } finally {
@@ -52,45 +51,50 @@ const InviteMembersDialog = ({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ fontWeight: 700 }}>Invite members</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <Autocomplete
-            multiple
-            options={candidates}
-            value={selected}
-            onChange={(_, value) => { setSelected(value); }}
-            getOptionLabel={(opt) => opt.name}
-            isOptionEqualToValue={(a, b) => a.id === b.id}
-            renderInput={(params) => (
-              <TextField {...params} label="People or groups" placeholder="Search by name or group" />
-            )}
-          />
-          <FormControl fullWidth>
-            <InputLabel>Role</InputLabel>
-            <Select
-              label="Role"
-              value={role}
-              onChange={(e) => { setRole(e.target.value); }}
-            >
-              <MenuItem value="owner">Owner</MenuItem>
-              <MenuItem value="editor">Can edit</MenuItem>
-              <MenuItem value="chatter">Can chat</MenuItem>
-            </Select>
-          </FormControl>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="contained"
-          onClick={() => void submit()}
-          disabled={submitting || selected.length === 0}
-        >
-          Send invites
-        </Button>
-      </DialogActions>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={projectName === undefined ? "Invite people" : `Invite to ${projectName}`}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="contained" onClick={() => void submit()} disabled={submitting || selected.length === 0}>
+            Send invites
+          </Button>
+        </>
+      }
+    >
+      <Box sx={dialogSearchSx}>
+        <Icon icon="material-symbols:search-rounded" width={18} />
+        <input
+          autoFocus
+          value={q}
+          placeholder="Search people or groups"
+          aria-label="Search people or groups"
+          onChange={(e) => { setQ(e.target.value); }}
+        />
+      </Box>
+      <Box sx={{ ...dialogListSx, maxHeight: 280 }}>
+        {shown.map((u) => (
+          <Box component="label" key={u.id} sx={dialogRowSx}>
+            <Checkbox
+              size="small"
+              checked={selected.includes(u.id)}
+              onChange={(_, on) => { setSelected((s) => (on ? [...s, u.id] : s.filter((x) => x !== u.id))); }}
+            />
+            <AvatarBubble name={u.name} />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Box>{u.name}</Box>
+              {u.dept !== undefined && <Box sx={{ fontSize: 12, color: "var(--color-text2)" }}>{u.dept}</Box>}
+            </Box>
+          </Box>
+        ))}
+        {shown.length === 0 && <Box sx={{ ...dialogRowSx, cursor: "default", color: "var(--color-text2)" }}>No one matches.</Box>}
+      </Box>
+      <TextField select label="Role" value={role} onChange={(e) => { setRole(e.target.value as "editor" | "chatter"); }}>
+        <MenuItem value="chatter">Can chat</MenuItem>
+        <MenuItem value="editor">Can edit</MenuItem>
+      </TextField>
     </Dialog>
   );
 };

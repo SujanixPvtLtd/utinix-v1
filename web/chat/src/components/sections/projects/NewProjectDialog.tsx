@@ -2,16 +2,14 @@ import { Controller, useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
 import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
 import FormControl from "@mui/material/FormControl";
-import InputLabel from "@mui/material/InputLabel";
-import MenuItem from "@mui/material/MenuItem";
-import Select from "@mui/material/Select";
-import Stack from "@mui/material/Stack";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import FormLabel from "@mui/material/FormLabel";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import TextField from "@mui/material/TextField";
+import Dialog from "components/common/Dialog";
+import { useAuth } from "providers/AuthProvider";
 
 export interface NewProjectFormValues {
   name: string;
@@ -41,6 +39,9 @@ const NewProjectDialog = ({ open, onClose, onCreate }: NewProjectDialogProps): J
     defaultValues: { name: "", desc: "", visibility: "invited" },
   });
 
+  const { workspaces, activeWorkspaceId } = useAuth();
+  const workspaceName = workspaces.find((w) => w.id === activeWorkspaceId)?.name ?? "the workspace";
+
   const submit = handleSubmit(async (values) => {
     await onCreate(values);
     reset();
@@ -48,64 +49,59 @@ const NewProjectDialog = ({ open, onClose, onCreate }: NewProjectDialogProps): J
   });
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ fontWeight: 700 }}>New project</DialogTitle>
-      <DialogContent>
-        <Stack component="form" spacing={2} sx={{ mt: 1 }} onSubmit={(e) => void submit(e)}>
-          <Controller
-            name="name"
-            control={control}
-            render={({ field, fieldState }) => (
-              <TextField
-                {...field}
-                label="Name"
-                placeholder="Billing Rule Review"
-                fullWidth
-                autoFocus
-                error={fieldState.invalid}
-                helperText={fieldState.error?.message}
-              />
-            )}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Create a project"
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="contained" onClick={() => void submit()} disabled={formState.isSubmitting}>
+            Create project
+          </Button>
+        </>
+      }
+    >
+      <Controller
+        name="name"
+        control={control}
+        render={({ field, fieldState }) => (
+          <TextField
+            {...field}
+            label="Name"
+            placeholder="e.g. Q4 tariff petition"
+            autoFocus
+            error={fieldState.invalid}
+            helperText={fieldState.error?.message}
           />
-          <Controller
-            name="desc"
-            control={control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                label="Description"
-                placeholder="Short summary your teammates will see"
-                multiline
-                minRows={3}
-                fullWidth
-              />
-            )}
+        )}
+      />
+      <Controller
+        name="desc"
+        control={control}
+        render={({ field }) => (
+          <TextField
+            {...field}
+            label="What is it about?"
+            placeholder="Helps Utinix AI and your teammates understand the goal"
+            multiline
+            minRows={3}
           />
-          <Controller
-            name="visibility"
-            control={control}
-            render={({ field }) => (
-              <FormControl fullWidth>
-                <InputLabel>Visibility</InputLabel>
-                <Select {...field} label="Visibility">
-                  <MenuItem value="invited">Invited people only</MenuItem>
-                  <MenuItem value="workspace">Everyone in the workspace</MenuItem>
-                </Select>
-              </FormControl>
-            )}
-          />
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="contained"
-          onClick={() => void submit()}
-          disabled={formState.isSubmitting}
-        >
-          Create project
-        </Button>
-      </DialogActions>
+        )}
+      />
+      <Controller
+        name="visibility"
+        control={control}
+        render={({ field }) => (
+          <FormControl sx={{ gap: "6px" }}>
+            <FormLabel id="np-visibility">Who can access it</FormLabel>
+            <RadioGroup {...field} aria-labelledby="np-visibility">
+              <FormControlLabel value="invited" control={<Radio size="small" />} label="Only people I invite" />
+              <FormControlLabel value="workspace" control={<Radio size="small" />} label={`Everyone in ${workspaceName}`} />
+            </RadioGroup>
+          </FormControl>
+        )}
+      />
     </Dialog>
   );
 };
