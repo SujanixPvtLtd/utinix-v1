@@ -1,8 +1,6 @@
-/* DM Sans ships with the app (OFL-1.1, @fontsource); no font is fetched from a CDN (ADR 0002). */
-@import "@fontsource/dm-sans/latin-400.css";
-@import "@fontsource/dm-sans/latin-500.css";
-@import "@fontsource/dm-sans/latin-600.css";
-@import "@fontsource/dm-sans/latin-700.css";
+/* DM Sans ships with the app (OFL-1.1, @fontsource-variable), with the weight and optical-size axes the
+   mockup uses (opsz 9..40, wght 400..700). No font is fetched from a CDN (ADR 0002). */
+@import "@fontsource-variable/dm-sans/opsz.css";
 
 html,
 body,
@@ -11,7 +9,7 @@ body,
 }
 body {
   margin: 0;
-  font-family: "DM Sans", var(--font-sans), system-ui, sans-serif;
+  font-family: "DM Sans Variable", "DM Sans", var(--font-sans), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

@@ -14,7 +14,7 @@
     "@emotion/cache": "^11.14.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "@hookform/resolvers": "^3.10.0",
     "@iconify/react": "^6.0.2",
     "@mui/material": "^9.1.2",

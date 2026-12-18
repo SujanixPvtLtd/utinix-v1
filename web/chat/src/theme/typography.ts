@@ -3,7 +3,7 @@ import type { TypographyVariantsOptions as TypographyOptions } from "@mui/materi
 export const buildTypography = (fontFamily = "DM Sans"): TypographyOptions => ({
   // The mockup uses DM Sans. It has no Devanagari or Bengali glyphs, so the Noto families from the
   // design tokens (DNR-103) stay next in the stack for Hindi and Bengali text.
-  fontFamily: `"${fontFamily}", "Noto Sans Devanagari", "Noto Sans Bengali", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
+  fontFamily: `${fontFamily === "DM Sans" ? '"DM Sans Variable", ' : ""}"${fontFamily}", "Noto Sans Devanagari", "Noto Sans Bengali", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
   htmlFontSize: 16,
   fontSize: 14,
   fontWeightRegular: 400,
