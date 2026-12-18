@@ -16,7 +16,7 @@ const THEMES: { key: AppearanceValues["theme"]; label: string; bg: string; side:
   { key: "dark", label: "Dark", bg: "#171515", side: "#211E1E", ink: "#F3F1F1" },
   { key: "system", label: "Match system", bg: "linear-gradient(90deg,#FDFBFB 50%,#171515 50%)", side: "#888", ink: "#888" },
 ];
-const FONTS: [string, string][] = [["Default", "Noto Sans"], ["System", "System"], ["Dyslexia-friendly", "Dyslexia-friendly"]];
+const FONTS: [string, string][] = [["Default", "DM Sans"], ["System", "System"], ["Dyslexia-friendly", "Dyslexia-friendly"]];
 const SIZES: [string, number][] = [["Small", 13], ["Medium", 15], ["Large", 17]];
 
 // Every control applies straight away, like the reference.
@@ -64,7 +64,7 @@ const SettingsAppearance = ({
         })}
       </Box>
       <SetRow title="Chat font" sub="Used for messages and artifacts">
-        <Seg label="Chat font" options={FONTS.map(([l]) => l)} value={font} onChange={(l) => { set({ fontFamily: FONTS.find(([k]) => k === l)?.[1] ?? "Noto Sans" }); }} />
+        <Seg label="Chat font" options={FONTS.map(([l]) => l)} value={font} onChange={(l) => { set({ fontFamily: FONTS.find(([k]) => k === l)?.[1] ?? "DM Sans" }); }} />
       </SetRow>
       <SetRow title="Text size">
         <Seg label="Text size" options={SIZES.map(([l]) => l)} value={size} onChange={(l) => { set({ fontSize: SIZES.find(([k]) => k === l)?.[1] ?? 15 }); }} />

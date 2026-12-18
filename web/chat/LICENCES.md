@@ -4,6 +4,7 @@ Checked against `docs/adr/0002-licence-policy.md`. Generated from each package's
 
 | Package | Version range | Licence | Group |
 |---|---|---|---|
+| `@fontsource/dm-sans` | `^5.3.1` | OFL-1.1 (font files, served from our own bundle) | dependencies |
 | `@emotion/cache` | `^11.14.0` | MIT | dependencies |
 | `@emotion/react` | `^11.14.0` | MIT | dependencies |
 | `@emotion/styled` | `^11.14.1` | MIT | dependencies |

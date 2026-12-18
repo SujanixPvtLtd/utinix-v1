@@ -1,3 +1,9 @@
+/* DM Sans ships with the app (OFL-1.1, @fontsource); no font is fetched from a CDN (ADR 0002). */
+@import "@fontsource/dm-sans/latin-400.css";
+@import "@fontsource/dm-sans/latin-500.css";
+@import "@fontsource/dm-sans/latin-600.css";
+@import "@fontsource/dm-sans/latin-700.css";
+
 html,
 body,
 #root {
@@ -5,7 +11,7 @@ body,
 }
 body {
   margin: 0;
-  font-family: var(--font-sans, "Noto Sans"), system-ui, sans-serif;
+  font-family: "DM Sans", var(--font-sans), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
