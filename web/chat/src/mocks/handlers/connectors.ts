@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { apiBase } from "config";
+import { hoursAgo } from "lib/time";
 import {
   addCustomConnector,
   connectorById,
@@ -21,7 +22,8 @@ const statusAction = (action: string, status: ConnectorStatus): ReturnType<typeo
 export const connectorsHandlers = [
   http.get(api("/connectors/:id"), ({ params }) => {
     const c = connectorById(String(params.id));
-    return c === undefined ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(c);
+    if (c === undefined) return new HttpResponse(null, { status: 404 });
+    return HttpResponse.json(c.status === "connected" ? { ...c, account: "priya.sen", lastUsedAt: hoursAgo(2) } : c);
   }),
   statusAction("connect", "connected"),
   statusAction("disconnect", "available"),
