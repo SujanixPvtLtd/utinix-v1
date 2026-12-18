@@ -108,20 +108,6 @@ class KeystoneConfig:
             raise ValueError("the admin console needs at least a second factor (AD-SH-01)")
 
 
-def _trusted_issuer(issuer: str) -> bool:
-    parts = urlsplit(issuer)
-    if parts.scheme == "https":
-        return bool(parts.hostname)
-    if parts.scheme != "http" or not parts.hostname:
-        return False
-    if parts.hostname == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(parts.hostname).is_loopback
-    except ValueError:
-        return False
-
-
 class OidcClient(Protocol):
     """The identity provider's endpoints, over a back channel the browser never sees."""
 
@@ -137,3 +123,17 @@ class OidcClient(Protocol):
         ...
 
     async def end_session_endpoint(self) -> str | None: ...
+
+
+def _trusted_issuer(issuer: str) -> bool:
+    parts = urlsplit(issuer)
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    if parts.scheme != "http" or not parts.hostname:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False
