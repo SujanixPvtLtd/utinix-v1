@@ -20,6 +20,7 @@ from utinix.weave.api import (
     Lane,
     LaneDecision,
     ModelOutput,
+    PriorTurn,
     RefusalType,
     VerificationResult,
 )
@@ -132,9 +133,21 @@ class Generator(Protocol):
         as_of: str | None = None,
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
+        history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]: ...
 
     async def parse(self, buffer: str) -> ModelOutput: ...
+
+
+class GeneralResponder(Protocol):
+    """Plain replies for greetings and general questions (ADR 0021).
+
+    Used only for the ``chit_chat`` and ``out_of_scope`` lanes: no retrieval, no sources, no
+    citations, and never a statement of the utility's own rules (those go through the policy
+    lane and I-4). ``stream`` is an async generator of text tokens, then one ``done``.
+    """
+
+    def stream(self, *, query: str) -> AsyncIterator[GenToken]: ...
 
 
 @runtime_checkable

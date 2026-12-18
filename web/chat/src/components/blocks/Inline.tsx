@@ -1,10 +1,10 @@
 import { Fragment } from "react";
-import CiteButton from "./CiteButton";
+import { renderWithCites } from "./renderWithCites";
 import type { BlockCtx } from "./types";
 
 // Inline text for blocks. The only markup channel is `**bold**`, `` `code` `` and `[cite ref=N]`;
 // everything else is plain text, so model-supplied HTML can never reach the DOM.
-const TOKEN = /(\*\*[^*]+\*\*|`[^`]+`|\[cite ref=\d+\])/g;
+const TOKEN = /(\*\*[^*]+\*\*|`[^`]+`)/g;
 
 interface Props {
   text: string;
@@ -30,9 +30,7 @@ const Inline = ({ text, ctx, boldColor }: Props): JSX.Element => (
           </code>
         );
       }
-      const cite = /^\[cite ref=(\d+)\]$/.exec(part);
-      if (cite !== null && ctx !== undefined) return <CiteButton key={i} refN={Number(cite[1])} ctx={ctx} />;
-      return <Fragment key={i}>{part}</Fragment>;
+      return <Fragment key={i}>{ctx !== undefined ? renderWithCites(part, ctx) : part}</Fragment>;
     })}
   </>
 );
