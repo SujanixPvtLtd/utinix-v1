@@ -238,6 +238,7 @@ class _FakeChat:
     pinned: bool = False
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     deleted: bool = False
+    archived_at: datetime | None = None
     messages: list[StoredMessage] = field(default_factory=list[StoredMessage])
 
 
@@ -267,12 +268,20 @@ class FakeConversations:
             c = self._chat(who, chat_id)
         except LookupError:
             return None
-        return ChatSummary(chat_id, c.title, c.pinned, c.updated_at)
+        return ChatSummary(chat_id, c.title, c.pinned, c.updated_at, c.archived_at)
 
-    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
-        mine = [(i, c) for i, c in self.chats.items() if c.owner == who and not c.deleted]
+    async def recent(
+        self, who: Requester, limit: int = 50, *, archived: bool = False
+    ) -> list[ChatSummary]:
+        mine = [
+            (i, c)
+            for i, c in self.chats.items()
+            if c.owner == who and not c.deleted and ((c.archived_at is not None) == archived)
+        ]
         mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)
-        return [ChatSummary(i, c.title, c.pinned, c.updated_at) for i, c in mine[:limit]]
+        return [
+            ChatSummary(i, c.title, c.pinned, c.updated_at, c.archived_at) for i, c in mine[:limit]
+        ]
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
         require_masked(title, "chat title")
@@ -280,6 +289,12 @@ class FakeConversations:
 
     async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool:
         return self._set(who, chat_id, pinned=pinned)
+
+    async def archive(self, who: Requester, chat_id: UUID) -> bool:
+        return self._set(who, chat_id, archived_at=datetime.now(UTC))
+
+    async def restore(self, who: Requester, chat_id: UUID) -> bool:
+        return self._set(who, chat_id, archived_at=None)
 
     async def delete(self, who: Requester, chat_id: UUID) -> bool:
         return self._set(who, chat_id, deleted=True)

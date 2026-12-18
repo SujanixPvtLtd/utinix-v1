@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import text as sql
@@ -46,6 +46,10 @@ def _masked(value: str | None) -> MaskedText | None:
     return None if value is None else MaskedText(value)
 
 
+def _summary(row: Any) -> ChatSummary:
+    return ChatSummary(row.id, _masked(row.title), row.pinned, row.updated_at, row.archived_at)
+
+
 class PostgresChatRepository:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -63,23 +67,31 @@ class PostgresChatRepository:
 
     async def get(self, who: Requester, chat_id: UUID) -> ChatSummary | None:
         query = sql(
-            "SELECT id, title, pinned, updated_at FROM conversation.chat "
+            "SELECT id, title, pinned, updated_at, archived_at FROM conversation.chat "
             "WHERE id = :c AND deleted_at IS NULL"
         )
         async with _as_user(self._engine, who) as conn:
             r = (await conn.execute(query, {"c": chat_id})).first()
-            return (
-                None if r is None else ChatSummary(r.id, _masked(r.title), r.pinned, r.updated_at)
-            )
+            return None if r is None else _summary(r)
 
-    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
+    async def recent(
+        self, who: Requester, limit: int = 50, *, archived: bool = False
+    ) -> list[ChatSummary]:
+        # The active tab keeps the chat_recents index and filters the column; the archived tab
+        # uses chat_archived (0018), newest first. Both run under RLS: only the caller's rows.
+        where = (
+            "WHERE deleted_at IS NULL AND archived_at IS NOT NULL ORDER BY archived_at DESC"
+            if archived
+            else "WHERE deleted_at IS NULL AND archived_at IS NULL "
+            "ORDER BY pinned DESC, updated_at DESC"
+        )
         async with _as_user(self._engine, who) as conn:
             rows = await conn.execute(
-                sql("SELECT id, title, pinned, updated_at FROM conversation.chat "
-                     "WHERE deleted_at IS NULL ORDER BY pinned DESC, updated_at DESC LIMIT :n"),
+                sql("SELECT id, title, pinned, updated_at, archived_at FROM conversation.chat "  # noqa: S608 - `where` is one of the two fixed branches above
+                     + where + " LIMIT :n"),
                 {"n": max(1, min(limit, 200))},
             )  # fmt: skip
-            return [ChatSummary(r.id, _masked(r.title), r.pinned, r.updated_at) for r in rows]
+            return [_summary(r) for r in rows]
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
         require_masked(title, "chat title")
@@ -87,6 +99,24 @@ class PostgresChatRepository:
 
     async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool:
         return await self._update(who, chat_id, "pinned = :v", pinned)
+
+    async def archive(self, who: Requester, chat_id: UUID) -> bool:
+        """Idempotent (#162): re-archiving only moves the chat to the top of the archived tab."""
+        return await self._set_archived(who, chat_id, "archived_at = now()")
+
+    async def restore(self, who: Requester, chat_id: UUID) -> bool:
+        return await self._set_archived(who, chat_id, "archived_at = NULL")
+
+    async def _set_archived(self, who: Requester, chat_id: UUID, assignment: str) -> bool:
+        async with _as_user(self._engine, who) as conn:
+            result = await conn.execute(
+                sql(
+                    f"UPDATE conversation.chat SET {assignment} "  # noqa: S608 - fixed assignment above
+                    "WHERE id = :c AND deleted_at IS NULL"
+                ),
+                {"c": chat_id},
+            )
+            return result.rowcount == 1
 
     async def delete(self, who: Requester, chat_id: UUID) -> bool:
         return await self._update(who, chat_id, "deleted_at = now()", None)

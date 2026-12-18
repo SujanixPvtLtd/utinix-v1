@@ -22,7 +22,7 @@ from utinix.api.wiring import ChatServices
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex.fakes import FakeChatModel
-from utinix.vault.fakes import FakeConversations
+from utinix.vault.fakes import FakeAuditRepository, FakeConversations
 from utinix.vault.ports import MessageRef, StoredMessage
 from utinix.weave import PriorTurn
 
@@ -30,10 +30,14 @@ REPO = Path(__file__).resolve().parents[3]
 REFUSAL = json.dumps({"verdict": {"kind": "refused", "reason": "not_found"}})
 
 
-async def stored(*replies: str, store: FakeConversations | None = None) -> ChatServices:
+async def stored(
+    *replies: str,
+    store: FakeConversations | None = None,
+    audit: FakeAuditRepository | None = None,
+) -> ChatServices:
     base = await services(*replies)
     store = store if store is not None else FakeConversations()
-    return dataclasses.replace(base, chats=store, messages=store)
+    return dataclasses.replace(base, chats=store, messages=store, audit=audit)
 
 
 def as_user(base: ChatServices, user: str) -> ChatServices:
@@ -128,6 +132,114 @@ async def test_a_deleted_chat_is_gone() -> None:
     assert (await call(chat, "GET", "/api/v1/chats")).json() == {"items": []}
 
 
+async def test_a_chat_is_archived_and_restored() -> None:
+    """#162: archive hides from the active tab, the archived tab lists it, restore reverses."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:archive")).status_code == 204
+    assert (await call(chat, "GET", "/api/v1/chats?tab=active")).json() == {"items": []}
+    tab = (await call(chat, "GET", "/api/v1/chats?tab=archived")).json()["items"]
+    assert [c["id"] for c in tab] == [chat_id]
+    assert tab[0]["archived"]["auto"] is False
+    assert tab[0]["archived"]["at"]
+
+    reopened = await call(chat, "GET", f"/api/v1/chats/{chat_id}")
+    assert reopened.status_code == 200
+    assert reopened.json()["archived"]["at"]
+
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:restore")).status_code == 204
+    active = (await call(chat, "GET", "/api/v1/chats")).json()["items"]
+    assert [c["id"] for c in active] == [chat_id]
+    assert "archived" not in active[0]
+
+    # Idempotent: re-archiving and restoring an active chat are not errors.
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:archive")).status_code == 204
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:archive")).status_code == 204
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:restore")).status_code == 204
+
+
+async def test_another_users_archive_and_restore_are_not_found() -> None:
+    alice = await stored()
+    chat_id = await new_chat(alice)
+    bob = as_user(alice, "user-2")
+    for path in (f"/api/v1/chats/{chat_id}:archive", f"/api/v1/chats/{chat_id}:restore"):
+        response = await call(bob, "POST", path)
+        assert response.status_code == 404, path
+        assert response.json()["code"] == "chat_not_found"
+    assert (await call(bob, "POST", f"/api/v1/chats/{uuid4()}:archive")).status_code == 404
+    assert (await call(bob, "POST", "/api/v1/chats/not-a-uuid:archive")).status_code == 404
+    # Alice's chat is untouched, and Bob's archived tab is empty.
+    active = (await call(alice, "GET", "/api/v1/chats?tab=active")).json()["items"]
+    assert [c["id"] for c in active] == [chat_id]
+    assert (await call(bob, "GET", "/api/v1/chats?tab=archived")).json() == {"items": []}
+
+
+async def test_bulk_operations_skip_what_the_caller_does_not_own() -> None:
+    """#162: unowned ids are skipped silently — no per-id error that would leak which exist."""
+    alice = await stored()
+    first = await new_chat(alice)
+    second = await new_chat(alice)
+    bob = as_user(alice, "user-2")
+    bobs = await new_chat(bob)
+
+    archived = await call(
+        alice, "POST", "/api/v1/chats:bulkArchive", {"ids": [first, second, bobs, first]}
+    )
+    assert archived.status_code == 204
+    assert (await call(alice, "GET", "/api/v1/chats?tab=active")).json() == {"items": []}
+    tab = [
+        c["id"] for c in (await call(alice, "GET", "/api/v1/chats?tab=archived")).json()["items"]
+    ]
+    assert sorted(tab) == sorted([first, second])
+    assert (await call(bob, "GET", "/api/v1/chats")).json()["items"][0]["id"] == bobs
+
+    deleted = await call(alice, "POST", "/api/v1/chats:bulkDelete", {"ids": [first, bobs]})
+    assert deleted.status_code == 204
+    assert (await call(alice, "GET", f"/api/v1/chats/{first}")).status_code == 404
+    assert (await call(alice, "GET", f"/api/v1/chats/{second}")).status_code == 200
+    assert (await call(bob, "GET", f"/api/v1/chats/{bobs}")).status_code == 200
+
+
+async def test_bulk_bodies_are_rejected() -> None:
+    chat = await stored()
+    bodies: list[object] = [
+        None,
+        {},
+        {"ids": []},
+        {"ids": "x"},
+        {"ids": [1]},
+        {"ids": [], "extra": 1},
+    ]
+    for body in bodies:
+        for path in ("/api/v1/chats:bulkArchive", "/api/v1/chats:bulkDelete"):
+            response = await call(chat, "POST", path, body)
+            assert response.status_code == 400, (path, body)
+            assert response.json()["code"] == "invalid_request"
+
+
+async def test_chat_operations_write_audit_rows_without_content() -> None:
+    """#162 acceptance: one audit row per operation; codes, ids and counts only (I-11, I-1)."""
+    audit = FakeAuditRepository()
+    chat = await stored(audit=audit)
+    chat_id = await new_chat(chat)
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:archive")).status_code == 204
+    assert (await call(chat, "POST", f"/api/v1/chats/{chat_id}:restore")).status_code == 204
+    second = await new_chat(chat)
+    bulk = await call(chat, "POST", "/api/v1/chats:bulkArchive", {"ids": [chat_id, second]})
+    assert bulk.status_code == 204
+
+    assert [e.action for e in audit.events] == ["chat.archive", "chat.restore", "chat.bulk_archive"]
+    first = audit.events[0]
+    assert (first.object_type, first.object_id) == ("chat", chat_id)
+    assert first.outcome == "success"
+    assert first.actor_kind == "user"
+    assert first.actor_hmac  # a keyed hash, never the user id
+    assert first.org_id == ORG
+    assert first.details == {}
+    assert audit.events[2].object_id is None
+    assert audit.events[2].details == {"count": 2}
+
+
 async def test_titles_are_masked_and_short() -> None:
     title = title_from("Why was my bill high? My phone is 9876543210 and " + "word " * 30)
     assert title is not None
@@ -158,6 +270,10 @@ def test_the_chat_routes_are_in_the_contract() -> None:
     assert paths["/api/v1/chats"]["get"]["operationId"] == "listChats"
     assert paths["/api/v1/chats/{id}"]["get"]["operationId"] == "getChat"
     assert "404" in paths["/api/v1/chats/{id}"]["get"]["responses"]
+    assert paths["/api/v1/chats/{id}:archive"]["post"]["operationId"] == "archiveChat"  # #162
+    assert paths["/api/v1/chats/{id}:restore"]["post"]["operationId"] == "restoreChat"
+    assert paths["/api/v1/chats:bulkArchive"]["post"]["operationId"] == "bulkArchiveChats"
+    assert paths["/api/v1/chats:bulkDelete"]["post"]["operationId"] == "bulkDeleteChats"
     assert "404" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
 
 

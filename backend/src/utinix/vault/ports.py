@@ -262,6 +262,7 @@ class ChatSummary:
     title: MaskedText | None
     pinned: bool
     updated_at: datetime
+    archived_at: datetime | None = None  # set while the chat is archived (#162)
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,11 +326,21 @@ class ChatRepository(Protocol):
 
     async def get(self, who: Requester, chat_id: UUID) -> ChatSummary | None: ...
 
-    async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]: ...
+    async def recent(
+        self, who: Requester, limit: int = 50, *, archived: bool = False
+    ) -> list[ChatSummary]: ...
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool: ...
 
     async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool: ...
+
+    async def archive(self, who: Requester, chat_id: UUID) -> bool:
+        """Hide from the active list; idempotent. `False` only when not the caller's (#162)."""
+        ...
+
+    async def restore(self, who: Requester, chat_id: UUID) -> bool:
+        """Undo `archive`; idempotent. `False` only when not the caller's (#162)."""
+        ...
 
     async def delete(self, who: Requester, chat_id: UUID) -> bool: ...
 
