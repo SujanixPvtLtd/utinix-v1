@@ -78,6 +78,24 @@ export interface AuditEvent {
   request_id?: string | null;
 }
 
+export type ModelKind = "reason" | "embed" | "rerank" | "guard" | "ocr";
+
+/** One row of the model register (AD-MD-01). */
+export interface Model {
+  id: string;
+  alias: string;
+  kind: ModelKind;
+  served_model: string;
+  digest?: string | null;
+  licence?: string | null;
+  status: "candidate" | "active" | "retired";
+  created_at: string;
+  updated_at: string;
+}
+
+/** A gateway route and the model alias it serves (AD-GW-02). */
+export interface GatewayRoute { id: string; name: string; alias: string; enabled: boolean; created_at: string }
+
 export interface ConsoleMe {
   /** Display name from the identity provider; shown to this person only. */
   name: string;
@@ -103,6 +121,11 @@ export const listCollections = (limit = 200) =>
 
 export const listDocuments = (collectionId: string, limit = 200) =>
   apiFetch<Items<Document>>("GET", buildPath("/admin/v1/collections/{collection_id}/documents", { collection_id: collectionId }), { query: { limit } });
+
+export const listModels = (limit = 200) => apiFetch<Items<Model>>("GET", "/admin/v1/models", { query: { limit } });
+
+export const listGatewayRoutes = (limit = 200) =>
+  apiFetch<Items<GatewayRoute>>("GET", "/admin/v1/gateway/routes", { query: { limit } });
 
 export const listGroups = (limit = 200) => apiFetch<Items<Group>>("GET", "/admin/v1/groups", { query: { limit } });
 

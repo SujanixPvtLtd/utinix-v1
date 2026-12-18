@@ -1,5 +1,6 @@
-"""The admin console's read routes (#135): collections, documents, groups, the gateway request
-log, the guardrail decision log, the audit log and readiness.
+"""The admin console's read routes (#135): collections, documents, groups, the model register
+and gateway routes (AD-MD-01, AD-GW-02), the gateway request log, the guardrail decision log, the
+audit log and readiness.
 
 `contracts/openapi/admin.yaml` is the source of truth. The Pydantic models are hand-written until
 `make contracts` generates them; `tests/contract/test_admin_reads_contract.py` fails on drift.
@@ -37,6 +38,8 @@ from utinix.vault.ports import (
     DocumentView,
     GatewayRequestView,
     GroupView,
+    ModelView,
+    RouteView,
     ShieldDecisionView,
 )
 
@@ -108,6 +111,34 @@ class Group(_Model):
 
 class GroupList(_Model):
     items: list[Group]
+
+
+class Model(_Model):
+    id: UUID
+    alias: str
+    kind: Literal["reason", "embed", "rerank", "guard", "ocr"]
+    served_model: str
+    digest: str | None = None
+    licence: str | None = None
+    status: Literal["candidate", "active", "retired"]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModelList(_Model):
+    items: list[Model]
+
+
+class GatewayRoute(_Model):
+    id: UUID
+    name: str
+    alias: str
+    enabled: bool
+    created_at: datetime
+
+
+class GatewayRouteList(_Model):
+    items: list[GatewayRoute]
 
 
 class GatewayRequest(_Model):
@@ -282,6 +313,26 @@ def build_router(reads_for: AdminReadsFor, audit_for: AuditReadsFor | None) -> A
         found = await reads_for(who).groups(limit)
         return GroupList(items=[_group(g) for g in found])
 
+    # Register and routes are reference data for every admin role; read-only in P0 (Forge and
+    # Conduit's worker write them).
+    @router.get("/admin/v1/models", operation_id="listModels", response_model=ModelList)
+    async def list_models(request: Request, limit: Limit = 50) -> ModelList | JSONResponse:
+        who = await _caller(request, Permission.VIEW_DASHBOARDS)
+        if isinstance(who, JSONResponse):
+            return who
+        return ModelList(items=[_model(m) for m in await reads_for(who).models(limit)])
+
+    @router.get(
+        "/admin/v1/gateway/routes",
+        operation_id="listGatewayRoutes",
+        response_model=GatewayRouteList,
+    )
+    async def list_routes(request: Request, limit: Limit = 50) -> GatewayRouteList | JSONResponse:
+        who = await _caller(request, Permission.VIEW_DASHBOARDS)
+        if isinstance(who, JSONResponse):
+            return who
+        return GatewayRouteList(items=[_route(r) for r in await reads_for(who).routes(limit)])
+
     @router.get(
         "/admin/v1/gateway/requests",
         operation_id="listGatewayRequests",
@@ -403,6 +454,26 @@ def _decision(d: ShieldDecisionView) -> ShieldDecision:
         mode=d.mode,
         score=d.score,
         rule_version=d.rule_version,
+    )
+
+
+def _model(m: ModelView) -> Model:
+    return Model(
+        id=m.id,
+        alias=m.alias,
+        kind=m.kind,
+        served_model=m.served_model,
+        digest=m.digest,
+        licence=m.licence,
+        status=m.status,
+        created_at=m.created_at,
+        updated_at=m.updated_at,
+    )
+
+
+def _route(r: RouteView) -> GatewayRoute:
+    return GatewayRoute(
+        id=r.id, name=r.name, alias=r.alias, enabled=r.enabled, created_at=r.created_at
     )
 
 

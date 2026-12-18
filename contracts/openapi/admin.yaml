@@ -230,6 +230,44 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/models:
+    get:
+      operationId: listModels
+      summary: The model register (AD-MD-01)
+      description: |
+        Every model the platform may serve, with its kind, served id, weights digest, licence and
+        status. Read-only in P0: Forge's worker registers models. Any admin role
+        (`view-dashboards`); row-level security limits rows to the caller's organisation.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The register, by kind then alias
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelList"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/gateway/routes:
+    get:
+      operationId: listGatewayRoutes
+      summary: The AI gateway's routes and the model alias each serves (AD-GW-02)
+      description: |
+        Read-only in P0, where there is one route, `general`. Any admin role (`view-dashboards`).
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The routes, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayRouteList"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
   /admin/v1/gateway/requests:
     get:
       operationId: listGatewayRequests
@@ -570,6 +608,49 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/Group" }
+    Model:
+      type: object
+      additionalProperties: false
+      required: [id, alias, kind, served_model, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        alias: { type: string, description: The name callers and routes use }
+        kind: { type: string, enum: [reason, embed, rerank, guard, ocr] }
+        served_model: { type: string, description: The served model id }
+        digest:
+          type: [string, "null"]
+          description: sha256 of the weights
+          pattern: "^sha256:[0-9a-f]{64}$"
+        licence: { type: [string, "null"], description: Licence id (ADR 0002) }
+        status: { type: string, enum: [candidate, active, retired] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ModelList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Model" }
+    GatewayRoute:
+      type: object
+      additionalProperties: false
+      required: [id, name, alias, enabled, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        alias: { type: string, description: The model alias this route serves }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+    GatewayRouteList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayRoute" }
     GatewayRequest:
       type: object
       additionalProperties: false

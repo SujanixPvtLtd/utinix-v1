@@ -39,6 +39,7 @@ from utinix.vault.ports import (
     IngestionJobRow,
     IngestionStatus,
     MessageRef,
+    ModelView,
     NewChunk,
     NewIngestionJob,
     ObjectOwner,
@@ -47,6 +48,7 @@ from utinix.vault.ports import (
     Requester,
     RetrievalScope,
     RetrievedChunk,
+    RouteView,
     ScanVerdict,
     SessionRecord,
     ShieldDecisionView,
@@ -669,6 +671,8 @@ class FakeAdminReads:
     groups_: list[GroupView] = field(default_factory=list[GroupView])
     requests_: list[GatewayRequestView] = field(default_factory=list[GatewayRequestView])
     decisions_: list[ShieldDecisionView] = field(default_factory=list[ShieldDecisionView])
+    models_: list[ModelView] = field(default_factory=list[ModelView])
+    routes_: list[RouteView] = field(default_factory=list[RouteView])
     up: bool = True
 
     def _may(self, allowed: frozenset[str]) -> bool:
@@ -692,6 +696,12 @@ class FakeAdminReads:
 
     async def groups(self, limit: int) -> list[GroupView]:
         return sorted(self.groups_, key=lambda g: g.name)[:limit]
+
+    async def models(self, limit: int) -> list[ModelView]:
+        return sorted(self.models_, key=lambda m: (m.kind, m.alias))[:limit]
+
+    async def routes(self, limit: int) -> list[RouteView]:
+        return sorted(self.routes_, key=lambda r: r.name)[:limit]
 
     async def gateway_requests(self, limit: int, before: Before | None) -> list[GatewayRequestView]:
         if not self._may(_REQUEST_READERS):
