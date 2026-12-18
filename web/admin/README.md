@@ -17,6 +17,9 @@ Set `VITE_API_MOCKS=false` to send requests to a real backend, proxied to `VITE_
 Knowledge › Collections, a collection's Documents, Add documents and Quarantine; Users & access ›
 Groups; AI gateway › Request log; Guardrails › Decision log; Monitoring › Audit log and System
 health. Every other page stays hidden until its endpoints are in `contracts/openapi/admin.yaml`.
+Of those pages, the menu and the routes show only the ones `GET /admin/v1/me` lists for the
+signed-in person, whose name and roles the shell shows (`src/config/access.tsx`, AD-SH-01). The
+API checks the same roles again on every route. On mocks a sample person stands in.
 The live pages also run with mocks on: Mock Service Worker passes them through to the target, so
 run `make mock-admin-api` and set `VITE_API_TARGET=http://127.0.0.1:4011` for contract examples.
 Mocks start only on localhost, and `make web-ci` fails if the production bundle carries them.
