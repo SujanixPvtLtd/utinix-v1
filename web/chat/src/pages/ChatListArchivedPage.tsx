@@ -172,7 +172,7 @@ const ChatListArchivedPage = (): JSX.Element => {
           <Typography variant="body2" sx={{ fontWeight: 600, flex: 1 }}>
             {selected.length} selected
           </Typography>
-          <Button size="small" startIcon={<Icon icon="material-symbols:restore-rounded" width={16} />} onClick={() => { restore(selected); }}>
+          <Button size="small" startIcon={<Icon icon="material-symbols:unarchive-outline-rounded" width={16} />} onClick={() => { restore(selected); }}>
             Restore
           </Button>
           <Button size="small" color="error" startIcon={<Icon icon="material-symbols:delete-outline-rounded" width={16} />} onClick={() => { setPending(selected); }}>
@@ -242,7 +242,7 @@ const ChatListArchivedPage = (): JSX.Element => {
                         <Button
                           size="small"
                           variant="outlined"
-                          startIcon={<Icon icon="material-symbols:restore-rounded" width={16} />}
+                          startIcon={<Icon icon="material-symbols:unarchive-outline-rounded" width={16} />}
                           onClick={() => {
                             restore([c.id]);
                           }}
@@ -252,7 +252,7 @@ const ChatListArchivedPage = (): JSX.Element => {
                         <ThreeDotMenu
                           items={[
                             { key: "open", label: "Open", icon: "material-symbols:visibility-outline-rounded", onClick: () => { void navigate(paths.chat(c.id)); } },
-                            { key: "restore", label: "Restore to active chats", icon: "material-symbols:restore-rounded", onClick: () => { restore([c.id]); } },
+                            { key: "restore", label: "Restore to active chats", icon: "material-symbols:unarchive-outline-rounded", onClick: () => { restore([c.id]); } },
                             { key: "export", label: "Export as Markdown", icon: "material-symbols:download-rounded", onClick: () => { window.open(`/api/v1/chats/${c.id}:export?fmt=md`, "_blank", "noopener"); } },
                             { key: "delete", label: "Delete", icon: "material-symbols:delete-outline-rounded", onClick: () => { setPending([c.id]); }, danger: true, divider: true },
                           ]}

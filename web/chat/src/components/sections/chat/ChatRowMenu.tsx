@@ -34,7 +34,7 @@ const ChatRowMenu = (props: ChatRowMenuProps): JSX.Element => {
       ? {
           key: "restore",
           label: "Restore",
-          icon: "material-symbols:restore-rounded",
+          icon: "material-symbols:unarchive-outline-rounded",
           onClick: props.onRestore,
           divider: true,
         }

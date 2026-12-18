@@ -31,7 +31,7 @@ const PromptsPalette = ({ anchor, open, onClose, onInsert }: Props): JSX.Element
     >
       <Paper square elevation={0}>
         <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.5, py: 1, borderBottom: "1px solid var(--color-line)" }}>
-          <Icon icon="material-symbols:slash-rounded" width={18} />
+          <Icon icon="material-symbols:text-snippet-outline-rounded" width={18} />
           <InputBase
             autoFocus
             placeholder="Find a saved prompt"

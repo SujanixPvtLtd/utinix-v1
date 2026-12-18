@@ -29,6 +29,9 @@ Checked against `docs/adr/0002-licence-policy.md`. Generated from each package's
 | `simplebar-react` | `^3.3.2` | MIT | dependencies |
 | `swr` | `^2.4.2` | MIT | dependencies |
 | `yup` | `^1.7.1` | MIT | dependencies |
+| `@iconify-json/logos` | `^1.2.21` | CC0-1.0 (icon data, build time only) | devDependencies |
+| `@iconify-json/material-symbols` | `^1.2.103` | Apache-2.0 (icon data, build time only) | devDependencies |
+| `@iconify/utils` | `^3.1.8` | MIT | devDependencies |
 | `@types/node` | `^22.10.0` | MIT | devDependencies |
 | `msw` | `^3.0.11` | MIT | devDependencies |
 | `vite-tsconfig-paths` | `^6.1.1` | MIT | devDependencies |
