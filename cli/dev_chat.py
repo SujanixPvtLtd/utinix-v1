@@ -283,6 +283,7 @@ def cmd_api() -> None:
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
         **pulse_env(),
         "UTINIX_METRICS_PORT": "19464",
+        "UTINIX_DEV_OPENAPI": "1",  # the live /openapi.json for local checks (#241)
     }
     os.chdir(BACKEND)
     os.execvpe("uv", ["uv", "run", "--quiet", "utinix-api"], env)  # noqa: S606, S607 - fixed argv

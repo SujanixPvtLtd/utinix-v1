@@ -21,12 +21,15 @@ class Problem(BaseModel):
     code: str
 
 
-def problem_response(*, status_code: int, title: str, code: str, detail: str) -> JSONResponse:
+def problem_response(
+    *, status_code: int, title: str, code: str, detail: str | None = None
+) -> JSONResponse:
     """RFC 9457 problem details with a stable machine-readable code.
 
     Shared with the app-wide exception handlers so that a hand-written refusal and a framework
     rejection are the same shape on the wire. `detail` is written by the caller of this
-    function and must never contain request content (invariant I-1).
+    function and must never contain request content (invariant I-1); it is optional because
+    the contract's Problem does not require it (#241).
     """
     body = Problem(
         type=f"{PROBLEM_TYPE_BASE}/{code}",

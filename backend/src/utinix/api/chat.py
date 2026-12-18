@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from utinix.api.auth import authenticate
+from utinix.api.problems import problem_response
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
 from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason, StoredMessage
@@ -77,12 +78,13 @@ class NewMessage(BaseModel):
 
 
 def problem(status: int, code: str, title: str) -> JSONResponse:
-    """RFC 9457 problem details with a stable ``code`` (contract ``Problem``)."""
-    return JSONResponse(
-        {"type": "about:blank", "title": title, "status": status, "code": code},
-        status_code=status,
-        media_type="application/problem+json",
-    )
+    """RFC 9457 problem details with a stable ``code`` (contract ``Problem``).
+
+    The one shape the app-wide handlers answer with too (``utinix.api.problems``): the ``type``
+    is the shared base plus the code, so hand-written rejections and framework rejections are
+    one error family on the wire (#241).
+    """
+    return problem_response(status_code=status, title=title, code=code)
 
 
 def sse_frame(event: WeaveEvent) -> str:

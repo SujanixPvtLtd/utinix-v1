@@ -135,6 +135,7 @@ def create_app(
     *,
     keystone: Keystone | None = None,
     jobs_for: JobsFor | None = None,
+    serve_openapi: bool = False,
 ) -> FastAPI:
     """Build the API.
 
@@ -142,13 +143,16 @@ def create_app(
     adapters; omitted, the chat endpoint answers 503 and the ingestion routes use the fakes in
     `wiring`. With `keystone`, every route takes its caller from a signed-in session; without
     it, from the dev principal in `chat` (server configuration). `jobs_for` gives the ingestion
-    routes a job store scoped to each caller's organisation and roles.
+    routes a job store scoped to each caller's organisation and roles. `serve_openapi` publishes
+    FastAPI's own document at /openapi.json for local checks (#241); the contract stays the
+    source of truth, so this is off unless a dev asks for it.
     """
     app = FastAPI(
         title="Utinix AI",
         version=__version__,
-        # contracts/openapi/*.yaml is the source of truth; FastAPI does not publish its own.
-        openapi_url=None,
+        # contracts/openapi/*.yaml is the source of truth; FastAPI does not publish its own,
+        # unless a dev loop asks for the live document (UTINIX_DEV_OPENAPI=1, #241).
+        openapi_url="/openapi.json" if serve_openapi else None,
         docs_url=None,
         redoc_url=None,
         # FastAPI >= 0.16x has built-in OpenTelemetry that records raw URLs and duplicates

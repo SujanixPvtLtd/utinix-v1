@@ -321,6 +321,9 @@ def main() -> None:
         ingestion,
         keystone=keystone_from_env(os.environ),
         jobs_for=jobs_for,
+        # The contract stays the source of truth; a dev loop may still want the live document
+        # for local checks (#241). Never set this on a Spark.
+        serve_openapi=os.environ.get("UTINIX_DEV_OPENAPI") == "1",
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
