@@ -1,8 +1,9 @@
-import { Icon } from "@iconify/react";
-import { Button, Menu, MenuItem, Stack, Typography } from "@mui/material";
+import StrokeIcon from "components/common/StrokeIcon";
+import { Menu, MenuItem, Stack, Typography } from "@mui/material";
 import { useState } from "react";
 import { models as seededModels } from "data/models";
 import { useChat } from "providers/ChatProvider";
+import Cb from "./Cb";
 
 const ModelDropdown = (): JSX.Element => {
   const { modelId, setModel } = useChat();
@@ -10,21 +11,10 @@ const ModelDropdown = (): JSX.Element => {
   const current = seededModels.find((m) => m.id === modelId) ?? seededModels[0];
   return (
     <>
-      <Button
-        size="small"
-        onClick={(e) => { setAnchor(e.currentTarget); }}
-        endIcon={<Icon icon="material-symbols:expand-more-rounded" width={16} />}
-        sx={{
-          textTransform: "none",
-          color: "var(--color-text)",
-          border: "1px solid var(--color-line)",
-          borderRadius: 2,
-          px: 1.25,
-          height: 36,
-        }}
-      >
+      <Cb quiet aria-haspopup="menu" onClick={(e) => { setAnchor(e.currentTarget); }}>
         {current?.name ?? "Model"}
-      </Button>
+        <StrokeIcon name="down" size="xs" />
+      </Cb>
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}

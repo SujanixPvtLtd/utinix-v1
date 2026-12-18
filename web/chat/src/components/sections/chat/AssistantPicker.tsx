@@ -1,8 +1,10 @@
 import { Icon } from "@iconify/react";
-import { Button, Menu, MenuItem, Stack, Typography } from "@mui/material";
+import { Menu, MenuItem, Stack, Typography } from "@mui/material";
 import { useState } from "react";
 import useSWR from "swr";
 import { useChat } from "providers/ChatProvider";
+import StrokeIcon from "components/common/StrokeIcon";
+import Cb from "./Cb";
 import type { AssistantPage } from "services/api/types";
 
 const AssistantPicker = (): JSX.Element => {
@@ -13,23 +15,26 @@ const AssistantPicker = (): JSX.Element => {
   const current = items.find((a) => a.id === assistantId);
   return (
     <>
-      <Button
-        size="small"
+      <Cb
+        on={current !== undefined}
+        aria-haspopup="menu"
         onClick={(e) => { setAnchor(e.currentTarget); }}
-        startIcon={<Icon icon="material-symbols:smart-toy-outline-rounded" width={16} />}
-        endIcon={<Icon icon="material-symbols:expand-more-rounded" width={14} />}
-        sx={{
-          textTransform: "none",
-          color: current ? "var(--color-primary-t)" : "var(--color-text2)",
-          background: current ? "var(--color-primary-l)" : "var(--color-bg)",
-          border: "1px solid var(--color-line)",
-          borderRadius: 2,
-          px: 1.25,
-          height: 36,
-        }}
       >
-        {current?.name ?? "No assistant"}
-      </Button>
+        {current?.icon !== undefined ? <Icon icon={current.icon} width={16} /> : <StrokeIcon name="grid" />}
+        <span style={{ maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{current?.name ?? "Assistant"}</span>
+        {current ? (
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label="Remove assistant"
+            onClick={(e) => { e.stopPropagation(); setAssistant(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); setAssistant(null); } }}
+            style={{ display: "inline-flex", width: 22, height: 22, alignItems: "center", justifyContent: "center", borderRadius: 6 }}
+          >
+            <StrokeIcon name="x" size="xs" />
+          </span>
+        ) : null}
+      </Cb>
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
