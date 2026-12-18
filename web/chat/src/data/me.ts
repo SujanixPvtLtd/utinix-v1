@@ -46,7 +46,7 @@ export const settingsStore: {
   appearance: {
     themePreset: "light",
     sidenavCollapsed: false,
-    fontFamily: "Noto Sans",
+    fontFamily: "DM Sans",
     fontSize: 15,
     enterToSend: true,
     showThinkingByDefault: false,
@@ -59,9 +59,9 @@ export const settingsStore: {
       "I manage monthly billing exceptions and report to the DGM (Commercial). I prefer short answers with a table and a one-line takeaway.",
   },
   usage: {
-    messages: { used: 128, limit: 500 },
-    research: { used: 2, limit: 10 },
-    files: { used: 18, limit: 200 },
+    messages: { used: 642, limit: 1500 },
+    research: { used: 9, limit: 20 },
+    files: { used: 38, limit: 200 },
     topAssistantId: "Regulatory Library",
   },
   memory: [...memory],

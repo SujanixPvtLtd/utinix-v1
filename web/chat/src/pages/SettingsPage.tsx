@@ -17,6 +17,7 @@ import SettingsDesktop from "components/sections/settings/SettingsDesktop";
 import SettingsPrivacy from "components/sections/settings/SettingsPrivacy";
 import ConfirmDialog from "components/sections/home/ConfirmDialog";
 import { refreshChatLists } from "components/sections/home/chatListShared";
+import { useAuth } from "providers/AuthProvider";
 import { useSettings } from "providers/SettingsProvider";
 import * as meApi from "services/api/me";
 import type { Capabilities, Memory, Profile, SavedPrompt, Style, Usage } from "services/api/types";
@@ -47,6 +48,7 @@ const SettingsPage = (): JSX.Element => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const { settings, update } = useSettings();
+  const { user } = useAuth();
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
 
   const { data: profile, mutate: mutateProfile } = useSWR<Profile>(section === "profile" ? "/me/profile" : null);
@@ -60,7 +62,9 @@ const SettingsPage = (): JSX.Element => {
   const { data: prefs, mutate: mutatePrefs } = useSWR<meApi.NotifPrefRowDto[]>(
     section === "notifications" ? "/me/notification-prefs" : null,
   );
-  const { data: privacy } = useSWR<{ archiveDays: number }>(section === "privacy" ? "/me/privacy" : null);
+  const { data: privacy, mutate: mutatePrivacy } = useSWR<meApi.PrivacySettings>(
+    section === "privacy" || section === "memory" ? "/me/privacy" : null,
+  );
 
   const notify = (message: string): void => {
     enqueueSnackbar(message, { variant: "success" });
@@ -86,7 +90,7 @@ const SettingsPage = (): JSX.Element => {
   }));
 
   return (
-    <Box sx={{ px: { xs: 2, md: 5 }, py: { xs: 3, md: 5 }, maxWidth: 820, mx: "auto" }}>
+    <Box sx={{ px: { xs: 2, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 880, boxSizing: "border-box", mx: "auto", display: "flex", flexDirection: "column", gap: 3 }}>
       <Tabs
         value={section}
         variant="scrollable"
@@ -102,6 +106,7 @@ const SettingsPage = (): JSX.Element => {
       {section === "profile" && profile !== undefined && (
         <SettingsProfile
           key={JSON.stringify(profile)}
+          user={user}
           initial={{ nickname: profile.nickname ?? "", dept: profile.dept ?? "", lang: profile.lang ?? "en-IN", context: profile.context ?? "" }}
           onSave={async (v) => {
             await meApi.patchProfile(v);
@@ -141,7 +146,6 @@ const SettingsPage = (): JSX.Element => {
       )}
       {section === "appearance" && (
         <SettingsAppearance
-          key={JSON.stringify(appearance)}
           initial={appearance}
           onSave={(v) => {
             update({
@@ -151,13 +155,22 @@ const SettingsPage = (): JSX.Element => {
               enterToSend: v.enterToSend,
               showThinkingByDefault: v.showThinking,
             });
-            notify("Appearance saved");
           }}
         />
       )}
       {section === "memory" && (
         <SettingsMemory
           items={memory ?? []}
+          memoryOn={privacy?.memoryOn ?? true}
+          pastChats={privacy?.pastChats ?? true}
+          onToggle={(key, on) => {
+            void meApi.patchPrivacy({ [key]: on }).then(() => mutatePrivacy());
+          }}
+          onEdit={async (id, text) => {
+            await meApi.patchMemory(id, text);
+            await mutateMemory();
+            notify("Memory updated");
+          }}
           onAdd={async (text) => {
             await meApi.addMemory(text);
             await mutateMemory();

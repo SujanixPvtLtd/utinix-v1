@@ -1,3 +1,7 @@
+/* DM Sans ships with the app (OFL-1.1, @fontsource-variable), with the weight and optical-size axes the
+   mockup uses (opsz 9..40, wght 400..700). No font is fetched from a CDN (ADR 0002). */
+@import "@fontsource-variable/dm-sans/opsz.css";
+
 html,
 body,
 #root {
@@ -5,7 +9,7 @@ body,
 }
 body {
   margin: 0;
-  font-family: var(--font-sans, "Noto Sans"), system-ui, sans-serif;
+  font-family: "DM Sans Variable", "DM Sans", var(--font-sans), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
