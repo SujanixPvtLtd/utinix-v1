@@ -3,11 +3,8 @@ import { useNavigate, useParams } from "react-router";
 import useSWR from "swr";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
-import InputAdornment from "@mui/material/InputAdornment";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
 import { Icon } from "@iconify/react";
 import PageHeader from "components/common/PageHeader";
 import Tabs from "components/common/Tabs";
@@ -21,7 +18,7 @@ import { paths } from "routes/paths";
 import type { ArtifactPage, ArtifactType } from "services/api/types";
 import type { ArtifactScope } from "services/api/artifacts";
 
-type ListItem = ArtifactPage["items"][number] & { published?: boolean };
+type ListItem = ArtifactPage["items"][number] & { published?: boolean; codePreview?: string };
 
 const ArtifactsPage = (): JSX.Element => {
   const routeParams = useParams<{ type?: string; kind?: string }>();
@@ -59,9 +56,8 @@ const ArtifactsPage = (): JSX.Element => {
       />
 
       <Stack
-        direction={{ xs: "column", sm: "row" }}
-        spacing={2}
-        sx={{ justifyContent: "space-between", alignItems: { xs: "stretch", sm: "flex-end" }, borderBottom: "1px solid var(--color-line)", mb: 2.5 }}
+        direction="row"
+        sx={{ flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--color-line)" }}
       >
         <Box sx={{ "& .MuiTabs-root": { borderBottom: 0 } }}>
           <Tabs
@@ -74,46 +70,51 @@ const ArtifactsPage = (): JSX.Element => {
             ]}
           />
         </Box>
-        <TextField
-          size="small"
-          placeholder="Search artifacts"
-          value={q}
-          onChange={(e) => { setQ(e.target.value); }}
-          sx={{ mb: 1, width: { xs: "100%", sm: 280 } }}
-          slotProps={{
-            htmlInput: { "aria-label": "Search artifacts" },
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Icon icon="material-symbols:search-rounded" width={18} />
-                </InputAdornment>
-              ),
-            },
+        <Box
+          component="label"
+          sx={{
+            display: "flex", alignItems: "center", gap: 1, height: 40, px: 1.75, mb: 1.25, minWidth: 240, borderRadius: "20px",
+            bgcolor: "var(--color-bg3)", color: "var(--color-text2)",
           }}
-        />
+        >
+          <Icon icon="material-symbols:search-rounded" width={16} />
+          <Box
+            component="input"
+            placeholder="Search artifacts"
+            aria-label="Search artifacts"
+            value={q}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setQ(e.target.value); }}
+            sx={{ border: 0, bgcolor: "transparent", outline: "none", width: "100%", fontSize: 14, fontFamily: "inherit", color: "var(--color-text)" }}
+          />
+        </Box>
       </Stack>
 
-      <Stack direction="row" spacing={1} useFlexGap sx={{ mb: 3, flexWrap: "wrap" }}>
-        <Chip
-          label="All"
-          onClick={() => { goKind(null); }}
-          color={type === undefined ? "primary" : "default"}
-          variant={type === undefined ? "filled" : "outlined"}
-        />
-        {artifactTypes.map((t) => (
-          <Chip
-            key={t}
-            icon={<Icon icon={typeIcon[t]} width={16} />}
-            label={`${t}s`}
-            onClick={() => { goKind(t); }}
-            color={type === t ? "primary" : "default"}
-            variant={type === t ? "filled" : "outlined"}
-          />
-        ))}
+      <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, mt: 3 }}>
+        {[null, ...artifactTypes].map((t) => {
+          const on = t === null ? type === undefined : type === t;
+          return (
+            <Box
+              key={t ?? "all"}
+              component="button"
+              type="button"
+              onClick={() => { goKind(t); }}
+              sx={{
+                display: "inline-flex", alignItems: "center", gap: 0.75, height: 30, px: 1.5, borderRadius: "18px", fontSize: 13, fontFamily: "inherit", cursor: "pointer",
+                border: "1px solid", borderColor: on ? "var(--color-text)" : "var(--color-line)",
+                bgcolor: on ? "var(--color-text)" : "var(--color-bg)", color: on ? "var(--color-bg)" : "var(--color-text)",
+                "&:hover": { bgcolor: on ? "var(--color-text)" : "var(--color-bg2)" },
+              }}
+            >
+              {t !== null && <Icon icon={typeIcon[t]} width={14} />}
+              {t === null ? "All" : `${t}s`}
+            </Box>
+          );
+        })}
       </Stack>
 
       <Box
         sx={{
+          mt: 3,
           display: "grid",
           gap: 2,
           gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(3, 1fr)" },

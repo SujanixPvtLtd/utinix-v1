@@ -11,5 +11,5 @@ export const relativeTime = (iso: string | undefined): string => {
   const days = Math.round(hrs / 24);
   if (days === 1) return "Yesterday";
   if (days < 7) return `${String(days)}d ago`;
-  return new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return new Date(t).toLocaleDateString("en-US", { day: "numeric", month: "short" });
 };
