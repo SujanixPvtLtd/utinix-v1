@@ -3,6 +3,9 @@ import type { ArtifactPreviewBlock } from "services/api/artifacts";
 import { daysAgo, hoursAgo } from "lib/time";
 import { userById } from "data/users";
 
+/** Fixed calendar date (shown as "Dec 9"; the year is not displayed). */
+const on = (month: number, day: number): string => new Date(Date.UTC(2026, month - 1, day, 6, 30)).toISOString();
+
 export interface MockArtifact extends Artifact {
   /** Search alias for `title`. */
   name: string;
@@ -129,7 +132,7 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Compare OCR accuracy by month",
     projectId: "p_spot",
     projectName: "Spot Billing Rollout",
-    updatedAt: daysAgo(7),
+    updatedAt: on(12, 9),
     visibility: "Billing Operations",
     versions: 3,
     notes: ["First draft", "Added manual-review share", "Colour for latest month"],
@@ -163,12 +166,12 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Arrears ageing by division",
     projectId: "p_revenue",
     projectName: "Revenue Assurance",
-    updatedAt: daysAgo(8),
+    updatedAt: on(12, 8),
     visibility: "Only me",
     versions: 1,
     notes: ["First draft"],
     lang: "SQL",
-    code: "-- Arrears ageing by division (amounts in INR)\nWITH dues AS (\n  SELECT c.division,\n         b.consumer_no,\n         b.amount_due - coalesce(p.paid, 0) AS outstanding,\n         current_date - b.due_date AS days_due\n  FROM billing.bills b\n  JOIN billing.consumers c USING (consumer_no)\n  LEFT JOIN (\n    SELECT bill_id, sum(amount) AS paid\n    FROM billing.payments GROUP BY bill_id\n  ) p ON p.bill_id = b.bill_id\n  WHERE b.amount_due > coalesce(p.paid, 0)\n)\nSELECT division,\n  sum(outstanding) FILTER (WHERE days_due <= 30)              AS \"0-30\",\n  sum(outstanding) FILTER (WHERE days_due BETWEEN 31 AND 90)  AS \"31-90\",\n  sum(outstanding) FILTER (WHERE days_due BETWEEN 91 AND 180) AS \"91-180\",\n  sum(outstanding) FILTER (WHERE days_due > 180)              AS \"180+\"\nFROM dues\nGROUP BY division\nORDER BY division;",
+    code: "-- Arrears ageing by division (amounts in ₹)\nWITH dues AS (\n  SELECT c.division,\n         b.consumer_no,\n         b.amount_due - coalesce(p.paid, 0) AS outstanding,\n         current_date - b.due_date AS days_due\n  FROM billing.bills b\n  JOIN billing.consumers c USING (consumer_no)\n  LEFT JOIN (\n    SELECT bill_id, sum(amount) AS paid\n    FROM billing.payments GROUP BY bill_id\n  ) p ON p.bill_id = b.bill_id\n  WHERE b.amount_due > coalesce(p.paid, 0)\n)\nSELECT division,\n  sum(outstanding) FILTER (WHERE days_due <= 30)              AS \"0-30\",\n  sum(outstanding) FILTER (WHERE days_due BETWEEN 31 AND 90)  AS \"31-90\",\n  sum(outstanding) FILTER (WHERE days_due BETWEEN 91 AND 180) AS \"91-180\",\n  sum(outstanding) FILTER (WHERE days_due > 180)              AS \"180+\"\nFROM dues\nGROUP BY division\nORDER BY division;",
     preview: [],
   }),
   make({
@@ -179,7 +182,7 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Spot billing process walkthrough",
     projectId: "p_spot",
     projectName: "Spot Billing Rollout",
-    updatedAt: daysAgo(11),
+    updatedAt: on(12, 5),
     visibility: "Shared with 6",
     versions: 2,
     notes: ["First draft", "Added exception branches"],
@@ -208,7 +211,7 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Circular: revised reading cycles",
     projectId: "p_reg",
     projectName: "Regulatory Filings",
-    updatedAt: daysAgo(13),
+    updatedAt: on(12, 3),
     visibility: "Published to org",
     versions: 4,
     notes: ["First draft", "Formal tone", "Added self-reading fallback", "Signed off"],
@@ -236,7 +239,7 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Arrears ageing by division",
     projectId: "p_revenue",
     projectName: "Revenue Assurance",
-    updatedAt: daysAgo(18),
+    updatedAt: on(11, 28),
     visibility: "Revenue & Collections",
     versions: 2,
     notes: ["First draft", "Added target field"],
@@ -257,7 +260,7 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Smart-meter rollout: practices review",
     projectId: "p_pmo",
     projectName: "Smart Meter Programme (PMO)",
-    updatedAt: daysAgo(6),
+    updatedAt: on(12, 10),
     visibility: "Only me",
     versions: 1,
     notes: ["First draft"],
@@ -290,7 +293,7 @@ export const mockArtifacts: MockArtifact[] = [
     chatTitle: "Vendor SLA - key terms",
     projectId: "p_vendor",
     projectName: "Vendor Management",
-    updatedAt: daysAgo(11),
+    updatedAt: on(12, 5),
     visibility: "Only me",
     versions: 1,
     notes: ["First draft"],
@@ -328,7 +331,7 @@ export const filterArtifacts = (
 };
 
 /** What list endpoints return: no preview/comments payload. */
-export const toArtifactListItem = (a: MockArtifact): Artifact & { published: boolean } => ({
+export const toArtifactListItem = (a: MockArtifact): Artifact & { published: boolean; codePreview?: string } => ({
   id: a.id,
   type: a.type,
   title: a.title,
@@ -338,4 +341,5 @@ export const toArtifactListItem = (a: MockArtifact): Artifact & { published: boo
   visibility: a.visibility ?? "Only me",
   versions: a.versions ?? 1,
   published: a.published,
+  ...(a.type === "Code" && { codePreview: (a.code ?? "").split("\n").slice(0, 6).join("\n") }),
 });

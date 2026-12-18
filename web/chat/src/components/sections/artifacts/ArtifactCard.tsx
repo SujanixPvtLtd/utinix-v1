@@ -3,7 +3,6 @@ import { Icon } from "@iconify/react";
 import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
 import StatusChip from "components/common/StatusChip";
 import { paths } from "routes/paths";
 import { relativeTime } from "lib/relativeTime";
@@ -17,17 +16,19 @@ export interface ArtifactCardData {
   title: string;
   updatedAt?: string;
   published?: boolean;
+  /** First lines of the source, for the Code thumbnail. */
+  codePreview?: string;
 }
 
 export const artifactTypes: ArtifactType[] = ["Document", "Dashboard", "Code", "Diagram", "App", "Report"];
 
 export const typeIcon: Record<ArtifactType, string> = {
-  Document: "material-symbols:article-outline-rounded",
+  Document: "material-symbols:description-outline-rounded",
   Dashboard: "material-symbols:bar-chart-rounded",
   Code: "material-symbols:code-rounded",
-  Diagram: "material-symbols:account-tree-outline-rounded",
-  App: "material-symbols:widgets-outline-rounded",
-  Report: "material-symbols:assessment-outline-rounded",
+  Diagram: "material-symbols:layers-outline-rounded",
+  App: "material-symbols:bolt-rounded",
+  Report: "material-symbols:menu-book-outline-rounded",
 };
 
 const thumbBg: Record<ArtifactType, string> = {
@@ -39,48 +40,60 @@ const thumbBg: Record<ArtifactType, string> = {
   Report: "var(--color-bg2)",
 };
 
-const Line = ({ w, c = "var(--color-line2)", h = 5 }: { w: string; c?: string; h?: number }): JSX.Element => (
-  <Box sx={{ height: h, width: w, bgcolor: c, borderRadius: 0.5 }} />
-);
+const CODE_SAMPLE = [
+  "-- Arrears ageing by division (amounts in INR)",
+  "WITH dues AS (",
+  "SELECT c.division,",
+  "b.consumer_no,",
+  "b.amount_due - coalesce(p.paid, 0) AS outstanding,",
+  "current_date - b.due_date AS days_due",
+].join("\n");
 
-const Thumb = ({ type }: { type: ArtifactType }): JSX.Element => {
+const Thumb = ({ type, code }: { type: ArtifactType; code?: string | undefined }): JSX.Element => {
   if (type === "Dashboard") {
     return (
-      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-end", height: 70 }}>
-        {[38, 54, 42, 64, 48, 70].map((h, i) => (
-          <Box key={i} sx={{ width: 16, height: h, borderRadius: "3px 3px 0 0", bgcolor: i === 5 ? "var(--color-primary)" : "var(--color-secondary-m, #c8a77a)" }} />
+      <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1.25, width: "100%", height: "100%", px: "34px", py: "26px" }}>
+        {[40, 62, 55, 78, 70, 90].map((h, i) => (
+          <Box key={i} sx={{ flex: 1, height: `${String(h)}%`, borderRadius: "3px", bgcolor: i === 5 ? "var(--color-secondary)" : "var(--color-secondary-m, #CAA174)" }} />
         ))}
       </Stack>
     );
   }
   if (type === "Code") {
     return (
-      <Stack spacing={0.75} sx={{ width: "70%" }}>
-        <Line w="55%" c="#8c7a5a" /><Line w="85%" c="#5b5b5b" /><Line w="70%" c="#5b5b5b" /><Line w="40%" c="#8c7a5a" /><Line w="80%" c="#5b5b5b" />
-      </Stack>
+      <Box sx={{ alignSelf: "flex-start", width: "100%", px: 2.5, py: 2.25, fontFamily: "ui-monospace, monospace", fontSize: 11.5, lineHeight: 1.7, color: "#C9C6C6", whiteSpace: "pre", overflow: "hidden" }}>
+        {(code ?? CODE_SAMPLE).split("\n").slice(0, 6).join("\n")}
+      </Box>
     );
   }
   if (type === "Diagram") {
     return (
-      <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-        {["Read", "OCR", "Validate", "Bill"].map((l, i) => (
-          <Box key={l} sx={{ px: 1, py: 0.5, borderRadius: 1, fontSize: 10, bgcolor: i === 2 ? "var(--color-ok-t)" : "var(--color-surface)", color: i === 2 ? "#fff" : "var(--color-text)" }}>{l}</Box>
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1, px: 2 }}>
+        {["Read", "OCR", "Validate", "Bill"].map((l, i, all) => (
+          <Stack key={l} direction="row" sx={{ alignItems: "center", gap: 1 }}>
+            <Box sx={{ px: "9px", py: "7px", borderRadius: "6px", fontSize: 11, bgcolor: i === 2 ? "var(--color-ok-t)" : "var(--color-surface)", color: i === 2 ? "var(--color-ok-l)" : "var(--color-text)" }}>{l}</Box>
+            {i < all.length - 1 && <Box sx={{ width: 12, height: 2, bgcolor: "var(--color-ok-t)" }} />}
+          </Stack>
         ))}
       </Stack>
     );
   }
   if (type === "App") {
     return (
-      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.75, width: 120 }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, width: "70%", height: "100%" }}>
         {[0, 1, 2, 3].map((i) => (
-          <Box key={i} sx={{ height: 24, borderRadius: 1, bgcolor: i === 2 ? "var(--color-primary)" : "var(--color-surface)" }} />
+          <Box key={i} sx={{ borderRadius: "6px", bgcolor: i === 2 ? "var(--color-primary)" : "var(--color-surface)" }} />
         ))}
       </Box>
     );
   }
   return (
-    <Stack spacing={0.75} sx={{ width: 120, p: 1.25, bgcolor: "var(--color-surface)", borderRadius: 1 }}>
-      <Line w="35%" c="var(--color-primary)" /><Line w="85%" c="var(--color-text2)" h={6} /><Line w="95%" /><Line w="70%" /><Line w="80%" />
+    <Stack sx={{ width: "62%", height: "100%", p: "14px", gap: 0.75, bgcolor: "var(--color-surface)", borderRadius: "4px 4px 0 0", boxShadow: "var(--shadow-1, 0 1px 2px rgba(0,0,0,.08))" }}>
+      <Box sx={{ height: 6, width: "35%", borderRadius: "2px", bgcolor: type === "Report" ? "var(--color-secondary)" : "var(--color-primary)" }} />
+      <Box sx={{ height: 8, width: "80%", borderRadius: "2px", bgcolor: "var(--color-text)", opacity: 0.8 }} />
+      {["95%", "88%", "70%"].map((w) => (
+        <Box key={w} sx={{ height: 5, width: w, borderRadius: "2px", bgcolor: "var(--color-line2)" }} />
+      ))}
     </Stack>
   );
 };
@@ -93,7 +106,7 @@ const ArtifactCard = ({ a }: { a: ArtifactCardData }): JSX.Element => (
     sx={{
       display: "flex",
       flexDirection: "column",
-      borderRadius: 3,
+      borderRadius: "14px",
       border: "1px solid var(--color-line)",
       overflow: "hidden",
       textDecoration: "none",
@@ -102,19 +115,17 @@ const ArtifactCard = ({ a }: { a: ArtifactCardData }): JSX.Element => (
       "&:hover": { boxShadow: "var(--shadow-2)", borderColor: "var(--color-line2)" },
     }}
   >
-    <Box sx={{ height: 150, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: thumbBg[a.type] }}>
-      <Thumb type={a.type} />
+    <Box sx={{ height: 150, display: "flex", alignItems: a.type === "Document" || a.type === "Report" ? "flex-end" : "center", justifyContent: a.type === "Code" ? "flex-start" : "center", overflow: "hidden", boxSizing: "border-box", pt: a.type === "Document" || a.type === "Report" ? 2.5 : 0, p: a.type === "App" ? 2.5 : undefined, bgcolor: thumbBg[a.type] }}>
+      <Thumb type={a.type} code={a.codePreview} />
     </Box>
-    <Stack sx={{ p: 2, gap: 0.5 }}>
-      <Typography sx={{ fontWeight: 600 }} noWrap>{a.title}</Typography>
-      <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", color: "text.secondary" }}>
+    <Box sx={{ px: 2, py: 1.75 }}>
+      <Box component="b" sx={{ display: "block", fontSize: 15, fontWeight: 700, lineHeight: 1.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.title}</Box>
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1.25, mt: 0.5, fontSize: 12, color: "var(--color-text2)", lineHeight: 1.5 }}>
         <Icon icon={typeIcon[a.type]} width={14} />
-        <Typography variant="caption">
-          {a.type} - {relativeTime(a.updatedAt)}
-        </Typography>
+        <span>{a.type} {"·"} {relativeTime(a.updatedAt)}</span>
         {a.published === true && <StatusChip tone="ok" label="Published" />}
       </Stack>
-    </Stack>
+    </Box>
   </Paper>
 );
 
