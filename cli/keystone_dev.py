@@ -219,6 +219,11 @@ def _realm(admin: Admin) -> None:
     admin.http.put(f"/{REALM}/users/profile", json=profile).raise_for_status()
 
 
+def _origins_root() -> set[str]:
+    """The root of each origin a callback is on: where sign-out may return to."""
+    return {f"{u.scheme}://{u.netloc}/" for u in map(urlparse, REDIRECT_URIS)}
+
+
 def _client(admin: Admin) -> None:
     mappers = [
         {
@@ -251,7 +256,8 @@ def _client(admin: Admin) -> None:
         "webOrigins": [],
         "attributes": {
             "pkce.code.challenge.method": "S256",
-            "post.logout.redirect.uris": "+",  # the same list as redirectUris
+            # Keystone's sign-out sends the browser back to the root of the origin it used.
+            "post.logout.redirect.uris": "##".join(sorted(_origins_root())),
         },
         "protocolMappers": mappers,
     }
