@@ -3,17 +3,16 @@ import { Icon } from "@iconify/react";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
-import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
-import Typography from "@mui/material/Typography";
+import Box from "@mui/material/Box";
 import AvatarBubble from "components/common/AvatarBubble";
+import { tableWrapSx } from "components/sections/projects/refStyles";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
 import InviteMembersDialog, {
   type InviteUserRef,
@@ -47,79 +46,76 @@ const ProjectMembers = ({
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-          {members.length} member{members.length === 1 ? "" : "s"}
-        </Typography>
+      <Stack direction="row" sx={{ justifyContent: "flex-end", alignItems: "center" }}>
         <Button
           variant="contained"
-          startIcon={<Icon icon="material-symbols:person-add-rounded" width={18} />}
+          startIcon={<Icon icon="material-symbols:add-rounded" width={16} />}
           onClick={() => { onInviteOpenChange(true); }}
         >
           Invite people
         </Button>
       </Stack>
 
-      <Paper elevation={0} sx={{ borderRadius: 3, border: "1px solid var(--color-line)", overflow: "hidden", bgcolor: "var(--color-surface)" }}>
-        <TableContainer>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ width: "40%" }}>Name</TableCell>
-                <TableCell>Department</TableCell>
-                <TableCell>Role</TableCell>
-                <TableCell align="right"><span style={{ position: "absolute", left: -9999 }}>Remove</span></TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {members.map((m) => {
-                const isOwner = m.role === "owner";
-                return (
-                  <TableRow key={m.user.id} hover>
-                    <TableCell>
-                      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                        <AvatarBubble name={m.user.name} size={30} bg={m.user.colorBg ?? "var(--color-primary-l)"} fg={m.user.colorFg ?? "var(--color-primary-t)"} />
-                        <Stack>
-                          <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                            {m.user.name}
-                            {m.user.id === currentUserId && (
-                              <Typography component="span" variant="caption" sx={{ ml: 0.75, color: "text.secondary" }}>(you)</Typography>
-                            )}
-                          </Typography>
-                          {m.user.email !== undefined && (
-                            <Typography variant="caption" sx={{ color: "text.secondary" }}>{m.user.email}</Typography>
+      <Box sx={tableWrapSx}>
+        <Table>
+          <TableHead>
+            <TableRow>
+              <TableCell scope="col" sx={{ width: "40%" }}>Name</TableCell>
+              <TableCell scope="col" sx={{ width: "30%" }}>Department</TableCell>
+              <TableCell scope="col" sx={{ width: "22%" }}>Role</TableCell>
+              <TableCell scope="col" sx={{ width: "8%" }}><span style={{ position: "absolute", left: -9999 }}>Remove</span></TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {members.map((m) => {
+              const isOwner = m.role === "owner";
+              return (
+                <TableRow key={m.user.id}>
+                  <TableCell component="th" scope="row">
+                    <Stack direction="row" sx={{ alignItems: "center", gap: 1.25 }}>
+                      <AvatarBubble name={m.user.name} size={32} bg={m.user.colorBg ?? "var(--color-primary-l)"} fg={m.user.colorFg ?? "var(--color-primary-t)"} />
+                      <Box component="span">
+                        <Box component="span" sx={{ display: "block" }}>
+                          {m.user.name}
+                          {m.user.id === currentUserId && (
+                            <Box component="span" sx={{ ml: 0.5, fontSize: 12, color: "var(--color-text2)" }}>(you)</Box>
                           )}
-                        </Stack>
-                      </Stack>
-                    </TableCell>
-                    <TableCell>{m.user.dept ?? ""}</TableCell>
-                    <TableCell>
-                      <Select
-                        size="small"
-                        value={m.role}
-                        disabled={isOwner}
-                        inputProps={{ "aria-label": `Role for ${m.user.name}` }}
-                        onChange={(e) => void onRoleChange(m.user.id, e.target.value)}
-                      >
-                        <MenuItem value="owner" disabled>Owner</MenuItem>
-                        <MenuItem value="editor">Can edit</MenuItem>
-                        <MenuItem value="chatter">Can chat</MenuItem>
-                      </Select>
-                    </TableCell>
-                    <TableCell align="right">
-                      {!isOwner && (
-                        <IconButton size="small" aria-label={`Remove ${m.user.name}`} onClick={() => { setToRemove(m); }}>
-                          <Icon icon="material-symbols:close-rounded" width={18} />
-                        </IconButton>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </Paper>
+                        </Box>
+                        {m.user.email !== undefined && (
+                          <Box component="span" sx={{ fontSize: 12, color: "var(--color-text2)" }}>{m.user.email}</Box>
+                        )}
+                      </Box>
+                    </Stack>
+                  </TableCell>
+                  <TableCell>{m.user.dept ?? ""}</TableCell>
+                  <TableCell>
+                    <Select
+                      size="small"
+                      fullWidth
+                      value={m.role}
+                      disabled={isOwner}
+                      inputProps={{ "aria-label": `Role for ${m.user.name}` }}
+                      onChange={(e) => void onRoleChange(m.user.id, e.target.value)}
+                      sx={{ height: 32, fontSize: 13, borderRadius: "8px", bgcolor: "var(--color-surface)", "& fieldset": { borderColor: "var(--color-line2)" } }}
+                    >
+                      <MenuItem value="owner" disabled>Owner</MenuItem>
+                      <MenuItem value="editor">Can edit</MenuItem>
+                      <MenuItem value="chatter">Can chat</MenuItem>
+                    </Select>
+                  </TableCell>
+                  <TableCell align="right">
+                    {!isOwner && (
+                      <IconButton aria-label={`Remove ${m.user.name}`} onClick={() => { setToRemove(m); }} sx={{ width: 34, height: 34, borderRadius: "8px", color: "var(--color-text2)" }}>
+                        <Icon icon="material-symbols:close-rounded" width={16} />
+                      </IconButton>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </Box>
 
       <InviteMembersDialog
         open={inviteOpen}

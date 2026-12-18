@@ -135,6 +135,7 @@ const ProjectDetailPage = (): JSX.Element => {
         return (
           <ProjectKnowledge
             files={project.files ?? []}
+            people={memberList.map((m) => m.user)}
             capacityPct={project.capacity?.usedPct ?? 0}
             onUploadFiles={(files) =>
               addContent(
