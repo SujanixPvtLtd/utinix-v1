@@ -369,17 +369,24 @@ class _FolderBytes:
             raise ValueError("object key escapes the store")
         return path
 
-    @staticmethod
-    def _write_once(path: Path, data: bytes) -> None:
+    def _write_once(self, path: Path, data: bytes) -> None:
         """Write once, atomically: a reader sees the whole file or none of it."""
         if path.exists():
             return
-        path.parent.mkdir(mode=PRIVATE_DIR, parents=True, exist_ok=True)
+        self._private_folders(path.parent)
         partial = path.with_suffix(f".partial.{uuid.uuid4().hex}")
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BINARY, PRIVATE_FILE)
         with os.fdopen(fd, "wb") as out:
             out.write(data)
         partial.replace(path)
+
+    def _private_folders(self, folder: Path) -> None:
+        """Make each missing folder below the root 0700 (`mkdir(parents=True)` gives only the
+        last one the mode)."""
+        for level in reversed([folder, *folder.parents]):
+            if level == self._root or self._root not in level.parents:
+                continue
+            level.mkdir(mode=PRIVATE_DIR, exist_ok=True)
 
     @staticmethod
     def _read_sized(path: Path, size: int) -> bytes:
