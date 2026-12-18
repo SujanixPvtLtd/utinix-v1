@@ -161,10 +161,13 @@ _LANE_SCHEMA = OutputSchema(
     },
 )
 _LANE_PROMPT = (
-    "Classify a question from a staff member of an Indian electricity distribution utility.\n"
+    "Classify a message from a staff member of an Indian electricity distribution utility.\n"
     "lane: policy = asks what a rule, circular, tariff, procedure or document says; "
-    "draft = asks for a letter, note or table to be written; chit_chat = a greeting or small "
-    "talk; out_of_scope = anything else.\n"
+    "draft = asks for a letter, note or table to be written; "
+    "chit_chat = anything about the conversation itself rather than the utility's rules: "
+    "greetings, thanks, small talk, statements about the user (a name, a preference), and "
+    "messages about the chat or the assistant (what was asked or said, who you are, praise "
+    "or frustration); out_of_scope = anything else.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
     "Reply with JSON only."
 )
@@ -369,7 +372,8 @@ _GENERAL_PROMPT = (
     "and ask the user to put the question that way.\n"
     "Earlier messages of this chat are context only: you may say what was asked or answered, "
     "but never add to, explain or extend the utility's rules from them or from your own "
-    "knowledge."
+    "knowledge. If the user asks what they told you earlier (their name, what was discussed), "
+    "answer it from those earlier messages."
 )
 
 
