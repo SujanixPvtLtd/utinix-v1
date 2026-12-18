@@ -23,7 +23,6 @@ const TaskDecisionBar = ({
   kind,
   choices,
   runId,
-  secondApprover,
   busy = false,
   onDecide,
 }: TaskDecisionBarProps): JSX.Element => {
@@ -42,8 +41,8 @@ const TaskDecisionBar = ({
 
   if (kind === "input") {
     return (
-      <Stack spacing={1.5}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Pick one</Typography>
+      <Stack spacing="10px">
+        <Typography sx={{ fontWeight: 600, fontSize: 16 }}>Pick one</Typography>
         <RadioGroup value={choice} onChange={(e) => { setChoice(e.target.value); }}>
           {(choices ?? []).map((c) => (
             <FormControlLabel key={c} value={c} control={<Radio size="small" />} label={c} />
@@ -57,10 +56,11 @@ const TaskDecisionBar = ({
   }
 
   return (
-    <Stack spacing={1.5}>
-      <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Your decision</Typography>
+    <Stack spacing="10px">
+      <Typography sx={{ fontWeight: 600, fontSize: 16 }}>Your decision</Typography>
+      <Typography component="label" htmlFor="task-comment" sx={{ fontSize: 13, fontWeight: 600 }}>Comment</Typography>
       <TextField
-        label="Comment"
+        id="task-comment"
         placeholder="Optional for approve; needed to send back or reject"
         value={comment}
         onChange={(e) => {
@@ -84,12 +84,11 @@ const TaskDecisionBar = ({
       <Button variant="outlined" disabled={busy} onClick={() => { decide("sendBack"); }}>
         Send back for changes
       </Button>
-      <Button color="error" disabled={busy} onClick={() => { decide("reject"); }}>
+      <Button color="error" disabled={busy} sx={{ color: "var(--color-err-t)" }} onClick={() => { decide("reject"); }}>
         Reject
       </Button>
-      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      <Typography variant="caption" sx={{ color: "text.secondary", fontSize: 12 }}>
         Your decision, with your name and comment, goes into the record{runId !== undefined ? ` for ${runId}` : ""}.
-        {secondApprover !== undefined ? ` ${secondApprover} must approve as second approver.` : ""}
       </Typography>
     </Stack>
   );

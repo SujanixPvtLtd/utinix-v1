@@ -30,6 +30,7 @@ export const taskLabel = (status: TaskRowData["status"], dueSoon?: boolean): str
 
 const TaskRow = ({ task }: { task: TaskRowData }): JSX.Element => {
   const approval = task.kind === "approval";
+  const done = task.status === "done";
   return (
     <Paper
       component={RouterLink}
@@ -38,9 +39,10 @@ const TaskRow = ({ task }: { task: TaskRowData }): JSX.Element => {
       sx={{
         display: "flex",
         alignItems: "flex-start",
-        gap: 1.75,
-        p: 2,
-        borderRadius: 3,
+        flexWrap: "wrap",
+        gap: "14px",
+        p: "18px",
+        borderRadius: "14px",
         bgcolor: "var(--color-surface)",
         border: "1px solid var(--color-line)",
         textDecoration: "none",
@@ -52,7 +54,7 @@ const TaskRow = ({ task }: { task: TaskRowData }): JSX.Element => {
         sx={{
           width: 40,
           height: 40,
-          borderRadius: 1.5,
+          borderRadius: "10px",
           flex: "none",
           display: "grid",
           placeItems: "center",
@@ -65,19 +67,20 @@ const TaskRow = ({ task }: { task: TaskRowData }): JSX.Element => {
           width={20}
         />
       </Box>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-          <Typography sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>{task.title}</Typography>
-          <StatusChip tone={taskTone(task.status, task.dueSoon)} label={taskLabel(task.status, task.dueSoon)} />
-        </Stack>
-        <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>
+      <Box sx={{ flex: 1, minWidth: 220 }}>
+        <Typography sx={{ fontWeight: 700, display: "block", fontSize: 15 }}>{task.title}</Typography>
+        <Typography sx={{ color: "text.secondary", display: "block", fontSize: 12 }}>
           {task.workflowName} · {task.from}
-          {task.runId !== undefined ? ` · ${task.runId}` : ""} · {task.status === "done" ? task.dueAt : `Due ${task.dueAt}`}
+          {task.runId !== undefined && !done ? ` · ${task.runId}` : ""}
         </Typography>
-        <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5 }}>
+        <Typography sx={{ display: "block", mt: "4px", fontSize: 13, ...(done && { color: "text.secondary", fontSize: 12 }) }}>
           {task.summary}
         </Typography>
       </Box>
+      <Stack spacing="4px" sx={{ alignItems: "flex-end" }}>
+        <StatusChip tone={taskTone(task.status, task.dueSoon)} label={taskLabel(task.status, task.dueSoon)} />
+        {!done && <Typography sx={{ fontSize: 12, color: "text.secondary" }}>Due {task.dueAt}</Typography>}
+      </Stack>
     </Paper>
   );
 };

@@ -5,9 +5,7 @@ import { useSnackbar } from "notistack";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import FormControl from "@mui/material/FormControl";
 import FormHelperText from "@mui/material/FormHelperText";
-import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Select from "@mui/material/Select";
@@ -29,11 +27,12 @@ interface WorkflowForm {
 }
 
 const cardSx = {
-  p: 3,
-  borderRadius: 3,
+  p: "18px",
+  borderRadius: "14px",
   border: "1px solid var(--color-line)",
   bgcolor: "var(--color-surface)",
 } as const;
+const labelSx = { fontSize: 13, fontWeight: 600, color: "text.primary", display: "block" } as const;
 
 const StartWorkflowPage = (): JSX.Element => {
   const { i = "" } = useParams<{ i: string }>();
@@ -53,15 +52,17 @@ const StartWorkflowPage = (): JSX.Element => {
   const submit = async (): Promise<void> => {
     if (data === undefined) return;
     const next: Record<string, string> = {};
+    const all: Record<string, string> = { ...values };
     for (const [label, control] of data.fields) {
-      if (control !== "file" && (values[label] ?? "").trim() === "") next[label] = "This field is required.";
+      if (Array.isArray(control) && (all[label] ?? "") === "") all[label] = control[0] ?? "";
+      if (control !== "file" && (all[label] ?? "").trim() === "") next[label] = "This field is required.";
     }
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     setBusy(true);
     try {
       await startForm(Number(i), {
-        fields: values,
+        fields: all,
         attachments: Object.values(files).map((name) => ({ name })),
       });
       await mutate((k: unknown) => typeof k === "string" && k.startsWith("/tasks"));
@@ -75,7 +76,7 @@ const StartWorkflowPage = (): JSX.Element => {
   };
 
   return (
-    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1080, mx: "auto" }}>
+    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto", "& > :first-of-type": { mb: 3 } }}>
       <PageHeader
         title={data?.title ?? "Start workflow"}
         description={data === undefined ? undefined : `Starts the workflow “${data.workflowName}”.`}
@@ -85,20 +86,21 @@ const StartWorkflowPage = (): JSX.Element => {
         <Box
           sx={{
             display: "grid",
-            gap: 3,
-            gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1fr) 320px" },
+            gap: "24px",
+            gridTemplateColumns: { xs: "1fr", md: "minmax(0, 999fr) minmax(320px, 1fr)" },
             alignItems: "start",
           }}
         >
           <Paper elevation={0} sx={cardSx} component="form" noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-            <Stack spacing={2}>
+            <Stack spacing="12px">
               {data.fields.map(([label, control], fi) => {
                 if (control === "text" || control === "area") {
                   return (
+                    <Box key={label}>
+                    <Typography component="label" htmlFor={`sf-${String(fi)}`} sx={{ ...labelSx, mb: "6px" }}>{label}</Typography>
                     <TextField
-                      key={label}
-                      label={label}
-                      required
+                      id={`sf-${String(fi)}`}
+                      fullWidth
                       multiline={control === "area"}
                       minRows={control === "area" ? 3 : undefined}
                       value={values[label] ?? ""}
@@ -106,18 +108,19 @@ const StartWorkflowPage = (): JSX.Element => {
                       error={(errors[label] ?? "") !== ""}
                       helperText={errors[label]}
                     />
+                    </Box>
                   );
                 }
                 if (control === "file") {
                   return (
                     <Box key={label}>
-                      <Typography variant="body2" sx={{ mb: 0.75, fontWeight: 500 }}>{label}</Typography>
+                      <Typography sx={{ ...labelSx, mb: "6px" }}>{label}</Typography>
                       <Button
                         component="label"
                         variant="outlined"
                         fullWidth
                         startIcon={<Icon icon="material-symbols:upload-rounded" width={18} />}
-                        sx={{ py: 2, borderStyle: "dashed", color: "text.secondary" }}
+                        sx={{ py: "16px", borderStyle: "dashed", borderWidth: "1.5px", borderRadius: "12px", borderColor: "var(--color-line2)", color: "text.secondary", fontSize: 13, fontWeight: 400 }}
                       >
                         {files[label] ?? "Drop files or browse"}
                         <input
@@ -133,32 +136,33 @@ const StartWorkflowPage = (): JSX.Element => {
                   );
                 }
                 return (
-                  <FormControl key={label} required error={(errors[label] ?? "") !== ""}>
-                    <InputLabel id={`sf-${String(fi)}`}>{label}</InputLabel>
+                  <Box key={label}>
+                    <Typography component="label" id={`sf-${String(fi)}-l`} sx={{ ...labelSx, mb: "6px" }}>{label}</Typography>
                     <Select
-                      labelId={`sf-${String(fi)}`}
-                      label={label}
-                      value={values[label] ?? ""}
+                      fullWidth
+                      error={(errors[label] ?? "") !== ""}
+                      slotProps={{ input: { "aria-labelledby": `sf-${String(fi)}-l` } }}
+                      value={values[label] ?? control[0] ?? ""}
                       onChange={(e) => { set(label, e.target.value); }}
                     >
                       {control.map((opt) => (
                         <MenuItem key={opt} value={opt}>{opt}</MenuItem>
                       ))}
                     </Select>
-                    {(errors[label] ?? "") !== "" && <FormHelperText>{errors[label]}</FormHelperText>}
-                  </FormControl>
+                    {(errors[label] ?? "") !== "" && <FormHelperText error>{errors[label]}</FormHelperText>}
+                  </Box>
                 );
               })}
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={1} sx={{ pt: "4px" }}>
                 <Button type="submit" variant="contained" disabled={busy}>Submit</Button>
-                <Button component={RouterLink} to="/tasks/start">Cancel</Button>
+                <Button component={RouterLink} to="/tasks/start" color="inherit">Cancel</Button>
               </Stack>
             </Stack>
           </Paper>
 
-          <Paper elevation={0} sx={cardSx}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>What happens next</Typography>
-            <Stack spacing={1.25}>
+          <Paper elevation={0} sx={{ ...cardSx, border: 0, bgcolor: "var(--color-bg2)" }}>
+            <Typography sx={{ fontWeight: 600, fontSize: 16, mb: "8px" }}>What happens next</Typography>
+            <Stack spacing="8px">
               {data.nextSteps.map((s, j) => (
                 <Stack key={s} direction="row" spacing={1.25} sx={{ alignItems: "flex-start" }}>
                   <Box
@@ -176,11 +180,11 @@ const StartWorkflowPage = (): JSX.Element => {
                   >
                     {j + 1}
                   </Box>
-                  <Typography variant="body2">{s}</Typography>
+                  <Typography sx={{ fontSize: 13 }}>{s}</Typography>
                 </Stack>
               ))}
             </Stack>
-            <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 2 }}>
+            <Typography sx={{ color: "text.secondary", display: "block", mt: "8px", fontSize: 12 }}>
               You can follow it under Tasks → Started by me.
             </Typography>
           </Paper>

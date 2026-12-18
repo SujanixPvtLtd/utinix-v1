@@ -5,6 +5,7 @@ import {
   deleteScheduled,
   runScheduledNow,
   scheduledById,
+  scheduledStats,
   toggleScheduled,
   updateScheduled,
   type ScheduledInput,
@@ -15,6 +16,8 @@ const notFound = (): Response => new HttpResponse(null, { status: 404 });
 
 // The list root GET /scheduled is served by resources.ts ({ items } envelope).
 export const scheduledHandlers = [
+  // Mock-only until the contract gains GET /scheduled/stats (see the parity notes).
+  http.get(api("/scheduled/stats"), () => HttpResponse.json(scheduledStats)),
   http.get(api("/scheduled/:id"), ({ params }) => {
     const s = scheduledById(String(params.id));
     return s === undefined ? notFound() : HttpResponse.json(s);

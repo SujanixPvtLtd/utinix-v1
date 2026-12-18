@@ -43,22 +43,13 @@ const KnowledgeLayout = ({
 
   return (
     <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto", width: "100%" }}>
-      <Button
-        component={NavLink}
-        to={paths.knowledge()}
-        size="small"
-        startIcon={<Icon icon="material-symbols:arrow-back-rounded" width={16} />}
-        sx={{ color: "text.secondary", mb: 1 }}
-      >
-        Knowledge
-      </Button>
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { md: "flex-start" }, mb: 3 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start", minWidth: 0 }}>
-          <Box sx={{ width: 52, height: 52, borderRadius: 3.5, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "var(--color-secondary-l)", color: "var(--color-secondary-t)" }}>
+          <Box sx={{ width: 52, height: 52, borderRadius: "10px", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "var(--color-secondary-l)", color: "var(--color-secondary-t)" }}>
             <Icon icon="material-symbols:menu-book-outline-rounded" width={26} />
           </Box>
           <Box sx={{ minWidth: 0 }}>
-            <Stack direction="row" spacing={1} sx={{ mb: 0.5 }}>
+            <Stack direction="row" spacing={1} sx={{ mb: 0.75 }}>
               {c !== undefined && <RoleChip role={c.role} />}
               {c?.dept !== undefined && <StatusChip tone="neutral" label={c.dept} />}
             </Stack>
@@ -67,7 +58,7 @@ const KnowledgeLayout = ({
             </Typography>
             {c !== undefined && (
               <Typography sx={{ mt: 0.5, color: "text.secondary" }}>
-                {(c.count ?? 0).toLocaleString("en-IN")} documents - owner {c.owner?.name ?? ""}
+                {(c.count ?? 0).toLocaleString("en-IN")} documents · owner {c.owner?.name ?? ""}
               </Typography>
             )}
           </Box>

@@ -38,17 +38,27 @@ export interface ScheduledInput {
 
 const repeatLabel: Record<ScheduleRepeat, string> = {
   once: "Once",
-  weekday: "Every weekday",
+  weekday: "Weekdays",
   daily: "Daily",
   weekly: "Weekly",
-  monthly: "Monthly",
+  monthly: "Monthly on the 1st",
 };
+
+/** "08:30" -> "8:30 AM", "16:00" -> "4:00 PM". */
+const clock12 = (hhmm: string): string => {
+  const [h = "0", m = "00"] = hhmm.split(":");
+  const hour = Number(h);
+  return `${String(hour % 12 === 0 ? 12 : hour % 12)}:${m} ${hour < 12 ? "AM" : "PM"}`;
+};
+
+/** Reference dashboard numbers (mock only; the real figures come from Proof/Pulse). */
+export const scheduledStats = { succeededPct: 96, runsThisMonth: 47, deliveryChannels: 3 };
 
 const projectName = (id: string): string => mockProjects.find((p) => p.id === id)?.name ?? "General";
 
 export const mockScheduled: MockScheduled[] = [
   {
-    id: "t1", name: "Daily zero-consumption alert", sched: "Every weekday at 08:30", repeat: "weekday", time: "08:30",
+    id: "t1", name: "Daily zero-consumption alert", sched: "Weekdays at 8:30 AM", repeat: "weekday", time: "08:30",
     projectId: "p_spot", projectName: projectName("p_spot"), on: true, nextAt: "Mon 8:30 AM", lastStatus: "ok", lastAt: "Today 8:30 AM",
     prompt: "Check yesterday’s readings for new zero-consumption accounts with low OCR confidence. Post a short summary to the Billing Ops Teams channel and list the top 5 routes.",
     notify: ["Teams", "In-app"],
@@ -60,7 +70,7 @@ export const mockScheduled: MockScheduled[] = [
     ],
   },
   {
-    id: "t2", name: "Weekly collection-efficiency digest", sched: "Weekly at 09:00", repeat: "weekly", time: "09:00",
+    id: "t2", name: "Weekly collection-efficiency digest", sched: "Mondays at 9:00 AM", repeat: "weekly", time: "09:00",
     projectId: "p_revenue", projectName: projectName("p_revenue"), on: true, nextAt: "Mon 9:00 AM", lastStatus: "ok", lastAt: "Dec 7 9:00 AM",
     prompt: "Compute collection efficiency by division for last week, compare with the target of 98%, and email me a one-page digest.",
     notify: ["Email"],
@@ -70,14 +80,14 @@ export const mockScheduled: MockScheduled[] = [
     ],
   },
   {
-    id: "t3", name: "Month-end OCR accuracy report", sched: "Monthly at 07:00", repeat: "monthly", time: "07:00",
+    id: "t3", name: "Month-end OCR accuracy report", sched: "Monthly on the 1st at 7:00 AM", repeat: "monthly", time: "07:00",
     projectId: "p_spot", projectName: projectName("p_spot"), on: true, nextAt: "Jan 1 7:00 AM", lastStatus: "ok", lastAt: "Dec 1 7:00 AM",
     prompt: "Refresh the OCR accuracy dashboard with last month’s data and summarise changes.",
     notify: ["In-app"],
     runs: [{ status: "ok", when: "Dec 1 7:00 AM", summary: "Dashboard refreshed: 96.4%" }],
   },
   {
-    id: "t4", name: "Regulatory deadline watch", sched: "Weekly at 16:00", repeat: "weekly", time: "16:00",
+    id: "t4", name: "Regulatory deadline watch", sched: "Fridays at 4:00 PM", repeat: "weekly", time: "16:00",
     projectId: "p_reg", projectName: projectName("p_reg"), on: false, nextAt: "Paused", lastStatus: "ok", lastAt: "Nov 28 4:00 PM",
     prompt: "Scan new commission orders in SharePoint and list any filing deadlines in the next 30 days.",
     notify: ["In-app"],
@@ -99,8 +109,8 @@ const apply = (s: MockScheduled, v: ScheduledInput): void => {
   s.time = v.time;
   s.sched =
     v.repeat === "once" && v.date !== undefined && v.date !== ""
-      ? `Once on ${v.date} at ${v.time}`
-      : `${repeatLabel[v.repeat]} at ${v.time}`;
+      ? `Once on ${v.date} at ${clock12(v.time)}`
+      : `${repeatLabel[v.repeat]} at ${clock12(v.time)}`;
   s.projectId = v.projectId;
   s.projectName = projectName(v.projectId);
   s.notify = v.notify;

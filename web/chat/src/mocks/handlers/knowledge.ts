@@ -129,7 +129,7 @@ export const knowledgeHandlers = [
       status: "review",
       quality: 98,
       pages: 4,
-      note: `Suggested by ${me?.name ?? "you"}${body.reason.trim() === "" ? "" : ` - ${body.reason.trim()}`}`,
+      note: `Suggested by ${me?.name ?? "you"}${body.reason.trim() === "" ? "" : ` · “${body.reason.trim()}”`}`,
       reason: body.reason,
     };
     k.review.unshift(d);

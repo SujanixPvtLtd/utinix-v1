@@ -124,6 +124,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
           <KnowledgeDocuments
             docs={docs}
             canEdit={canEdit}
+            role={k.role}
             ownerName={ownerName}
             mySuggestions={k.mySuggestions}
             onPickFiles={(files) => { upload(files); }}

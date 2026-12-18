@@ -13,8 +13,9 @@ export const RoleChip = ({ role }: { role: KnowledgeRole }): JSX.Element | null 
     <StatusChip tone="err" label="Restricted" />
   ) : (
     <StatusChip
-      tone={role === "owner" ? "review" : "neutral"}
+      tone={role === "owner" ? "pri" : role === "editor" ? "review" : "neutral"}
       label={role === "owner" ? "Owner" : role === "editor" ? "Editor" : "Reader"}
+      {...(role === "owner" && { icon: <Icon icon="material-symbols:key-outline-rounded" /> })}
     />
   );
 
@@ -24,15 +25,15 @@ const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
     to={paths.knowledgeDetail(k.id)}
     elevation={0}
     sx={{
-      p: 2.25,
-      borderRadius: 3,
+      p: "18px",
+      borderRadius: "14px",
       border: "1px solid var(--color-line)",
       bgcolor: "var(--color-surface)",
       textDecoration: "none",
       color: "var(--color-text)",
       display: "flex",
       flexDirection: "column",
-      gap: 1,
+      gap: "8px",
       opacity: k.noAccess === true ? 0.65 : 1,
       "&:hover": { borderColor: "var(--color-line2)", boxShadow: "var(--shadow-1)" },
     }}
@@ -42,7 +43,7 @@ const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
         sx={{
           width: 40,
           height: 40,
-          borderRadius: 1.5,
+          borderRadius: "10px",
           bgcolor: "var(--color-secondary-l)",
           color: "var(--color-secondary-t)",
           display: "flex",
@@ -57,12 +58,12 @@ const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
     </Stack>
     <Typography sx={{ fontWeight: 600, fontSize: 15.5 }}>{k.name}</Typography>
     <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      {k.dept} - {(k.count ?? 0).toLocaleString("en-IN")} documents - owner {k.owner?.name ?? ""}
+      {k.dept} · {(k.count ?? 0).toLocaleString("en-IN")} documents · owner {k.owner?.name ?? ""}
     </Typography>
     <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", color: "text.secondary", fontSize: 12 }}>
       {k.sources.map((s, i) => (
         <Stack key={s.name} direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-          {i > 0 && <span>-</span>}
+          {i > 0 && <span>·</span>}
           <Icon icon={s.icon} width={14} />
           <span>{s.name}</span>
         </Stack>

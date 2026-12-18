@@ -65,11 +65,10 @@ export const mockKnowledge: MockKnowledge[] = [
       doc("kd_t2", "Supply Code 2025 (consolidated).pdf", "PDF", "u1", "1 Jul 2025", "live", 100, 94),
       doc("kd_t3", "Supply Code amendment 3.pdf", "PDF", "u7", "1 Nov 2026", "live", 98, 8),
       doc("kd_t4", "Tariff Order 2025-26.pdf", "PDF", "u1", "1 Apr 2025", "superseded", 99, 172),
-      doc("kd_t5", "Schedule of charges 2019 (scanned).pdf", "PDF", "u7", "1 Apr 2019", "live", 86, 22, { note: "pp. 4, 9, 13 faded", reason: "pp. 4, 9, 13 faded" }),
-      doc("kd_t6", "Consumer complaints register Nov.xlsx", "XLS", "u7", "Today", "held", 97, 1, { note: "Personal data found: 38 phone numbers", reason: "Personal data found: 38 phone numbers" }),
+      doc("kd_t5", "Schedule of charges 2019 (scanned).pdf", "PDF", "u7", "1 Apr 2019", "live", 86, 22, { reason: "pp. 4, 9, 13 faded" }),
     ],
     review: [
-      doc("kr_t1", "Tariff FAQ for call centre.docx", "DOC", "u9", "Today", "review", 100, 6, { note: "Suggested by Meera Pillai - Agents keep asking these", reason: "Agents keep asking these" }),
+      doc("kr_t1", "Tariff FAQ for call centre.docx", "DOC", "u9", "Today", "review", 100, 6, { note: "Suggested by Meera Pillai · “Agents keep asking these”", reason: "Agents keep asking these" }),
       doc("kr_t2", "Commission order on EV charging.pdf", "PDF", "u3", "Dec 9", "review", 97, 14, { note: "Suggested by Rina Mondal", reason: "Suggested by Rina Mondal" }),
     ],
   },

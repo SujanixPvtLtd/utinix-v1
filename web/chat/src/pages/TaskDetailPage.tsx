@@ -39,11 +39,12 @@ interface TaskDetail {
 }
 
 const cardSx = {
-  p: 3,
-  borderRadius: 3,
+  p: "18px",
+  borderRadius: "14px",
   border: "1px solid var(--color-line)",
   bgcolor: "var(--color-surface)",
 } as const;
+const h3Sx = { fontWeight: 600, fontSize: 16, lineHeight: 1.25, mb: "10px" } as const;
 
 const TaskDetailPage = (): JSX.Element => {
   const { id = "" } = useParams<{ id: string }>();
@@ -73,7 +74,7 @@ const TaskDetailPage = (): JSX.Element => {
   };
 
   return (
-    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1080, mx: "auto" }}>
+    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto", "& > :first-of-type": { mb: 3 } }}>
       <PageHeader
         title={data?.title ?? "Task"}
         description={data === undefined ? undefined : `${data.workflowName} · ${data.from} · ${data.runId}`}
@@ -82,7 +83,7 @@ const TaskDetailPage = (): JSX.Element => {
             <>
               <StatusChip tone={taskTone(data.status, data.dueSoon)} label={taskLabel(data.status, data.dueSoon)} />
               {data.status === "todo" && (
-                <Typography variant="body2" sx={{ color: "text.secondary" }}>Due {data.dueAt}</Typography>
+                <Typography sx={{ color: "text.secondary", fontSize: 13 }}>Due {data.dueAt}</Typography>
               )}
             </>
           )
@@ -95,7 +96,7 @@ const TaskDetailPage = (): JSX.Element => {
       {data !== undefined && (
         <Stack spacing={3}>
           {data.steps.length > 0 && (
-            <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
+            <Paper elevation={0} sx={{ p: "18px", borderRadius: "14px", bgcolor: "var(--color-bg2)" }}>
               <TaskStepperBar steps={data.steps} />
             </Paper>
           )}
@@ -103,21 +104,21 @@ const TaskDetailPage = (): JSX.Element => {
           <Box
             sx={{
               display: "grid",
-              gap: 3,
-              gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1fr) 320px" },
+              gap: "24px",
+              gridTemplateColumns: { xs: "1fr", md: "minmax(0, 999fr) minmax(320px, 1fr)" },
               alignItems: "start",
             }}
           >
-            <Stack spacing={2}>
+            <Stack spacing="14px">
               <Paper elevation={0} sx={cardSx}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>What this is</Typography>
-                <Typography variant="body2" sx={{ color: "text.secondary" }}>{data.summary}</Typography>
+                <Typography sx={h3Sx}>What this is</Typography>
+                <Typography sx={{ fontSize: 14 }}>{data.summary}</Typography>
                 {data.facts.length > 0 && (
-                  <Box sx={{ display: "grid", gridTemplateColumns: "140px 1fr", gap: 1, mt: 2 }}>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: "6px 14px", mt: "10px" }}>
                     {data.facts.map(([k, v]) => (
                       <Box key={k} sx={{ display: "contents" }}>
-                        <Typography variant="body2" sx={{ color: "text.secondary" }}>{k}</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{v}</Typography>
+                        <Typography sx={{ color: "text.secondary", fontSize: 13 }}>{k}</Typography>
+                        <Typography sx={{ fontSize: 13 }}>{v}</Typography>
                       </Box>
                     ))}
                   </Box>
@@ -126,13 +127,13 @@ const TaskDetailPage = (): JSX.Element => {
 
               {data.sampleText !== undefined && (
                 <Paper elevation={0} sx={cardSx}>
-                  <Stack direction="row" sx={{ alignItems: "center", mb: 1 }}>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1 }}>
+                  <Stack direction="row" sx={{ alignItems: "center", mb: "8px" }}>
+                    <Typography sx={{ ...h3Sx, mb: 0, flex: 1 }}>
                       {data.sampleTitle ?? "Draft"}
                     </Typography>
                     <StatusChip tone="review" label="Drafted by AI" />
                   </Stack>
-                  <Box sx={{ p: 2, borderRadius: 2, bgcolor: "var(--color-bg2)", whiteSpace: "pre-wrap", fontSize: 14 }}>
+                  <Box sx={{ p: "12px 14px", borderRadius: "12px", bgcolor: "var(--color-bg2)", whiteSpace: "pre-wrap", fontSize: 13 }}>
                     {data.sampleText}
                   </Box>
                 </Paper>
@@ -140,13 +141,13 @@ const TaskDetailPage = (): JSX.Element => {
 
               {data.checks.length > 0 && (
                 <Paper elevation={0} sx={cardSx}>
-                  <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>
+                  <Typography sx={{ ...h3Sx, mb: "8px" }}>
                     Checked before it reached you
                   </Typography>
-                  <Stack spacing={0.75}>
+                  <Stack spacing="8px">
                     {data.checks.map(([label, result]) => (
                       <Stack key={label} direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                        <Typography variant="body2" sx={{ flex: 1 }}>{label}</Typography>
+                        <Typography sx={{ flex: 1, fontSize: 13 }}>{label}</Typography>
                         <StatusChip tone={result === "Pass" ? "ok" : "review"} label={result} />
                       </Stack>
                     ))}
@@ -155,13 +156,13 @@ const TaskDetailPage = (): JSX.Element => {
               )}
             </Stack>
 
-            <Stack spacing={2}>
+            <Stack spacing="14px">
               {data.status === "done" ? (
                 <Alert severity="success" icon={<Icon icon="material-symbols:check-rounded" width={20} />}>
                   {data.doneNote ?? "Done"}
                 </Alert>
               ) : (
-                <Paper elevation={0} sx={cardSx}>
+                <Paper elevation={0} sx={{ ...cardSx, border: 0, bgcolor: "var(--color-bg2)" }}>
                   <TaskDecisionBar
                     key={data.id}
                     kind={data.kind}
@@ -175,6 +176,8 @@ const TaskDetailPage = (): JSX.Element => {
               )}
               <Button
                 variant="outlined"
+                color="inherit"
+                sx={{ borderColor: "var(--color-line)", fontWeight: 500 }}
                 startIcon={<Icon icon="material-symbols:chat-outline-rounded" width={18} />}
                 onClick={() => void nav("/")}
               >
