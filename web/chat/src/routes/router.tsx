@@ -118,7 +118,7 @@ export const router = createBrowserRouter([
             { path: "connectors", element: <ConnectorsPage /> },
             { path: "connectors/:category", element: <ConnectorsPage /> },
 
-            { path: "scheduled", element: <Navigate to="/scheduled/active" replace /> },
+            { path: "scheduled", element: <ScheduledPage /> },
             { path: "scheduled/:view", element: <ScheduledPage /> },
             ],
           },

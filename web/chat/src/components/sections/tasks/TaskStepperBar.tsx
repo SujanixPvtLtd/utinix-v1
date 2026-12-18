@@ -9,18 +9,6 @@ export interface WorkflowStep {
   state: "done" | "current" | "todo";
 }
 
-const iconFor: Record<WorkflowStep["type"], string> = {
-  trigger: "material-symbols:bolt-rounded",
-  system: "material-symbols:settings-rounded",
-  ai: "material-symbols:smart-toy-outline-rounded",
-  agent: "material-symbols:robot-rounded",
-  approval: "material-symbols:verified-user-outline-rounded",
-  task: "material-symbols:task-outline-rounded",
-  notify: "material-symbols:notifications-outline-rounded",
-  wait: "material-symbols:schedule-rounded",
-  condition: "material-symbols:fork-right-rounded",
-};
-
 const labelFor: Record<WorkflowStep["type"], string> = {
   trigger: "Trigger",
   system: "System action",
@@ -45,43 +33,40 @@ const fgFor: Record<WorkflowStep["state"], string> = {
 };
 
 const TaskStepperBar = ({ steps }: { steps: WorkflowStep[] }): JSX.Element => (
-  <Stack direction="row" spacing={0} sx={{ overflowX: "auto", py: 1 }}>
+  <Box sx={{ display: "flex", overflowX: "auto", pt: "2px", pb: "4px" }}>
     {steps.map((s, i) => (
-      <Stack key={i} direction="row" spacing={1} sx={{ alignItems: "center", pr: 1.5, flex: "1 0 180px" }}>
+      <Box key={s.name} sx={{ display: "flex", gap: "8px", alignItems: "flex-start", flex: "1 0 150px", position: "relative", pr: "12px" }}>
         <Box
           sx={{
-            width: 28,
-            height: 28,
+            width: 22,
+            height: 22,
             borderRadius: "50%",
             display: "grid",
             placeItems: "center",
             bgcolor: bgFor[s.state],
             color: fgFor[s.state],
             flex: "none",
+            zIndex: 1,
           }}
         >
-          <Icon
-            icon={
-              s.state === "done"
-                ? "material-symbols:check-rounded"
-                : s.state === "current"
-                  ? "material-symbols:schedule-rounded"
-                  : iconFor[s.type]
-            }
-            width={16}
-          />
+          {s.state !== "todo" && (
+            <Icon icon={s.state === "done" ? "material-symbols:check-rounded" : "material-symbols:schedule-outline-rounded"} width={14} />
+          )}
         </Box>
-        <Stack sx={{ minWidth: 0 }}>
-          <Typography variant="body2" sx={{ fontWeight: 500, color: s.state === "todo" ? "text.secondary" : "text.primary" }} noWrap>
+        {i < steps.length - 1 && (
+          <Box aria-hidden sx={{ position: "absolute", left: 26, right: 4, top: 10, height: 2, bgcolor: "var(--color-line2)" }} />
+        )}
+        <Stack sx={{ minWidth: 0, pt: "24px", ml: "-30px" }}>
+          <Typography sx={{ fontWeight: 700, fontSize: 12, lineHeight: 1.4, color: s.state === "todo" ? "var(--color-text3)" : "text.primary" }}>
             {s.name}
           </Typography>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 12, color: "var(--color-text3)", lineHeight: 1.4 }}>
             {labelFor[s.type]}
           </Typography>
         </Stack>
-      </Stack>
+      </Box>
     ))}
-  </Stack>
+  </Box>
 );
 
 export default TaskStepperBar;

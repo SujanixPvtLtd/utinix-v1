@@ -14,6 +14,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import AvatarBubble from "components/common/AvatarBubble";
+import { tableFrameSx } from "components/common/refTable";
 import StatusChip from "components/common/StatusChip";
 import IngestionStageChip, {
   type IngestionStage,
@@ -23,6 +24,7 @@ import type { KnowledgeDocItem } from "services/api/knowledge";
 export interface KnowledgeDocumentsProps {
   docs: KnowledgeDocItem[];
   canEdit: boolean;
+  role?: "owner" | "editor" | "reader" | "none";
   ownerName: string;
   mySuggestions: string[];
   onPickFiles: (files: File[]) => void;
@@ -63,16 +65,17 @@ const QualityBar = ({ q }: { q: number | undefined }): JSX.Element =>
     <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>-</Typography>
   ) : (
     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-      <Box sx={{ width: 70, height: 6, borderRadius: 3, bgcolor: "var(--color-line2)", overflow: "hidden" }}>
+      <Box sx={{ flex: 1, maxWidth: 70, height: 6, borderRadius: 3, bgcolor: "var(--color-line2)", overflow: "hidden" }}>
         <Box sx={{ width: `${String(q)}%`, height: "100%", bgcolor: q < 95 ? "var(--color-warn-t)" : "var(--color-primary)" }} />
       </Box>
-      <Typography variant="caption">{q}%</Typography>
+      <Typography sx={{ fontSize: 12 }}>{q}%</Typography>
     </Stack>
   );
 
 const KnowledgeDocuments = ({
   docs,
   canEdit,
+  role,
   ownerName,
   mySuggestions,
   onPickFiles,
@@ -89,7 +92,7 @@ const KnowledgeDocuments = ({
   const close = (): void => { setMenu(null); };
 
   return (
-    <Stack spacing={2.5}>
+    <Stack spacing={3}>
       {canEdit ? (
         <Paper
           component="label"
@@ -106,8 +109,8 @@ const KnowledgeDocuments = ({
             display: "flex",
             alignItems: "center",
             gap: 2,
-            p: 2.25,
-            borderRadius: 3,
+            p: "16px 18px",
+            borderRadius: "14px",
             border: "1.5px dashed",
             borderColor: over ? "var(--color-primary)" : "var(--color-line2)",
             bgcolor: over ? "var(--color-primary-l)" : "var(--color-surface)",
@@ -120,13 +123,13 @@ const KnowledgeDocuments = ({
           <Box sx={{ flex: 1 }}>
             <Typography variant="body2" sx={{ fontWeight: 700 }}>Drop files here or choose files</Typography>
             <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>
-              Lens reads each file, checks it for personal data and duplicates, and shows how cleanly it was read. They go live straight away.
+              Lens reads each file, checks it for personal data and duplicates, and shows how cleanly it was read. {role === "owner" ? "You're the owner, so they go live straight away." : "You're an editor, so they go live straight away."}
             </Typography>
           </Box>
           <Button size="small" type="button" onClick={(e) => { e.preventDefault(); onUseSamples(); }}>Use sample files</Button>
         </Paper>
       ) : (
-        <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
+        <Paper elevation={0} sx={{ p: "12px 14px", borderRadius: "12px", bgcolor: "var(--color-secondary-l)", color: "var(--color-secondary-t)" }}>
           <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
             <Icon icon="material-symbols:info-outline-rounded" width={20} />
             <Typography variant="body2" sx={{ flex: 1 }}>
@@ -138,7 +141,7 @@ const KnowledgeDocuments = ({
       )}
 
       {mySuggestions.length > 0 && (
-        <Paper elevation={0} sx={{ p: 2, borderRadius: 3, border: "1px solid var(--color-line)" }}>
+        <Paper elevation={0} sx={{ p: "18px", borderRadius: "14px", border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
           <Typography variant="body2" sx={{ fontWeight: 700, mb: 1 }}>Your suggestions</Typography>
           {mySuggestions.map((n) => (
             <Stack key={n} direction="row" spacing={1.5} sx={{ alignItems: "center", py: 0.5 }}>
@@ -150,7 +153,7 @@ const KnowledgeDocuments = ({
         </Paper>
       )}
 
-      <Paper elevation={0} sx={{ borderRadius: 3, border: "1px solid var(--color-line)", overflow: "hidden", bgcolor: "var(--color-surface)" }}>
+      <Box sx={tableFrameSx}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -171,8 +174,8 @@ const KnowledgeDocuments = ({
                       {d.type ?? "PDF"}
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
-                      <Typography variant="body2">{d.name}</Typography>
-                      {d.status === "live" && d.reason !== undefined && (
+                      <Typography sx={{ fontSize: 14 }}>{d.name}</Typography>
+                      {d.status === "live" && d.reason !== undefined && (d.quality ?? 100) >= 95 && (
                         <Typography variant="caption" sx={{ color: "text.secondary" }}>{d.reason}</Typography>
                       )}
                     </Box>
@@ -182,11 +185,11 @@ const KnowledgeDocuments = ({
                   {d.by !== undefined && (
                     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                       <AvatarBubble name={d.by.name} size={22} bg={d.by.colorBg ?? "var(--color-primary-l)"} fg={d.by.colorFg ?? "var(--color-primary-t)"} />
-                      <Typography variant="body2">{d.by.name.split(" ")[0]}</Typography>
+                      <Typography sx={{ fontSize: 13 }}>{d.by.name.split(" ")[0]}</Typography>
                     </Stack>
                   )}
                 </TableCell>
-                <TableCell>{d.effectiveAt}</TableCell>
+                <TableCell sx={{ fontSize: 13 }}>{d.effectiveAt}</TableCell>
                 <TableCell><QualityBar q={d.quality} /></TableCell>
                 <TableCell><StatusCell d={d} canEdit={canEdit} onMask={() => { onMask(d); }} /></TableCell>
                 {canEdit && (
@@ -205,7 +208,7 @@ const KnowledgeDocuments = ({
             )}
           </TableBody>
         </Table>
-      </Paper>
+      </Box>
 
       <Menu anchorEl={menu?.el ?? null} open={menu !== null} onClose={close}>
         <MenuItem onClick={() => { if (menu) onPreview(menu.doc); close(); }}>Preview</MenuItem>

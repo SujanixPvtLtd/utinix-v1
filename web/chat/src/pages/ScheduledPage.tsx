@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import useSWR, { mutate } from "swr";
 import { useSnackbar } from "notistack";
 import Box from "@mui/material/Box";
@@ -8,7 +8,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import Paper from "@mui/material/Paper";
+import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -18,7 +18,7 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import PageHeader from "components/common/PageHeader";
-import Tabs from "components/common/Tabs";
+import { refSwitchSx, tableFrameSx } from "components/common/refTable";
 import StatusChip from "components/common/StatusChip";
 import NewScheduledDialog, {
   type ScheduledFormValues,
@@ -50,8 +50,7 @@ const isScheduleKey = (k: unknown): boolean => typeof k === "string" && k.starts
 
 const ScheduledPage = (): JSX.Element => {
   const { view } = useParams<{ view?: string }>();
-  const tab = view === "paused" ? "paused" : "active";
-  const nav = useNavigate();
+  const tab = view === "paused" ? "paused" : view === "active" ? "active" : "all";
   const { enqueueSnackbar } = useSnackbar();
   const [dialog, setDialog] = useState<"new" | "edit" | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -59,6 +58,7 @@ const ScheduledPage = (): JSX.Element => {
 
   const { data } = useSWR<{ items: ScheduledRow[] }>(`/scheduled?tab=${tab}`);
   const { data: detail } = useSWR<ScheduledFull>(openId === null ? null : `/scheduled/${openId}`);
+  const { data: stats } = useSWR<{ succeededPct: number; runsThisMonth: number; deliveryChannels: number }>("/scheduled/stats");
   const { data: projects } = useSWR<{ items: { id: string; name: string }[] }>("/projects");
 
   const refresh = async (): Promise<void> => {
@@ -133,7 +133,7 @@ const ScheduledPage = (): JSX.Element => {
       : null;
 
   return (
-    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto" }}>
+    <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto", display: "flex", flexDirection: "column", gap: 3, "& > :first-of-type": { mb: 0 } }}>
       <PageHeader
         title="Scheduled tasks"
         description="Run a prompt automatically and get the result in Teams, email or here."
@@ -147,32 +147,23 @@ const ScheduledPage = (): JSX.Element => {
           </Button>
         }
       />
-      <Tabs
-        value={tab}
-        onChange={(v) => void nav(`/scheduled/${v}`)}
-        items={[
-          { value: "active", label: "Active" },
-          { value: "paused", label: "Paused" },
-        ]}
-      />
-
-      <Paper elevation={0} sx={{ mt: 3, borderRadius: 3, border: "1px solid var(--color-line)", overflow: "auto" }}>
-        <Table size="small">
+      <Box sx={tableFrameSx}>
+        <Table size="small" sx={{ tableLayout: "fixed" }}>
           <TableHead>
             <TableRow>
-              <TableCell>Task</TableCell>
-              <TableCell>Schedule</TableCell>
-              <TableCell>Next run</TableCell>
-              <TableCell>Last run</TableCell>
-              <TableCell align="right">Active</TableCell>
+              <TableCell sx={{ width: "32%" }}>Task</TableCell>
+              <TableCell sx={{ width: "22%" }}>Schedule</TableCell>
+              <TableCell sx={{ width: "16%" }}>Next run</TableCell>
+              <TableCell sx={{ width: "20%" }}>Last run</TableCell>
+              <TableCell sx={{ width: "10%" }}>Active</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {(data?.items ?? []).map((r) => (
               <TableRow key={r.id} hover onClick={() => { setOpenId(r.id); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpenId(r.id); } }} sx={{ cursor: "pointer" }}>
                 <TableCell>
-                  <Typography sx={{ fontWeight: 600 }}>{r.name}</Typography>
-                  <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                  <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{r.name}</Typography>
+                  <Typography variant="caption" sx={{ color: "text.secondary", display: "block", fontSize: 12 }}>
                     {r.projectName} · {r.notify.join(" + ")}
                   </Typography>
                 </TableCell>
@@ -185,8 +176,9 @@ const ScheduledPage = (): JSX.Element => {
                   />{" "}
                   <Typography component="span" variant="caption" sx={{ color: "text.secondary" }}>{r.lastAt}</Typography>
                 </TableCell>
-                <TableCell align="right" onClick={(e) => { e.stopPropagation(); }}>
+                <TableCell onClick={(e) => { e.stopPropagation(); }}>
                   <Switch
+                    sx={refSwitchSx}
                     checked={r.on}
                     slotProps={{ input: { "aria-label": `Active: ${r.name}` } }}
                     onChange={(_, v) => void toggle(r.id, v)}
@@ -197,13 +189,32 @@ const ScheduledPage = (): JSX.Element => {
             {data !== undefined && data.items.length === 0 && (
               <TableRow>
                 <TableCell colSpan={5} sx={{ textAlign: "center", py: 4, color: "text.secondary" }}>
-                  {tab === "active" ? "No active scheduled tasks." : "No paused tasks."}
+                  {tab === "active" ? "No active scheduled tasks." : tab === "paused" ? "No paused tasks." : "No scheduled tasks yet."}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
-      </Paper>
+      </Box>
+      {stats !== undefined && (
+        <Box sx={{ display: "grid", gap: "16px", gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" } }}>
+          {[
+            { tone: "ok", icon: "material-symbols:check-rounded", v: `${String(stats.succeededPct)}%`, l: "Runs succeeded, 30 days" },
+            { tone: "secondary", icon: "material-symbols:schedule-outline-rounded", v: String(stats.runsThisMonth), l: "Runs this month" },
+            { tone: "primary", icon: "material-symbols:notifications-outline-rounded", v: String(stats.deliveryChannels), l: "Delivery channels" },
+          ].map((k) => (
+            <Stack key={k.l} direction="row" spacing="14px" sx={{ alignItems: "center", p: "18px", borderRadius: "14px", bgcolor: "var(--color-bg2)" }}>
+              <Box sx={{ width: 44, height: 44, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, bgcolor: `var(--color-${k.tone}-l)`, color: `var(--color-${k.tone}-t)` }}>
+                <Icon icon={k.icon} width={22} />
+              </Box>
+              <Box>
+                <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{k.v}</Typography>
+                <Typography sx={{ fontSize: 12, color: "text.secondary" }}>{k.l}</Typography>
+              </Box>
+            </Stack>
+          ))}
+        </Box>
+      )}
 
       <NewScheduledDialog
         key={dialog ?? "closed"}

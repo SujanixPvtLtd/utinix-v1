@@ -65,7 +65,7 @@ export const mockTasks: MockTask[] = [
     id: "t1",
     kind: "approval",
     title: "Approve the arrears notice batch",
-    workflowName: "Arrears notice",
+    workflowName: "Arrears and disconnection notice",
     runId: "W-1047",
     from: "Schedule · 1st of the month",
     role: "Revenue officer · approver",
@@ -82,18 +82,18 @@ export const mockTasks: MockTask[] = [
       ["Left out", "41 accounts with a court case (legal register)"],
     ],
     checks: [
-      ["Every notice cites the supply code clause", "Pass"],
+      ["Every notice cites Section 56 and gives 15 clear days", "Pass"],
       ["Amounts match the billing system", "Pass"],
       ["No other consumer’s details in any notice", "Pass"],
       ["Second approver needed (over 500 notices)", "Tapas Dutta"],
     ],
     sampleTitle: "Sample notice (1 of 1,962)",
     sampleText:
-      "Dear Consumer,\nOur records show ₹ 62,480 outstanding on account 1100458921 for more than 60 days. Under clause 6.4 of the Supply Code, please pay within 15 days to avoid further action. Pay online, at any cash counter, or call 1912.\n— Revenue Officer, North Division",
+      "Dear Consumer,\nOur records show ₹ 62,480 outstanding on account 1100458921 for more than 60 days. Under Section 56 of the Electricity Act, 2003, please pay within 15 days, failing which supply may be disconnected. Pay online, at any cash counter, or call 1912.\n— Revenue Officer, North Division",
     steps: [
       { name: "Every month", type: "trigger", state: "done" },
       { name: "List arrears above ₹50,000", type: "system", state: "done" },
-      { name: "Draft a notice per consumer", type: "ai", state: "done" },
+      { name: "Draft Section 56 notices", type: "ai", state: "done" },
       { name: "Approve the batch", type: "approval", state: "current" },
       { name: "Send notices", type: "notify", state: "todo" },
       { name: "Wait 15 days", type: "wait", state: "todo" },
@@ -172,7 +172,7 @@ export const mockTasks: MockTask[] = [
     id: "t4",
     kind: "approval",
     title: "Approve the deficiency letter",
-    workflowName: "New connection application check",
+    workflowName: "New connection application",
     runId: "W-1039",
     from: "Consumer portal · APP/26/8790",
     role: "Approver",
@@ -190,7 +190,7 @@ export const mockStarted: MockStartedRow[] = [
   {
     id: "st1",
     title: "New connection · APP/26/8821",
-    workflowName: "New connection application check",
+    workflowName: "New connection application",
     when: "Today 11:05",
     at: "Site inspection · Sourav Das (JE) · due Dec 17",
     status: "In progress",
@@ -208,7 +208,7 @@ export const mockStarted: MockStartedRow[] = [
   {
     id: "st3",
     title: "Tender compliance check · T-26-114",
-    workflowName: "Tender compliance check",
+    workflowName: "Tender technical evaluation",
     when: "Dec 9",
     at: "Committee member reviews · Neha Bose · due Dec 16",
     status: "In progress",
@@ -220,8 +220,8 @@ export const mockWorkflowForms: MockWorkflowForm[] = [
   {
     i: 0,
     title: "New connection application",
-    workflowName: "New connection application check",
-    desc: "Check documents, inspection, estimate and service order.",
+    workflowName: "New connection application",
+    desc: "Document check, inspection, demand note, payment and release of supply.",
     fields: [
       ["Application number", "text"],
       ["Consumer category", ["Domestic", "Commercial", "Industrial", "Agricultural"]],
@@ -229,10 +229,10 @@ export const mockWorkflowForms: MockWorkflowForm[] = [
       ["Documents", "file"],
     ],
     nextSteps: [
-      "AI reads the application and checks documents",
+      "AI reads the application and checks documents against the supply code",
       "JE inspects the site (3 days)",
-      "AE approves the estimate",
-      "Service order created, applicant told",
+      "AE approves the demand note; you get a payment link",
+      "After payment, meter installed and supply released",
     ],
   },
   {
@@ -256,7 +256,7 @@ export const mockWorkflowForms: MockWorkflowForm[] = [
   {
     i: 2,
     title: "Request a tender compliance check",
-    workflowName: "Tender compliance check",
+    workflowName: "Tender technical evaluation",
     desc: "Compliance matrix for every bid, then committee review.",
     fields: [
       ["Tender number", "text"],
@@ -273,7 +273,7 @@ export const mockWorkflowForms: MockWorkflowForm[] = [
   {
     i: 3,
     title: "Report a faulty meter",
-    workflowName: "Meter replacement request",
+    workflowName: "Faulty meter replacement",
     desc: "History check, approval and a work order.",
     fields: [
       ["Consumer number", "text"],
