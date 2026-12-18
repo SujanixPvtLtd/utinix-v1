@@ -21,9 +21,9 @@ describe("reference conversations", () => {
       for (const m of msgs) {
         for (const b of m.blocks ?? []) {
           if (b.type === "art") expect(artIds.has(b.artifactId), b.artifactId).toBe(true);
-          if (b.type === "source-chips") b.ids.forEach((id) => expect(sourceById(id), id).toBeDefined());
+          if (b.type === "source-chips") b.ids.forEach((id) => { expect(sourceById(id), id).toBeDefined(); });
         }
-        Object.values(m.citations ?? {}).forEach((id) => expect(sourceById(id), id).toBeDefined());
+        Object.values(m.citations ?? {}).forEach((id) => { expect(sourceById(id), id).toBeDefined(); });
       }
     }
   });
