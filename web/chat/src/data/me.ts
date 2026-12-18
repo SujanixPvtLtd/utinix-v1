@@ -42,6 +42,8 @@ export const settingsStore: {
   pastChats: boolean;
   archiveDays: number;
   neverArchiveStarred: boolean;
+  helpImprove: boolean;
+  desktop: { launchAtSignIn: boolean; tray: boolean; localFolders: boolean };
 } = {
   appearance: {
     themePreset: "light",
@@ -79,4 +81,6 @@ export const settingsStore: {
   pastChats: true,
   archiveDays: 90,
   neverArchiveStarred: true,
+  helpImprove: true,
+  desktop: { launchAtSignIn: true, tray: true, localFolders: false },
 };

@@ -102,9 +102,21 @@ export interface PrivacySettings {
   neverArchiveStarred: boolean;
   memoryOn: boolean;
   pastChats: boolean;
+  helpImprove: boolean;
 }
 
 // Mock-only until the contract gains /me/privacy (see the parity notes).
 export const patchPrivacy = async (patch: Partial<PrivacySettings>): Promise<void> => {
   await axiosInstance.patch("/me/privacy", patch);
+};
+
+export interface DesktopSettings {
+  launchAtSignIn: boolean;
+  tray: boolean;
+  localFolders: boolean;
+}
+
+// Mock-only until the contract gains /me/desktop (see the parity notes).
+export const patchDesktop = async (patch: Partial<DesktopSettings>): Promise<void> => {
+  await axiosInstance.patch("/me/desktop", patch);
 };

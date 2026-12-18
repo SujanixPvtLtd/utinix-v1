@@ -118,10 +118,17 @@ export const meHandlers = [
       neverArchiveStarred: settingsStore.neverArchiveStarred,
       memoryOn: settingsStore.memoryOn,
       pastChats: settingsStore.pastChats,
+      helpImprove: settingsStore.helpImprove,
     }),
   ),
+  // Mock-only until the contract gains /me/desktop (see the parity notes).
+  http.get(api("/me/desktop"), () => HttpResponse.json(settingsStore.desktop)),
+  http.patch(api("/me/desktop"), async ({ request }) => {
+    Object.assign(settingsStore.desktop, (await request.json()) as Partial<typeof settingsStore.desktop>);
+    return HttpResponse.json(settingsStore.desktop);
+  }),
   http.patch(api("/me/privacy"), async ({ request }) => {
-    const body = (await request.json()) as Partial<{ memoryOn: boolean; pastChats: boolean; neverArchiveStarred: boolean; archiveDays: number }>;
+    const body = (await request.json()) as Partial<{ memoryOn: boolean; pastChats: boolean; neverArchiveStarred: boolean; archiveDays: number; helpImprove: boolean }>;
     Object.assign(settingsStore, body);
     return HttpResponse.json({ ok: true });
   }),

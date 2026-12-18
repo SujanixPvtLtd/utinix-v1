@@ -36,10 +36,9 @@ const sections = [
 ];
 
 const CAPABILITY_ROWS: Array<{ key: string; label: string; source?: string; locked?: boolean }> = [
+  { key: "artifacts", label: "Artifacts", source: "Open documents, dashboards and code in a side panel" },
   { key: "codeExec", label: "Code execution & file creation", source: "Run analysis in a sandbox and create Excel, Word and PDF files" },
   { key: "research", label: "Research mode", source: "Allow multi-step research across your sources" },
-  { key: "memory", label: "Personal memory", source: "Remember useful context from your chats" },
-  { key: "vision", label: "Read images and scans", source: "Meter photos, scanned forms and screenshots" },
   { key: "webSearch", label: "Web search", source: "Turned off by your administrator", locked: true },
 ];
 
@@ -62,6 +61,8 @@ const SettingsPage = (): JSX.Element => {
   const { data: prefs, mutate: mutatePrefs } = useSWR<meApi.NotifPrefRowDto[]>(
     section === "notifications" ? "/me/notification-prefs" : null,
   );
+  const { data: desktop, mutate: mutateDesktop } = useSWR<meApi.DesktopSettings>(section === "desktop" ? "/me/desktop" : null);
+  const { data: connectors } = useSWR<{ items: { status: string }[] }>(section === "capabilities" ? "/connectors" : null);
   const { data: privacy, mutate: mutatePrivacy } = useSWR<meApi.PrivacySettings>(
     section === "privacy" || section === "memory" ? "/me/privacy" : null,
   );
@@ -212,6 +213,7 @@ const SettingsPage = (): JSX.Element => {
       {section === "capabilities" && (
         <SettingsCapabilities
           rows={capRows}
+          connectedCount={(connectors?.items ?? []).filter((c) => c.status === "connected").length}
           onToggle={(key, on) => {
             void meApi.patchCapabilities({ [key]: on }).then(() => mutateCaps());
           }}
@@ -225,13 +227,25 @@ const SettingsPage = (): JSX.Element => {
           }}
         />
       )}
-      {section === "desktop" && <SettingsDesktop />}
+      {section === "desktop" && (
+        <SettingsDesktop
+          values={desktop ?? { launchAtSignIn: true, tray: true, localFolders: false }}
+          onChange={(key, on) => {
+            void meApi.patchDesktop({ [key]: on }).then(() => mutateDesktop());
+          }}
+        />
+      )}
       {section === "privacy" && (
         <SettingsPrivacy
           archiveDays={privacy?.archiveDays ?? 90}
+          neverArchiveStarred={privacy?.neverArchiveStarred ?? true}
+          helpImprove={privacy?.helpImprove ?? true}
+          onChange={(patch) => {
+            void meApi.patchPrivacy(patch).then(() => mutatePrivacy());
+          }}
           onExport={async () => {
             await meApi.exportMyData();
-            notify("Export started. You will be notified when it is ready.");
+            notify("Export requested – you’ll get a notification when it’s ready");
           }}
           onDeleteAllChats={() => {
             setConfirmDeleteAll(true);
