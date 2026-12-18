@@ -29,6 +29,8 @@ const LIST_ROOTS = new Set([
   "/scheduled",
   "/notifications",
 ]);
+// The message-stream route, whatever the path parameter is called (:id, :chatId, :chat_id ...).
+const MESSAGE_POST_PATH = /\/chats\/:[A-Za-z_]\w*\/messages$/;
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
@@ -49,7 +51,7 @@ const areaHandlers = [
 ].filter((h) => {
   const info = h.info as { method?: string; path?: unknown };
   // Let the real backend serve the message stream when VITE_REAL_CHAT=1.
-  if (realChat && info.method === "POST" && typeof info.path === "string" && /\/chats\/:[a-z]+\/messages$/.test(info.path)) {
+  if (realChat && info.method === "POST" && typeof info.path === "string" && MESSAGE_POST_PATH.test(info.path)) {
     return false;
   }
   if (info.method !== "GET" || typeof info.path !== "string") return true;

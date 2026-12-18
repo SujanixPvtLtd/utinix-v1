@@ -7,7 +7,12 @@ import tsconfigPaths from "vite-tsconfig-paths";
 // on :4010 for integration work. Set VITE_PROXY_TARGET to point the proxy at a running
 // Weave server instead (see VITE_REAL_CHAT in src/config.ts).
 export default defineConfig(({ mode }) => {
-  const target = loadEnv(mode, process.cwd(), "VITE_").VITE_PROXY_TARGET ?? "http://127.0.0.1:4010";
+  const env = loadEnv(mode, process.cwd(), "VITE_");
+  const target = env.VITE_PROXY_TARGET ?? "http://127.0.0.1:4010";
+  if (env.VITE_REAL_CHAT === "1" && !env.VITE_PROXY_TARGET) {
+    // eslint-disable-next-line no-console -- dev-server startup warning, not browser code
+    console.warn("[vite] VITE_REAL_CHAT=1 is set but VITE_PROXY_TARGET is not: real chat will hit the Prism mock at :4010.");
+  }
   return {
     plugins: [react(), tsconfigPaths()],
     server: {
