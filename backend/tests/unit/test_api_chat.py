@@ -18,7 +18,14 @@ import yaml
 from utinix.api.app import create_app
 from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
 from utinix.api.dev_identity import Principal, dev_principal_from_env
-from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
+from utinix.api.wiring import (
+    ChatServices,
+    GatewayLaneClassifier,
+    ManifestSources,
+    Source,
+    UtcClock,
+    as_of_time,
+)
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
@@ -26,7 +33,7 @@ from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
 from utinix.cortex.ports import RerankHit
 from utinix.vault.fakes import FakeChunk, FakeConversations, FakeRetrieval
 from utinix.vault.ports import NewCitation, Requester
-from utinix.weave import WeaveEvent
+from utinix.weave import Lane, WeaveEvent
 from utinix.weave.internal.events import EventEmitter
 
 REPO = Path(__file__).resolve().parents[3]
@@ -192,6 +199,19 @@ async def test_small_talk_gets_a_plain_reply_without_retrieval() -> None:
 async def test_an_unreadable_lane_reply_falls_back_to_the_grounded_lane() -> None:
     got = events(await post(await services("not json", answer()), {"content": QUESTION}))
     assert got[-1]["outcome"] == "answered"
+
+
+async def test_the_lane_adapter_reads_conversational_messages_as_chit_chat() -> None:
+    """#241 follow-up: statements and meta questions ("my name is Madhan", "whatis my name")
+    are about the conversation, not the utility's rules; routed to policy they could only
+    ever be refused not_found. The prompt change is verified on Spark A; this pins the parse."""
+    chit = json.dumps({"lane": "chit_chat", "as_of": None})
+    chat = await services(chit, chit, chit, "Hello!")
+    assert chat.principal is not None
+    classifier = GatewayLaneClassifier(chat.gateway, chat.principal)
+    for message in ("my name is Madhan", "whatis my name", "what bullshit the LLM is"):
+        decision = await classifier.classify(message)
+        assert decision.lane is Lane.CHIT_CHAT, message
 
 
 async def test_the_spa_body_streams_the_same_grounded_answer() -> None:
