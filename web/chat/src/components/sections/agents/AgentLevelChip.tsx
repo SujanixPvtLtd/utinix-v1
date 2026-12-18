@@ -1,47 +1,31 @@
 import Tooltip from "@mui/material/Tooltip";
-import Chip from "@mui/material/Chip";
+import { Bdg } from "components/sections/assistants/ui";
 
 export type AgentLevel = 1 | 2 | 3 | 4;
 
 const labels: Record<AgentLevel, string> = {
-  1: "L1 Suggest",
-  2: "L2 Approve each",
-  3: "L3 Approve plan",
-  4: "L4 Scheduled",
+  1: "Suggest",
+  2: "Approve each action",
+  3: "Approve the plan",
+  4: "Scheduled, within limits",
 };
 
-const descriptions: Record<AgentLevel, string> = {
-  1: "The agent only suggests. A human always runs the action.",
-  2: "Every action, including reads, is approved by a human.",
-  3: "The human approves the plan. Reads and low-risk steps run on their own.",
-  4: "Runs on a schedule within IT limits. Big batches still wait for approval.",
+export const levelHelp: Record<AgentLevel, string> = {
+  1: "Plans and drafts each step. You do every step.",
+  2: "Reads and drafts on its own. Every change waits for you.",
+  3: "You approve the plan once. Reads and low-risk steps run; anything else stops and asks.",
+  4: "Runs on a schedule inside limits IT sets. Exceptions come to you.",
 };
 
-const bgFor: Record<AgentLevel, string> = {
-  1: "var(--color-bg3)",
-  2: "var(--color-warn-l)",
-  3: "var(--color-primary-l)",
-  4: "var(--color-ok-l)",
-};
-const fgFor: Record<AgentLevel, string> = {
-  1: "var(--color-text2)",
-  2: "var(--color-warn-t)",
-  3: "var(--color-primary-t)",
-  4: "var(--color-ok-t)",
-};
+export const levelName = (l: AgentLevel): string => labels[l];
 
 const AgentLevelChip = ({ level }: { level: AgentLevel }): JSX.Element => (
-  <Tooltip title={descriptions[level]}>
-    <Chip
-      label={labels[level]}
-      size="small"
-      sx={{
-        bgcolor: bgFor[level],
-        color: fgFor[level],
-        fontWeight: 600,
-        borderRadius: 999,
-      }}
-    />
+  <Tooltip title={levelHelp[level]}>
+    <span>
+      <Bdg tone={level >= 3 ? "sec" : "pri"}>
+        L{level} · {labels[level]}
+      </Bdg>
+    </span>
   </Tooltip>
 );
 

@@ -85,7 +85,7 @@ export const RefCard = ({
   outlined = true,
   sx,
   ...rest
-}: BoxProps & { outlined?: boolean; type?: "button" }): JSX.Element => (
+}: BoxProps & { outlined?: boolean; type?: "button"; to?: string }): JSX.Element => (
   <Box
     {...rest}
     sx={[

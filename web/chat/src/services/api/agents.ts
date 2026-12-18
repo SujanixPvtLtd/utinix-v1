@@ -45,7 +45,22 @@ export interface AgentTemplate {
   desc: string;
   icon: string;
 }
+export interface AgentSummary {
+  activeAgents: number;
+  runsThisWeek: number;
+  waitingForYou: number;
+  savedThisMonth: string;
+}
+export interface AgentDraft {
+  name: string;
+  plan: Array<{ title: string; kind: "read" | "check" | "write" | "think" }>;
+  level: AgentLevel;
+  trigger: string;
+  triggerOptions: string[];
+  summary: string;
+}
 export interface AgentCreateBody {
+  plan?: string[];
   name?: string;
   dept?: string;
   level?: AgentLevel;
@@ -64,6 +79,8 @@ export interface RunSummary {
   done: number;
   total: number;
   costINR: number;
+  /** title of the step now running, or waiting for approval */
+  currentStep?: string;
 }
 export interface RunWaitingStep {
   index: number;
@@ -136,3 +153,8 @@ export const approveStep = async (
 export const skipStep = async (runId: string, index: number): Promise<void> => {
   await axiosInstance.post(`/runs/${runId}/skip-step`, { index });
 };
+
+export const getAgentSummary = async (): Promise<AgentSummary> =>
+  (await axiosInstance.get<AgentSummary>("/agents/summary")).data;
+export const draftAgent = async (goal: string): Promise<AgentDraft> =>
+  (await axiosInstance.post<AgentDraft>("/agents/draft", { goal })).data;

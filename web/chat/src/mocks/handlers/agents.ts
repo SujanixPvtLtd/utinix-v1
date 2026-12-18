@@ -20,8 +20,8 @@ const notFound = (): Response => new HttpResponse(null, { status: 404 });
 const TICK_MS = 1000;
 
 const APPROVERS = [
-  { id: "u7", name: "Ananya Ghosh, Revenue" },
-  { id: "u9", name: "Arjun Kumar, Commercial" },
+  { id: "u7", name: "Ananya Ghosh · Revenue" },
+  { id: "u9", name: "Arjun Kumar · Commercial" },
 ];
 
 const OUTPUTS: Record<string, Array<{ filename: string; type: string; detail: string }>> = {
@@ -84,6 +84,9 @@ const advance = (r: RunRecord): void => {
   if (r.status === "running" && Date.now() - r.tickAt > TICK_MS * 30) r.tickAt = Date.now();
 };
 
+const currentStepOf = (r: RunRecord): string | undefined =>
+  r.steps.find((st) => st.state === "waiting" || st.state === "running")?.title;
+
 const summaryOf = (r: RunRecord): RunSummary => {
   advance(r);
   return {
@@ -97,6 +100,7 @@ const summaryOf = (r: RunRecord): RunSummary => {
     done: r.steps.filter((s) => s.state === "done").length,
     total: r.steps.length,
     costINR: r.used[2],
+    ...(currentStepOf(r) !== undefined && { currentStep: currentStepOf(r) as string }),
   };
 };
 
@@ -110,17 +114,12 @@ const waitingOf = (r: RunRecord): RunWaitingStep | undefined => {
     title: step.title,
     fields: sms
       ? [
-          { label: "Recipients", value: "1,962 consumers, 3 templates, amounts checked against the bill" },
-          {
-            label: "Message (English)",
-            value:
-              "Dear consumer, Rs {amount} is due on account {account}. Please pay by 20 Dec to avoid disconnection proceedings.",
-          },
+          { label: "Summary", value: "1,962 consumers · 3 templates · amounts checked against the bill" },
+          { label: "English", value: "Dear consumer, ₹62,410 is due on account 1120•••188. Please pay by 20 Dec to avoid disconnection proceedings. Pay at upi.utility.example" },
+          { label: "বাংলা", value: "প্রিয় গ্রাহক, অ্যাকাউন্ট 1120•••304-এ ₹58,120 বকেয়া। ২০ ডিসেম্বরের মধ্যে পরিশোধ করুন।" },
+          { label: "हिन्दी", value: "प्रिय उपभोक्ता, खाता 1121•••877 पर ₹71,900 बकाया है। कृपया 20 दिसंबर तक भुगतान करें।" },
         ]
-      : [
-          { label: "Action", value: step.title },
-          { label: "System", value: step.tool ?? "Connected system" },
-        ],
+      : [{ label: "Summary", value: `Changes ${step.tool ?? "a record"} as you.` }],
     requireSecondApprover: sms,
     approvers: APPROVERS,
   };
@@ -175,6 +174,34 @@ const detailOfAgent = (a: AgentRecord): AgentDetail => {
 
 export const agentsHandlers = [
   // GET /agents (list root) is served by resources.ts as { items }.
+  // Mock-only (see parity notes): dashboard figures for the My agents page.
+  http.get(api("/agents/summary"), () =>
+    HttpResponse.json({
+      activeAgents: mockAgents.filter((a) => a.on).length,
+      runsThisWeek: 14,
+      waitingForYou: mockRuns.filter((r) => r.status === "waitingForYou").length,
+      savedThisMonth: "31 h",
+    }),
+  ),
+  // Mock-only: turns a plain-words goal into a draft agent (name, plan, level, trigger).
+  http.post(api("/agents/draft"), async ({ request }) => {
+    const { goal } = (await request.json()) as { goal: string };
+    const conn = /connection/i.test(goal);
+    const coll = /collection|bank/i.test(goal);
+    const kinds = ["read", "read", "think", "check", "write"] as const;
+    const titles = conn
+      ? ["Find applications pending more than 15 days in Division 4", "Look up the section and officer for each", "Group them by section officer", "Check the lists for personal data", "Email each section officer their list"]
+      : ["Collect the records it needs", "Look up the related details", "Work out the result", "Check the result", "Send the result to you"];
+    const first = /friday/i.test(goal) ? "Every Friday, 10:00" : /morning/i.test(goal) ? "Every day, 8:00" : "Only when I start it";
+    return HttpResponse.json({
+      name: conn ? "New-connection backlog reminder" : coll ? "Collections reconciliation" : "My agent",
+      plan: titles.map((title, i) => ({ title, kind: kinds[i] ?? "think" })),
+      level: 2,
+      trigger: first,
+      triggerOptions: first === "Only when I start it" ? [first] : [first, "Only when I start it"],
+      summary: "Uses: billing database (read), consumer master (read), Outlook (send, each email approved). Limits: 30 steps, 15 minutes, ₹ 100 a run.",
+    });
+  }),
   http.get(api("/agents/templates"), () => HttpResponse.json({ items: agentTemplates })),
   http.get(api("/agents/:id"), ({ params }) => {
     const a = agentById(String(params.id));
@@ -206,6 +233,7 @@ export const agentsHandlers = [
       trigger?: string;
       desc?: string;
       templateId?: string;
+      plan?: string[];
     };
     const tpl = agentTemplates.find((t) => t.id === body.templateId);
     const rec = newAgentRecord({
@@ -214,6 +242,7 @@ export const agentsHandlers = [
       level: (tpl !== undefined ? Math.min(tpl.level, 2) : (body.level ?? 2)) as AgentLevel,
       trigger: body.trigger ?? "Only when I start it",
       desc: body.desc ?? tpl?.desc ?? "",
+      ...(body.plan !== undefined && { plan: body.plan }),
     });
     mockAgents.push(rec);
     return HttpResponse.json(toAgentCard(rec), { status: 201 });
