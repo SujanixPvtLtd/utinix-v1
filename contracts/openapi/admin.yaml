@@ -144,6 +144,26 @@ paths:
                 $ref: "#/components/schemas/Readiness"
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/v1/me:
+    get:
+      operationId: getConsoleMe
+      summary: Who is signed in to the console, and which pages they may open
+      description: |
+        The console shell's identity (AD-SH-01, I-2): it comes from the session, never from a
+        request. `pages` lists the console routes that run on this API and that the caller's
+        roles may read, so the menu shows only those; the routes check the roles again.
+        Needs a console sign-in and at least one admin role. Not cached (`no-store`).
+      responses:
+        "200":
+          description: The signed-in person
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsoleMe"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/v1/collections:
     get:
       operationId: listCollections
@@ -426,6 +446,36 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IngestionStatus"
+    ConsoleMe:
+      type: object
+      additionalProperties: false
+      required: [name, roles, withheld_roles, permissions, level, pages]
+      properties:
+        name:
+          type: string
+          description: Display name from the identity provider, shown to this person only
+        department: { type: [string, "null"] }
+        roles:
+          type: array
+          description: Admin roles this sign-in holds (AD-US-17)
+          items: { type: string }
+        withheld_roles:
+          type: array
+          description: Roles granted but not held, because this sign-in was too weak for them
+          items: { type: string }
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: [manage-platform, manage-users, edit-guardrails, edit-assistants, edit-knowledge, view-dashboards, view-audit-log]
+        level:
+          type: string
+          description: What the sign-in proved (the provider's acr name)
+          enum: [pwd, mfa, phr]
+        pages:
+          type: array
+          description: Console routes (as in the console's route table) this person may open
+          items: { type: string }
     Readiness:
       type: object
       additionalProperties: false

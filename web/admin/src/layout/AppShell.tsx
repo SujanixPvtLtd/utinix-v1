@@ -20,12 +20,10 @@ import { useTheme } from "@mui/material/styles";
 import { Fragment, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { Icon } from "../components/Icon";
-import { isLive, mocksOn } from "../config/capabilities";
+import { roleLine, useConsoleAccess } from "../config/access";
+import { mocksOn } from "../config/capabilities";
 import { detailSection, navSections as allSections, type NavSection } from "../config/navigation";
 import { useColorMode } from "./colorMode";
-
-// Signed-in person, shown on mocks only. Replaced by the session endpoint once Keystone serves it.
-const me = { name: "Arjun Kumar", short: "AK", role: "Platform admin", color: ["#4FBAB1", "#17403E"] as const };
 
 const RAIL = 72;
 const PANEL = 248;
@@ -33,10 +31,10 @@ const PANEL = 248;
 export const pageHref = (section: string, page: string) =>
   section === "overview" ? "/" : section === "assistants" && page === "library" ? "/assistants" : `/${section}/${page}`;
 
-/** Sections and pages that can be shown: with mocks off, only those on real endpoints (#54). */
-const navSections: NavSection[] = allSections
-  .map((s) => ({ ...s, pages: s.pages.filter((p) => isLive(pageHref(s.key, p.key))) }))
-  .filter((s) => (s.key === "overview" ? isLive("/") : s.pages.length > 0));
+/** Sections and pages this person may open: with mocks off, real endpoints their roles allow (#54). */
+const visibleSections = (canOpen: (path: string) => boolean): NavSection[] => allSections
+  .map((s) => ({ ...s, pages: s.pages.filter((p) => canOpen(pageHref(s.key, p.key))) }))
+  .filter((s) => (s.key === "overview" ? canOpen("/") : s.pages.length > 0));
 
 /** Which section and page the current path belongs to. */
 export function locate(pathname: string): { section: string; page: string } {
@@ -48,13 +46,13 @@ export function locate(pathname: string): { section: string; page: string } {
   return { section: a, page: b };
 }
 
-const searchItems = navSections.flatMap((s) =>
+const searchItemsOf = (navSections: NavSection[]) => navSections.flatMap((s) =>
   s.key === "overview"
     ? mocksOn ? [{ group: "Sections", label: "Overview", to: "/" }, { group: "Sections", label: "API catalogue", to: "/api-catalogue" }] : []
     : s.pages.map((p) => ({ group: s.label, label: p.label, to: pageHref(s.key, p.key) })),
 );
 
-function SectionPanel({ section, page, onNavigate }: { section: NavSection; page: string; onNavigate: () => void }) {
+function SectionPanel({ navSections, section, page, onNavigate }: { navSections: NavSection[]; section: NavSection; page: string; onNavigate: () => void }) {
   const items = section.key === "overview"
     ? navSections.filter((s) => s.key !== "overview" && s.key !== "settings").map((s) => ({ key: s.key, icon: s.icon, label: s.label, to: pageHref(s.key, s.pages[0]?.key ?? ""), group: "" }))
     : section.pages.map((p) => ({ key: p.key, icon: p.icon, label: p.label, to: pageHref(section.key, p.key), group: p.group ?? "" }));
@@ -105,6 +103,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { mode, toggle } = useColorMode();
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const { me, canOpen } = useConsoleAccess();
+  const navSections = visibleSections(canOpen);
+  const searchItems = searchItemsOf(navSections);
+  const initials = me.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   const { section: secKey, page } = locate(pathname);
   const section = navSections.find((s) => s.key === secKey) ?? navSections[0];
   const rail = navSections.filter((s) => s.key !== "settings");
@@ -128,7 +130,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   };
 
-  const panel = section ? <SectionPanel section={section} page={page} onNavigate={() => { setOpen(false); }} /> : null;
+  const panel = section ? <SectionPanel navSections={navSections} section={section} page={page} onNavigate={() => { setOpen(false); }} /> : null;
 
   return (
     <Box sx={{ display: "flex", minHeight: "100vh", bgcolor: "background.default" }}>
@@ -191,10 +193,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           <IconButton aria-label="Open alerts" component={RouterLink} to="/monitoring/alerts">
             <Badge color="primary" variant="dot"><Icon name="bell" fontSize="small" /></Badge>
           </IconButton>
-          <Tooltip title={`${me.name} · ${me.role}`}>
-            <Avatar sx={{ width: 34, height: 34, fontSize: 13, fontWeight: 700, bgcolor: me.color[0], color: me.color[1] }}>{me.short}</Avatar>
-          </Tooltip>
           </> : null}
+          {/* The signed-in person, from the session (GET /admin/v1/me, I-2). */}
+          <Tooltip title={[me.name, roleLine(me)].filter(Boolean).join(" · ")}>
+            <Avatar aria-label={`Signed in as ${me.name}`} sx={{ width: 34, height: 34, fontSize: 13, fontWeight: 700, bgcolor: "#4FBAB1", color: "#17403E" }}>{initials}</Avatar>
+          </Tooltip>
         </Box>
         <Box component="main" id="content" tabIndex={-1} sx={{ flex: 1, p: { xs: 2, md: 3.5 }, maxWidth: 1440, width: "100%", mx: "auto", outline: "none" }}>
           {children}

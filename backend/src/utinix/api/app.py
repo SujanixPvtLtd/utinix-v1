@@ -22,6 +22,7 @@ from utinix.api.admin import AdminReadsFor, AuditReadsFor
 from utinix.api.admin import build_router as build_admin_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
+from utinix.api.console_me import router as console_me_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.problems import problem_response
@@ -181,6 +182,7 @@ def create_app(  # noqa: PLR0913 - one injectable adapter per route family
     app.include_router(
         build_admin_router(admin_reads_for or _empty_reads, audit_reads_for),
     )
+    app.include_router(console_me_router)
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal

@@ -78,8 +78,23 @@ export interface AuditEvent {
   request_id?: string | null;
 }
 
+export interface ConsoleMe {
+  /** Display name from the identity provider; shown to this person only. */
+  name: string;
+  department?: string | null;
+  roles: string[];
+  /** Granted, but this sign-in was too weak for them. */
+  withheld_roles: string[];
+  permissions: string[];
+  level: "pwd" | "mfa" | "phr";
+  /** Console routes (patterns from pages/routes.ts) this person may open. */
+  pages: string[];
+}
+
 export interface Items<T> { items: T[] }
 export interface Page<T> extends Items<T> { next_cursor: string | null }
+
+export const getConsoleMe = () => apiFetch<ConsoleMe>("GET", "/admin/v1/me");
 
 export const getReadiness = () => apiFetch<Readiness>("GET", "/admin/v1/health");
 
