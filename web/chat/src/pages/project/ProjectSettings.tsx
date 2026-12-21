@@ -99,7 +99,7 @@ const ProjectSettings = ({
         </Button>
         <Button
           variant="contained"
-          disabled={!dirty || saving || values.name.trim() === ""
+          disabled={!dirty || saving || values.name.trim() === ""}
           onClick={() => {
             setSaving(true);
             void Promise.resolve(onSave(values)).finally(() => { setSaving(false); });
