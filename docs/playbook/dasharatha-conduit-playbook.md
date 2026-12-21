@@ -1,6 +1,6 @@
 # My work, end to end: Dasharatha
 
-**Utinix v1 · Work playbook · version 1.1 · 15 Dec 2026**
+**Utinix v1 · Work playbook · version 1.2 · 21 Dec 2026**
 
 Role: **Conduit** (owner), the in-process AI gateway: the single front door every chat-model call
 passes through. Team `@SujanixPvtLtd/conduit`.
@@ -15,9 +15,10 @@ open it.
 | **What** | A module inside the API process, not a service. It checks who is calling, applies quotas, routes to a model alias and logs the request. No LiteLLM ([ADR 0002](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0002-licence-policy.md)); the decision is [ADR 0012](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0012-conduit-in-process-gateway.md). |
 | **Where** | `backend/src/utinix/conduit/`, running on Spark A, 192.168.0.127, in front of the vLLM `reason` server (aliases `reason`, `draft`, `swift`). |
 | **Limits** | 32 generations at once (matches vLLM `max_num_seqs`), the rest get 429 at once · per-user and per-department token buckets · circuit breaker per model server (5 failures, 30 s) · policy cached 30 s with a 2 s deadline. |
-| **Code** | About 1,500 lines of Python, standard library only, with 244 Conduit tests. On main since 15 Dec: [PR #35](https://github.com/SujanixPvtLtd/utinix-v1/pull/35), squash commit `7556d73`. |
+| **Code** | About 1,500 lines of Python, standard library only, with 261 Conduit tests. On main since 15 Dec: [PR #35](https://github.com/SujanixPvtLtd/utinix-v1/pull/35), squash commit `7556d73`. Connector tool-call gate (allow/ask/deny, fail-closed) in review: [PR #292](https://github.com/SujanixPvtLtd/utinix-v1/pull/292). |
 | **Monitoring** | Grafana for the office: **http://192.168.0.127:13000** (view without login). Conduit logs `conduit.request` and a span per request; gateway metrics are Stage 8. |
-| **Status** | Stages 0-4 done: Conduit P0 is merged. Two decisions are open (Madhan in Stage 7, Kartick in Stage 9). Stages 5-9 are next. |
+| **Connectors (#170)** | Tool-call gate built ([PR #292](https://github.com/SujanixPvtLtd/utinix-v1/pull/292)); token-storage decision in [ADR 0023](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0023-connector-token-storage.md) (PR #304). Vault substrate [#268](https://github.com/SujanixPvtLtd/utinix-v1/issues/268) merged. Runtime wiring waits on Weave's tool-call path. |
+| **Status** | Stages 0-4 done: Conduit P0 is merged. Stage 5 live smoke **partly done (21 Dec)** — real answers flow through Conduit on Spark A; load-shed run still to do. Two decisions open (Madhan in Stage 7, Kartick in Stage 9). |
 
 ## Who waits on me, and who I wait on
 
@@ -100,7 +101,15 @@ open it.
     - Policy's decision on callers without a department (Stage 9).
 - **Done when:** Conduit is on main and CI is green there. **Proof:** `7556d73` on main, 244 Conduit tests passing; my fork's main is in sync.
 
-## Stage 5 · Live smoke test on Spark A · NEXT (half a day)
+## Stage 5 · Live smoke test on Spark A · IN PROGRESS (partial done 21 Dec)
+
+**Done 21 Dec 2026** (real chat path, signed in as the `hr-commercial` test user through the live API, not an isolated harness):
+
+- A real question returned a **grounded answer with a verified citation** — `model_alias=reason`, `outcome=answered` — so a live request passed the whole admission pipeline and reached Cortex.
+- **Three sequential questions** all dispatched (none shed), confirming the permit is released and tokens settled between requests; the later ones were *refused* by the grounding verifier (I-4, no source) — correct downstream behaviour, not a gateway fault.
+- Input/edge checks are fail-closed: over-long and empty messages → `400`, no session → `401`, missing CSRF → `403`.
+
+**Still to do:** the isolated `Gateway`+Cortex tunnel run (cancel mid-stream, too-small bucket), the `conduit.request` span check in Grafana/Tempo, and the **48-concurrent load-shed run** in a quiet window Raju agrees to.
 
 - **Who:** me, with Lourdu Raju's OK. Spark A is the serving box, so I send a few small requests, not load.
 - **What I do:**
