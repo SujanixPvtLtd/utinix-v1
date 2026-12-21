@@ -19,6 +19,8 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
+import * as assistantsApi from "../api/endpoints/assistants";
+import { useApiQuery } from "../api/hooks";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
 import { detailSection, navSections as allSections, type NavSection } from "../config/navigation";
@@ -57,10 +59,25 @@ const searchItems = navSections.flatMap((s) =>
     : s.pages.map((p) => ({ group: s.label, label: p.label, to: pageHref(s.key, p.key) })),
 );
 
+const STAGE_DOT: Record<string, string> = { Live: "success.main", Pilot: "secondary.main", "In testing": "warning.main", "Not started": "text.disabled" };
+
+/** The assistants section lists every assistant by stage, and counts on Library, Staff-built and Owner changes. */
+function useAssistantNav(on: boolean) {
+  const q = useApiQuery(assistantsApi.listAssistants, undefined, undefined, { enabled: on && isLive("/assistants") });
+  const v = on ? q.data : undefined;
+  return {
+    counts: v ? { library: String(v.total), staff: String(v.staffBuilt), owners: String(v.ownerChangesWaiting) } as Record<string, string> : {},
+    stages: v ? (["Live", "Pilot", "In testing", "Not started"] as const).map((st) => ({ stage: st, items: v.items.filter((a) => a.status === st) })).filter((g) => g.items.length) : [],
+  };
+}
+
 function SectionPanel({ section, page, onNavigate }: { section: NavSection; page: string; onNavigate: () => void }) {
   const items = section.key === "overview"
     ? navSections.filter((s) => s.key !== "overview" && s.key !== "settings").map((s) => ({ key: s.key, icon: s.icon, label: s.label, to: pageHref(s.key, s.pages[0]?.key ?? ""), group: "" }))
     : section.pages.map((p) => ({ key: p.key, icon: p.icon, label: p.label, to: pageHref(section.key, p.key), group: p.group ?? "" }));
+  const nav = useAssistantNav(section.key === "assistants");
+  const { pathname } = useLocation();
+  const subheader = (label: string) => <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>{label}</ListSubheader>;
   return (
     <Box sx={{ px: 1.75, py: 2.25, display: "flex", flexDirection: "column", gap: 1.5, minHeight: "100%" }}>
       <Box>
@@ -69,7 +86,8 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
       </Box>
       <List dense disablePadding>
         {items.map((it, i) => {
-          const header = it.group && it.group !== items[i - 1]?.group ? <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>{it.group}</ListSubheader> : null;
+          const header = it.group && it.group !== items[i - 1]?.group ? subheader(it.group) : null;
+          const count = nav.counts[it.key];
           const selected = section.key !== "overview" && it.key === page;
           return (
             // A <ul> may hold only <li>: the subheader is one, and each link sits in a ListItem.
@@ -86,11 +104,28 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
                 >
                   <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}><Icon name={it.icon} sx={{ fontSize: 16 }} /></ListItemIcon>
                   <ListItemText sx={{ my: 0 }} primary={it.label} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14, fontWeight: selected ? 500 : 400 } } }} />
+                  {count ? <Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{count}</Box> : null}
                 </ListItemButton>
               </ListItem>
             </Fragment>
           );
         })}
+        {nav.stages.map((g) => (
+          <Fragment key={g.stage}>
+            {subheader(g.stage)}
+            {g.items.map((a) => {
+              const on = pathname === `/assistant/${a.id}` || pathname.startsWith(`/assistant/${a.id}/`);
+              return (
+                <ListItem key={a.id} disablePadding>
+                  <ListItemButton component={RouterLink} to={`/assistant/${a.id}`} selected={on} onClick={onNavigate} aria-current={on ? "page" : undefined} sx={{ mb: "1px" }}>
+                    <ListItemIcon sx={{ minWidth: 26 }}><Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: STAGE_DOT[a.status] }} /></ListItemIcon>
+                    <ListItemText sx={{ my: 0 }} primary={a.name} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14, fontWeight: on ? 500 : 400 } } }} />
+                  </ListItemButton>
+                </ListItem>
+              );
+            })}
+          </Fragment>
+        ))}
       </List>
       {mocksOn ? <Box sx={{ mt: "auto", p: 1.5, bgcolor: "action.hover", borderRadius: "14px" }}>
         <Typography variant="body2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>

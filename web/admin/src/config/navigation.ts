@@ -405,6 +405,11 @@ export const navSections: NavSection[] = [
         label: "Installed",
       },
       {
+        key: "tools",
+        icon: "sliders",
+        label: "Tool library",
+      },
+      {
         key: "catalog",
         icon: "grid",
         label: "Catalog (149)",

@@ -43,8 +43,8 @@ export interface Assistant {
   id: string;
   name: string;
   dept: string;
-  ver: number;
-  changed: string;
+  ver?: number;
+  changed?: string;
   status: string;
   owner: string;
   users: number;

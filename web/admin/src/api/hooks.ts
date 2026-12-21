@@ -5,8 +5,9 @@ import type { QueryParams } from "./client";
 import { callEndpoint, type Endpoint } from "./endpoint";
 
 /** GET an endpoint. The query key is the endpoint id plus its params, so pages share the cache. */
-export function useApiQuery<R, P extends Record<string, string>>(ep: Endpoint<R, undefined, P>, params?: P, query?: QueryParams) {
+export function useApiQuery<R, P extends Record<string, string>>(ep: Endpoint<R, undefined, P>, params?: P, query?: QueryParams, opts?: { enabled?: boolean }) {
   return useQuery({
+    enabled: opts?.enabled ?? true,
     queryKey: [ep.id, params ?? {}, query ?? {}],
     queryFn: () => callEndpoint(ep, { ...(params ? { params } : {}), ...(query ? { query } : {}) }),
   });

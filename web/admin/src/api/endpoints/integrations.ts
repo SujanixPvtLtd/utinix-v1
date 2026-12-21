@@ -15,6 +15,58 @@ import type {
   InstalledSummary,
 } from "../types/integrations";
 
+import type { LibraryToolCreate, LibraryToolUpdate, ToolLibraryView, ToolRequestDecision } from "../types/assistants";
+
+export const getToolLibrary = defineEndpoint<ToolLibraryView>({
+  id: "integrations.getToolLibrary",
+  method: "GET",
+  path: "/admin/v1/tools",
+  layer: "relay",
+  kind: "list",
+  summary: "Operations assistants may use in each connected system, their limits, and owners' requests.",
+  response: "ToolLibraryView",
+  usedBy: ["/integrations/tools"],
+});
+
+export const createLibraryTool = defineEndpoint<ActionResult, LibraryToolCreate>({
+  id: "integrations.createLibraryTool",
+  method: "POST",
+  path: "/admin/v1/tools",
+  layer: "relay",
+  kind: "action",
+  summary: "Define a new operation on an installed connector. It starts On request with the narrowest limits.",
+  response: "ActionResult",
+  request: "LibraryToolCreate",
+  usedBy: ["/integrations/tools"],
+});
+
+export const updateLibraryTool = defineEndpoint<ActionResult, LibraryToolUpdate, { toolId: string }>({
+  id: "integrations.updateLibraryTool",
+  method: "PATCH",
+  path: "/admin/v1/tools/{toolId}",
+  layer: "relay",
+  kind: "action",
+  summary: "Change a tool's status or its widest limits. Assistants using it pick this up at once; a second approval is requested.",
+  response: "ActionResult",
+  request: "LibraryToolUpdate",
+  pathParams: ["toolId"],
+  usedBy: ["/integrations/tools"],
+});
+
+export const decideToolRequest = defineEndpoint<ActionResult, ToolRequestDecision, { index: string }>({
+  id: "integrations.decideToolRequest",
+  method: "POST",
+  path: "/admin/v1/tool-requests/{index}/decision",
+  layer: "relay",
+  kind: "action",
+  summary: "Approve or decline an owner's request for a tool.",
+  response: "ActionResult",
+  request: "ToolRequestDecision",
+  pathParams: ["index"],
+  usedBy: ["/integrations/tools"],
+});
+
+
 export const getInstalledSummary = defineEndpoint<InstalledSummary>({
   id: "integrations.getInstalledSummary",
   method: "GET",

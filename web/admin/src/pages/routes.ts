@@ -154,6 +154,11 @@ export const pageRoutes: PageRoute[] = [
   { path: "/access/directory", section: "access", Component: lazy(() => import("./access/AccessDirectoryPage")) },
   { path: "/access/signin", section: "access", Component: lazy(() => import("./access/AccessSigninPage")) },
   {
+    path: "/integrations/tools",
+    section: "integrations",
+    Component: lazy(() => import("./integrations/IntegrationsToolsPage")),
+  },
+  {
     path: "/integrations/installed",
     section: "integrations",
     Component: lazy(() => import("./integrations/IntegrationsInstalledPage")),
@@ -250,42 +255,42 @@ export const pageRoutes: PageRoute[] = [
   {
     path: "/assistant/:id",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantOverviewPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/overview",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantOverviewPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/prompts",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantPromptsPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/knowledge",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantKnowledgePage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/tools",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantToolsPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/guardrails",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantGuardrailsPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/tests",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantTestsPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/assistant/:id/rollout",
     section: "assistants",
-    Component: lazy(() => import("./assistants/AssistantRolloutPage")),
+    Component: lazy(() => import("./assistants/AssistantPage")),
   },
   {
     path: "/collection/:id",
