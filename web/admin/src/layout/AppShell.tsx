@@ -20,6 +20,8 @@ import { useTheme } from "@mui/material/styles";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import * as assistantsApi from "../api/endpoints/assistants";
+import * as integrationsApi from "../api/endpoints/integrations";
+import * as monitoringApi from "../api/endpoints/monitoring";
 import { useApiQuery } from "../api/hooks";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
@@ -74,6 +76,34 @@ function useAssistantNav(on: boolean) {
     counts: v ? { library: String(v.total), staff: String(v.staffBuilt), owners: String(v.ownerChangesWaiting) } as Record<string, string> : {},
     stages: v ? (["Live", "Pilot", "In testing", "Not started"] as const).map((st) => ({ stage: st, items: v.items.filter((a) => a.status === st) })).filter((g) => g.items.length) : [],
   };
+}
+
+/** Overview only: the queues an admin clears most days, as in the mockup's side panel. */
+function Shortcuts({ onNavigate }: { onNavigate: () => void }) {
+  const approvals = useApiQuery(integrationsApi.listApprovals);
+  const alerts = useApiQuery(monitoringApi.listAlerts);
+  const open = alerts.data?.alerts.filter((a) => a.status === "Open").length;
+  const links: { to: string; icon: string; label: string; count?: string | number | undefined }[] = [
+    { to: "/integrations/approvals", icon: "check", label: "Approvals waiting", count: approvals.data?.total },
+    { to: "/monitoring/alerts", icon: "alert", label: "Open alerts", count: open },
+    { to: "/access/requests", icon: "users", label: "Staff requests" },
+    { to: "/assistants/staff", icon: "bot", label: "Assistants to approve" },
+    { to: "/access/reviews", icon: "shield", label: "Access review", count: "64%" },
+  ];
+  return (
+    <List dense disablePadding aria-label="Shortcuts">
+      <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>Shortcuts</ListSubheader>
+      {links.map((l) => (
+        <ListItem key={l.to} disablePadding>
+          <ListItemButton component={RouterLink} to={l.to} onClick={onNavigate} sx={{ mb: "1px" }}>
+            <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}><Icon name={l.icon} sx={{ fontSize: 16 }} /></ListItemIcon>
+            <ListItemText sx={{ my: 0 }} primary={l.label} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14 } } }} />
+            {l.count !== undefined && l.count !== 0 ? <Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{l.count}</Box> : null}
+          </ListItemButton>
+        </ListItem>
+      ))}
+    </List>
+  );
 }
 
 function SectionPanel({ section, page, onNavigate }: { section: NavSection; page: string; onNavigate: () => void }) {
@@ -132,6 +162,7 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
           </Fragment>
         ))}
       </List>
+      {section.key === "overview" ? <Shortcuts onNavigate={onNavigate} /> : null}
       {mocksOn ? <Box sx={{ mt: "auto", p: 1.5, bgcolor: "action.hover", borderRadius: "14px" }}>
         <Typography variant="body2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
           <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "success.main" }} />All systems normal
