@@ -13,6 +13,7 @@ export interface ProjectInstructionsProps {
 const ProjectInstructions = ({ initial, onSave }: ProjectInstructionsProps): JSX.Element => {
   const [value, setValue] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const dirty = value !== initial;
 
   const submit = async (): Promise<void> => {
     setSaving(true);
@@ -39,10 +40,10 @@ const ProjectInstructions = ({ initial, onSave }: ProjectInstructionsProps): JSX
           />
         </Stack>
         <Stack direction="row" sx={{ justifyContent: "flex-end", gap: 1.25 }}>
-          <Button variant="outlined" sx={btnNeutralSx} onClick={() => { setValue(initial); }}>
+          <Button variant="outlined" sx={btnNeutralSx} disabled={!dirty} onClick={() => { setValue(initial); }}>
             Discard changes
           </Button>
-          <Button variant="contained" disabled={saving} onClick={() => void submit()}>
+          <Button variant="contained" disabled={!dirty || saving} onClick={() => void submit()}>
             Save instructions
           </Button>
         </Stack>

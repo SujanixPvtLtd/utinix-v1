@@ -33,6 +33,7 @@ const ProjectSettings = ({
   const [values, setValues] = useState(initial);
   const [confirm, setConfirm] = useState<"archive" | "delete" | null>(null);
   const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(values) !== JSON.stringify(initial);
 
   const field = (id: string, label: string, control: JSX.Element): JSX.Element => (
     <Stack spacing={0.75}>
@@ -93,9 +94,12 @@ const ProjectSettings = ({
         />
       </Stack>
       <Stack direction="row" sx={{ justifyContent: "flex-end", gap: 1.25 }}>
+        <Button variant="outlined" sx={btnNeutralSx} disabled={!dirty} onClick={() => { setValues(initial); }}>
+          Discard
+        </Button>
         <Button
           variant="contained"
-          disabled={saving || values.name.trim() === ""}
+          disabled={!dirty || saving || values.name.trim() === ""
           onClick={() => {
             setSaving(true);
             void Promise.resolve(onSave(values)).finally(() => { setSaving(false); });
