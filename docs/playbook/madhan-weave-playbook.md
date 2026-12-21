@@ -1,6 +1,6 @@
 # My work, end to end: Madhan
 
-**Utinix v1 · Work playbook · version 2.2 · 17 Dec 2026**
+**Utinix v1 · Work playbook · version 2.3 · 21 Dec 2026**
 
 Role: **Weave** (owner), the answer engine and HTTP/SSE surface: the layer that turns a chat
 message into a verified answer or a typed refusal, one event at a time. Team
@@ -18,14 +18,14 @@ open it.
 | **Where** | `backend/src/utinix/weave/` (FSM), `backend/src/utinix/api/` (SSE surface + wiring to Conduit/Cortex/Vault), `backend/src/utinix_server/` (process start-up outside the walled package). Runs on Spark A. |
 | **Shape** | One async generator, `run_chat_answer(request, ports) -> AsyncIterator[WeaveEvent]`. Ports: `LaneClassifier`, `Retriever`, `Generator`, `QuoteVerifier`, `Clock`. State machine: CLASSIFY → RETRIEVE → SUFFICIENCY (POL-KN-04, 0.45) → GENERATE → PARSE → VERIFY → one REGENERATE on verify fail → FINAL. |
 | **Events** | 12-event SSE union, authored in `contracts/sse/events.schema.json`: `message.started/completed/stopped`, `error`, `thinking.delta`, `text.delta`, `block`, `citation`, `tool.started/finished`, `research.step`, `heartbeat`. Citations are buffered until `verify.ok`; dropped on fail (I-4). |
-| **Code** | WK1 (#37) + dev chat path (#55) + G1 audit events (#63) are on main. 65+ Weave unit tests, 484 unit/contract passing, 116 integration passing. |
-| **Status** | Weave CH-32 chat-answer path is live on Spark A: English + Hindi answers in 1.5–3.5 s, permission filtering in SQL working, zero question text in logs, and every answer now audited to `utinix_audit` (#63, merged 17 Dec). Next up: **G2 chat persistence** — unblocked by Vault's Chat/Message ports + Postgres repositories (#57/#58, merged 17 Dec) — then G3 collections. |
+| **Code** | WK1 (#37), dev chat path (#55), G1 audit (#63), real chat-SPA body (#72), audit sink wired in the real server (#73/#145), SSE clean on mid-stream port failure (#74/#190), marker-vs-ref check (#78/#181), G2 chats stored and reopened (#200, CH-17/18/19/35), prior-turn context to the Generator (#197), general chat without refusal (#204, ADR 0021), follow-up memory (#227, ADR 0022) and its uncited-rewrite fix (#232). 1187 unit tests passing locally on Windows. |
+| **Status** | Weave CH-32 is live on Spark A end-to-end: the chat SPA writes to the real `POST /messages` behind `VITE_REAL_CHAT` (#189), each answer's citations open the quoted span (#210), chats persist and reopen (#200), each new turn carries the earlier turns as context (#197), greetings and general questions answer rather than refuse (#204, ADR 0021), and a follow-up like "what about X?" is rewritten into a standalone question using the chat's prior answers (#227, ADR 0022) without picking up the garbled-rewrite "no uncited rule" trap (#232). **Five Weave-hygiene PRs in flight** (21 Dec, all CI green): #286 real token usage, #287 as-of in IST, #288 pin answer to question's script, #289 broader verifier normalisation and dropping dangling invalid quotes, #290 export a transcript as markdown. Next after they land: G3 collections, then a Spark-A live-check of the G1 three-row audit write. |
 
 ## Who waits on me, and who I wait on
 
 | Person | Layer | Between us | Status |
 |---|---|---|---|
-| Ajith | Converse chat | Weave offers `POST /api/v1/chats/{chat_id}/messages` + the 12-event SSE stream; Ajith renders citations and will handle `Last-Event-ID` reconnect when WK4 ships | Contract live on main; reconnect lands with `weave_message_event` (WK4). His SPA scaffold (#64) merged 17 Dec **after** my changes-requested review: the contract now keeps `postChatMessage`/`NewMessage` alongside the planned `SendMessage` (comment in `chat.yaml`: replaces when backend and route change together), and the mock SSE stream emits schema-conformant events. Still open on my side: review `04-chat-api-inventory.md` against the P0 backend. |
+| Ajith | Converse chat | Weave offers `POST /api/v1/chats/{chat_id}/messages` + the 12-event SSE stream; Ajith renders citations and will handle `Last-Event-ID` reconnect when WK4 ships | Live on main end-to-end: his SPA now sends to the real endpoint behind `VITE_REAL_CHAT` (#189), citations open the quoted span (#210), the conversation is persisted and reopened (#200), stop-before-abort is in flight (#272). Reconnect still lands with `weave_message_event` (WK4). |
 | Dasharatha | Conduit | Weave calls `GatewayPort.stream` / `complete` through `api/wiring.py`; I turn `GatewayFailure` into an SSE `error` event | Live on main (P0 gateway, #35) |
 | Indra | Vault | `RetrievalPort.retrieve(principal, text, as_of)` returns evidence chunks the user is allowed to see (I-5). `AuditRepository.record` is where my audit events go | Live: KN-17 pgvector retrieval (#18-#22), `utinix_audit` hash-chained DB (#50-#52), conversation schema (#45). Weave calls it via the `VaultAuditSink` adapter (#63, merged). Chat/Message ports (#57, `MaskedText`-only) + Postgres repositories (#58, RLS via `set_request_context`, `add_reply` writes message+citations in one transaction) merged 17 Dec — **G2 unblocked**. |
 | Narashimha | Lens | rerank + pack; scores feed POL-KN-04 (0.45 sufficiency gate) | Ready behind the Lens port. Ingestion worker landed 17 Dec (#62, LN-01…LN-10: detect, extract, mask, chunk, embed, store) — feeds Vault retrieval. |
@@ -94,16 +94,16 @@ open it.
 
 ## Known gaps on main · the real next tasks
 
-PR #55 lists five known gaps for the chat path; this is the backlog to burn down before the
-admin console (Stage 5+) can turn on. Pick one per branch, ≤ 400 lines each.
+PR #55 listed five known gaps for the chat path. As of 21 Dec three are closed and one is
+in flight. Pick one per branch, ≤ 400 lines each.
 
-| # | Gap | Where it lives | Rough shape |
+| # | Gap | Where it lives | Status |
 |---|---|---|---|
-| ~~G1~~ | **No audit events are written.** Every chat answer must land in `utinix_audit` (I-11 CERT-In, 180-day logs). | Weave + api.chat; Vault's `AuditRepository.record` already exists | **DONE — PR #63 merged 17 Dec** (`d7f2a6c`, `size/large-ok` from the lead). `AuditSink` port + `VaultAuditSink` adapter; every answer run writes started/answered/refused rows. |
-| **G2** | **Chats are not persisted.** Vault's conversation schema (#45) is there but Weave doesn't write to it. | Weave + api.chat; Vault's Chat/Message ports (#57) + Postgres repositories (#58) **merged 17 Dec** | **NEXT TASK.** Write (chat_id, message_id, principal_hash) + the final outcome per run; never store the text (I-1). My review comments on #57/#58 (citation shape vs SSE events, refusal persistence with `refusal_type`, audit-vs-message ordering) should be checked against what actually merged. |
-| G3 | **Collections are not filtered.** `ChatAnswerRequest.collections` is accepted but not passed through the wiring in #55. | api/wiring.py | 10–20 lines; plumbing + one test. |
-| G4 | **`input_tokens` is always 0.** Conduit's per-call usage is not read back. | api/wiring.py + the `message.completed` usage dict | Ask Dasharatha for the right accessor; 30 lines. |
-| G5 | **Titles come from the dev seed manifest** instead of Vault's `search_chunks` provenance. | Vault (Indra) + api/wiring.py once his field is on the return type | Blocked on Indra's migration; raise it next standup. |
+| ~~G1~~ | **No audit events are written.** Every chat answer must land in `utinix_audit` (I-11 CERT-In, 180-day logs). | Weave + api.chat; Vault's `AuditRepository.record` already exists | **DONE — PR #63 merged 17 Dec** (`d7f2a6c`, `size/large-ok`). Real-server wiring and file-backed HMAC key followed in **#73/#145** (18 Dec). |
+| ~~G2~~ | **Chats are not persisted.** Vault's conversation schema (#45) is there but Weave doesn't write to it. | Weave + api.chat; Vault's Chat/Message ports (#57) + Postgres repositories (#58) | **DONE 18 Dec** — chats are stored and reopened under server-created ids (**#200**, CH-17/18/19/35); each new turn now carries the earlier turns as context (**#197**); follow-up questions are rewritten into standalone form from the chat's prior answers (**#227**, ADR 0022), with the uncited-rewrite trap fixed in **#232**. |
+| G3 | **Collections are not filtered.** `ChatAnswerRequest.collections` is accepted but not passed through the wiring in #55. | api/wiring.py | Still open. 10–20 lines; plumbing + one test. |
+| ~~G4~~ | **`input_tokens` is always 0.** Conduit's per-call usage is not read back. | api/wiring.py + the `message.completed` usage dict | **In flight: PR #286** (fix/weave-80-usage-tokens) adds a `UsageTracker` shared across classifier/rewriter/generator/general and reports totals on `message.completed`. CI green, awaiting review. |
+| G5 | **Titles come from the dev seed manifest** instead of Vault's `search_chunks` provenance. | Vault (Indra) + api/wiring.py once his field is on the return type | Still open. Blocked on Indra's migration; raise it next standup. |
 
 ## Stage 5A · G1 audit events · DONE (PR #63, merged 17 Dec as `d7f2a6c`)
 
@@ -128,15 +128,22 @@ admin console (Stage 5+) can turn on. Pick one per branch, ≤ 400 lines each.
   rows (started → answered/refused) — the integration-level check against the real audit
   DB.
 
-## Stage 5B · G2 chat persistence · NEXT (unblocked — #57/#58 merged 17 Dec)
+## Stage 5B · G2 chat persistence + follow-up memory · DONE (18 Dec)
 
-- Vault's Chat/Message ports (#57, `MaskedText`-only, with a fake) and the Postgres
-  repositories (#58, RLS via `set_request_context`, `add_reply` writes message +
-  citations in one transaction) are on main. My Weave-side review comments (citation
-  shape vs the SSE `citation` event, refusal persistence with `refusal_type`,
-  audit-vs-message ordering) — check what survived the merge before building on them.
-- Write the chat row on first message, the message row per run; never the text.
-- One PR, ≤ 400 lines. G1 is merged, so this is unblocked.
+- **#200** (`fcef5d6`, CH-17/18/19/35) stored and reopened chats under server-created ids.
+  Chat row on first message, message row per run, text written as `MaskedText` only (I-1).
+- **#197** (`bc8579e`) gave the Generator the chat's earlier answered turns, so each turn
+  sees the thread so far without storing raw prose.
+- **#204** (`4a92ea5`, ADR 0021) made the General lane answer greetings and small talk
+  instead of refusing them.
+- **#227** (`3e9dcca`, ADR 0022) rewrote a follow-up like "what about X?" into a
+  standalone question using the chat's prior answers, before retrieval.
+- **#232** (`f8e7176`) closed the uncited-rewrite trap: a garbled rewrite no longer makes
+  the cite-or-refuse rule fire on a well-formed answer.
+- **#78/#181** (`da315f2`) hardened verify: every `[n]` marker in the body must point at a
+  ref the schema admits, otherwise it is unverifiable → refuse.
+- **#74/#190** (`1298255`) kept the SSE stream clean when a port fails after
+  `message.started`: one `error` event, never a half-committed citation.
 
 ## Review duty · Converse chat scaffold (PR #64) · REVIEWED, MERGED 17 DEC
 
@@ -157,6 +164,42 @@ admin console (Stage 5+) can turn on. Pick one per branch, ≤ 400 lines each.
   backend; the zero-tests and DoD-checklist findings stand (no test files landed) —
   raise with Ajith/lead if the scaffold surfaces get real backends without tests;
   issue #54's mock-gating asks (repo-wide `dist/` CI check) still apply to this app.
+
+## Stage 5D · Hygiene PRs in flight (21 Dec) · ALL CI GREEN, AWAITING REVIEW
+
+Five small, independently-rebasable PRs off `main`. Each is ≤ 400 lines, runs `make ci`
+locally and passes the same checks in CI (7/7). Rebased 21 Dec onto `main` after Vault's
+ToolPolicyStore series; no textual conflicts with `main`.
+
+| PR | Issue | What it does |
+|---|---|---|
+| **#286** `fix/weave-80-usage-tokens` | #80 | `UsageTracker` dataclass shared across classifier/rewriter/generator/general; FSM reports real `prompt_tokens`/`completion_tokens` totals on `message.completed` instead of the always-zero placeholder. Closes G4. |
+| **#287** `fix/weave-79-ist-dates` | #79 | `as_of` and `effective_from` are read in Asia/Kolkata, not UTC: a bare date becomes end-of-day IST; an invalid calendar date returns `as_of_invalid` instead of answering as-of-now; `effective_from` rules take force at 00:00 IST (not 05:30 IST). |
+| **#288** `fix/weave-76-answer-language` | #76 | Script-based `detect_language` for the question (hi/ta/te/kn/ml/bn/gu/or/pa/en); the wiring pins the generator's JSON-schema `language` to the question's code and the system prompt names the language, so a Hindi question never gets an English body. One regenerate on mismatch; refuse if the second try still mismatches. |
+| **#289** `fix/weave-77-verifier-normalisation` | #77 | Nine-pass `normalize_for_verify` (NFKC, Cf/ZWJ/soft-hyphen strip, markdown emphasis + list-marker strip, curly-quote/dash fold, danda → `.`, trailing punctuation, casefold). FSM drops an invalid citation the body never cites, regenerates when a body `[n]` is invalid. New `fold_char` for per-char span rewrites. |
+| **#290** `feat/weave-164-export-markdown` | #164 | `GET /api/v1/chats/{chat_id}:export` returns a `text/markdown` transcript: H1 title, `## You` / `## Utinix` per turn, citations as `[^<message-id>-<ref>]` footnotes with the source title + exact quote; owner-only via Vault RLS; ASCII `Content-Disposition` filename from the masked chat title (I-6). Route declared before the generic `/{chat_id}` so Starlette matches the specific path first. |
+
+PRs #288 and #289 both touch `backend/src/utinix/weave/internal/fsm.py` on adjacent import
+lines (`detect_language` vs `fold_char, normalize_for_verify`); whichever lands second
+needs a one-line rebase that keeps both imports. The other two shared files
+(`api/wiring.py`, `tests/unit/test_api_chat.py`) auto-merge cleanly.
+
+## Scope decision · 21 Dec · PDF / arbitrary-format upload path
+
+Question raised: how should users upload documents (PDF and other formats) for the model
+to answer over? Two paths were weighed:
+
+- **(A) Admin-curated collections:** Admin console uploads to a named collection; Lens
+  runs detect → extract → mask → chunk → embed → store; Shield scans at ingress; Vault
+  RLS filters at retrieval. Approved writes via four-eyes (I-8, I-9); 180-day retention
+  for CERT-In (I-11); every answer still cites a verified quote (I-4).
+- **(B) Ephemeral chat-attached uploads:** a user drops a file into one chat, Weave
+  answers over it, nothing is persisted across sessions.
+
+**Decision (21 Dec): go with (A) for production.** Grounded in I-4 (verified quotes,
+reproducible), I-5/I-8/I-9 (approved writes only, enforcement in retrieval SQL), I-6
+(mask at ingress, no unmask path) and I-11 (CERT-In retention). (B) is deferred until
+after the admin collections flow is live on Spark A.
 
 ## Stage 5C · reconnect buffer + feedback + thread list · AFTER WK4 Vault tables
 
@@ -235,6 +278,22 @@ Render this playbook to PDF (needs `markdown` and Chrome):
 | Chat scaffold PR (reviewed; merged after fixes) | https://github.com/SujanixPvtLtd/utinix-v1/pull/64 |
 | Vault Chat/Message ports (G2 dependency) | https://github.com/SujanixPvtLtd/utinix-v1/pull/57 |
 | Vault Postgres chat repositories (G2 dependency) | https://github.com/SujanixPvtLtd/utinix-v1/pull/58 |
+| Chat SPA body contract (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/72 |
+| Real-server audit wiring + HMAC key (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/145 |
+| Marker-vs-ref refusal (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/181 |
+| SSE clean on mid-stream port failure (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/190 |
+| G2 chats stored and reopened (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/200 |
+| Earlier-turn context to Generator (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/197 |
+| ADR 0021 general chat (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/204 |
+| ADR 0022 follow-up memory (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/227 |
+| ADR 0022 uncited-rewrite fix (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/232 |
+| Real chat endpoint behind `VITE_REAL_CHAT` (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/189 |
+| Chat citations open the quote (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/210 |
+| **In-flight #286** usage tokens | https://github.com/SujanixPvtLtd/utinix-v1/pull/286 |
+| **In-flight #287** IST as-of | https://github.com/SujanixPvtLtd/utinix-v1/pull/287 |
+| **In-flight #288** answer language | https://github.com/SujanixPvtLtd/utinix-v1/pull/288 |
+| **In-flight #289** verifier normalisation | https://github.com/SujanixPvtLtd/utinix-v1/pull/289 |
+| **In-flight #290** export transcript as markdown | https://github.com/SujanixPvtLtd/utinix-v1/pull/290 |
 | Admin follow-ups issue | https://github.com/SujanixPvtLtd/utinix-v1/issues/54 |
 | This playbook | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/madhan-weave-playbook.md |
 | Weave README | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/backend/src/utinix/weave/README.md |
