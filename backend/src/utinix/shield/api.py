@@ -74,6 +74,7 @@ from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.tool_rails import ToolPermissionRail
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.internal.topic_seeds import TOPIC_RAIL_SEEDS, seed_topic_rails
+from utinix.shield.internal.upload_scan import scan_upload
 from utinix.shield.ports import (
     ClaimVerifier,
     Clock,
@@ -83,6 +84,7 @@ from utinix.shield.ports import (
     IdentifierKind,
     InputRequest,
     LanguageIdentifier,
+    MalwareScanner,
     MaskReport,
     OutputRequest,
     PassageScan,
@@ -94,6 +96,8 @@ from utinix.shield.ports import (
     ToolCall,
     ToolOutputRequest,
     TopicJudge,
+    UploadBlockReason,
+    UploadVerdict,
     Verdict,
 )
 
@@ -344,6 +348,7 @@ __all__ = [
     "DecisionSummary",
     "DetectorInfo",
     "FileTarget",
+    "MalwareScanner",
     "MaskPreview",
     "PiiAction",
     "PiiRule",
@@ -353,6 +358,8 @@ __all__ = [
     "ShieldPorts",
     "TargetReport",
     "Tier0Masker",
+    "UploadBlockReason",
+    "UploadVerdict",
     "check_of",
     "explain",
     "india_pii_pack",
@@ -363,6 +370,7 @@ __all__ = [
     "mask_with_report",
     "maturity_level",
     "scan_for_identifiers",
+    "scan_upload",
     "seed_topic_rails",
     "summarise",
     "to_log_row",
