@@ -11,6 +11,7 @@ import { useState } from "react";
 import * as api from "../../api/endpoints/settings";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { BrandingView } from "../../api/types/settings";
+import { BrandLogo } from "../../components/BrandLogo";
 import { Callout, Columns, Field, Heading, Icon, Loadable, Modal, PageHeader, Panel, RowTable, Section, SettingInput, Split, StatusChip, Text } from "../../components";
 
 const TYPES = ["Information", "Maintenance", "Warning"];
@@ -72,7 +73,7 @@ export default function SettingsBrandingPage() {
                 </Panel>
                 <Panel title="Preview">
                   <Box sx={{ p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2, display: "flex", flexDirection: "column", gap: 1 }}>
-                    <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><Box sx={{ width: 28, height: 28, borderRadius: 1.5, bgcolor: d.settings.accent }} /><b>{d.settings.workspaceName}</b></Box>
+                    <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><BrandLogo size={30} /><b>{d.settings.workspaceName}</b></Box>
                     {d.banners[0] ? <Callout>{d.banners[0].message}</Callout> : null}
                     <Text muted>{d.settings.disclaimer}</Text>
                   </Box>

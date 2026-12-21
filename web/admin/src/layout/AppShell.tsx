@@ -23,6 +23,7 @@ import * as assistantsApi from "../api/endpoints/assistants";
 import * as integrationsApi from "../api/endpoints/integrations";
 import * as monitoringApi from "../api/endpoints/monitoring";
 import { useApiQuery } from "../api/hooks";
+import { BrandLogo } from "../components/BrandLogo";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
 import { detailSection, navSections as allSections, type NavSection } from "../config/navigation";
@@ -224,8 +225,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Primary"
         sx={{ width: RAIL, flex: "none", bgcolor: c.bg2, display: { xs: "none", md: "flex" }, flexDirection: "column", alignItems: "center", gap: 0.75, py: 2, position: "sticky", top: 0, height: "100vh" }}
       >
-        <Box component={RouterLink} to="/" aria-label="Utinix Admin home" sx={{ width: 40, height: 40, borderRadius: "12px", bgcolor: "primary.main", color: "primary.contrastText", display: "grid", placeItems: "center", mb: 1.75 }}>
-          <Icon name="u" />
+        <Box component={RouterLink} to="/" aria-label="Utinix Admin home" sx={{ width: 40, height: 40, borderRadius: "10px", display: "block", mb: 1.75 }}>
+          <BrandLogo size={40} />
         </Box>
         {rail.map(railLink)}
         <Box sx={{ flex: 1 }} />
