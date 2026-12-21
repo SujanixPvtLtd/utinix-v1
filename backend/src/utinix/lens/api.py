@@ -14,6 +14,7 @@ from utinix.lens.internal.extractors.pdf import PdfExtractor
 from utinix.lens.internal.extractors.tabular import TabularExtractor
 from utinix.lens.internal.extractors.text import TextExtractor
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
+from utinix.lens.internal.mime import sniff, verify
 from utinix.lens.internal.model import (
     Block,
     BlockKind,
@@ -95,4 +96,6 @@ __all__ = [
     "document_family",
     "ingest_object",
     "run_pending_job",
+    "sniff",
+    "verify",
 ]

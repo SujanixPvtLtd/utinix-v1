@@ -259,6 +259,11 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         policy=DevLimits(),
         sink=sink if sink is not None else _NoSink(),
     )
+    objects = (
+        vault.create_object_store_from_env(engine, org_id, env, runtime / "objects")
+        if org_id is not None
+        else None
+    )
     return ChatServices(
         principal=principal,
         gateway=gateway,
@@ -270,6 +275,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
+        attachments=vault.create_attachment_repository(engine),
+        objects=objects,
     )
 
 

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
+from utinix.api.attachments import router as attachments_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
 from utinix.api.chats import router as chats_router
@@ -168,6 +169,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(chat_router)
     app.include_router(chats_router)
+    app.include_router(attachments_router)
     app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for))
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone

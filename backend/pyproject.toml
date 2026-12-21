@@ -13,6 +13,7 @@ dependencies = [
     "opentelemetry-sdk>=1.30",
     "prometheus-client>=0.21",                      # Apache-2.0.
     "pydantic>=2.9",
+    "python-multipart>=0.0.12",  # Apache-2.0. FastAPI uses it to parse multipart uploads.
     "pyyaml>=6.0",    # MIT. Cortex catalogue.
     "uvicorn>=0.32",
     # Vault only (import wall below). Licences: SQLAlchemy MIT, Alembic MIT,

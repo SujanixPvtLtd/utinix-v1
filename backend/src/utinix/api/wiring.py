@@ -58,10 +58,12 @@ from utinix.lens.fakes import (
 )
 from utinix.shield import api as shield
 from utinix.vault.ports import (
+    AttachmentRepository,
     AuditEvent,
     AuditRepository,
     ChatRepository,
     MessageRepository,
+    ObjectStore,
     Requester,
     RetrievalPort,
     RetrievalScope,
@@ -781,6 +783,8 @@ class ChatServices:
     audit: AuditRepository | None = None
     chats: ChatRepository | None = None
     messages: MessageRepository | None = None
+    attachments: AttachmentRepository | None = None  # ADR 0023 chat-attached uploads
+    objects: ObjectStore | None = None  # where the attachment's bytes live
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
 
