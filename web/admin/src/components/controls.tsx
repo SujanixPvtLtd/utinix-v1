@@ -157,10 +157,12 @@ const segment = {
   "& .MuiToggleButton-root.Mui-selected": { bgcolor: "background.paper", color: "text.primary", fontWeight: 500, boxShadow: 1 },
 } as const;
 
-export function SegmentFilter({ options, label = "Filter" }: { options: string[]; label?: string }) {
-  const [value, setValue] = useState(options[0] ?? "");
+/** Segmented choice (.seg). Pass value and onChange to control it; otherwise it keeps its own state. */
+export function SegmentFilter({ options, label = "Filter", value: controlled, onChange }: { options: string[]; label?: string; value?: string; onChange?: (v: string) => void }) {
+  const [own, setOwn] = useState(options[0] ?? "");
+  const value = controlled ?? own;
   return (
-    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) setValue(v); }} sx={segment}>
+    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) { setOwn(v); onChange?.(v); } }} sx={segment}>
       {options.map((o) => <ToggleButton key={o} value={o}>{o}</ToggleButton>)}
     </ToggleButtonGroup>
   );

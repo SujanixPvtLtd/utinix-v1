@@ -35,17 +35,31 @@ function flatText(v: unknown): string {
 
 /** A table over a list query. With onRowClick, each row opens something (a side panel, usually) by click or Enter. */
 /** As in the design, a table shows every row; `paged` adds a search box and pages of 10 for long lists. */
-export function DataTable<T extends { id: string }>({ query, columns, onRowClick, rowLabel, paged: pagedOpt = false }: { query: UseQueryResult<ListResponse<T>>; columns: Column<T>[]; onRowClick?: (row: T) => void; rowLabel?: (row: T) => string; paged?: boolean }) {
+export function DataTable<T extends { id: string }>({ query, ...rest }: { query: UseQueryResult<ListResponse<T>> } & Omit<RowTableProps<T>, "rows">) {
+  if (query.isPending) return <Loading />;
+  if (query.isError) return <LoadError error={query.error} />;
+  return <RowTable rows={query.data.items} {...rest} />;
+}
+
+interface RowTableProps<T> {
+  rows: T[];
+  columns: Column<T>[];
+  onRowClick?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+  paged?: boolean;
+  /** Shown when there are no rows. */
+  empty?: string;
+}
+
+/** The same table over rows the page already has (filtered or derived on the page). */
+export function RowTable<T extends { id: string }>({ rows, columns, onRowClick, rowLabel, paged: pagedOpt = false, empty = "Nothing to show" }: RowTableProps<T>) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(10);
-  const rows = useMemo(() => query.data?.items ?? [], [query.data]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? rows.filter((r) => flatText(r).toLowerCase().includes(q)) : rows;
   }, [rows, search]);
-  if (query.isPending) return <Loading />;
-  if (query.isError) return <LoadError error={query.error} />;
   const paged = pagedOpt && rows.length > 10;
   const shown = paged ? filtered.slice(page * perPage, page * perPage + perPage) : filtered;
   return (
@@ -90,7 +104,7 @@ export function DataTable<T extends { id: string }>({ query, columns, onRowClick
                 ))}
               </TableRow>
             ))}
-            {shown.length === 0 ? <TableRow><TableCell colSpan={columns.length} align="center" sx={{ color: "text.secondary", py: 4 }}>Nothing to show</TableCell></TableRow> : null}
+            {shown.length === 0 ? <TableRow><TableCell colSpan={columns.length} align="center" sx={{ color: "text.secondary", py: 4 }}>{empty}</TableCell></TableRow> : null}
           </TableBody>
         </Table>
       </TableContainer>

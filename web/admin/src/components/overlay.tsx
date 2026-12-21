@@ -58,7 +58,7 @@ export function SidePanel({ open, onClose, title, sub, icon, footer, children }:
         </Box>
         <CloseButton onClose={onClose} />
       </Box>
-      <Box sx={{ p: 2.5, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2.25, flex: 1 }}>{children}</Box>
+      <Box sx={{ p: 2.5, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2.25, flex: 1, "& > *": { flexShrink: 0 } }}>{children}</Box>
       {footer ? <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, px: 2.5, py: 1.75, borderTop: 1, borderColor: "divider" }}>{footer}</Box> : null}
     </MuiDrawer>
   );

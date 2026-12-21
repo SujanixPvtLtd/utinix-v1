@@ -4,25 +4,26 @@ import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
   AttributeMappingRow,
+  CollectionAccess,
+  CollectionAccessUpdate,
   ConditionsRow,
   ConsumersSettings,
   ConsumersSummary,
   CreateSettings,
   CreateSummary,
   DelegationsRow,
-  DirectorySettings,
-  DirectorySummary,
-  DocumentsRow,
-  DocumentsSummary,
-  ExternalSummary,
-  FlaggedRow,
   DepartmentCreate,
   DepartmentRow,
   DepartmentsView,
   DepartmentUpdate,
+  DirectorySettings,
+  DirectorySummary,
+  DocumentPermissionsView,
   EffectiveAccess,
+  ExternalSummary,
   FeaturePermissionsUpdate,
   FeaturePermissionsView,
+  FlaggedRow,
   GroupCreate,
   GroupDetail,
   GroupMembers,
@@ -31,17 +32,23 @@ import type {
   GroupUpdate,
   LifecycleRow,
   LifecycleSummary,
+  PermissionTest,
+  PermissionTestResult,
   RequestsSummary,
   ReviewsRow,
-  RolesRow,
+  RoleAssignment,
+  RoleAssignmentCreate,
+  RolesView,
   ServiceRow,
   SessionsRow,
   SessionsSummary,
   SigninSettings,
   SigninSummary,
-  TemplatesSummary,
-  TesterSettings,
-  TesterSummary,
+  TemplateDelete,
+  TemplateRow,
+  TemplateSave,
+  TemplatesView,
+  TesterOptions,
   UserAccessRow,
   UserAccessView,
   UserActivityRow,
@@ -445,28 +452,147 @@ export const syncNow = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/access/groups"],
 });
 
-export const listRoles = defineEndpoint<ListResponse<RolesRow>>({
-  id: "access.listRoles",
+export const getRoles = defineEndpoint<RolesView>({
+  id: "access.getRoles",
   method: "GET",
   path: "/admin/v1/access/roles",
   layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Admin roles" table on Users & access › Admin roles.',
-  response: "ListResponse<RolesRow>",
-  mock: "access/roles.list.json",
+  kind: "get",
+  summary: "Admin roles with their permissions, and who holds which role in which scope.",
+  response: "RolesView",
+  usedBy: ["/access/roles", "/user/:id"],
+});
+
+export const assignRole = defineEndpoint<RoleAssignment, RoleAssignmentCreate>({
+  id: "access.assignRole",
+  method: "POST",
+  path: "/admin/v1/access/role-assignments",
+  layer: "keystone",
+  kind: "action",
+  summary: "Give a person an admin role within a scope. 409 if they already hold it there. Recorded in the audit log.",
+  response: "RoleAssignment",
+  request: "RoleAssignmentCreate",
+  usedBy: ["/access/roles", "/user/:id"],
+});
+
+export const removeRole = defineEndpoint<ActionResult, undefined, { assignmentId: string }>({
+  id: "access.removeRole",
+  method: "DELETE",
+  path: "/admin/v1/access/role-assignments/{assignmentId}",
+  layer: "keystone",
+  kind: "action",
+  summary: "Take an admin role away at once. Recorded in the audit log.",
+  response: "ActionResult",
+  pathParams: ["assignmentId"],
   usedBy: ["/access/roles"],
 });
 
-export const assignRole = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.assignRole",
+export const listTemplates = defineEndpoint<TemplatesView>({
+  id: "access.listTemplates",
+  method: "GET",
+  path: "/admin/v1/access/templates",
+  layer: "keystone",
+  kind: "list",
+  summary: "Access templates: how far up and across the organisation people see, and the groups using each.",
+  response: "TemplatesView",
+  usedBy: ["/access/templates"],
+});
+
+export const createTemplate = defineEndpoint<TemplateRow, TemplateSave>({
+  id: "access.createTemplate",
   method: "POST",
-  path: "/admin/v1/access/roles/actions/assign-role",
+  path: "/admin/v1/access/templates",
   layer: "keystone",
   kind: "action",
-  summary: '"Assign a role" on Users & access › Admin roles.',
+  summary: "Create an access template and move the chosen groups to it. Recorded in the audit log.",
+  response: "TemplateRow",
+  request: "TemplateSave",
+  usedBy: ["/access/templates"],
+});
+
+export const saveTemplate = defineEndpoint<TemplateRow, TemplateSave, { templateId: string }>({
+  id: "access.saveTemplate",
+  method: "PUT",
+  path: "/admin/v1/access/templates/{templateId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change an access template, its name or the groups using it. Recorded in the audit log.",
+  response: "TemplateRow",
+  request: "TemplateSave",
+  pathParams: ["templateId"],
+  usedBy: ["/access/templates"],
+});
+
+export const deleteTemplate = defineEndpoint<ActionResult, TemplateDelete, { templateId: string }>({
+  id: "access.deleteTemplate",
+  method: "DELETE",
+  path: "/admin/v1/access/templates/{templateId}",
+  layer: "keystone",
+  kind: "action",
+  summary: "Delete an access template; groups and collections using it move to another. The last template cannot go (409).",
+  response: "ActionResult",
+  request: "TemplateDelete",
+  pathParams: ["templateId"],
+  usedBy: ["/access/templates"],
+});
+
+export const getDocumentPermissions = defineEndpoint<DocumentPermissionsView>({
+  id: "access.getDocumentPermissions",
+  method: "GET",
+  path: "/admin/v1/access/document-permissions",
+  layer: "vault",
+  kind: "get",
+  summary: "Which groups can search each collection, by collection and by group.",
+  response: "DocumentPermissionsView",
+  usedBy: ["/access/documents"],
+});
+
+export const updateCollectionAccess = defineEndpoint<CollectionAccess, CollectionAccessUpdate, { collectionId: string }>({
+  id: "access.updateCollectionAccess",
+  method: "PATCH",
+  path: "/admin/v1/access/collections/{collectionId}/access",
+  layer: "vault",
+  kind: "update",
+  summary: "Set who can search a collection: template, all staff, groups and (confidential only) named people. Recorded in the audit log.",
+  response: "CollectionAccess",
+  request: "CollectionAccessUpdate",
+  pathParams: ["collectionId"],
+  usedBy: ["/access/documents"],
+});
+
+export const syncPermissions = defineEndpoint<ActionResult, ActionRequest>({
+  id: "access.syncPermissions",
+  method: "POST",
+  path: "/admin/v1/access/document-permissions/actions/sync",
+  layer: "vault",
+  kind: "action",
+  summary: "Read each file's own permissions again from its source (SharePoint, file share, e-Office).",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/roles"],
+  usedBy: ["/access/documents"],
+});
+
+export const getTesterOptions = defineEndpoint<TesterOptions>({
+  id: "access.getTesterOptions",
+  method: "GET",
+  path: "/admin/v1/access/permission-tests/options",
+  layer: "keystone",
+  kind: "get",
+  summary: "People and assistants the permission tester can pick from.",
+  response: "TesterOptions",
+  usedBy: ["/access/tester"],
+});
+
+export const runPermissionTest = defineEndpoint<PermissionTestResult, PermissionTest>({
+  id: "access.runPermissionTest",
+  method: "POST",
+  path: "/admin/v1/access/permission-tests",
+  layer: "keystone",
+  kind: "action",
+  summary: "What a person can search and do with an assistant, and what a test question would get them. Changes nothing.",
+  response: "PermissionTestResult",
+  request: "PermissionTest",
+  usedBy: ["/access/tester"],
 });
 
 export const getFeaturePermissions = defineEndpoint<FeaturePermissionsView>({
@@ -502,103 +628,6 @@ export const getEffectiveAccess = defineEndpoint<EffectiveAccess, undefined, { u
   response: "EffectiveAccess",
   pathParams: ["userId"],
   usedBy: ["/access/features", "/access/tester", "/user/:id/access"],
-});
-
-export const getTemplatesSummary = defineEndpoint<TemplatesSummary>({
-  id: "access.getTemplatesSummary",
-  method: "GET",
-  path: "/admin/v1/access/templates/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Access templates.",
-  response: "TemplatesSummary",
-  mock: "access/templates.summary.json",
-  usedBy: ["/access/templates"],
-});
-
-export const createTemplate = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.createTemplate",
-  method: "POST",
-  path: "/admin/v1/access/templates/actions/new-template",
-  layer: "keystone",
-  kind: "action",
-  summary: '"New template" on Users & access › Access templates.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/templates"],
-});
-
-export const getDocumentsSummary = defineEndpoint<DocumentsSummary>({
-  id: "access.getDocumentsSummary",
-  method: "GET",
-  path: "/admin/v1/access/documents/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Document permissions.",
-  response: "DocumentsSummary",
-  mock: "access/documents.summary.json",
-  usedBy: ["/access/documents"],
-});
-
-export const listDocuments = defineEndpoint<ListResponse<DocumentsRow>>({
-  id: "access.listDocuments",
-  method: "GET",
-  path: "/admin/v1/access/documents",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Document permissions" table on Users & access › Document permissions.',
-  response: "ListResponse<DocumentsRow>",
-  mock: "access/documents.list.json",
-  usedBy: ["/access/documents"],
-});
-
-export const syncPermissions = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.syncPermissions",
-  method: "POST",
-  path: "/admin/v1/access/documents/actions/sync-permissions",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Sync permissions" on Users & access › Document permissions.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/documents"],
-});
-
-export const getTesterSummary = defineEndpoint<TesterSummary>({
-  id: "access.getTesterSummary",
-  method: "GET",
-  path: "/admin/v1/access/tester/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Permission tester.",
-  response: "TesterSummary",
-  mock: "access/tester.summary.json",
-  usedBy: ["/access/tester"],
-});
-
-export const updateTesterSettings = defineEndpoint<TesterSettings, Partial<TesterSettings>>({
-  id: "access.updateTesterSettings",
-  method: "PATCH",
-  path: "/admin/v1/access/tester/settings",
-  layer: "keystone",
-  kind: "update",
-  summary: "Change one or more settings on Users & access › Permission tester. Send only the fields that changed.",
-  response: "TesterSettings",
-  request: "Partial<TesterSettings>",
-  mock: "access/tester.summary.json",
-  usedBy: ["/access/tester"],
-});
-
-export const runTest = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.runTest",
-  method: "POST",
-  path: "/admin/v1/access/tester/actions/run-test",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Run test" on Users & access › Permission tester.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/tester"],
 });
 
 export const getVendorsSummary = defineEndpoint<VendorsSummary>({

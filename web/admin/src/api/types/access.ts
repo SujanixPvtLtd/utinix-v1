@@ -219,6 +219,168 @@ export interface EffectiveAccess {
   roles: { role: string; scope: string; expires: string }[];
 }
 
+/** Who can search a collection. */
+export interface CollectionAccess {
+  id: string;
+  name: string;
+  /** Owning department. */
+  owner: string;
+  documents: number;
+  allStaff: boolean;
+  groups: string[];
+  /** User ids named on a confidential collection. */
+  named: string[];
+  /** Departments of the groups, for the summary line. */
+  departments: string[];
+  people: number;
+  template: string;
+  confidential: boolean;
+  /** Source whose own file permissions also apply (SharePoint, file share, e-Office). */
+  rulesFrom: string;
+  lastSync: string;
+}
+
+/** Users & access › Document permissions. */
+export interface DocumentPermissionsView {
+  collections: CollectionAccess[];
+  groups: (GroupColumn & { canSearch: string[]; template: string })[];
+  templates: string[];
+  people: PersonChoice[];
+  stats: { documentsWithRules: number; lastSync: string; leaks: number; confidential: number };
+}
+
+/** Body of PATCH /admin/v1/access/collections/{collectionId}/access. */
+export interface CollectionAccessUpdate {
+  template: string;
+  /** Ignored (false) for a confidential template. */
+  allStaff: boolean;
+  groups: string[];
+  /** Only kept for a confidential template. */
+  named: string[];
+}
+
+/** An admin role and the permissions it carries. */
+export interface AdminRole {
+  name: string;
+  description: string;
+  people: number;
+  /** One flag per entry of RolesView.permissions. */
+  grants: boolean[];
+}
+
+/** Someone holding an admin role within a scope. */
+export interface RoleAssignment {
+  id: string;
+  userId: string;
+  name: string;
+  role: string;
+  scope: string;
+  expires: string;
+}
+
+/** Users & access › Admin roles. */
+export interface RolesView {
+  roles: AdminRole[];
+  permissions: string[];
+  assignments: RoleAssignment[];
+  /** "Whole organisation", "Department: …", "Assistant: …". */
+  scopes: string[];
+  people: PersonChoice[];
+}
+
+/** Body of POST /admin/v1/access/role-assignments. */
+export interface RoleAssignmentCreate {
+  userId: string;
+  role: string;
+  scope: string;
+  /** Expires after 90 days unless renewed. */
+  expires: boolean;
+}
+
+/** The rules behind an access template. */
+export interface TemplateDefinition {
+  up: string;
+  across: string;
+  /** For across = "Chosen departments". */
+  depts: string[];
+  conf: string;
+  match: string;
+  /** Apps: web workspace, mobile app, Microsoft Teams. */
+  ch: string[];
+  agents: string;
+  share: boolean;
+  dl: boolean;
+  /** For local accounts only. */
+  local: boolean;
+}
+
+export interface TemplateRow {
+  id: string;
+  name: string;
+  description: string;
+  scope: string;
+  definition: TemplateDefinition;
+  groups: GroupColumn[];
+  collections: string[];
+  localAccounts: PersonChoice[];
+}
+
+/** Users & access › Access templates, with what the editor offers. */
+export interface TemplatesView extends ListResponse<TemplateRow> {
+  options: { up: string[]; across: string[]; conf: string[]; match: string[]; channels: string[]; agents: string[] };
+  departments: string[];
+  /** Every group with the template it uses, by department. */
+  groupsByDepartment: { department: string; groups: { name: string; template: string }[] }[];
+}
+
+/** Body of POST /admin/v1/access/templates and PUT /admin/v1/access/templates/{templateId}. */
+export interface TemplateSave {
+  name: string;
+  description: string;
+  definition: TemplateDefinition;
+  /** Groups to use this template; any others using it move to another template. */
+  groups: string[];
+}
+
+/** Body of DELETE /admin/v1/access/templates/{templateId}. */
+export interface TemplateDelete {
+  /** Template that groups and collections using this one move to. */
+  moveTo: string | null;
+}
+
+/** What the permission tester can pick from. */
+export interface TesterOptions {
+  people: PersonChoice[];
+  assistants: AssistantChoice[];
+}
+
+/** Body of POST /admin/v1/access/permission-tests. */
+export interface PermissionTest {
+  userId: string;
+  assistantId: string;
+  question: string;
+}
+
+/** What a person would get from an assistant, and why. */
+export interface PermissionTestResult {
+  userId: string;
+  userName: string;
+  assistantId: string;
+  assistantName: string;
+  blocked: boolean;
+  /** Groups that give the person the assistant; empty when they cannot use it. */
+  canUseVia: string[];
+  groups: string[];
+  /** The assistant's audience, when the person is not in it. */
+  audience: string[];
+  collections: (AccessGrant & { confidential: boolean })[];
+  tools: { name: string; kind: string }[];
+  features: { on: number; total: number };
+  models: string[];
+  /** Outcome for the test question: cannot open, only confidential matches, or answered from the searchable collections. */
+  question: { text: string; outcome: "cannot_open" | "confidential_only" | "answered"; searchable: number } | null;
+}
+
 /** A department: made of directory groups; decides what its members see and whose budget pays. */
 export interface DepartmentRow {
   id: string;
@@ -255,57 +417,6 @@ export interface DepartmentCreate {
   /** First directory group; it moves here from any other department. */
   group: string;
   admin: string;
-}
-
-/** A row of the "Admin roles" table on Users & access › Admin roles. */
-export interface RolesRow {
-  id: string;
-  role: string;
-  roleNote: string;
-  people: string;
-  managePlatform?: string;
-  manageUsers?: string;
-  editGuardrails?: string;
-  editAssistants?: string;
-  editKnowledge?: string;
-  viewDashboards?: string;
-  viewAuditLog?: string;
-}
-
-/** Everything Users & access › Access templates shows apart from its tables. */
-export interface TemplatesSummary {
-  items: ListItem[];
-  items2: ListItem[];
-  items3: ListItem[];
-  items4: ListItem[];
-  items5: ListItem[];
-}
-
-/** Everything Users & access › Document permissions shows apart from its tables. */
-export interface DocumentsSummary {
-  stats: Stat[];
-}
-
-/** A row of the "Document permissions" table on Users & access › Document permissions. */
-export interface DocumentsRow {
-  id: string;
-  collection: string;
-  rulesCome: string;
-  restrictedDocs: string;
-  template: string;
-  lastSync: string;
-}
-
-/** Editable settings on Users & access › Permission tester. */
-export interface TesterSettings {
-  person: string;
-  assistant: string;
-  testQuestionOptional: string;
-}
-
-/** Everything Users & access › Permission tester shows apart from its tables. */
-export interface TesterSummary {
-  settings: TesterSettings;
 }
 
 /** Everything Users & access › Vendors & partners shows apart from its tables. */
