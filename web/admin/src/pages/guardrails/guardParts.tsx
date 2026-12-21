@@ -24,7 +24,7 @@ function DecisionPanel({ requestId, onClose }: { requestId: string; onClose: () 
                 <StatusChip label={c.decision} />
               </Box>
             ))}
-            <Box><NavButton to="/monitoring/traces" label="Open full trace" icon="layers" /></Box>
+            <Box><NavButton to={`/monitoring/traces?request=${d.request}`} label="Open full trace" icon="layers" /></Box>
           </>
         )}
       </Loadable>

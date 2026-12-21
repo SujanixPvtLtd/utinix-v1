@@ -13,6 +13,7 @@ import { knowledgeHandlers } from "./knowledge";
 import { guardrailHandlers } from "./guardrails";
 import { gatewayHandlers } from "./gateway";
 import { modelHandlers } from "./models";
+import { monitoringHandlers } from "./monitoring";
 
-export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers, ...workflowHandlers, ...knowledgeHandlers, ...guardrailHandlers, ...gatewayHandlers, ...modelHandlers };
+export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers, ...workflowHandlers, ...knowledgeHandlers, ...guardrailHandlers, ...gatewayHandlers, ...modelHandlers, ...monitoringHandlers };
 export { Problem, type Ctx } from "./types";
