@@ -1,10 +1,12 @@
 import { Icon } from "@iconify/react";
 import { Box, Chip, IconButton, Stack, Tooltip } from "@mui/material";
 import { useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useChatAttachments } from "hooks/useChatAttachments";
 import { useChat } from "providers/ChatProvider";
 import { useSettings } from "providers/SettingsProvider";
 import AssistantPicker from "./AssistantPicker";
 import AttachMenu from "./AttachMenu";
+import AttachmentList from "./AttachmentList";
 import ModelDropdown from "./ModelDropdown";
 import PromptsPalette from "./PromptsPalette";
 import ToolsMenu from "./ToolsMenu";
@@ -20,6 +22,7 @@ const MAX_HEIGHT = 260;
 const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element => {
   const { config } = useSettings();
   const chat = useChat();
+  const chatAttachments = useChatAttachments(chat.chatId);
   const [text, setText] = useState("");
   const [attachAnchor, setAttachAnchor] = useState<HTMLElement | null>(null);
   const [toolsAnchor, setToolsAnchor] = useState<HTMLElement | null>(null);
@@ -79,6 +82,15 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
             />
           ))}
         </Stack>
+      ) : null}
+      {chat.chatId !== null ? (
+        <Box sx={{ pb: chatAttachments.attachments.length > 0 || chatAttachments.uploading ? 1 : 0 }}>
+          <AttachmentList
+            attachments={chatAttachments.attachments}
+            uploading={chatAttachments.uploading}
+            compact
+          />
+        </Box>
       ) : null}
 
       <textarea
@@ -149,7 +161,18 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
         anchor={attachAnchor}
         open={Boolean(attachAnchor)}
         onClose={() => { setAttachAnchor(null); }}
-        onFiles={(files) => { chat.attachLocalFiles(files); }}
+        onFiles={(files) => {
+          if (chat.chatId !== null) {
+            // ADR 0023: per-chat attachments. The old `attachLocalFiles` handled the legacy
+            // `/uploads` path for drafts before a chat exists; once there is a chat, we go
+            // straight to its scoped endpoint so the server can mask, scan and ingest.
+            files.forEach((file) => {
+              void chatAttachments.upload(file);
+            });
+          } else {
+            chat.attachLocalFiles(files);
+          }
+        }}
       />
       <ToolsMenu anchor={toolsAnchor} open={Boolean(toolsAnchor)} onClose={() => { setToolsAnchor(null); }} />
       <PromptsPalette
