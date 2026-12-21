@@ -4,6 +4,7 @@ import { accessPeople } from "./accessPeople";
 import { accessPerms } from "./accessPerms";
 import type { Computed } from "./types";
 import { users } from "./users";
+import { external } from "./external";
 
-export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users };
+export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external };
 export { Problem, type Ctx } from "./types";

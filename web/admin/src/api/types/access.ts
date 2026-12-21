@@ -655,6 +655,126 @@ export interface ExtensionRequest {
   reason: string;
 }
 
+/** What one kind of external organisation gets. Never org-wide collections, agents, staff chats or admin roles. */
+export interface AccessPackage {
+  name: string;
+  who: string;
+  can: string[];
+  cannot: string[];
+  budget: string;
+}
+
+/** A vendor or partner organisation. */
+export interface VendorOrg {
+  id: string;
+  name: string;
+  kind: string;
+  contract: string;
+  sponsorId: string;
+  sponsor: string;
+  package: string;
+  ends: string;
+  status: string;
+  people: number;
+}
+
+/** Users & access › Vendors & partners. */
+export interface VendorsView extends ListResponse<VendorOrg> {
+  stats: Stat[];
+  packages: AccessPackage[];
+  kinds: string[];
+  sponsors: PersonChoice[];
+}
+
+/** Body of POST /admin/v1/vendors. */
+export interface VendorCreate {
+  name: string;
+  kind: string;
+  contract: string;
+  sponsorId: string;
+  package: string;
+  /** ISO date, at most 12 months ahead. */
+  ends: string;
+  domain: string;
+}
+
+/** A person from a vendor organisation. Contact is an email or a masked mobile. */
+export interface VendorPerson {
+  id: string;
+  name: string;
+  contact: string;
+  lastActive: string;
+  mfa: boolean;
+  status: string;
+  ends: string;
+}
+
+export interface VendorShare {
+  id: string;
+  kind: string;
+  item: string;
+}
+
+/** One vendor organisation with its people, package, what is shared, safeguards and activity. */
+export interface VendorDetail {
+  org: VendorOrg;
+  package: AccessPackage;
+  packages: string[];
+  sponsors: PersonChoice[];
+  people: VendorPerson[];
+  shared: VendorShare[];
+  /** What else may be shared, by kind. Confidential collections are never offered. */
+  shareOptions: { kind: string; items: string[] }[];
+  safeguards: { label: string; on: boolean }[];
+  limits: KeyValue[];
+  domain: string;
+  activity: { when: string; person: string; what: string; result: string; blocked: boolean }[];
+}
+
+/** Body of PATCH /admin/v1/vendors/{vendorId}. */
+export interface VendorUpdate {
+  package?: string;
+  sponsorId?: string;
+}
+
+/** Body of POST /admin/v1/vendors/{vendorId}/people/invitations. */
+export interface VendorInvite {
+  contacts: string[];
+  /** ISO date; no later than the organisation's end date. */
+  ends: string;
+}
+
+/** Body of PATCH /admin/v1/vendors/{vendorId}/people/{personId}. */
+export interface VendorPersonUpdate {
+  status: "Active" | "Suspended";
+}
+
+/** Body of POST /admin/v1/vendors/{vendorId}/shares. */
+export interface VendorShareCreate {
+  kind: string;
+  item: string;
+}
+
+/** Something about external use that needs a person to look. Personal data is masked. */
+export interface ExternalFlag {
+  id: string;
+  channel: string;
+  what: string;
+  action: string;
+  who: string;
+  conversation: { from: string; text: string }[];
+}
+
+/** Users & access › External activity. */
+export interface ExternalView {
+  stats: Stat[];
+  flagged: ExternalFlag[];
+  vendors: { id: string; name: string; active: number; questions: number; blocked: number; budgetUsed: number }[];
+  topics: BreakdownItem[];
+  consumers: KeyValue[];
+  rules: string[];
+}
+
 /** A department: made of directory groups; decides what its members see and whose budget pays. */
 export interface DepartmentRow {
   id: string;
@@ -693,30 +813,6 @@ export interface DepartmentCreate {
   admin: string;
 }
 
-/** Everything Users & access › Vendors & partners shows apart from its tables. */
-export interface VendorsSummary {
-  stats: Stat[];
-  accessPackagesItems: ListItem[];
-  accessPackagesItems2: ListItem[];
-  accessPackagesItems3: ListItem[];
-  accessPackagesItems4: ListItem[];
-  accessPackagesItems5: ListItem[];
-}
-
-/** A row of the "Vendors & partners" table on Users & access › Vendors & partners. */
-export interface VendorsRow {
-  id: string;
-  organisation: string;
-  organisationNote: string;
-  contract: string;
-  sponsor: string;
-  accessPackage: string;
-  people: string;
-  ends: string;
-  status: string;
-  to: string;
-}
-
 /** Editable settings on Users & access › Consumer channels. */
 export interface ConsumersSettings {
   websiteChat: boolean;
@@ -731,46 +827,38 @@ export interface ConsumersSettings {
 }
 
 /** Everything Users & access › Consumer channels shows apart from its tables. */
+/** A public channel consumers reach the Consumer Help Assistant through. */
+export interface ConsumerChannel {
+  id: string;
+  name: string;
+  status: string;
+  icon: string;
+  conversations: string;
+  /** The ConsumersSettings switch that turns this channel on. */
+  setting: "websiteChat" | "whatsapp" | "consumerMobileApp" | "phoneVoiceIvr";
+  details: KeyValue[];
+  /** Website chat only: the sites it shows on. */
+  showOn: string | null;
+  greeting: string;
+  maintenance: boolean;
+}
+
+/** Body of PATCH /admin/v1/access/consumers/channels/{channelId}. */
+export interface ConsumerChannelUpdate {
+  greeting?: string;
+  showOn?: string;
+  maintenance?: boolean;
+}
+
 export interface ConsumersSummary {
   stats: Stat[];
-  items: ListItem[];
-  items2: ListItem[];
-  items3: ListItem[];
-  items4: ListItem[];
+  channels: ConsumerChannel[];
   consumersCanDoItems: ListItem[];
   consumersCanDoItems2: ListItem[];
   consumersCanDoItems3: ListItem[];
   verifyingTheyItems: ListItem[];
   limitsHandoverItems: ListItem[];
   settings: ConsumersSettings;
-}
-
-/** Everything Users & access › External activity shows apart from its tables. */
-export interface ExternalSummary {
-  stats: Stat[];
-  consumersAskAbout: BreakdownItem[];
-  consumerConversationsDetails: KeyValue[];
-}
-
-/** A row of the "Flagged" table on Users & access › External activity. */
-export interface FlaggedRow {
-  id: string;
-  ref: string;
-  channel: string;
-  happened: string;
-  utinixDid: string;
-}
-
-/** A row of the "Vendor activity" table on Users & access › External activity. */
-export interface VendorActivityRow {
-  id: string;
-  organisation: string;
-  peopleActive: string;
-  questions: string;
-  blocked: string;
-  budgetUsed: string;
-  budgetUsedPct: number;
-  to: string;
 }
 
 /** Everything Users & access › Sessions & devices shows apart from its tables. */
@@ -835,91 +923,3 @@ export interface SigninSummary {
   settings: SigninSettings;
 }
 
-/** Everything Vendor › overview shows apart from its tables. */
-export interface VendorOverviewView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-}
-
-/** A row of the "vendor-overview" table on Vendor › overview. */
-export interface VendorOverviewRow {
-  id: string;
-  person?: string;
-  emailMobile?: string;
-  lastActive?: string;
-  secondFactorTrend?: "up" | "down";
-  status?: string;
-}
-
-/** Everything Vendor › people shows apart from its tables. */
-export interface VendorPeopleView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-}
-
-/** A row of the "vendor-people" table on Vendor › people. */
-export interface VendorPeopleRow {
-  id: string;
-  person?: string;
-  emailMobile?: string;
-  lastActive?: string;
-  secondFactorTrend?: "up" | "down";
-  status?: string;
-}
-
-/** Editable settings on Vendor › access. */
-export interface VendorAccessSettings {
-  secondFactorEverySign?: boolean;
-  vendorPortalOnlySeparate?: boolean;
-  watermarkNameTimeEvery?: boolean;
-  downloadsCopyOutBlocked?: boolean;
-  allowedNetworksTheirOffice?: boolean;
-  mobileApp?: boolean;
-}
-
-/** Everything Vendor › access shows apart from its tables. */
-export interface VendorAccessView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-  packageProjectCollaborationItems?: ListItem[];
-  sharedThemItems?: ListItem[];
-  limitsDetails?: KeyValue[];
-  settings?: VendorAccessSettings;
-}
-
-/** Everything Vendor › activity shows apart from its tables. */
-export interface VendorActivityView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-}
-
-/** A row of the "vendor-activity" table on Vendor › activity. */
-export interface VendorActivityRow2 {
-  id: string;
-  when?: string;
-  person?: string;
-  what?: string;
-  result?: string;
-}
-
-/** Editable settings on Vendor › settings. */
-export interface VendorSettingsSettings {
-  sponsor?: string;
-  termsFirstSign?: boolean;
-}
-
-/** Everything Vendor › settings shows apart from its tables. */
-export interface VendorSettingsView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-  text?: string;
-  text2?: string;
-  text3?: string;
-  text4?: string;
-  settings?: VendorSettingsSettings;
-}

@@ -121,7 +121,7 @@ export function SettingSlider({ ep, params, field, value, label, min = 0, max = 
 export function SettingRow({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
   return (
     <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap", py: 1.25, borderBottom: 1, borderColor: "divider" }}>
-      <Box sx={{ flex: "1 1 260px" }}>
+      <Box sx={{ flex: "1 1 160px", minWidth: 0 }}>
         <Typography variant="body2" sx={{ fontWeight: 700 }}>{label}</Typography>
         {note ? <Typography variant="caption" color="text.secondary">{note}</Typography> : null}
       </Box>

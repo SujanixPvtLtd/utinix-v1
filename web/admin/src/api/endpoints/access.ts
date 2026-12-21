@@ -10,6 +10,8 @@ import type {
   CollectionAccess,
   CollectionAccessUpdate,
   ConsumersSettings,
+  ConsumerChannel,
+  ConsumerChannelUpdate,
   ConsumersSummary,
   CreateOptions,
   Delegation,
@@ -24,10 +26,9 @@ import type {
   DocumentPermissionsView,
   EffectiveAccess,
   ExtensionRequest,
-  ExternalSummary,
+  ExternalView,
   FeaturePermissionsUpdate,
   FeaturePermissionsView,
-  FlaggedRow,
   GroupCreate,
   GroupDetail,
   GroupMembers,
@@ -71,19 +72,13 @@ import type {
   UserInvite,
   UsersView,
   UserUpdate,
-  VendorAccessSettings,
-  VendorAccessView,
-  VendorActivityRow,
-  VendorActivityRow2,
-  VendorActivityView,
-  VendorOverviewRow,
-  VendorOverviewView,
-  VendorPeopleRow,
-  VendorPeopleView,
-  VendorSettingsSettings,
-  VendorSettingsView,
-  VendorsRow,
-  VendorsSummary,
+  VendorCreate,
+  VendorDetail,
+  VendorInvite,
+  VendorPersonUpdate,
+  VendorShareCreate,
+  VendorsView,
+  VendorUpdate,
 } from "../types/access";
 
 export const listUsers = defineEndpoint<UsersView>({
@@ -799,52 +794,178 @@ export const getEffectiveAccess = defineEndpoint<EffectiveAccess, undefined, { u
   usedBy: ["/access/features", "/access/tester", "/user/:id/access"],
 });
 
-export const getVendorsSummary = defineEndpoint<VendorsSummary>({
-  id: "access.getVendorsSummary",
-  method: "GET",
-  path: "/admin/v1/access/vendors/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Vendors & partners.",
-  response: "VendorsSummary",
-  mock: "access/vendors.summary.json",
-  usedBy: ["/access/vendors"],
-});
-
-export const listVendors = defineEndpoint<ListResponse<VendorsRow>>({
+export const listVendors = defineEndpoint<VendorsView>({
   id: "access.listVendors",
   method: "GET",
-  path: "/admin/v1/access/vendors",
+  path: "/admin/v1/vendors",
   layer: "keystone",
   kind: "list",
-  summary: 'Rows of the "Vendors & partners" table on Users & access › Vendors & partners.',
-  response: "ListResponse<VendorsRow>",
-  mock: "access/vendors.list.json",
+  summary: "Vendor and partner organisations, with their sponsors, packages and end dates, and the access packages on offer.",
+  response: "VendorsView",
   usedBy: ["/access/vendors"],
 });
 
-export const activity = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.activity",
+export const createVendor = defineEndpoint<ActionResult, VendorCreate>({
+  id: "access.createVendor",
   method: "POST",
-  path: "/admin/v1/access/vendors/actions/activity",
+  path: "/admin/v1/vendors",
   layer: "keystone",
   kind: "action",
-  summary: '"Activity" on Users & access › Vendors & partners.',
+  summary: "Add a vendor organisation with a sponsor, an access package and an end date. Its people are invited next.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "VendorCreate",
   usedBy: ["/access/vendors"],
 });
 
-export const addOrganisation = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.addOrganisation",
+export const getVendor = defineEndpoint<VendorDetail, undefined, { vendorId: string }>({
+  id: "access.getVendor",
+  method: "GET",
+  path: "/admin/v1/vendors/{vendorId}",
+  layer: "keystone",
+  kind: "get",
+  summary: "One vendor organisation: people, package, what is shared, safeguards, limits and activity.",
+  response: "VendorDetail",
+  pathParams: ["vendorId"],
+  usedBy: ["/vendor/:id", "/vendor/:id/people", "/vendor/:id/access", "/vendor/:id/activity", "/vendor/:id/settings"],
+});
+
+export const updateVendor = defineEndpoint<VendorDetail, VendorUpdate, { vendorId: string }>({
+  id: "access.updateVendor",
+  method: "PATCH",
+  path: "/admin/v1/vendors/{vendorId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change a vendor's access package or sponsor. A package change applies at next sign-in.",
+  response: "VendorDetail",
+  request: "VendorUpdate",
+  pathParams: ["vendorId"],
+  usedBy: ["/vendor/:id/access", "/vendor/:id/settings"],
+});
+
+export const inviteVendorPeople = defineEndpoint<ActionResult, VendorInvite, { vendorId: string }>({
+  id: "access.inviteVendorPeople",
   method: "POST",
-  path: "/admin/v1/access/vendors/actions/add-organisation",
+  path: "/admin/v1/vendors/{vendorId}/people/invitations",
   layer: "keystone",
   kind: "action",
-  summary: '"Add organisation" on Users & access › Vendors & partners.',
+  summary: "Invite people from a vendor organisation to the vendor portal; they appear as Invited.",
+  response: "ActionResult",
+  request: "VendorInvite",
+  pathParams: ["vendorId"],
+  usedBy: ["/vendor/:id"],
+});
+
+export const updateVendorPerson = defineEndpoint<ActionResult, VendorPersonUpdate, { vendorId: string; personId: string }>({
+  id: "access.updateVendorPerson",
+  method: "PATCH",
+  path: "/admin/v1/vendors/{vendorId}/people/{personId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Suspend (and sign out) or reactivate one vendor person.",
+  response: "ActionResult",
+  request: "VendorPersonUpdate",
+  pathParams: ["vendorId", "personId"],
+  usedBy: ["/vendor/:id/people"],
+});
+
+export const shareWithVendor = defineEndpoint<ActionResult, VendorShareCreate, { vendorId: string }>({
+  id: "access.shareWithVendor",
+  method: "POST",
+  path: "/admin/v1/vendors/{vendorId}/shares",
+  layer: "keystone",
+  kind: "action",
+  summary: "Share an assistant, a non-confidential collection or a project with a vendor. The sponsor is told.",
+  response: "ActionResult",
+  request: "VendorShareCreate",
+  pathParams: ["vendorId"],
+  usedBy: ["/vendor/:id/access"],
+});
+
+export const unshareFromVendor = defineEndpoint<ActionResult, undefined, { vendorId: string; shareId: string }>({
+  id: "access.unshareFromVendor",
+  method: "DELETE",
+  path: "/admin/v1/vendors/{vendorId}/shares/{shareId}",
+  layer: "keystone",
+  kind: "action",
+  summary: "Stop sharing something with a vendor.",
+  response: "ActionResult",
+  pathParams: ["vendorId", "shareId"],
+  usedBy: ["/vendor/:id/access"],
+});
+
+export const endVendorAccess = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
+  id: "access.endVendorAccess",
+  method: "POST",
+  path: "/admin/v1/vendors/{vendorId}/actions/end-access",
+  layer: "keystone",
+  kind: "action",
+  summary: "Sign out everyone from a vendor and close their accounts now. Activity is kept for audit.",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/vendors"],
+  pathParams: ["vendorId"],
+  usedBy: ["/vendor/:id/settings"],
+});
+
+export const getExternalActivity = defineEndpoint<ExternalView>({
+  id: "access.getExternalActivity",
+  method: "GET",
+  path: "/admin/v1/external/activity",
+  layer: "keystone",
+  kind: "get",
+  summary: "Today's vendor and consumer activity, flagged events and the rules that raise a flag. Personal data is masked.",
+  response: "ExternalView",
+  usedBy: ["/access/external"],
+});
+
+export const closeExternalFlag = defineEndpoint<ActionResult, ActionRequest, { flagId: string }>({
+  id: "access.closeExternalFlag",
+  method: "POST",
+  path: "/admin/v1/external/flags/{flagId}/actions/close",
+  layer: "keystone",
+  kind: "action",
+  summary: "Close a flagged event; it stays in the audit log.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["flagId"],
+  usedBy: ["/access/external"],
+});
+
+export const blockExternalSource = defineEndpoint<ActionResult, ActionRequest, { flagId: string }>({
+  id: "access.blockExternalSource",
+  method: "POST",
+  path: "/admin/v1/external/flags/{flagId}/actions/block",
+  layer: "keystone",
+  kind: "action",
+  summary: "Block the number or account behind a flagged event for 24 hours.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["flagId"],
+  usedBy: ["/access/external"],
+});
+
+export const reportExternalFlag = defineEndpoint<ActionResult, ActionRequest, { flagId: string }>({
+  id: "access.reportExternalFlag",
+  method: "POST",
+  path: "/admin/v1/external/flags/{flagId}/actions/report",
+  layer: "keystone",
+  kind: "action",
+  summary: "Send a flagged event to security.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["flagId"],
+  usedBy: ["/access/external"],
+});
+
+export const exportExternalActivity = defineEndpoint<ActionResult, ActionRequest>({
+  id: "access.exportExternalActivity",
+  method: "POST",
+  path: "/admin/v1/external/activity/export",
+  layer: "keystone",
+  kind: "action",
+  summary: "Export external activity as CSV, masked.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  usedBy: ["/access/external"],
 });
 
 export const getConsumersSummary = defineEndpoint<ConsumersSummary>({
@@ -872,102 +993,17 @@ export const updateConsumersSettings = defineEndpoint<ConsumersSettings, Partial
   usedBy: ["/access/consumers"],
 });
 
-export const activity2 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.activity2",
-  method: "POST",
-  path: "/admin/v1/access/consumers/actions/activity",
+export const updateConsumerChannel = defineEndpoint<ConsumerChannel, ConsumerChannelUpdate, { channelId: string }>({
+  id: "access.updateConsumerChannel",
+  method: "PATCH",
+  path: "/admin/v1/access/consumers/channels/{channelId}",
   layer: "keystone",
-  kind: "action",
-  summary: '"Activity" on Users & access › Consumer channels.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  kind: "update",
+  summary: "Change a consumer channel's greeting, where it shows, or put it in maintenance (a message and the helpline instead).",
+  response: "ConsumerChannel",
+  request: "ConsumerChannelUpdate",
+  pathParams: ["channelId"],
   usedBy: ["/access/consumers"],
-});
-
-export const settings = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.settings",
-  method: "POST",
-  path: "/admin/v1/access/consumers/actions/settings",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Settings" on Users & access › Consumer channels.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/consumers"],
-});
-
-export const getExternalSummary = defineEndpoint<ExternalSummary>({
-  id: "access.getExternalSummary",
-  method: "GET",
-  path: "/admin/v1/access/external/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › External activity.",
-  response: "ExternalSummary",
-  mock: "access/external.summary.json",
-  usedBy: ["/access/external"],
-});
-
-export const listFlagged = defineEndpoint<ListResponse<FlaggedRow>>({
-  id: "access.listFlagged",
-  method: "GET",
-  path: "/admin/v1/access/external/flagged",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Flagged" table on Users & access › External activity.',
-  response: "ListResponse<FlaggedRow>",
-  mock: "access/external.flagged.json",
-  usedBy: ["/access/external"],
-});
-
-export const listVendorActivity = defineEndpoint<ListResponse<VendorActivityRow>>({
-  id: "access.listVendorActivity",
-  method: "GET",
-  path: "/admin/v1/access/external/vendor-activity",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Vendor activity" table on Users & access › External activity.',
-  response: "ListResponse<VendorActivityRow>",
-  mock: "access/external.vendor-activity.json",
-  usedBy: ["/access/external"],
-});
-
-export const exportAction = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.exportAction",
-  method: "POST",
-  path: "/admin/v1/access/external/actions/export",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Export" on Users & access › External activity.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/external"],
-});
-
-export const viewFlagged = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "access.viewFlagged",
-  method: "POST",
-  path: "/admin/v1/access/external/flagged/{id}/actions/view",
-  layer: "keystone",
-  kind: "action",
-  summary: '"View" on Users & access › External activity (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/access/external"],
-});
-
-export const closeFlagged = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "access.closeFlagged",
-  method: "POST",
-  path: "/admin/v1/access/external/flagged/{id}/actions/close",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Close" on Users & access › External activity (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/access/external"],
 });
 
 export const getSessionsSummary = defineEndpoint<SessionsSummary>({
@@ -1093,285 +1129,3 @@ export const updateSigninSettings = defineEndpoint<SigninSettings, Partial<Signi
   usedBy: ["/access/signin"],
 });
 
-export const getVendorOverview = defineEndpoint<VendorOverviewView, undefined, { vendorId: string }>({
-  id: "access.getVendorOverview",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Vendor › overview.",
-  response: "VendorOverviewView",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-overview.summary.json",
-  usedBy: ["/vendor/:id"],
-});
-
-export const listVendorOverview = defineEndpoint<ListResponse<VendorOverviewRow>, undefined, { vendorId: string }>({
-  id: "access.listVendorOverview",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/overview",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "vendor-overview" table on Vendor › overview.',
-  response: "ListResponse<VendorOverviewRow>",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-overview.overview.json",
-  usedBy: ["/vendor/:id"],
-});
-
-export const invitePeople = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.invitePeople",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/actions/invite-people",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Invite people" on Vendor › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id"],
-});
-
-export const suspendOverview = defineEndpoint<ActionResult, ActionRequest, { vendorId: string; id: string }>({
-  id: "access.suspendOverview",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/overview/{id}/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on Vendor › overview (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId", "id"],
-  usedBy: ["/vendor/:id"],
-});
-
-export const reactivateOverview = defineEndpoint<ActionResult, ActionRequest, { vendorId: string; id: string }>({
-  id: "access.reactivateOverview",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/overview/{id}/actions/reactivate",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Reactivate" on Vendor › overview (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId", "id"],
-  usedBy: ["/vendor/:id"],
-});
-
-export const getVendorPeople = defineEndpoint<VendorPeopleView, undefined, { vendorId: string }>({
-  id: "access.getVendorPeople",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/people",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Vendor › people.",
-  response: "VendorPeopleView",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-people.summary.json",
-  usedBy: ["/vendor/:id/people"],
-});
-
-export const listVendorPeople = defineEndpoint<ListResponse<VendorPeopleRow>, undefined, { vendorId: string }>({
-  id: "access.listVendorPeople",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/people/people",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "vendor-people" table on Vendor › people.',
-  response: "ListResponse<VendorPeopleRow>",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-people.people.json",
-  usedBy: ["/vendor/:id/people"],
-});
-
-export const invitePeople2 = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.invitePeople2",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/people/actions/invite-people",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Invite people" on Vendor › people.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id/people"],
-});
-
-export const suspendPeople = defineEndpoint<ActionResult, ActionRequest, { vendorId: string; id: string }>({
-  id: "access.suspendPeople",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/people/people/{id}/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on Vendor › people (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId", "id"],
-  usedBy: ["/vendor/:id/people"],
-});
-
-export const reactivatePeople = defineEndpoint<ActionResult, ActionRequest, { vendorId: string; id: string }>({
-  id: "access.reactivatePeople",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/people/people/{id}/actions/reactivate",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Reactivate" on Vendor › people (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId", "id"],
-  usedBy: ["/vendor/:id/people"],
-});
-
-export const getVendorAccess = defineEndpoint<VendorAccessView, undefined, { vendorId: string }>({
-  id: "access.getVendorAccess",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/access",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Vendor › access.",
-  response: "VendorAccessView",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-access.summary.json",
-  usedBy: ["/vendor/:id/access"],
-});
-
-export const updateVendorSettings = defineEndpoint<
-  VendorAccessSettings,
-  Partial<VendorAccessSettings>,
-  { vendorId: string }
->({
-  id: "access.updateVendorSettings",
-  method: "PATCH",
-  path: "/admin/v1/vendors/{vendorId}/access/settings",
-  layer: "keystone",
-  kind: "update",
-  summary: "Change one or more settings on Vendor › access. Send only the fields that changed.",
-  response: "VendorAccessSettings",
-  request: "Partial<VendorAccessSettings>",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-access.summary.json",
-  usedBy: ["/vendor/:id/access"],
-});
-
-export const invitePeople3 = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.invitePeople3",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/access/actions/invite-people",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Invite people" on Vendor › access.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id/access"],
-});
-
-export const shareSomethingElse = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.shareSomethingElse",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/access/actions/share-something-else",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Share something else" on Vendor › access.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id/access"],
-});
-
-export const getVendorActivity = defineEndpoint<VendorActivityView, undefined, { vendorId: string }>({
-  id: "access.getVendorActivity",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/activity",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Vendor › activity.",
-  response: "VendorActivityView",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-activity.summary.json",
-  usedBy: ["/vendor/:id/activity"],
-});
-
-export const listVendorActivity2 = defineEndpoint<ListResponse<VendorActivityRow2>, undefined, { vendorId: string }>({
-  id: "access.listVendorActivity2",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/activity/activity",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "vendor-activity" table on Vendor › activity.',
-  response: "ListResponse<VendorActivityRow2>",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-activity.activity.json",
-  usedBy: ["/vendor/:id/activity"],
-});
-
-export const invitePeople4 = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.invitePeople4",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/activity/actions/invite-people",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Invite people" on Vendor › activity.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id/activity"],
-});
-
-export const getVendorSettings = defineEndpoint<VendorSettingsView, undefined, { vendorId: string }>({
-  id: "access.getVendorSettings",
-  method: "GET",
-  path: "/admin/v1/vendors/{vendorId}/settings",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Vendor › settings.",
-  response: "VendorSettingsView",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-settings.summary.json",
-  usedBy: ["/vendor/:id/settings"],
-});
-
-export const updateVendorSettings2 = defineEndpoint<
-  VendorSettingsSettings,
-  Partial<VendorSettingsSettings>,
-  { vendorId: string }
->({
-  id: "access.updateVendorSettings2",
-  method: "PATCH",
-  path: "/admin/v1/vendors/{vendorId}/settings/settings",
-  layer: "keystone",
-  kind: "update",
-  summary: "Change one or more settings on Vendor › settings. Send only the fields that changed.",
-  response: "VendorSettingsSettings",
-  request: "Partial<VendorSettingsSettings>",
-  pathParams: ["vendorId"],
-  mock: "access/vendor-settings.summary.json",
-  usedBy: ["/vendor/:id/settings"],
-});
-
-export const invitePeople5 = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.invitePeople5",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/settings/actions/invite-people",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Invite people" on Vendor › settings.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id/settings"],
-});
-
-export const endAccess = defineEndpoint<ActionResult, ActionRequest, { vendorId: string }>({
-  id: "access.endAccess",
-  method: "POST",
-  path: "/admin/v1/vendors/{vendorId}/settings/actions/end-access",
-  layer: "keystone",
-  kind: "action",
-  summary: '"End access" on Vendor › settings.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["vendorId"],
-  usedBy: ["/vendor/:id/settings"],
-});

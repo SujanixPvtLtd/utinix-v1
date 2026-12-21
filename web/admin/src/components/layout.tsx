@@ -100,8 +100,9 @@ export function CodeBlock({ children }: { children: string }) {
   return <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: "#272424", color: "#E7E5E5", fontSize: 12.5, overflowX: "auto" }}>{children}</Box>;
 }
 
-export function Callout({ children }: { children: ReactNode }) {
-  return <Alert severity="info" icon={<Icon name="info" fontSize="small" />}>{children}</Alert>;
+/** A note in the page (.callout). "error" is the red variant for something that needs attention. */
+export function Callout({ children, severity = "info" }: { children: ReactNode; severity?: "info" | "error" }) {
+  return <Alert severity={severity} icon={<Icon name={severity === "error" ? "alert" : "info"} fontSize="small" />}>{children}</Alert>;
 }
 
 export function Loading() {
