@@ -18,7 +18,14 @@ import yaml
 from utinix.api.app import create_app
 from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
 from utinix.api.dev_identity import Principal, dev_principal_from_env
-from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
+from utinix.api.wiring import (
+    ChatServices,
+    ManifestSources,
+    Source,
+    UtcClock,
+    _hint_message,  # pyright: ignore[reportPrivateUsage] - covered to pin the hint wording (#77)
+    as_of_time,
+)
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
@@ -494,6 +501,22 @@ async def test_reranker_timeout_mid_stream_emits_error_then_completed() -> None:
 def test_as_of_reads_dates_as_the_end_of_that_day() -> None:
     assert as_of_time("2024-03-31", UtcClock()) == datetime(2024, 3, 31, 23, 59, 59, 999999, UTC)
     assert as_of_time("garbage", UtcClock()).tzinfo is not None
+
+
+def test_a_verify_failed_hint_with_refs_is_expanded_with_the_failing_refs_and_language() -> None:
+    """#77: the dynamic ``verify_failed:[2, 3]`` hint names the failing refs and reminds the
+    model to keep quotes in the source's language. A plain ``verify_failed`` (no refs)
+    still produces a hint with the standard guidance."""
+    message = _hint_message("verify_failed:[2, 3]")
+    assert message is not None
+    assert "[2, 3]" in message
+    assert "language" in message
+    plain = _hint_message("verify_failed")
+    assert plain is not None
+    assert "language" in plain
+    # An unknown shape returns no message, so the FSM does not append garbage.
+    assert _hint_message("something_else") is None
+    assert _hint_message(None) is None
 
 
 async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:
