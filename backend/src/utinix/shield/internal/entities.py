@@ -18,7 +18,6 @@ from utinix.contracts.text import MaskedText
 from utinix.shield.ports import EntitySpan, IdentifierKind, MaskReport
 
 _MASKS = {
-    IdentifierKind.NAME: "[NAME]",
     IdentifierKind.ADDRESS: "[ADDRESS]",
     IdentifierKind.EMAIL: "[EMAIL]",
 }

@@ -28,9 +28,9 @@ def test_a_documents_names_addresses_and_emails_are_kept(text: str) -> None:
     assert report.total == 0
 
 
-def test_the_prompt_view_still_masks_a_name_the_document_view_keeps() -> None:
+def test_the_prompt_and_document_views_keep_a_name() -> None:
     text = "Dr B R Ambedkar Jayanti"
-    assert mask_with_report(text).text.value != text
+    assert mask_with_report(text).text.value == text
     assert mask_document(text).text.value == text
 
 

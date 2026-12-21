@@ -1,9 +1,9 @@
-"""Names, email addresses and postal addresses in user text (CH-33, I-1).
+"""Email addresses and postal addresses in user text (CH-33, I-1).
 
-Rules with cues, no model: an email has a fixed shape; a name is masked after a cue such as
-"my name is", "mera naam", "Shri" or "S/o"; an address after "my address is", a form label such
-as "Vill:" or "P.O.:", as a street ("12 Lake Road"), or as "Kolkata - 700001". Names with no cue
-need a model (Presidio, behind ``EntityDetector``). Masks keep nothing of the value.
+Rules with cues, no model: an email has a fixed shape; an address is masked after cue phrases in
+English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam and other Indian languages, a form
+label such as "Vill:" or "P.O.:", a street ("12 Lake Road"), or "Kolkata - 700001". Names are not
+masked. Masks keep nothing of the value.
 
 Owner: Shield + Proof (Kartick).
 """
@@ -11,7 +11,7 @@ Owner: Shield + Proof (Kartick).
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from utinix.shield.ports import IdentifierKind
 
@@ -42,14 +42,48 @@ _NAME_INDIC = re.compile(
     r"(?:मेरा नाम|नाम\s*[:\-]|আমার নাম|নাম\s*[:\-])\s*"
     r"(?P<name>(?:(?!है|हूँ|हूं|এবং|আর)[^\s,।!?0-9]+)(?:\s+(?!है|हूँ|हूं|এবং|আর)[^\s,।!?0-9]+){0,2})"
 )
+_ADDRESS_CUES: Mapping[str, tuple[str, ...]] = {
+    "en": ("my address(?: is)?", r"(?<!mail )address\s*(?:is|[:\-])"),
+    "hi": ("मेरा पता", r"पता\s*[:\-]", "mera pata", "mera address"),
+    "bn": ("আমার ঠিকানা", r"ঠিকানা\s*[:\-]?", "amar thikana", r"thikana\s*[:\-]"),
+    "ta": (
+        "எனது முகவரி",
+        r"முகவரி\s*[:\-]?",
+        "en mukavari",
+        "en mugavari",
+        r"mukavari\s*[:\-]?",
+    ),
+    "te": ("నా చిరునామా", r"చిరునామా\s*[:\-]?", "na chirunama", r"chirunama\s*[:\-]?"),
+    "kn": ("ನನ್ನ ವಿಳಾಸ", r"ವಿಳಾಸ\s*[:\-]?", "nanna vilasa", r"vilasa\s*[:\-]?"),
+    "ml": ("എന്റെ വിലാസം", r"വിലാസം\s*[:\-]?", "ente vilasam", r"vilasam\s*[:\-]?"),
+    "pa": ("ਮੇਰਾ ਪਤਾ", r"ਪਤਾ\s*[:\-]?", "mera pata", r"pata\s*[:\-]"),
+    "gu": ("મારું સરનામું", r"સરનામું\s*[:\-]?", "maru sarname", r"sarname\s*[:\-]?"),
+    "or": ("ମୋ ଠିକଣା", r"ଠିକଣା\s*[:\-]?", "mo thikana", r"thikana\s*[:\-]"),
+    "as": ("মোৰ ঠিকনা", r"ঠিকনা\s*[:\-]?", "mor thikana", r"thikana\s*[:\-]"),
+    "mr": ("माझा पत्ता", r"पत्ता\s*[:\-]?", "maja patta", r"patta\s*[:\-]?"),
+    "ne": ("मेरो ठेगाना", r"ठेगाना\s*[:\-]?", "mero thegana", r"thegana\s*[:\-]?"),
+    "sa": ("मम आवासः", r"आवास\s*[:\-]?", "mama avasah", r"avasa\s*[:\-]?"),
+    "sd": ("منهنجو پتو", r"پتو\s*[:\-]?", "manhjo pata", r"pata\s*[:\-]"),
+    "ur": ("میرا پتہ", r"پتہ\s*[:\-]?", "mera pata", r"pata\s*[:\-]"),
+    "brx": ("मेरा पता", r"पता\s*[:\-]", "mera pata"),
+    "doi": ("मेरा पता", r"पता\s*[:\-]", "mera pata"),
+    "ks": ("میر پتہ", r"پتہ\s*[:\-]?", "mera pata"),
+    "kok": ("मांय पत्तो", r"पत्तो\s*[:\-]?", "maiy patto", r"patto\s*[:\-]?"),
+    "mai": ("हमार पता", r"पता\s*[:\-]", "hamar pata"),
+    "mni": ("অইথিবা ঠিকানা", r"ঠিকানা\s*[:\-]?", "eithiba thikana", r"thikana\s*[:\-]"),
+    "sat": ("ᱤᱧᱟᱜ ᱴᱷᱤᱠᱟᱱᱟ", r"ᱴᱷᱤᱠᱟᱱᱟ\s*[:\-]?", "ijag thikana", r"thikana\s*[:\-]"),
+}
 _ADDRESS_CUE = re.compile(
-    r"(?i:\b(?:my address(?: is)?|(?<!mail )address\s*(?:is|[:\-]))\s*"
-    r"|(?:मेरा पता|पता\s*:|ঠিকানা\s*[:\-]?)\s*)"
+    r"(?i:\b(?:" + "|".join(cue for cues in _ADDRESS_CUES.values() for cue in cues) + r")\s*)"
     r"(?!\[)(?P<address>[^\n।]{4,150}?)"
-    r"(?=\n|।|$|\.\s+[A-Z]|\s+(?i:and my|aur mera|phone|mobile|consumer|customer)\b)"
+    r"(?=\n|।|$|\.\s+[A-Z]|\s+(?i:and my|aur mera|phone|mobile|bank|account|a/c|acct|"
+    r"consumer|customer)\b)"
 )
 _ADDRESS_FIELD = re.compile(
-    r"(?i:\b(?:vill(?:age)?|p\.?\s?o|p\.?\s?s|dist(?:rict)?|pin\s?(?:code)?)\.?\s*[:\-]\s*)"
+    r"(?i:\b(?:vill(?:age)?|p\.?\s?o|p\.?\s?s|dist(?:rict)?|pin\s?(?:code)?|"
+    r"गाँव|ग्राम|ডাকঘর|জেলা|ஊர்|கிராமம்|மாவட்டம்|గ్రామం|జిల్లా|ಗ್ರಾಮ|ಜಿಲ್ಲೆ|"
+    r"ഗ്രാമം|ജില്ല|ਪਿੰਡ|ਜ਼ਿਲ੍ਹਾ|ગામ|જિલ્લો|ଗ୍ରାମ|ଜିଲ୍ଲା|गाव|जिल्हा|"
+    r"गाउँ|जिल्ला|گاؤں|ضلع)\.?\s*[:\-]\s*)"
     r"(?!\[)(?P<address>[^,\n;।]{1,60})"
 )
 _STREET = re.compile(
@@ -76,10 +110,7 @@ def mask_names_and_addresses(text: str, hit: Hit) -> str:
 
         return sub
 
-    name = group("name", IdentifierKind.NAME, "[NAME]")
     address = group("address", IdentifierKind.ADDRESS, "[ADDRESS]")
-    for pattern in (_NAME_ANY_CASE, _NAME_TITLED, _NAME_INDIC):
-        text = pattern.sub(name, text)
     text = _ADDRESS_CUE.sub(address, text)
     text = _ADDRESS_FIELD.sub(address, text)
     text = _STREET.sub(lambda m: hit(IdentifierKind.ADDRESS, "[ADDRESS]", m[0]), text)

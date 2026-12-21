@@ -103,6 +103,10 @@ def test_every_pack_example_is_masked_by_its_own_detector() -> None:
     ]
     for detector in pack:
         logged = mask_text(detector.example, LOG)
+        if detector.id == "name":
+            assert dict(logged.counts) == {}
+            assert logged.text.value == detector.example
+            continue
         assert {str(k): v for k, v in logged.counts.items()} == {detector.id: 1}, detector.id
         assert detector.example_masked == logged.text.value != detector.example
 
