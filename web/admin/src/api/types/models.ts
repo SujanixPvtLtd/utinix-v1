@@ -1,80 +1,109 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Models & GPUs endpoints (layer: cortex).
-import type { Stat, Series } from "./common";
+// Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
+import type { BreakdownItem, Series, Stat } from "./common";
 
-/** A row of the "Model register" table on Models & GPUs › Model register. */
-export interface CatalogRow {
+export interface ModelRow {
   id: string;
   tier: string;
-  used: string;
+  usedFor: string;
   size: string;
   version: string;
   licence: string;
   checksum: string;
   approved: string;
   status: string;
-}
-
-/** Editable settings on Models & GPUs › Origin policy. */
-export interface OriginSettings {
-  onlyAllowModelsApproved: boolean;
-  requireSignedPackageMalware: boolean;
-  reTestAfterEvery: boolean;
-}
-
-/** Everything Models & GPUs › Origin policy shows apart from its tables. */
-export interface OriginSummary {
-  settings: OriginSettings;
-}
-
-/** A row of the "Publisher origins" table on Models & GPUs › Origin policy. */
-export interface PublisherOriginsRow {
-  id: string;
+  servedOn: string;
   origin: string;
-  policy: string;
-  modelsRegister: string;
 }
 
-/** Everything Models & GPUs › GPU serving shows apart from its tables. */
-export interface ServingSummary {
-  stats: Stat[];
+export interface ModelsView {
+  items: ModelRow[];
+  tiers: string[];
+  packages: string[];
+  origins: string[];
 }
 
-/** A row of the "GPU serving" table on Models & GPUs › GPU serving. */
-export interface ServingRow {
+export interface ModelDetail {
+  model: ModelRow;
+  approvedBy: string;
+  benchmarks: BreakdownItem[];
+  actions: ("approve" | "reject" | "retire")[];
+}
+
+export interface ModelAction {
+  action: "approve" | "reject" | "retire";
+}
+
+export interface ModelSubmit {
+  tier: string;
+  package: string;
+  origin: string;
+}
+
+export interface OriginPolicy {
+  approvedOnly: boolean;
+  signedPackages: boolean;
+  retestOnUpgrade: boolean;
+  origins: { id: string; origin: string; policy: "Allow" | "Deny"; models: number }[];
+}
+
+export interface PoolRow {
   id: string;
-  pool: string;
+  name: string;
   hardware: string;
   serving: string;
-  gpuUse: string;
-  gpuUsePct: number;
-  memory: string;
-  queue: string;
-  profile: string;
+  gpuUse: number;
+  memory: number;
+  queue: number;
+  tokensPerSecond: number;
   health: string;
+  profile: string;
+  note: string | null;
 }
 
-/** Editable settings on Models & GPUs › Capacity planner. */
-export interface CapacitySettings {
-  activeUsersPeak1: number;
-  shareUsingReason60: number;
-  voiceUsers150: number;
+export interface ServingView {
+  stats: Stat[];
+  pools: PoolRow[];
 }
 
-/** Everything Models & GPUs › Capacity planner shows apart from its tables. */
-export interface CapacitySummary {
-  forecastPeakLoadSeries: Series;
-  settings: CapacitySettings;
+export interface PoolDetail {
+  pool: PoolRow;
+  gpus: { id: string; use: number }[];
 }
 
-/** A row of the "Customisation" table on Models & GPUs › Customisation. */
-export interface AdaptersRow {
+export interface PoolAction {
+  action: "drain" | "restart" | "add-gpu";
+}
+
+export interface CapacityPlan {
+  profile: "S" | "M" | "L";
+  gpus80: number;
+  gpus48: number;
+  have80: number;
+  have48: number;
+  enough: boolean;
+  forecast: Series;
+}
+
+export interface AdapterRow {
   id: string;
-  adapter: string;
-  baseModel: string;
-  trainingData: string;
-  testResult: string;
+  name: string;
+  base: string;
+  data: string;
+  result: string;
   status: string;
   trained: string;
-  ownerPerson: string;
+  owner: string;
+}
+
+export interface AdaptersView {
+  items: AdapterRow[];
+  bases: string[];
+  sources: string[];
+}
+
+export interface AdapterJob {
+  name: string;
+  base: string;
+  data: string;
 }
