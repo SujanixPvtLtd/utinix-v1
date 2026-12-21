@@ -121,7 +121,10 @@ const ProjectKnowledge = ({
           </TableHead>
           <TableBody>
             {files.map((f) => {
-              const adder = people.find((p) => p.name === f.addedBy);
+              // ProjectFile.addedBy is a display name only (no user id yet, #240): use a
+              // member's colours only when the name is unambiguous, else the neutral avatar.
+              const named = people.filter((p) => p.name === f.addedBy);
+              const adder = named.length === 1 ? named[0] : undefined;
               return (
                 <TableRow key={f.id} className="click" onClick={() => { onOpenFile(f); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenFile(f); } }}>
                   <TableCell component="th" scope="row">
