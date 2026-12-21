@@ -49,6 +49,10 @@ export function locate(pathname: string): { section: string; page: string } {
   if (!a) return { section: "overview", page: "overview" };
   if (a === "assistants") return { section: "assistants", page: b || "library" };
   if (a === "quality" && (b === "testset" || b === "run")) return { section: "quality", page: `${b}s` };
+  // Detail pages light up the list they came from, as in the mockup.
+  const parent: Record<string, [string, string]> = { workflow: ["workflows", "all"], wfrun: ["workflows", "runs"], agent: ["agents", "registry"], agentrun: ["agents", "runs"] };
+  const up = parent[a];
+  if (up) return { section: up[0], page: up[1] };
   const owner = detailSection[a];
   if (owner) return { section: owner, page: "" };
   return { section: a, page: b };
