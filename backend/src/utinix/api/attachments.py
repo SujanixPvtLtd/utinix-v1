@@ -33,6 +33,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import UploadFile
 
+from utinix.api.attachment_worker import WorkerDeps, ingest_pending_attachment
 from utinix.api.auth import authenticate
 from utinix.api.chat import problem
 from utinix.api.dev_identity import Principal
@@ -126,7 +127,9 @@ def _attachment_json(row: StoredAttachment) -> dict[str, Any]:
     operation_id="uploadAttachment",
     status_code=201,
 )
-async def upload_attachment(chat_id: str, request: Request) -> Response:  # noqa: PLR0911 - one check, one problem response
+async def upload_attachment(  # noqa: PLR0911, PLR0912 - one check, one problem response
+    chat_id: str, request: Request
+) -> Response:
 
     bound = await _bind(request)
     if isinstance(bound, JSONResponse):
@@ -191,6 +194,23 @@ async def upload_attachment(chat_id: str, request: Request) -> Response:  # noqa
         row = await bound.attachments.create(who, new)
     except LookupError:
         return problem(404, "chat_not_found", "No such chat")
+    if row.status == "pending" and bound.services.attachment_chunks is not None:
+        # P0: ingest inline so the chat can use the attachment on the very next question
+        # (ADR 0023 "Consequences"). The dedicated Lens worker will drain the same queue in
+        # a real deployment.
+        worker_deps = WorkerDeps(
+            attachments=bound.attachments,
+            objects=bound.objects,
+            chunks=bound.services.attachment_chunks,
+            embedder=bound.services.embedder,
+            registry=lens.default_registry(),
+            masker=shield.Tier0Masker(),
+            worker_id="api-inline",
+        )
+        await ingest_pending_attachment(worker_deps, row)
+        refreshed = await bound.attachments.get(who, wanted, row.id)
+        if refreshed is not None:
+            row = refreshed
     return JSONResponse(_attachment_json(row), status_code=201)
 
 

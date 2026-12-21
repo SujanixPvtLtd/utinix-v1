@@ -264,6 +264,10 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         if org_id is not None
         else None
     )
+    # ADR 0023 step 7: in-memory attachment chunk store on P0 (one worker on Spark A).
+    # The follow-up Postgres migration lands when Spark B is in use.
+    from utinix.vault.fakes import FakeAttachmentChunkStore  # noqa: PLC0415
+
     return ChatServices(
         principal=principal,
         gateway=gateway,
@@ -277,6 +281,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         messages=vault.create_message_repository(engine),
         attachments=vault.create_attachment_repository(engine),
         objects=objects,
+        attachment_chunks=FakeAttachmentChunkStore(),
     )
 
 

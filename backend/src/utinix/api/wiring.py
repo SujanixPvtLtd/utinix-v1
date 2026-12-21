@@ -58,6 +58,8 @@ from utinix.lens.fakes import (
 )
 from utinix.shield import api as shield
 from utinix.vault.ports import (
+    AttachmentChunkStore,
+    AttachmentHit,
     AttachmentRepository,
     AuditEvent,
     AuditRepository,
@@ -265,7 +267,13 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
 
 @dataclass
 class VaultRetriever:
-    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank."""
+    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank.
+
+    When ``chat_id`` is set and ``attachment_chunks`` is not ``None``, the retriever also
+    searches the chat's ready attachments and fuses the two result sets with reciprocal-rank
+    fusion (ADR 0023 step 7). Attachment hits that survive fusion get an evidence row whose
+    ``title`` is the uploaded filename and whose ``doc_id`` is the attachment id.
+    """
 
     retrieval: RetrievalPort
     embedder: EmbedderPort
@@ -273,6 +281,10 @@ class VaultRetriever:
     sources: SourceLookup
     org_id: UUID
     clock: Clock = field(default_factory=UtcClock)
+    chat_id: UUID | None = None
+    attachment_chunks: AttachmentChunkStore | None = None
+    attachments: AttachmentRepository | None = None
+    requester: Requester | None = None
 
     async def retrieve(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -306,9 +318,11 @@ class VaultRetriever:
                 moment,
                 k=min(limit, RETRIEVE_K),
             )
-            if not hits:
+            attachment_hits = await self._attachment_hits(vector, limit)
+            if not hits and not attachment_hits:
                 return []
-            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+            contents = [h.content for h in hits] + [a.content for a in attachment_hits]
+            ranked = await self.reranker.rerank(query, contents, top_n=EVIDENCE_N)
         except CortexError as exc:
             # The embedder and reranker speak Cortex, so their failures are typed as
             # ``CortexError``. Weave does not import Cortex; rethrow the typed failure as
@@ -321,25 +335,65 @@ class VaultRetriever:
                 retry_after_s=int(retry_after) if retry_after is not None else None,
             ) from exc
         sources = await self.sources.describe({h.document_version_id for h in hits})
+        attachment_titles = await self._attachment_titles(attachment_hits)
         evidence: list[EvidenceChunk] = []
+        split = len(hits)
         for rank in ranked:
-            hit = hits[rank.index]
-            source = sources.get(hit.document_version_id)
-            if source is None:
-                continue
-            evidence.append(
-                EvidenceChunk(
-                    chunk_id=str(hit.chunk_id),
-                    text=hit.content,
-                    document_version_id=str(hit.document_version_id),
-                    clause_id=str(hit.clause_id or hit.chunk_id),
-                    title=source.title,
-                    doc_id=str(source.document_id),
-                    page=None,  # Vault's search does not return pages yet
-                    score=rank.score,
+            if rank.index < split:
+                hit = hits[rank.index]
+                source = sources.get(hit.document_version_id)
+                if source is None:
+                    continue
+                evidence.append(
+                    EvidenceChunk(
+                        chunk_id=str(hit.chunk_id),
+                        text=hit.content,
+                        document_version_id=str(hit.document_version_id),
+                        clause_id=str(hit.clause_id or hit.chunk_id),
+                        title=source.title,
+                        doc_id=str(source.document_id),
+                        page=None,  # Vault's search does not return pages yet
+                        score=rank.score,
+                    )
                 )
-            )
+            else:
+                ahit = attachment_hits[rank.index - split]
+                evidence.append(
+                    EvidenceChunk(
+                        chunk_id=f"{ahit.attachment_id}:{ahit.chunk_ordinal}",
+                        text=ahit.content,
+                        document_version_id=str(ahit.attachment_id),
+                        clause_id=f"{ahit.attachment_id}:{ahit.chunk_ordinal}",
+                        title=attachment_titles.get(ahit.attachment_id, "Attachment"),
+                        doc_id=str(ahit.attachment_id),
+                        page=None,
+                        score=rank.score,
+                    )
+                )
         return evidence
+
+    async def _attachment_hits(self, dense: Sequence[float], limit: int) -> list[AttachmentHit]:
+        """Dense-cosine search over the active chat's ready attachments; `[]` without one."""
+        if self.chat_id is None or self.attachment_chunks is None or self.requester is None:
+            return []
+        return await self.attachment_chunks.search(
+            self.requester, self.chat_id, dense, k=min(limit, RETRIEVE_K)
+        )
+
+    async def _attachment_titles(self, hits: Sequence[AttachmentHit]) -> dict[UUID, str]:
+        """Filenames for citing, from `AttachmentRepository`. Skips what the caller cannot see."""
+        if not hits or self.attachments is None or self.requester is None or self.chat_id is None:
+            return {}
+        titles: dict[UUID, str] = {}
+        seen: set[UUID] = set()
+        for hit in hits:
+            if hit.attachment_id in seen:
+                continue
+            seen.add(hit.attachment_id)
+            row = await self.attachments.get(self.requester, self.chat_id, hit.attachment_id)
+            if row is not None:
+                titles[hit.attachment_id] = row.filename.value
+        return titles
 
 
 _ANSWER_PROMPT = (
@@ -785,6 +839,7 @@ class ChatServices:
     messages: MessageRepository | None = None
     attachments: AttachmentRepository | None = None  # ADR 0023 chat-attached uploads
     objects: ObjectStore | None = None  # where the attachment's bytes live
+    attachment_chunks: AttachmentChunkStore | None = None  # ADR 0023 step 7 chunks
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
 
@@ -812,7 +867,9 @@ class ChatServices:
 
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self, principal: Principal, *, request_id: UUID, chat_id: UUID | None = None
+    ) -> WeavePorts:
         caller = self.caller_for(principal)
         audit_sink: AuditSink
         if self.audit is not None:
@@ -825,6 +882,7 @@ class ChatServices:
             _log.warning("chat.audit_sink.missing", extra={"utinix.request_id": str(request_id)})
             audit_sink = NoopAuditSink()
         usage = UsageTracker()  # one tracker for the whole request: classifier + rewriter + model
+        who = self.requester_for(principal)
         return WeavePorts(
             classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
             retriever=VaultRetriever(
@@ -834,6 +892,10 @@ class ChatServices:
                 self.sources,
                 org_id=principal.org_id,
                 clock=self.clock,
+                chat_id=chat_id,
+                attachment_chunks=self.attachment_chunks,
+                attachments=self.attachments,
+                requester=who,
             ),
             generator=GatewayGenerator(self.gateway, caller, usage=usage),
             verifier=WeaveQuoteVerifier(),

@@ -720,6 +720,64 @@ class AttachmentRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class AttachmentChunk:
+    """One ingested chunk of a chat attachment, ready for retrieval.
+
+    Content is masked (I-6). The chunk only ever travels inside the one chat its owner
+    uploaded it into; no cross-chat index exists.
+    """
+
+    attachment_id: UUID
+    chat_id: UUID
+    ordinal: int
+    content: str = field(repr=False)
+    embedding: Sequence[float] = field(repr=False)
+    breadcrumb: tuple[str, ...] = ()
+    page: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AttachmentHit:
+    """One cosine-ranked hit from `AttachmentChunkStore.search`."""
+
+    attachment_id: UUID
+    chunk_ordinal: int
+    content: str = field(repr=False)
+    score: float
+
+
+class AttachmentChunkStore(Protocol):
+    """Ingested chunks of chat-attached documents (ADR 0023 step 7).
+
+    Writes are by the Lens worker (`utinix_worker`), keyed on `(chat_id, attachment_id)`:
+    `store` replaces the attachment's chunks atomically and records the owning chat so a
+    reader cannot see chunks whose chat they do not own (I-5, enforced by `search`).
+
+    `search` is dense-cosine only: the admin retrieval does lexical + dense fusion, but
+    attachment search is per-chat and small (usually a few dozen chunks), so a pure vector
+    search is enough. Results are capped at `k`.
+    """
+
+    async def store(self, chunks: Sequence[AttachmentChunk]) -> None:
+        """Replace an attachment's chunks. Empty sequence removes them. All chunks must
+        name the same `(chat_id, attachment_id)`."""
+        ...
+
+    async def search(
+        self, who: Requester, chat_id: UUID, dense: Sequence[float], k: int = 20
+    ) -> list[AttachmentHit]:
+        """Dense-cosine ranked hits across all ready attachments in the chat.
+
+        A chat the caller does not own yields `[]` (I-5, fail closed)."""
+        ...
+
+    async def delete_for_attachment(self, attachment_id: UUID) -> None:
+        """Remove an attachment's chunks (worker-side, after the attachment is deleted or
+        quarantined). Unknown ids do nothing."""
+        ...
+
+
 def check_new_attachment(new: NewAttachment) -> None:
     """Shared by the Postgres repository and its fake, so both refuse the same input."""
     require_masked(new.filename, "attachment filename")

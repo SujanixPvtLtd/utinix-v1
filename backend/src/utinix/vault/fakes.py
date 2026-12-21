@@ -27,6 +27,8 @@ from utinix.vault.ports import (
     SHA256,
     TOOL_KEY,
     AssistantReply,
+    AttachmentChunk,
+    AttachmentHit,
     AttachmentStatus,
     AuditEvent,
     BlockReason,
@@ -1144,3 +1146,58 @@ class FakeWorkflowStepLog:
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         return [s for (w, _), (owner, s) in self.steps_by_key.items()
                 if w == workflow_id and owner == who]  # fmt: skip  # insertion order
+
+
+@dataclass
+class FakeAttachmentChunkStore:
+    """`AttachmentChunkStore` in memory. Mirrors the Postgres rules the follow-up will add:
+    chunks keyed on `(chat_id, attachment_id)`; a search needs the chat's owner; `store`
+    replaces an attachment's chunks atomically.
+
+    Owner tracking is done against `FakeAttachmentRepository`: a reader that cannot see an
+    attachment cannot see its chunks. The fake keeps a view of ownership so unit tests do not
+    have to wire an attachment repo to exercise retrieval.
+    """
+
+    chunks: dict[UUID, list[AttachmentChunk]] = field(
+        default_factory=dict[UUID, "list[AttachmentChunk]"]
+    )
+    chat_owner: dict[UUID, Requester] = field(default_factory=dict[UUID, Requester])
+
+    async def store(self, chunks: Sequence[AttachmentChunk]) -> None:
+        if not chunks:
+            return
+        first = chunks[0]
+        same = {(c.attachment_id, c.chat_id) for c in chunks}
+        if len(same) != 1:
+            raise ValueError("all chunks must share the same (chat_id, attachment_id)")
+        self.chunks[first.attachment_id] = list(chunks)
+
+    def track(self, who: Requester, chat_id: UUID) -> None:
+        """Test helper: name the chat's owner so `search` can filter by it (I-5)."""
+        self.chat_owner[chat_id] = who
+
+    async def search(
+        self, who: Requester, chat_id: UUID, dense: Sequence[float], k: int = 20
+    ) -> list[AttachmentHit]:
+        owner = self.chat_owner.get(chat_id)
+        if owner is not None and owner != who:
+            return []
+        hits: list[AttachmentHit] = []
+        for attachment_id, items in self.chunks.items():
+            if not items or items[0].chat_id != chat_id:
+                continue
+            for chunk in items:
+                hits.append(
+                    AttachmentHit(
+                        attachment_id=attachment_id,
+                        chunk_ordinal=chunk.ordinal,
+                        content=chunk.content,
+                        score=_cosine(dense, chunk.embedding),
+                    )
+                )
+        hits.sort(key=lambda h: h.score, reverse=True)
+        return hits[:k]
+
+    async def delete_for_attachment(self, attachment_id: UUID) -> None:
+        self.chunks.pop(attachment_id, None)

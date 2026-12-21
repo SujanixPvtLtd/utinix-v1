@@ -243,7 +243,8 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         history=history,
     )
     events = run_chat_answer(
-        request=answer, ports=services.ports_for(principal, request_id=message_id)
+        request=answer,
+        ports=services.ports_for(principal, request_id=message_id, chat_id=chat),
     )
     return StreamingResponse(
         _frames(events, keep),
