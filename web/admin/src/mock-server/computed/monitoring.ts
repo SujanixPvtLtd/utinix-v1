@@ -122,11 +122,11 @@ const getTrace: Computed = (ctx): TraceView => {
 };
 
 const audit = () => D.audit as AuditTuple[];
-const auditRow = (r: AuditTuple, i: number): AuditRow => ({ id: `ev${String(i)}`, time: r[0], actor: r[1] === "system" ? "System" : personName(r[1]), system: r[1] === "system", event: r[2], target: r[3], ip: r[4] });
+const auditRow = (r: AuditTuple, i: number): AuditRow => ({ id: `ev${String(i)}`, time: r[0], actorName: r[1] === "system" ? "System" : personName(r[1]), system: r[1] === "system", event: r[2], target: r[3], ip: r[4] });
 
 const listAudit: Computed = (ctx): ListResponse<AuditRow> => {
   const q = (ctx.query.get("q") ?? "").toLowerCase();
-  const items = audit().map(auditRow).filter((r) => !q || [r.time, r.actor, r.event, r.target, r.ip].join(" ").toLowerCase().includes(q));
+  const items = audit().map(auditRow).filter((r) => !q || [r.time, r.actorName, r.event, r.target, r.ip].join(" ").toLowerCase().includes(q));
   return { items, total: items.length };
 };
 

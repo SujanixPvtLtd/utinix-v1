@@ -310,7 +310,7 @@ export const workflowHandlers: Record<string, Computed> = {
   },
   "workflows.listWorkflowTasks": () => {
     const all = tasks().map(([id, runId, step, role, userId, due, state]) => ({
-      id, runId, step, role, userId, user: personName(userId), due, state,
+      id, runId, step, role, userId, userName: personName(userId), due, state,
       workflow: wfs().find((w) => w.id === runs().find((r) => r[0] === runId)?.[1])?.name ?? "",
     }));
     return {

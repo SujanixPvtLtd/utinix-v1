@@ -38,7 +38,8 @@ export interface TraceView {
 export interface AuditRow {
   id: string;
   time: string;
-  actor: string;
+  /** Display name of who acted, or "System". */
+  actorName: string;
   system: boolean;
   event: string;
   target: string;

@@ -19,7 +19,7 @@ export default function WorkflowsTasksPage() {
   const cols: Column<WfTask>[] = [
     { label: "Task", width: "24%", render: (t) => <Box><b>{t.step}</b><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}>{t.workflow}</Box></Box> },
     { label: "Run", width: "9%", render: (t) => <NavLink to={`/wfrun/${t.runId}`}>{t.runId}</NavLink> },
-    { label: "Assigned to", width: "30%", render: (t) => <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}><PersonAvatar name={t.user} size={24} /><Box><NavLink to={`/user/${t.userId}`}>{t.user}</NavLink><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}>{t.role}</Box></Box></Box> },
+    { label: "Assigned to", width: "30%", render: (t) => <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}><PersonAvatar name={t.userName} size={24} /><Box><NavLink to={`/user/${t.userId}`}>{t.userName}</NavLink><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}>{t.role}</Box></Box></Box> },
     { label: "Due", width: "10%", render: (t) => <Box component="span" sx={{ fontSize: 13, color: t.state === "Overdue" ? "error.main" : "inherit" }}>{t.due}</Box> },
     { label: "Status", width: "12%", render: (t) => wfStatus(t.state) },
     {

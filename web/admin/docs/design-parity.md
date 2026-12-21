@@ -144,3 +144,14 @@ touch the same page files (Collections, Documents, Groups, Request log, Decision
 Overview, Models, Routing), so merging either way needs a hand merge: keep this branch's flows,
 and switch each page's reads to the live client where its route is in `liveRoutes`.
 
+
+## Draft contract (2026-12-21)
+
+`contracts/openapi/admin.yaml` now declares every endpoint the console calls, as a draft
+(`0.1.0-draft`): the four built ingestion paths unchanged, plus 328 operations on 281 paths,
+tagged by owning layer. Schemas come from `src/api/types` (camelCase, as the console sends them);
+the header lists the rules every operation follows (CSRF, Idempotency-Key, If-Match, cursor
+pages, problem+json). Two console fields were renamed so no schema carries an identity-shaped
+property (the backend's I-2 contract test): `AuditRow.actor` is now `actorName` and
+`WfTask.user` is now `userName`. Layer owners review their tag and change the contract first;
+the console follows.

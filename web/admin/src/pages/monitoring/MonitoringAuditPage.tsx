@@ -18,7 +18,7 @@ function EventPanel({ id, onClose }: { id: string; onClose: () => void }) {
       <Loadable query={q}>
         {({ row, record }) => (
           <>
-            <KeyValues items={[{ label: "Actor", value: row.actor }, { label: "Target", value: row.target }, { label: "IP address", value: row.ip }, { label: "Clock source", value: "NIC time server" }, { label: "Stored", value: "India · retained 180 days" }]} />
+            <KeyValues items={[{ label: "Actor", value: row.actorName }, { label: "Target", value: row.target }, { label: "IP address", value: row.ip }, { label: "Clock source", value: "NIC time server" }, { label: "Stored", value: "India · retained 180 days" }]} />
             <CodeBlock>{record}</CodeBlock>
           </>
         )}
@@ -52,7 +52,7 @@ export default function MonitoringAuditPage() {
             rowLabel={(r) => `Open ${r.event} at ${r.time}`}
             columns={[
               { label: "Time", width: "13%", render: (r) => <Text>{r.time}</Text> },
-              { label: "Actor", width: "20%", render: (r) => <Box sx={{ display: "flex", gap: 1, alignItems: "center", fontSize: 13 }}>{r.system ? <Icon name="server" fontSize="small" /> : <PersonAvatar name={r.actor} size={24} />}{r.actor}</Box> },
+              { label: "Actor", width: "20%", render: (r) => <Box sx={{ display: "flex", gap: 1, alignItems: "center", fontSize: 13 }}>{r.system ? <Icon name="server" fontSize="small" /> : <PersonAvatar name={r.actorName} size={24} />}{r.actorName}</Box> },
               { label: "Event", width: "20%", render: (r) => <code style={{ fontSize: 13 }}>{r.event}</code> },
               { label: "Target", width: "35%", render: (r) => <Text>{r.target}</Text> },
               { label: "IP", width: "12%", render: (r) => <Text muted>{r.ip}</Text> },

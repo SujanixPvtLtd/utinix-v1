@@ -108,7 +108,7 @@ export interface WfTask {
   step: string;
   role: string;
   userId: string;
-  user: string;
+  userName: string;
   workflow: string;
   due: string;
   state: string;
