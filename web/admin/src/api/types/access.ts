@@ -43,34 +43,6 @@ export interface CreateSummary {
   settings: CreateSettings;
 }
 
-/** Everything Users & access › Joiners, movers, leavers shows apart from its tables. */
-export interface LifecycleSummary {
-  stats: Stat[];
-}
-
-/** A row of the "Joiners, movers, leavers" table on Users & access › Joiners, movers, leavers. */
-export interface LifecycleRow {
-  id: string;
-  event: string;
-  person: string;
-  change: string;
-  date: string;
-  utinixDoes: string;
-  actions?: string;
-}
-
-/** A row of the "Delegations" table on Users & access › Delegations. */
-export interface DelegationsRow {
-  id: string;
-  from: string;
-  fromNote: string;
-  to: string;
-  what: string;
-  when: string;
-  why: string;
-  status: string;
-}
-
 /** A directory group: which department it belongs to and which assistants its members can use. */
 export interface GroupsRow {
   id: string;
@@ -381,6 +353,211 @@ export interface PermissionTestResult {
   question: { text: string; outcome: "cannot_open" | "confidential_only" | "answered"; searchable: number } | null;
 }
 
+/** A scheduled or running access review. */
+export interface AccessReview {
+  id: string;
+  name: string;
+  status: string;
+  window: string;
+  progress: number;
+  reviewers: number;
+  outcome: string;
+  /** Set when the review was scheduled here: what it covers. */
+  covers: string[] | null;
+  departments: string[] | null;
+  reviewedBy: string | null;
+  removeUnconfirmed: boolean | null;
+  repeats: boolean | null;
+}
+
+/** One grant waiting on (or decided in) the current review. */
+export interface ReviewItem {
+  id: string;
+  userId: string;
+  name: string;
+  grant: string;
+  via: string;
+  reviewer: string;
+  decision: "Pending" | "Kept" | "Removed";
+}
+
+/** Users & access › Access reviews. */
+export interface ReviewsView {
+  reviews: AccessReview[];
+  items: ReviewItem[];
+  /** Reviewer teams that have not finished the current review. */
+  waiting: { team: string; pending: number; lead: string }[];
+  options: { covers: string[]; reviewedBy: string[]; reminders: string[]; departments: string[] };
+}
+
+/** Body of POST /admin/v1/access/reviews. */
+export interface ReviewCreate {
+  name: string;
+  reviewedBy: string;
+  covers: string[];
+  /** Empty means all departments. */
+  departments: string[];
+  starts: string;
+  ends: string;
+  reminders: string;
+  removeUnconfirmed: boolean;
+  repeats: boolean;
+}
+
+/** Body of PUT /admin/v1/access/reviews/items/{itemId}/decision. */
+export interface ReviewDecision {
+  decision: ReviewItem["decision"];
+}
+
+/** Leave cover or additional charge: one officer acts for another. */
+export interface Delegation {
+  id: string;
+  from: string;
+  fromUnit: string;
+  to: string;
+  what: string;
+  when: string;
+  why: string;
+  status: string;
+}
+
+/** Users & access › Delegations, with who and what can be delegated. */
+export interface DelegationsView extends ListResponse<Delegation> {
+  people: PersonChoice[];
+  assistants: string[];
+  scopes: string[];
+}
+
+/** Body of POST /admin/v1/access/delegations. */
+export interface DelegationCreate {
+  fromId: string;
+  toId: string;
+  what: string;
+  /** For what = "Chosen assistants". */
+  assistants: string[];
+  starts: string;
+  /** Empty for an open-ended additional charge. */
+  ends: string;
+  reason: string;
+}
+
+/** When joiners, movers and leavers gain and lose access. */
+export interface LifecycleRules {
+  joiner: string;
+  mover: string;
+  leaver: string;
+  local: string;
+  /** Days before leaving that a handover is asked for. */
+  hand: number;
+  /** Days before an account ends that its sponsor is warned. */
+  warn: number;
+  /** Days unused before an account is suspended. */
+  unused: number;
+}
+
+export interface LifecycleEvent {
+  id: string;
+  kind: string;
+  person: string;
+  change: string;
+  date: string;
+  action: string;
+  status: string;
+  /** Things the person owns that need a new owner. */
+  owns: { name: string; kind: string }[];
+}
+
+/** Users & access › Joiners, movers and leavers. */
+export interface LifecycleView extends ListResponse<LifecycleEvent> {
+  stats: Stat[];
+  rules: LifecycleRules;
+  options: { joiner: string[]; mover: string[]; leaver: string[]; local: string[] };
+  people: PersonChoice[];
+}
+
+/** Body of POST /admin/v1/access/lifecycle/{eventId}/handover: new owner per item. */
+export interface Handover {
+  owners: Record<string, string>;
+}
+
+export interface ServiceAccount {
+  id: string;
+  name: string;
+  usedBy: string;
+  ownerId: string;
+  owner: string;
+  canDo: string;
+  credential: string;
+  rotateBy: string;
+  lastUsed: string;
+  enabled: boolean;
+}
+
+/** Users & access › Service accounts. */
+export interface ServiceAccountsView extends ListResponse<ServiceAccount> {
+  owners: PersonChoice[];
+  credentials: string[];
+  /** Tools a service account can be allowed. */
+  tools: { name: string; system: string; kind: string }[];
+}
+
+/** Body of POST /admin/v1/access/service-accounts. */
+export interface ServiceAccountCreate {
+  name: string;
+  usedBy: string;
+  ownerId: string;
+  credential: string;
+  canDo: string[];
+}
+
+/** Body of PATCH /admin/v1/access/service-accounts/{accountId}. */
+export interface ServiceAccountUpdate {
+  ownerId?: string;
+  enabled?: boolean;
+}
+
+/** A condition on signing in: who, where, and the rule. */
+export interface SignInCondition {
+  id: string;
+  who: string;
+  where: string;
+  /** Rules joined with " · ". */
+  rule: string;
+  on: boolean;
+}
+
+/** The conditions table on Sign-in policies, with what the editor offers. */
+export interface SignInConditionsView extends ListResponse<SignInCondition> {
+  who: string[];
+  where: string[];
+  rules: string[];
+}
+
+/** Body of POST and PUT on /admin/v1/access/sign-in-conditions. */
+export interface SignInConditionSave {
+  who: string;
+  where: string;
+  /** Omit on PUT to keep the rule as it is (when only turning it on or off). */
+  rules?: string[];
+  on: boolean;
+}
+
+/** A staff request for access, limits or publishing. */
+export interface AccessRequest {
+  id: string;
+  userId: string;
+  name: string;
+  department: string;
+  kind: string;
+  detail: string;
+  when: string;
+}
+
+/** Body of POST /admin/v1/access/requests/{requestId}/decision. */
+export interface RequestDecision {
+  decision: "approve" | "decline";
+}
+
 /** A department: made of directory groups; decides what its members see and whose budget pays. */
 export interface DepartmentRow {
   id: string;
@@ -499,27 +676,6 @@ export interface VendorActivityRow {
   to: string;
 }
 
-/** A row of the "Access reviews" table on Users & access › Access reviews. */
-export interface ReviewsRow {
-  id: string;
-  review: string;
-  status: string;
-  window: string;
-  progress: string;
-  progressPct: number;
-  reviewers: string;
-  outcome: string;
-}
-
-/** Everything Users & access › Requests shows apart from its tables. */
-export interface RequestsSummary {
-  items: ListItem[];
-  items2: ListItem[];
-  items3: ListItem[];
-  items4: ListItem[];
-  items5: ListItem[];
-}
-
 /** Everything Users & access › Sessions & devices shows apart from its tables. */
 export interface SessionsSummary {
   stats: Stat[];
@@ -537,19 +693,6 @@ export interface SessionsRow {
   place: string;
   for: string;
   risk: string;
-}
-
-/** A row of the "Service accounts" table on Users & access › Service accounts. */
-export interface ServiceRow {
-  id: string;
-  account: string;
-  used: string;
-  owner: string;
-  canDo: string;
-  credential: string;
-  rotate: string;
-  rotateTrend?: "up" | "down";
-  lastUsed: string;
 }
 
 /** Editable settings on Users & access › Directory & SSO. */
@@ -593,15 +736,6 @@ export interface SigninSettings {
 export interface SigninSummary {
   localAccountPasswordsItems: ListItem[];
   settings: SigninSettings;
-}
-
-/** A row of the "Conditions" table on Users & access › Sign-in policies. */
-export interface ConditionsRow {
-  id: string;
-  who: string;
-  where: string;
-  rule: string;
-  actions: boolean;
 }
 
 /** Editable settings on User › overview. */

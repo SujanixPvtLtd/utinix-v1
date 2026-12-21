@@ -3,15 +3,18 @@
 import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
+  AccessRequest,
+  AccessReview,
   AttributeMappingRow,
   CollectionAccess,
   CollectionAccessUpdate,
-  ConditionsRow,
   ConsumersSettings,
   ConsumersSummary,
   CreateSettings,
   CreateSummary,
-  DelegationsRow,
+  Delegation,
+  DelegationCreate,
+  DelegationsView,
   DepartmentCreate,
   DepartmentRow,
   DepartmentsView,
@@ -30,18 +33,29 @@ import type {
   GroupsRow,
   GroupsView,
   GroupUpdate,
-  LifecycleRow,
-  LifecycleSummary,
+  Handover,
+  LifecycleEvent,
+  LifecycleRules,
+  LifecycleView,
   PermissionTest,
   PermissionTestResult,
-  RequestsSummary,
-  ReviewsRow,
+  RequestDecision,
+  ReviewCreate,
+  ReviewDecision,
+  ReviewItem,
+  ReviewsView,
   RoleAssignment,
   RoleAssignmentCreate,
   RolesView,
-  ServiceRow,
+  ServiceAccount,
+  ServiceAccountCreate,
+  ServiceAccountsView,
+  ServiceAccountUpdate,
   SessionsRow,
   SessionsSummary,
+  SignInCondition,
+  SignInConditionSave,
+  SignInConditionsView,
   SigninSettings,
   SigninSummary,
   TemplateDelete,
@@ -258,77 +272,257 @@ export const nextDetails = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/access/create"],
 });
 
-export const getLifecycleSummary = defineEndpoint<LifecycleSummary>({
-  id: "access.getLifecycleSummary",
-  method: "GET",
-  path: "/admin/v1/access/lifecycle/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Joiners, movers, leavers.",
-  response: "LifecycleSummary",
-  mock: "access/lifecycle.summary.json",
-  usedBy: ["/access/lifecycle"],
-});
-
-export const listLifecycle = defineEndpoint<ListResponse<LifecycleRow>>({
-  id: "access.listLifecycle",
+export const getLifecycle = defineEndpoint<LifecycleView>({
+  id: "access.getLifecycle",
   method: "GET",
   path: "/admin/v1/access/lifecycle",
   layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Joiners, movers, leavers" table on Users & access › Joiners, movers, leavers.',
-  response: "ListResponse<LifecycleRow>",
-  mock: "access/lifecycle.list.json",
+  kind: "get",
+  summary: "Joiner, mover and leaver events from HR and the directory, and the rules applied to them.",
+  response: "LifecycleView",
   usedBy: ["/access/lifecycle"],
 });
 
-export const rules = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.rules",
+export const updateLifecycleRules = defineEndpoint<LifecycleRules, LifecycleRules>({
+  id: "access.updateLifecycleRules",
+  method: "PUT",
+  path: "/admin/v1/access/lifecycle/rules",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change when joiners, movers and leavers gain and lose access. Applies from the next HRMS feed.",
+  response: "LifecycleRules",
+  request: "LifecycleRules",
+  usedBy: ["/access/lifecycle"],
+});
+
+export const handOver = defineEndpoint<LifecycleEvent, Handover, { eventId: string }>({
+  id: "access.handOver",
   method: "POST",
-  path: "/admin/v1/access/lifecycle/actions/rules",
+  path: "/admin/v1/access/lifecycle/{eventId}/handover",
   layer: "keystone",
   kind: "action",
-  summary: '"Rules" on Users & access › Joiners, movers, leavers.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  summary: "Give what a leaver or mover owns to new owners, who are told and can pass it on.",
+  response: "LifecycleEvent",
+  request: "Handover",
+  pathParams: ["eventId"],
   usedBy: ["/access/lifecycle"],
 });
 
-export const handOverLifecycle = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "access.handOverLifecycle",
-  method: "POST",
-  path: "/admin/v1/access/lifecycle/{id}/actions/hand-over",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Hand over" on Users & access › Joiners, movers, leavers (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/access/lifecycle"],
-});
-
-export const listDelegations = defineEndpoint<ListResponse<DelegationsRow>>({
+export const listDelegations = defineEndpoint<DelegationsView>({
   id: "access.listDelegations",
   method: "GET",
   path: "/admin/v1/access/delegations",
   layer: "keystone",
   kind: "list",
-  summary: 'Rows of the "Delegations" table on Users & access › Delegations.',
-  response: "ListResponse<DelegationsRow>",
-  mock: "access/delegations.list.json",
+  summary: "Leave cover and additional charge, with who and what can be delegated.",
+  response: "DelegationsView",
   usedBy: ["/access/delegations"],
 });
 
-export const createDelegation = defineEndpoint<ActionResult, ActionRequest>({
+export const createDelegation = defineEndpoint<Delegation, DelegationCreate>({
   id: "access.createDelegation",
   method: "POST",
-  path: "/admin/v1/access/delegations/actions/new-delegation",
+  path: "/admin/v1/access/delegations",
   layer: "keystone",
   kind: "action",
-  summary: '"New delegation" on Users & access › Delegations.',
+  summary: "Let one officer act for another for a set time. Both are told; actions are recorded as on behalf of.",
+  response: "Delegation",
+  request: "DelegationCreate",
+  usedBy: ["/access/delegations"],
+});
+
+export const endDelegation = defineEndpoint<Delegation, ActionRequest, { delegationId: string }>({
+  id: "access.endDelegation",
+  method: "POST",
+  path: "/admin/v1/access/delegations/{delegationId}/actions/end",
+  layer: "keystone",
+  kind: "action",
+  summary: "End a delegation now. Actions already taken stay recorded.",
+  response: "Delegation",
+  request: "ActionRequest",
+  pathParams: ["delegationId"],
+  usedBy: ["/access/delegations"],
+});
+
+export const getReviews = defineEndpoint<ReviewsView>({
+  id: "access.getReviews",
+  method: "GET",
+  path: "/admin/v1/access/reviews",
+  layer: "keystone",
+  kind: "get",
+  summary: "Access reviews, the grants waiting on a decision in the current one, and reviewers who haven’t finished.",
+  response: "ReviewsView",
+  usedBy: ["/access/reviews"],
+});
+
+export const scheduleReview = defineEndpoint<AccessReview, ReviewCreate>({
+  id: "access.scheduleReview",
+  method: "POST",
+  path: "/admin/v1/access/reviews",
+  layer: "keystone",
+  kind: "action",
+  summary: "Schedule an access review. Reviewers are told on the start date.",
+  response: "AccessReview",
+  request: "ReviewCreate",
+  usedBy: ["/access/reviews"],
+});
+
+export const cancelReview = defineEndpoint<ActionResult, undefined, { reviewId: string }>({
+  id: "access.cancelReview",
+  method: "DELETE",
+  path: "/admin/v1/access/reviews/{reviewId}",
+  layer: "keystone",
+  kind: "action",
+  summary: "Cancel a review that has not started.",
+  response: "ActionResult",
+  pathParams: ["reviewId"],
+  usedBy: ["/access/reviews"],
+});
+
+export const decideReviewItem = defineEndpoint<ReviewItem, ReviewDecision, { itemId: string }>({
+  id: "access.decideReviewItem",
+  method: "PUT",
+  path: "/admin/v1/access/reviews/items/{itemId}/decision",
+  layer: "keystone",
+  kind: "update",
+  summary: "Keep or remove one grant in the current review, or undo the decision.",
+  response: "ReviewItem",
+  request: "ReviewDecision",
+  pathParams: ["itemId"],
+  usedBy: ["/access/reviews"],
+});
+
+export const remindReviewers = defineEndpoint<ActionResult, ActionRequest>({
+  id: "access.remindReviewers",
+  method: "POST",
+  path: "/admin/v1/access/reviews/actions/remind",
+  layer: "keystone",
+  kind: "action",
+  summary: "Remind reviewers who haven’t finished: body { team } names one reviewer team, or all when left out.",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/delegations"],
+  usedBy: ["/access/reviews"],
+});
+
+export const listRequests = defineEndpoint<ListResponse<AccessRequest>>({
+  id: "access.listRequests",
+  method: "GET",
+  path: "/admin/v1/access/requests",
+  layer: "keystone",
+  kind: "list",
+  summary: "Open staff requests for access, limits or publishing.",
+  response: "ListResponse<AccessRequest>",
+  usedBy: ["/access/requests"],
+});
+
+export const decideRequest = defineEndpoint<ActionResult, RequestDecision, { requestId: string }>({
+  id: "access.decideRequest",
+  method: "POST",
+  path: "/admin/v1/access/requests/{requestId}/decision",
+  layer: "keystone",
+  kind: "action",
+  summary: "Approve or decline a request; the person is told. Approving assistant access adds their group to its audience.",
+  response: "ActionResult",
+  request: "RequestDecision",
+  pathParams: ["requestId"],
+  usedBy: ["/access/requests"],
+});
+
+export const listServiceAccounts = defineEndpoint<ServiceAccountsView>({
+  id: "access.listServiceAccounts",
+  method: "GET",
+  path: "/admin/v1/access/service-accounts",
+  layer: "keystone",
+  kind: "list",
+  summary: "Non-human identities with their owner, permissions and credential.",
+  response: "ServiceAccountsView",
+  usedBy: ["/access/service"],
+});
+
+export const createServiceAccount = defineEndpoint<ServiceAccount, ServiceAccountCreate>({
+  id: "access.createServiceAccount",
+  method: "POST",
+  path: "/admin/v1/access/service-accounts",
+  layer: "keystone",
+  kind: "action",
+  summary: "Create a service account; its credential is stored in the vault.",
+  response: "ServiceAccount",
+  request: "ServiceAccountCreate",
+  usedBy: ["/access/service"],
+});
+
+export const updateServiceAccount = defineEndpoint<ServiceAccount, ServiceAccountUpdate, { accountId: string }>({
+  id: "access.updateServiceAccount",
+  method: "PATCH",
+  path: "/admin/v1/access/service-accounts/{accountId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change a service account’s owner, or disable or enable it.",
+  response: "ServiceAccount",
+  request: "ServiceAccountUpdate",
+  pathParams: ["accountId"],
+  usedBy: ["/access/service"],
+});
+
+export const rotateServiceAccount = defineEndpoint<ServiceAccount, ActionRequest, { accountId: string }>({
+  id: "access.rotateServiceAccount",
+  method: "POST",
+  path: "/admin/v1/access/service-accounts/{accountId}/actions/rotate",
+  layer: "keystone",
+  kind: "action",
+  summary: "Issue a new credential now; the old one keeps working for 24 hours.",
+  response: "ServiceAccount",
+  request: "ActionRequest",
+  pathParams: ["accountId"],
+  usedBy: ["/access/service"],
+});
+
+export const listSignInConditions = defineEndpoint<SignInConditionsView>({
+  id: "access.listSignInConditions",
+  method: "GET",
+  path: "/admin/v1/access/sign-in-conditions",
+  layer: "keystone",
+  kind: "list",
+  summary: "Conditions on signing in that apply to everyone.",
+  response: "SignInConditionsView",
+  usedBy: ["/access/signin"],
+});
+
+export const createSignInCondition = defineEndpoint<SignInCondition, SignInConditionSave>({
+  id: "access.createSignInCondition",
+  method: "POST",
+  path: "/admin/v1/access/sign-in-conditions",
+  layer: "keystone",
+  kind: "action",
+  summary: "Add a sign-in condition. Recorded in the audit log.",
+  response: "SignInCondition",
+  request: "SignInConditionSave",
+  usedBy: ["/access/signin"],
+});
+
+export const updateSignInCondition = defineEndpoint<SignInCondition, SignInConditionSave, { conditionId: string }>({
+  id: "access.updateSignInCondition",
+  method: "PUT",
+  path: "/admin/v1/access/sign-in-conditions/{conditionId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change or turn off a sign-in condition. Recorded in the audit log.",
+  response: "SignInCondition",
+  request: "SignInConditionSave",
+  pathParams: ["conditionId"],
+  usedBy: ["/access/signin"],
+});
+
+export const deleteSignInCondition = defineEndpoint<ActionResult, undefined, { conditionId: string }>({
+  id: "access.deleteSignInCondition",
+  method: "DELETE",
+  path: "/admin/v1/access/sign-in-conditions/{conditionId}",
+  layer: "keystone",
+  kind: "action",
+  summary: "Delete a sign-in condition. Recorded in the audit log.",
+  response: "ActionResult",
+  pathParams: ["conditionId"],
+  usedBy: ["/access/signin"],
 });
 
 export const listGroups = defineEndpoint<GroupsView>({
@@ -801,78 +995,6 @@ export const closeFlagged = defineEndpoint<ActionResult, ActionRequest, { id: st
   usedBy: ["/access/external"],
 });
 
-export const listReviews = defineEndpoint<ListResponse<ReviewsRow>>({
-  id: "access.listReviews",
-  method: "GET",
-  path: "/admin/v1/access/reviews",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Access reviews" table on Users & access › Access reviews.',
-  response: "ListResponse<ReviewsRow>",
-  mock: "access/reviews.list.json",
-  usedBy: ["/access/reviews"],
-});
-
-export const scheduleReview = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.scheduleReview",
-  method: "POST",
-  path: "/admin/v1/access/reviews/actions/schedule-review",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Schedule review" on Users & access › Access reviews.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/reviews"],
-});
-
-export const remind = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.remind",
-  method: "POST",
-  path: "/admin/v1/access/reviews/actions/remind",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Remind" on Users & access › Access reviews.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/reviews"],
-});
-
-export const getRequestsSummary = defineEndpoint<RequestsSummary>({
-  id: "access.getRequestsSummary",
-  method: "GET",
-  path: "/admin/v1/access/requests/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Requests.",
-  response: "RequestsSummary",
-  mock: "access/requests.summary.json",
-  usedBy: ["/access/requests"],
-});
-
-export const decline = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.decline",
-  method: "POST",
-  path: "/admin/v1/access/requests/actions/decline",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Decline" on Users & access › Requests.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/requests"],
-});
-
-export const approve = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.approve",
-  method: "POST",
-  path: "/admin/v1/access/requests/actions/approve",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Approve" on Users & access › Requests.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/requests"],
-});
-
 export const getSessionsSummary = defineEndpoint<SessionsSummary>({
   id: "access.getSessionsSummary",
   method: "GET",
@@ -920,18 +1042,6 @@ export const endSession = defineEndpoint<ActionResult, ActionRequest, { id: stri
   request: "ActionRequest",
   pathParams: ["id"],
   usedBy: ["/access/sessions"],
-});
-
-export const listService = defineEndpoint<ListResponse<ServiceRow>>({
-  id: "access.listService",
-  method: "GET",
-  path: "/admin/v1/access/service",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Service accounts" table on Users & access › Service accounts.',
-  response: "ListResponse<ServiceRow>",
-  mock: "access/service.list.json",
-  usedBy: ["/access/service"],
 });
 
 export const getDirectorySummary = defineEndpoint<DirectorySummary>({
@@ -1005,44 +1115,6 @@ export const updateSigninSettings = defineEndpoint<SigninSettings, Partial<Signi
   response: "SigninSettings",
   request: "Partial<SigninSettings>",
   mock: "access/signin.summary.json",
-  usedBy: ["/access/signin"],
-});
-
-export const listConditions = defineEndpoint<ListResponse<ConditionsRow>>({
-  id: "access.listConditions",
-  method: "GET",
-  path: "/admin/v1/access/signin/conditions",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Conditions" table on Users & access › Sign-in policies.',
-  response: "ListResponse<ConditionsRow>",
-  mock: "access/signin.conditions.json",
-  usedBy: ["/access/signin"],
-});
-
-export const updateCondition = defineEndpoint<ConditionsRow, Partial<ConditionsRow>, { id: string }>({
-  id: "access.updateCondition",
-  method: "PATCH",
-  path: "/admin/v1/access/signin/conditions/{id}",
-  layer: "keystone",
-  kind: "update",
-  summary: 'Change a row of the "Conditions" table (the toggles and choices in its cells).',
-  response: "ConditionsRow",
-  request: "Partial<ConditionsRow>",
-  pathParams: ["id"],
-  mock: "access/signin.conditions.json",
-  usedBy: ["/access/signin"],
-});
-
-export const save2 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.save2",
-  method: "POST",
-  path: "/admin/v1/access/signin/actions/save",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Save" on Users & access › Sign-in policies.',
-  response: "ActionResult",
-  request: "ActionRequest",
   usedBy: ["/access/signin"],
 });
 
