@@ -1,36 +1,29 @@
 // Agents › Tool permissions (/agents/tools).
-// Data: agents.listTools.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// What an agent may do in each connected system, at each autonomy level.
+// Data: agents.getToolPermissions.
 import * as api from "../../api/endpoints/agents";
 import { useApiQuery } from "../../api/hooks";
-import type { ToolsRow } from "../../api/types/agents";
-import type { Column } from "../../components";
-import { Callout, DataTable, NavLink, PageHeader, RichCell, Section, Text } from "../../components";
+import { Callout, Loadable, NavLink, PageHeader, RowTable, Section, StatusChip } from "../../components";
 
-const colsTools: Column<ToolsRow>[] = [
-  { label: "System", width: "22%", render: (r) => <RichCell text={r.system} bold /> },
-  { label: "Level 1", width: "17%", render: (r) => <RichCell status={r.level1} /> },
-  { label: "Level 2", width: "19%", render: (r) => <RichCell status={r.level2} /> },
-  { label: "Level 3", width: "22%", render: (r) => <RichCell status={r.level3} /> },
-  { label: "Level 4", width: "20%", render: (r) => <RichCell status={r.level4} /> },
-];
+const cell = (v: string) => <StatusChip label={v} tone={/Blocked|No route/.test(v) ? "err" : /Approve|approval|Draft/.test(v) ? "warn" : v === "—" ? "mut" : "ok"} />;
 
 export default function AgentsToolsPage() {
-  const qTools = useApiQuery(api.listTools);
+  const q = useApiQuery(api.getToolPermissions);
   return (
     <Section>
-      <PageHeader
-        title={"Tool permissions"}
-        subtitle={
-          "What an agent may do in each connected system, at each autonomy level. The tighter of this table and the person’s own access always applies."
-        }
-      />
-      <DataTable query={qTools} columns={colsTools} />
-      <Callout>
-        <Text>{"Tools come from"}</Text>
-        <NavLink to={"/integrations/installed"}>{"installed connectors"}</NavLink>
-        <Text>{". A new connector is blocked for agents until a security admin sets its row here."}</Text>
-      </Callout>
+      <PageHeader title="Tool permissions" subtitle="What an agent may do in each connected system, at each autonomy level. The tighter of this table and the person’s own access always applies." />
+      <Loadable query={q}>
+        {(v) => (
+          <RowTable
+            rows={v.rows.map((r) => ({ ...r, id: r.system }))}
+            columns={[
+              { label: "System", width: "22%", render: (r) => <b>{r.system}</b> },
+              ...v.levels.map((label, i) => ({ label, width: i === 2 ? "22%" : i === 1 ? "19%" : i === 3 ? "20%" : "17%", render: (r: { levels: string[] }) => cell(r.levels[i] ?? "—") })),
+            ]}
+          />
+        )}
+      </Loadable>
+      <Callout>Tools come from <NavLink to="/integrations/installed">installed connectors</NavLink>. A new connector is blocked for agents until a security admin sets its row here.</Callout>
     </Section>
   );
 }

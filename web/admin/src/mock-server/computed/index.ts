@@ -7,6 +7,7 @@ import { users } from "./users";
 import { external } from "./external";
 import { assistants } from "./assistants";
 import { quality } from "./quality";
+import { agentHandlers } from "./agents";
 
-export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality };
+export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers };
 export { Problem, type Ctx } from "./types";

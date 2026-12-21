@@ -72,7 +72,7 @@ export function StatGrid({ stats }: { stats: Stat[] | undefined }) {
   const theme = useTheme();
   if (!stats?.length) return null;
   return (
-    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))" }}>
       {stats.map((k) => {
         const [bg, fg] = toneColors(theme.palette.mode, k.tone);
         return (
