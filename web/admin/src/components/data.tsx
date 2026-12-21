@@ -132,7 +132,8 @@ export function Breakdown({ items }: { items: BreakdownItem[] | undefined }) {
   );
 }
 
-export function KeyValues({ items }: { items: KeyValue[] | undefined }) {
+/** Label and value pairs (.kv). Values may be text or small elements such as links. */
+export function KeyValues({ items }: { items: (KeyValue | { label: string; value: ReactNode })[] | undefined }) {
   return (
     <Box component="dl" sx={{ display: "grid", gridTemplateColumns: "minmax(120px, auto) 1fr", columnGap: 2, rowGap: 1, m: 0 }}>
       {(items ?? []).map((kv) => (

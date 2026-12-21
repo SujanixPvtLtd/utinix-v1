@@ -5,13 +5,13 @@ import type { ListResponse, ActionResult, ActionRequest } from "../types/common"
 import type {
   AccessRequest,
   AccessReview,
+  Activation,
   AttributeMappingRow,
   CollectionAccess,
   CollectionAccessUpdate,
   ConsumersSettings,
   ConsumersSummary,
-  CreateSettings,
-  CreateSummary,
+  CreateOptions,
   Delegation,
   DelegationCreate,
   DelegationsView,
@@ -23,6 +23,7 @@ import type {
   DirectorySummary,
   DocumentPermissionsView,
   EffectiveAccess,
+  ExtensionRequest,
   ExternalSummary,
   FeaturePermissionsUpdate,
   FeaturePermissionsView,
@@ -37,6 +38,7 @@ import type {
   LifecycleEvent,
   LifecycleRules,
   LifecycleView,
+  LocalUserCreate,
   PermissionTest,
   PermissionTestResult,
   RequestDecision,
@@ -63,18 +65,12 @@ import type {
   TemplateSave,
   TemplatesView,
   TesterOptions,
-  UserAccessRow,
-  UserAccessView,
-  UserActivityRow,
-  UserActivityView,
-  UserHistoryRow,
-  UserHistoryView,
-  UserOverviewSettings,
-  UserOverviewView,
-  UserSigninView,
-  UsersRow,
-  UsersSettings,
-  UsersSummary,
+  UserDetail,
+  UserImport,
+  UserImportResult,
+  UserInvite,
+  UsersView,
+  UserUpdate,
   VendorAccessSettings,
   VendorAccessView,
   VendorActivityRow,
@@ -90,186 +86,165 @@ import type {
   VendorsSummary,
 } from "../types/access";
 
-export const getUsersSummary = defineEndpoint<UsersSummary>({
-  id: "access.getUsersSummary",
-  method: "GET",
-  path: "/admin/v1/access/users/summary",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Users.",
-  response: "UsersSummary",
-  mock: "access/users.summary.json",
-  usedBy: ["/access/users"],
-});
-
-export const updateUsersSettings = defineEndpoint<UsersSettings, Partial<UsersSettings>>({
-  id: "access.updateUsersSettings",
-  method: "PATCH",
-  path: "/admin/v1/access/users/settings",
-  layer: "keystone",
-  kind: "update",
-  summary: "Change one or more settings on Users & access › Users. Send only the fields that changed.",
-  response: "UsersSettings",
-  request: "Partial<UsersSettings>",
-  mock: "access/users.summary.json",
-  usedBy: ["/access/users"],
-});
-
-export const listUsers = defineEndpoint<ListResponse<UsersRow>>({
+export const listUsers = defineEndpoint<UsersView>({
   id: "access.listUsers",
   method: "GET",
-  path: "/admin/v1/access/users",
+  path: "/admin/v1/users",
   layer: "keystone",
   kind: "list",
-  summary: 'Rows of the "Users" table on Users & access › Users.',
-  response: "ListResponse<UsersRow>",
-  mock: "access/users.list.json",
+  summary: "People in the console: directory staff and local accounts, with the figures and filters on Users.",
+  response: "UsersView",
   usedBy: ["/access/users"],
 });
 
-export const importCsv = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.importCsv",
+export const inviteUsers = defineEndpoint<ActionResult, UserInvite>({
+  id: "access.inviteUsers",
   method: "POST",
-  path: "/admin/v1/access/users/actions/import-csv",
+  path: "/admin/v1/users/invitations",
   layer: "keystone",
   kind: "action",
-  summary: '"Import CSV" on Users & access › Users.',
+  summary: "Invite people from the directory for early access; they appear as Invited until first sign-in.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "UserInvite",
   usedBy: ["/access/users"],
 });
 
-export const inviteDirectory = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.inviteDirectory",
+export const importUsers = defineEndpoint<UserImportResult, UserImport>({
+  id: "access.importUsers",
   method: "POST",
-  path: "/admin/v1/access/users/actions/invite-directory",
+  path: "/admin/v1/users/import",
   layer: "keystone",
   kind: "action",
-  summary: '"Invite from directory" on Users & access › Users.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/users"],
+  summary: "Check a CSV of local accounts row by row, and create the ready ones when create is true.",
+  response: "UserImportResult",
+  request: "UserImport",
+  usedBy: ["/access/users", "/access/create"],
 });
 
-export const createUser = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.createUser",
-  method: "POST",
-  path: "/admin/v1/access/users/actions/create-user",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Create user" on Users & access › Users.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/users"],
-});
-
-export const getCreateSummary = defineEndpoint<CreateSummary>({
-  id: "access.getCreateSummary",
+export const getCreateOptions = defineEndpoint<CreateOptions>({
+  id: "access.getCreateOptions",
   method: "GET",
-  path: "/admin/v1/access/create/summary",
+  path: "/admin/v1/users/local/options",
   layer: "keystone",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Users & access › Create & onboard.",
-  response: "CreateSummary",
-  mock: "access/create.summary.json",
+  summary: "What the create-and-onboard wizard offers: kinds, offices, sponsors, templates, groups, sign-in methods.",
+  response: "CreateOptions",
   usedBy: ["/access/create"],
 });
 
-export const updateCreateSettings = defineEndpoint<CreateSettings, Partial<CreateSettings>>({
-  id: "access.updateCreateSettings",
+export const createLocalUser = defineEndpoint<Activation, LocalUserCreate>({
+  id: "access.createLocalUser",
+  method: "POST",
+  path: "/admin/v1/users/local",
+  layer: "keystone",
+  kind: "action",
+  summary: "Create a local account for someone with no directory account. It starts Invited; an activation link is sent.",
+  response: "Activation",
+  request: "LocalUserCreate",
+  usedBy: ["/access/create"],
+});
+
+export const getUser = defineEndpoint<UserDetail, undefined, { userId: string }>({
+  id: "access.getUser",
+  method: "GET",
+  path: "/admin/v1/users/{userId}",
+  layer: "keystone",
+  kind: "get",
+  summary: "One person: profile, role, what they own, sign-in, devices, activity and history.",
+  response: "UserDetail",
+  pathParams: ["userId"],
+  usedBy: ["/user/:id", "/user/:id/signin", "/user/:id/activity", "/user/:id/history"],
+});
+
+export const updateUser = defineEndpoint<UserDetail, UserUpdate, { userId: string }>({
+  id: "access.updateUser",
   method: "PATCH",
-  path: "/admin/v1/access/create/settings",
+  path: "/admin/v1/users/{userId}",
   layer: "keystone",
   kind: "update",
-  summary: "Change one or more settings on Users & access › Create & onboard. Send only the fields that changed.",
-  response: "CreateSettings",
-  request: "Partial<CreateSettings>",
-  mock: "access/create.summary.json",
-  usedBy: ["/access/create"],
+  summary: "Change a person's admin role, or suspend or reactivate them. Recorded in the audit log.",
+  response: "UserDetail",
+  request: "UserUpdate",
+  pathParams: ["userId"],
+  usedBy: ["/user/:id"],
 });
 
-export const importManyCsv = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.importManyCsv",
+export const signOutEverywhere = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
+  id: "access.signOutEverywhere",
   method: "POST",
-  path: "/admin/v1/access/create/actions/import-many-csv",
+  path: "/admin/v1/users/{userId}/actions/sign-out",
   layer: "keystone",
   kind: "action",
-  summary: '"Import many from CSV" on Users & access › Create & onboard.',
+  summary: "End all of a person's sessions now.",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/create"],
+  pathParams: ["userId"],
+  usedBy: ["/user/:id"],
 });
 
-export const n1 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.n1",
+export const sendPasswordReset = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
+  id: "access.sendPasswordReset",
   method: "POST",
-  path: "/admin/v1/access/create/actions/1",
+  path: "/admin/v1/users/{userId}/actions/password-reset",
   layer: "keystone",
   kind: "action",
-  summary: '"1 Who" on Users & access › Create & onboard.',
+  summary: "Send a local account a password reset link.",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/create"],
+  pathParams: ["userId"],
+  usedBy: ["/user/:id/signin"],
 });
 
-export const n2Details = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.n2Details",
+export const resetSecondFactor = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
+  id: "access.resetSecondFactor",
   method: "POST",
-  path: "/admin/v1/access/create/actions/2-details",
+  path: "/admin/v1/users/{userId}/actions/reset-second-factor",
   layer: "keystone",
   kind: "action",
-  summary: '"2 Details" on Users & access › Create & onboard.',
+  summary: "Clear a local account's second factor; they set it up again at next sign-in.",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/create"],
+  pathParams: ["userId"],
+  usedBy: ["/user/:id/signin"],
 });
 
-export const n3Access = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.n3Access",
+export const resendActivation = defineEndpoint<Activation, ActionRequest, { userId: string }>({
+  id: "access.resendActivation",
   method: "POST",
-  path: "/admin/v1/access/create/actions/3-access",
+  path: "/admin/v1/users/{userId}/actions/resend-activation",
   layer: "keystone",
   kind: "action",
-  summary: '"3 Access" on Users & access › Create & onboard.',
-  response: "ActionResult",
+  summary: "Send a new activation link to a local account.",
+  response: "Activation",
   request: "ActionRequest",
-  usedBy: ["/access/create"],
+  pathParams: ["userId"],
+  usedBy: ["/user/:id/signin"],
 });
 
-export const n4Sign = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.n4Sign",
+export const requestExtension = defineEndpoint<ActionResult, ExtensionRequest, { userId: string }>({
+  id: "access.requestExtension",
   method: "POST",
-  path: "/admin/v1/access/create/actions/4-sign",
+  path: "/admin/v1/users/{userId}/actions/request-extension",
   layer: "keystone",
   kind: "action",
-  summary: '"4 Sign-in" on Users & access › Create & onboard.',
+  summary: "Ask the sponsor to confirm a later end date for a local account.",
   response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/create"],
+  request: "ExtensionRequest",
+  pathParams: ["userId"],
+  usedBy: ["/user/:id"],
 });
 
-export const n5Review = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.n5Review",
+export const endDeviceSession = defineEndpoint<ActionResult, ActionRequest, { userId: string; deviceId: string }>({
+  id: "access.endDeviceSession",
   method: "POST",
-  path: "/admin/v1/access/create/actions/5-review",
+  path: "/admin/v1/users/{userId}/devices/{deviceId}/actions/end",
   layer: "keystone",
   kind: "action",
-  summary: '"5 Review" on Users & access › Create & onboard.',
+  summary: "End a person's session on one device.",
   response: "ActionResult",
   request: "ActionRequest",
-  usedBy: ["/access/create"],
-});
-
-export const nextDetails = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.nextDetails",
-  method: "POST",
-  path: "/admin/v1/access/create/actions/next-details",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Next: Details" on Users & access › Create & onboard.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/create"],
+  pathParams: ["userId", "deviceId"],
+  usedBy: ["/user/:id/signin"],
 });
 
 export const getLifecycle = defineEndpoint<LifecycleView>({
@@ -1118,63 +1093,6 @@ export const updateSigninSettings = defineEndpoint<SigninSettings, Partial<Signi
   usedBy: ["/access/signin"],
 });
 
-export const getUserOverview = defineEndpoint<UserOverviewView, undefined, { userId: string }>({
-  id: "access.getUserOverview",
-  method: "GET",
-  path: "/admin/v1/users/{userId}",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on User › overview.",
-  response: "UserOverviewView",
-  pathParams: ["userId"],
-  mock: "access/user-overview.summary.json",
-  usedBy: ["/user/:id"],
-});
-
-export const updateUserSettings = defineEndpoint<
-  UserOverviewSettings,
-  Partial<UserOverviewSettings>,
-  { userId: string }
->({
-  id: "access.updateUserSettings",
-  method: "PATCH",
-  path: "/admin/v1/users/{userId}/settings",
-  layer: "keystone",
-  kind: "update",
-  summary: "Change one or more settings on User › overview. Send only the fields that changed.",
-  response: "UserOverviewSettings",
-  request: "Partial<UserOverviewSettings>",
-  pathParams: ["userId"],
-  mock: "access/user-overview.summary.json",
-  usedBy: ["/user/:id"],
-});
-
-export const signOutEverywhere = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.signOutEverywhere",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/actions/sign-out-everywhere",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Sign out everywhere" on User › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id"],
-});
-
-export const suspend = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.suspend",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on User › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id"],
-});
-
 export const getVendorOverview = defineEndpoint<VendorOverviewView, undefined, { vendorId: string }>({
   id: "access.getVendorOverview",
   method: "GET",
@@ -1238,292 +1156,6 @@ export const reactivateOverview = defineEndpoint<ActionResult, ActionRequest, { 
   request: "ActionRequest",
   pathParams: ["vendorId", "id"],
   usedBy: ["/vendor/:id"],
-});
-
-export const getUserAccess = defineEndpoint<UserAccessView, undefined, { userId: string }>({
-  id: "access.getUserAccess",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/access",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on User › access.",
-  response: "UserAccessView",
-  pathParams: ["userId"],
-  mock: "access/user-access.summary.json",
-  usedBy: ["/user/:id/access"],
-});
-
-export const listUserAccess = defineEndpoint<ListResponse<UserAccessRow>, undefined, { userId: string }>({
-  id: "access.listUserAccess",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/access/access",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "user-access" table on User › access.',
-  response: "ListResponse<UserAccessRow>",
-  pathParams: ["userId"],
-  mock: "access/user-access.access.json",
-  usedBy: ["/user/:id/access"],
-});
-
-export const signOutEverywhere2 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.signOutEverywhere2",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/access/actions/sign-out-everywhere",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Sign out everywhere" on User › access.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/access"],
-});
-
-export const suspend2 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.suspend2",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/access/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on User › access.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/access"],
-});
-
-export const getUserSignin = defineEndpoint<UserSigninView, undefined, { userId: string }>({
-  id: "access.getUserSignin",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/signin",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on User › signin.",
-  response: "UserSigninView",
-  pathParams: ["userId"],
-  mock: "access/user-signin.summary.json",
-  usedBy: ["/user/:id/signin"],
-});
-
-export const signOutEverywhere3 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.signOutEverywhere3",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/sign-out-everywhere",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Sign out everywhere" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const suspend3 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.suspend3",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const extendAccount = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.extendAccount",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/extend-account",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Extend account" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const sendPasswordReset = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.sendPasswordReset",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/send-password-reset",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Send password reset" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const resetSecondFactor = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.resetSecondFactor",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/reset-second-factor",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Reset second factor" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const resendActivation = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.resendActivation",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/resend-activation",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Resend activation" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const end = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.end",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/signin/actions/end",
-  layer: "keystone",
-  kind: "action",
-  summary: '"End" on User › signin.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/signin"],
-});
-
-export const getUserActivity = defineEndpoint<UserActivityView, undefined, { userId: string }>({
-  id: "access.getUserActivity",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/activity",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on User › activity.",
-  response: "UserActivityView",
-  pathParams: ["userId"],
-  mock: "access/user-activity.summary.json",
-  usedBy: ["/user/:id/activity"],
-});
-
-export const listUserActivity = defineEndpoint<ListResponse<UserActivityRow>, undefined, { userId: string }>({
-  id: "access.listUserActivity",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/activity/activity",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "user-activity" table on User › activity.',
-  response: "ListResponse<UserActivityRow>",
-  pathParams: ["userId"],
-  mock: "access/user-activity.activity.json",
-  usedBy: ["/user/:id/activity"],
-});
-
-export const signOutEverywhere4 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.signOutEverywhere4",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/activity/actions/sign-out-everywhere",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Sign out everywhere" on User › activity.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/activity"],
-});
-
-export const suspend4 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.suspend4",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/activity/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on User › activity.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/activity"],
-});
-
-export const extendAccount2 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.extendAccount2",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/activity/actions/extend-account",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Extend account" on User › activity.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/activity"],
-});
-
-export const getUserHistory = defineEndpoint<UserHistoryView, undefined, { userId: string }>({
-  id: "access.getUserHistory",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/history",
-  layer: "keystone",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on User › history.",
-  response: "UserHistoryView",
-  pathParams: ["userId"],
-  mock: "access/user-history.summary.json",
-  usedBy: ["/user/:id/history"],
-});
-
-export const listUserHistory = defineEndpoint<ListResponse<UserHistoryRow>, undefined, { userId: string }>({
-  id: "access.listUserHistory",
-  method: "GET",
-  path: "/admin/v1/users/{userId}/history/history",
-  layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "user-history" table on User › history.',
-  response: "ListResponse<UserHistoryRow>",
-  pathParams: ["userId"],
-  mock: "access/user-history.history.json",
-  usedBy: ["/user/:id/history"],
-});
-
-export const signOutEverywhere5 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.signOutEverywhere5",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/history/actions/sign-out-everywhere",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Sign out everywhere" on User › history.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/history"],
-});
-
-export const suspend5 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.suspend5",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/history/actions/suspend",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Suspend" on User › history.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/history"],
-});
-
-export const extendAccount3 = defineEndpoint<ActionResult, ActionRequest, { userId: string }>({
-  id: "access.extendAccount3",
-  method: "POST",
-  path: "/admin/v1/users/{userId}/history/actions/extend-account",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Extend account" on User › history.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["userId"],
-  usedBy: ["/user/:id/history"],
 });
 
 export const getVendorPeople = defineEndpoint<VendorPeopleView, undefined, { vendorId: string }>({

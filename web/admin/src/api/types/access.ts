@@ -2,47 +2,6 @@
 // Request and response shapes for the Users & access endpoints (layer: keystone).
 import type { BreakdownItem, KeyValue, ListItem, ListResponse, Stat } from "./common";
 
-/** Editable settings on Users & access › Users. */
-export interface UsersSettings {
-  activeInvitedSuspended: string;
-  activeInvitedSuspended2: string;
-}
-
-/** Everything Users & access › Users shows apart from its tables. */
-export interface UsersSummary {
-  stats: Stat[];
-  settings: UsersSettings;
-}
-
-/** A row of the "Users" table on Users & access › Users. */
-export interface UsersRow {
-  id: string;
-  name: string;
-  nameNote: string;
-  department: string;
-  office: string;
-  officeNote: string;
-  source: string;
-  sourceNote?: string;
-  role: string;
-  lastActive: string;
-  status: string;
-  mfaTrend: "up" | "down";
-  to: string;
-}
-
-/** Editable settings on Users & access › Create & onboard. */
-export interface CreateSettings {
-  option: boolean;
-  option2: boolean;
-  option3: boolean;
-}
-
-/** Everything Users & access › Create & onboard shows apart from its tables. */
-export interface CreateSummary {
-  settings: CreateSettings;
-}
-
 /** A directory group: which department it belongs to and which assistants its members can use. */
 export interface GroupsRow {
   id: string;
@@ -558,6 +517,144 @@ export interface RequestDecision {
   decision: "approve" | "decline";
 }
 
+/** A person in the users list. */
+export interface UserRow {
+  id: string;
+  name: string;
+  email: string;
+  department: string;
+  office: string;
+  grade: string;
+  source: "Directory" | "Local";
+  /** Local accounts: when the account ends. */
+  expires: string | null;
+  role: string;
+  lastActive: string;
+  status: string;
+  mfa: boolean;
+  groups: string[];
+}
+
+/** Users & access › Users, with what the filters and invite dialog offer. */
+export interface UsersView extends ListResponse<UserRow> {
+  stats: Stat[];
+  departments: string[];
+  groups: { name: string; department: string }[];
+  roles: string[];
+}
+
+/** Body of POST /admin/v1/users/invitations. */
+export interface UserInvite {
+  emails: string[];
+  group: string;
+  role: string;
+}
+
+/** One row of a CSV of local accounts, and what the import would do with it. */
+export interface ImportRow {
+  row: number;
+  name: string;
+  contact: string;
+  ready: boolean;
+  check: string;
+}
+
+/** Body of POST /admin/v1/users/import (sample: use the built-in sample file). */
+export interface UserImport {
+  /** CSV text, or empty with sample = true. */
+  csv: string;
+  sample: boolean;
+  /** false only checks the rows. */
+  create: boolean;
+}
+
+export interface UserImportResult {
+  rows: ImportRow[];
+  created: number;
+}
+
+/** What the create wizard offers. */
+export interface CreateOptions {
+  kinds: { id: "staff" | "contract" | "consultant"; label: string; note: string }[];
+  departments: string[];
+  offices: string[];
+  sponsors: PersonChoice[];
+  templates: string[];
+  /** Groups a local account may join, by department (no admin groups). */
+  groupsByDepartment: { department: string; groups: string[] }[];
+  /** Assistants and the groups in their rollout audience, to preview what a person could use. */
+  audiences: { assistant: string; groups: string[] }[];
+  methods: { label: string; note: string }[];
+  networks: string[];
+  sendBy: string[];
+}
+
+/** Body of POST /admin/v1/users/local. */
+export interface LocalUserCreate {
+  kind: CreateOptions["kinds"][number]["id"];
+  name: string;
+  email: string;
+  mobile: string;
+  empId: string;
+  department: string;
+  office: string;
+  agency: string;
+  sponsorId: string;
+  template: string;
+  groups: string[];
+  method: string;
+  /** ISO date; required for contract and consultant accounts. */
+  expires: string;
+  network: string;
+  sendBy: string;
+}
+
+/** A one-time activation for a new or re-invited local account. */
+export interface Activation {
+  userId: string;
+  name: string;
+  link: string;
+  code: string;
+  sentTo: string;
+}
+
+/** Everything on a person's page except effective access (see getEffectiveAccess). */
+export interface UserDetail {
+  id: string;
+  name: string;
+  email: string;
+  department: string;
+  office: string;
+  grade: string;
+  source: "Directory" | "Local";
+  status: string;
+  mfa: boolean;
+  role: string;
+  roles: string[];
+  groups: { id: string; name: string }[];
+  /** Local accounts only. */
+  local: { empId: string; agency: string; sponsor: string; expires: string; method: string; template: string } | null;
+  manager: string | null;
+  stats: { label: string; value: number }[];
+  owns: string[];
+  signIn: { method: string; lastSignIn: string; failed: number };
+  devices: { id: string; name: string; kind: string; when: string }[];
+  activity: { when: string; what: string; where: string; result: string; blocked: boolean }[];
+  history: { when: string; change: string; by: string }[];
+}
+
+/** Body of PATCH /admin/v1/users/{userId}. */
+export interface UserUpdate {
+  role?: string;
+  status?: "Active" | "Suspended";
+}
+
+/** Body of POST /admin/v1/users/{userId}/actions/request-extension. */
+export interface ExtensionRequest {
+  ends: string;
+  reason: string;
+}
+
 /** A department: made of directory groups; decides what its members see and whose budget pays. */
 export interface DepartmentRow {
   id: string;
@@ -738,25 +835,6 @@ export interface SigninSummary {
   settings: SigninSettings;
 }
 
-/** Editable settings on User › overview. */
-export interface UserOverviewSettings {
-  adminRole?: string;
-}
-
-/** Everything User › overview shows apart from its tables. */
-export interface UserOverviewView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-  profileDetails?: KeyValue[];
-  text?: string;
-  questions30Days?: string;
-  blockedGuardrails?: string;
-  approvalsGiven?: string;
-  owns?: string[];
-  settings?: UserOverviewSettings;
-}
-
 /** Everything Vendor › overview shows apart from its tables. */
 export interface VendorOverviewView {
   title?: string;
@@ -772,61 +850,6 @@ export interface VendorOverviewRow {
   lastActive?: string;
   secondFactorTrend?: "up" | "down";
   status?: string;
-}
-
-/** Everything User › access shows apart from its tables. */
-export interface UserAccessView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-  text?: string;
-}
-
-/** A row of the "user-access" table on User › access. */
-export interface UserAccessRow {
-  id: string;
-  what?: string;
-  access?: string;
-  because?: string;
-}
-
-/** Everything User › signin shows apart from its tables. */
-export interface UserSigninView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-  howTheySignDetails?: KeyValue[];
-}
-
-/** Everything User › activity shows apart from its tables. */
-export interface UserActivityView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-}
-
-/** A row of the "user-activity" table on User › activity. */
-export interface UserActivityRow {
-  id: string;
-  when?: string;
-  what?: string;
-  where?: string;
-  result?: string;
-}
-
-/** Everything User › history shows apart from its tables. */
-export interface UserHistoryView {
-  title?: string;
-  subtitle?: string;
-  items?: ListItem[];
-}
-
-/** A row of the "user-history" table on User › history. */
-export interface UserHistoryRow {
-  id: string;
-  when?: string;
-  change?: string;
-  by?: string;
 }
 
 /** Everything Vendor › people shows apart from its tables. */
