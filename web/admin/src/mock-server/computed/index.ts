@@ -9,6 +9,7 @@ import { assistants } from "./assistants";
 import { quality } from "./quality";
 import { agentHandlers } from "./agents";
 import { workflowHandlers } from "./workflows";
+import { knowledgeHandlers } from "./knowledge";
 
-export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers, ...workflowHandlers };
+export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers, ...workflowHandlers, ...knowledgeHandlers };
 export { Problem, type Ctx } from "./types";

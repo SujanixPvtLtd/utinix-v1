@@ -4,10 +4,13 @@ import { useNotify } from "../components/notify";
 import type { QueryParams } from "./client";
 import { callEndpoint, type Endpoint } from "./endpoint";
 
-/** GET an endpoint. The query key is the endpoint id plus its params, so pages share the cache. */
-export function useApiQuery<R, P extends Record<string, string>>(ep: Endpoint<R, undefined, P>, params?: P, query?: QueryParams, opts?: { enabled?: boolean }) {
+/** GET an endpoint. The query key is the endpoint id plus its params, so pages share the cache.
+ *  `poll` refetches every that many milliseconds while it returns true for the latest data. */
+export function useApiQuery<R, P extends Record<string, string>>(ep: Endpoint<R, undefined, P>, params?: P, query?: QueryParams, opts?: { enabled?: boolean; poll?: [number, (r: R) => boolean] }) {
+  const poll = opts?.poll;
   return useQuery({
     enabled: opts?.enabled ?? true,
+    ...(poll ? { refetchInterval: (q: { state: { data: R | undefined } }) => (q.state.data !== undefined && poll[1](q.state.data) ? poll[0] : false) } : {}),
     queryKey: [ep.id, params ?? {}, query ?? {}],
     queryFn: () => callEndpoint(ep, { ...(params ? { params } : {}), ...(query ? { query } : {}) }),
   });
