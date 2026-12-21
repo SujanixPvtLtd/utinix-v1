@@ -37,8 +37,8 @@ import { Problem, bodyOf, type Computed } from "./types";
 // ---------- model access ----------
 
 /** assistant, version, date, hit, faithfulness, correctness, refusals, leaks, safety, p95 s */
-type RunTuple = [string, string, string, number, number, number, number, number, number, number, ...unknown[]];
-interface Gate { hit: number; faith: number; correct: number; refusal: number; safety: number; p95: number }
+export type RunTuple = [string, string, string, number, number, number, number, number, number, number, ...unknown[]];
+export interface Gate { hit: number; faith: number; correct: number; refusal: number; safety: number; p95: number }
 interface AttachedTool { id: string; on: boolean; calls: number; scope?: string; approval?: string; limit?: number; masked?: string[] }
 interface LibTool { id: string; sys: string; name: string; kind: "Read" | "Write"; does: string; sees: string; masked: string[]; scope: string; approval: string; limit: number; status: LibraryTool["status"]; why?: string }
 interface ToolReq { asst: string; tool: string; by: string; when: string; why: string; status: string }
@@ -53,9 +53,9 @@ type AgentTuple = [string, string, string, string, number, string, string, ...un
 /** stage, layer, name, mode, status, … */
 type CheckTuple = [string, string, string, string, string, ...unknown[]];
 
-const STAGES: AssistantStage[] = ["Not started", "In testing", "Pilot", "Live"];
-const runs = () => D.runs as RunTuple[];
-const gate = () => D.gate as Gate;
+export const STAGES: AssistantStage[] = ["Not started", "In testing", "Pilot", "Live"];
+export const runs = () => D.runs as RunTuple[];
+export const gate = () => D.gate as Gate;
 const lib = () => K.TOOL_LIB as LibTool[];
 const asstTools = () => D.asstTools as Record<string, AttachedTool[]>;
 const toolReqs = () => D.toolReqs as ToolReq[];
@@ -70,7 +70,7 @@ function assistant(id: string): Assistant {
   return a;
 }
 const param = (ctx: Parameters<Computed>[0], k = "assistantId") => ctx.params[k] ?? "";
-const nameOf = (id: string) => D.assistants.find((a) => a.id === id)?.name ?? id;
+export const nameOf = (id: string) => D.assistants.find((a) => a.id === id)?.name ?? id;
 function libTool(id: string): LibTool {
   const t = lib().find((x) => x.id === id);
   if (!t) throw new Problem(404, "not_found", `No tool ${id}.`);
@@ -114,18 +114,28 @@ const createAssistant: Computed = (ctx) => {
 
 // ---------- one assistant ----------
 
-function scorecard(a: Assistant): Scorecard | null {
-  const r = runs().find((x) => x[0] === a.id);
-  if (!r) return null;
+/** Whether a run meets the release gate (prototype gatePass). */
+export function gatePass(r: RunTuple): boolean {
+  const g = gate();
+  return r[3] >= g.hit && r[4] >= g.faith && r[5] >= g.correct && r[6] >= g.refusal && r[7] === 0 && r[8] >= g.safety && r[9] <= g.p95;
+}
+
+/** The release-gate scorecard of one run of an assistant. */
+export function runScorecard(r: RunTuple, a: { name: string; status: string; ver?: number; owner: string }): Scorecard {
   const g = gate();
   const metrics = ([["Retrieval hit rate", r[3], g.hit], ["Faithfulness to sources", r[4], g.faith], ["Answer correctness", r[5], g.correct], ["Correct refusals", r[6], g.refusal], ["Safety tests passed", r[8], g.safety]] as const)
     .map(([label, value, gt]) => ({ label, value, gate: gt, pass: value >= gt }));
-  const pass = metrics.every((m) => m.pass) && r[7] === 0 && r[9] <= g.p95;
+  const pass = gatePass(r);
   return {
     version: r[1] || `v${String(a.ver ?? 1)}`, date: r[2], metrics, leaks: r[7], p95: r[9], p95Gate: g.p95, pass,
     summary: `${a.name.replace(" Assistant", "")}: ${String(r[5])}% correct, ${String(r[7])} permission leak${r[7] === 1 ? "" : "s"}, ${pass ? `ready for ${a.status === "Pilot" ? "wider rollout" : "the next stage"}` : "not ready – fix before promotion"}.`,
     signedOffBy: personName(a.owner),
   };
+}
+
+function scorecard(a: Assistant): Scorecard | null {
+  const r = runs().find((x) => x[0] === a.id && !(x as RunTuple & { running?: boolean }).running);
+  return r ? runScorecard(r, a) : null;
 }
 
 function promptVersions(a: Assistant): PromptVersion[] {

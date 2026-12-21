@@ -61,7 +61,7 @@ export function ScorecardCard({ s, name, ownerId }: { s: Scorecard; name: string
           <Box component="span" sx={{ fontSize: 12, color: "text.disabled" }}>Gate ≤ {s.p95Gate} s</Box>
         </Box>
       </Box>
-      <Text muted>Run on {s.date} · <Link component={RouterLink} to="/quality/testsets">approved test set</Link> · signed off by <Link component={RouterLink} to={`/user/${ownerId}`}>{s.signedOffBy}</Link></Text>
+      <Text muted>Run on {s.date} · <Link component={RouterLink} to="/quality/testsets">approved test set</Link> · signed off by {ownerId ? <Link component={RouterLink} to={`/user/${ownerId}`}>{s.signedOffBy}</Link> : s.signedOffBy}</Text>
     </CardCol>
   );
 }

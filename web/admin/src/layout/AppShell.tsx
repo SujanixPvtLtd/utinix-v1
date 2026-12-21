@@ -48,6 +48,7 @@ export function locate(pathname: string): { section: string; page: string } {
   const [, a = "", b = ""] = pathname.split("/");
   if (!a) return { section: "overview", page: "overview" };
   if (a === "assistants") return { section: "assistants", page: b || "library" };
+  if (a === "quality" && (b === "testset" || b === "run")) return { section: "quality", page: `${b}s` };
   const owner = detailSection[a];
   if (owner) return { section: owner, page: "" };
   return { section: a, page: b };

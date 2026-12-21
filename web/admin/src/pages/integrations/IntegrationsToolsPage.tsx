@@ -14,7 +14,7 @@ import * as api from "../../api/endpoints/integrations";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { LibraryTool, ToolLibraryView, ToolRequest } from "../../api/types/assistants";
 import type { Column } from "../../components";
-import { Callout, Crumbs, Hint, Icon, IconBox, KeyValues, Loadable, Modal, PageHeader, RowTable, SegmentFilter, Section, SidePanel, StatGrid, StatusChip, Text, ToggleChip } from "../../components";
+import { Callout, Hint, Icon, IconBox, KeyValues, Loadable, Modal, PageHeader, RowTable, SegmentFilter, Section, SidePanel, StatGrid, StatusChip, Text, ToggleChip } from "../../components";
 
 const kindChip = (k: string) => <StatusChip label={k} tone={k === "Write" ? "warn" : "mut"} />;
 const statusChip = (s: string) => <StatusChip label={s} tone={s === "Allowed" ? "ok" : s === "Blocked" ? "err" : "warn"} />;
@@ -131,7 +131,6 @@ export default function IntegrationsToolsPage() {
   const [adding, setAdding] = useState(false);
   return (
     <Section>
-      <Crumbs items={[{ label: "Integrations", to: "/integrations/installed" }]} />
       <PageHeader
         title="Tool library"
         subtitle="The operations assistants may use in each connected system. An assistant gets single operations, never a whole system, and never more than this table allows."
