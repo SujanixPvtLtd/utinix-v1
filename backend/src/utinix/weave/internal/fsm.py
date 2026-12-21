@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import unicodedata
 from collections.abc import AsyncIterator, Sequence
 
 from pydantic import ValidationError
@@ -44,7 +43,8 @@ from utinix.weave.api import (
     WeavePorts,
 )
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
-from utinix.weave.internal.verification import normalize_for_verify
+from utinix.weave.internal.language import detect_language
+from utinix.weave.internal.verification import fold_char, normalize_for_verify
 from utinix.weave.ports import GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
@@ -92,18 +92,17 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         reply.append(tok.delta)
                         yield emitter.text_delta(tok.delta)
                 if reply:
-                    output_tokens = len("".join(reply))
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
                         actor_hmac=request.actor_hmac,
                         quote_count=0,
-                        output_tokens=output_tokens,
+                        output_tokens=ports.usage.output_tokens,
                     )
                     yield emitter.message_completed(
                         outcome="answered",
                         refusal_type=None,
-                        usage={"input_tokens": 0, "output_tokens": output_tokens},
+                        usage=ports.usage.totals,
                     )
                     return
 
@@ -112,7 +111,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.OUT_OF_SCOPE,
-                    usage=None,
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -131,7 +130,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.NOT_FOUND,
-                    usage=None,
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -140,7 +139,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.NOT_FOUND,
-                    usage=None,
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -181,6 +180,14 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     )
                     return
 
+                # #76: the schema's ``language`` const already rejects a mismatching code.
+                # This guards the answer body's script: a model that declared "en" and wrote
+                # the body in Hindi (or vice versa) regenerates once with a specific hint.
+                question_language = detect_language(request.query)
+                if detect_language(verdict.answer) != question_language:
+                    regenerate_hint = "language_body_mismatch"
+                    continue
+
                 citations = _citations_from(verdict)
                 if citations is None:
                     # refs/quotes length mismatch → treat as a verify fail,
@@ -190,8 +197,21 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
 
                 verify_result = await ports.verifier.verify(citations, evidence)
                 if not verify_result.ok:
-                    regenerate_hint = "verify_failed"
-                    continue
+                    # #77: a quote that failed verification but is not cited in the answer
+                    # body is a dangling extra the model attached. Drop it and keep going,
+                    # instead of refusing the whole answer. Only quotes the body cites with
+                    # ``[n]`` affect whether the answer is grounded.
+                    body_refs = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
+                    invalid_refs = frozenset(verify_result.invalid_refs or ())
+                    bad_cited = body_refs & invalid_refs
+                    if bad_cited:
+                        regenerate_hint = f"verify_failed:{sorted(bad_cited)}"
+                        continue
+                    kept = tuple(c for c in citations if c.ref not in invalid_refs)
+                    if not kept:
+                        regenerate_hint = "verify_failed"
+                        continue
+                    citations = kept
 
                 # verify.ok: resolve every cited chunk first, so nothing reaches the wire
                 # unless all of it can (text, then one citation each, then completed).
@@ -217,18 +237,17 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         quote=original_span(chunk.text, citation.quote),
                         chunk_id=chunk.chunk_id,
                     )
-                output_tokens = len(answer_text)
                 await ports.audit.record_answered(
                     chat_id=request.chat_id,
                     message_id=request.message_id,
                     actor_hmac=request.actor_hmac,
                     quote_count=len(citations),
-                    output_tokens=output_tokens,
+                    output_tokens=ports.usage.output_tokens,
                 )
                 yield emitter.message_completed(
                     outcome="answered",
                     refusal_type=None,
-                    usage={"input_tokens": 0, "output_tokens": output_tokens},
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -237,7 +256,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
             yield emitter.message_completed(
                 outcome="refused",
                 refusal_type=RefusalType.NOT_FOUND,
-                usage=None,
+                usage=ports.usage.totals,
             )
         except Exception as exc:
             # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
@@ -251,7 +270,9 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
             if refusal is not None:
                 await _record_refused(request, ports, refusal)
             yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
-            yield emitter.message_completed(outcome="refused", refusal_type=refusal, usage=None)
+            yield emitter.message_completed(
+                outcome="refused", refusal_type=refusal, usage=ports.usage.totals
+            )
     except asyncio.CancelledError:
         # Do NOT yield here: a yield turns the cancel into a value and the
         # caller may never send another __anext__. api.chat is responsible
@@ -353,31 +374,36 @@ def _citations_from(verdict: Answered) -> tuple[Citation, ...] | None:
 
 
 def original_span(chunk_text: str, quote: str) -> str:
-    """Return the span of ``chunk_text`` whose normalisation equals the normalised ``quote``.
+    """Return the span of ``chunk_text`` whose normalisation contains the normalised ``quote``.
 
-    The contract says ``citation.quote`` is the exact span of the cited chunk, so a viewer can
-    highlight it by direct match. One linear pass maps each character of the normalised chunk
-    back to its index in ``chunk_text``. The mapping is exact when the chunk is already NFC
-    (Lens stores NFC); otherwise, and when no span matches, the model's quote is returned.
+    The contract says ``citation.quote`` is the exact span of the cited chunk, so a viewer
+    can highlight it by direct match. One linear pass maps each character of the normalised
+    chunk back to its index in ``chunk_text``: a character that `normalize_for_verify`
+    strips (markdown, ZWJ/ZWNJ, soft hyphen) is skipped; a character that decomposes under
+    NFKC (``ﬁ`` → ``fi``) counts as several, all pointing at the original. The model's
+    quote is returned when no span matches, so a verifier-approved citation whose span
+    this function cannot locate still ships a visible footnote (#77).
     """
     target = normalize_for_verify(quote)
-    if not target or not unicodedata.is_normalized("NFC", chunk_text):
+    if not target:
         return quote
     chars: list[str] = []
     index: list[int] = []
     for i, ch in enumerate(chunk_text):
-        if ch == "\ufeff":
-            continue
         if ch.isspace():
             if chars and chars[-1] != " ":
                 chars.append(" ")
                 index.append(i)
             continue
-        chars.append(normalize_for_verify(ch) or ch)
-        index.append(i)
+        folded = fold_char(ch)
+        if not folded:  # ZWJ, soft hyphen, markdown emphasis character
+            continue
+        for sub in folded.casefold():
+            chars.append(sub)
+            index.append(i)
     normalised = "".join(chars)
     start = normalised.find(target)
-    if start < 0 or len(normalised) != len(index):
-        return quote
     end = start + len(target) - 1
+    if start < 0 or end >= len(index):
+        return quote
     return chunk_text[index[start] : index[end] + 1]

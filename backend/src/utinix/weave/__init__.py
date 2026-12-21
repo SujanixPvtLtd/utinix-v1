@@ -24,6 +24,7 @@ from utinix.weave.api import (
     RefusalType,
     Refused,
     RunResult,
+    UsageTracker,
     Verdict,
     VerificationResult,
     WeavePorts,
@@ -47,6 +48,12 @@ from utinix.weave.internal.events import (
     ToolStarted,
     WeaveEvent,
 )
+from utinix.weave.internal.language import (
+    LANGUAGE_CODES,
+    LANGUAGE_NAMES,
+    Lang,
+    detect_language,
+)
 
 # CitationBuffer was removed with the FSM rewrite (see ADR 0018): the FSM
 # now emits citations directly from the verified Answered.quotes, so a
@@ -64,6 +71,8 @@ from utinix.weave.ports import (
 )
 
 __all__ = [
+    "LANGUAGE_CODES",
+    "LANGUAGE_NAMES",
     "Answered",
     "AuditSink",
     "BlockEvent",
@@ -83,6 +92,7 @@ __all__ = [
     "Lane",
     "LaneClassifier",
     "LaneDecision",
+    "Lang",
     "MessageCompleted",
     "MessageStarted",
     "MessageStopped",
@@ -102,11 +112,13 @@ __all__ = [
     "ThinkingDelta",
     "ToolFinished",
     "ToolStarted",
+    "UsageTracker",
     "Verdict",
     "VerificationResult",
     "WeaveEvent",
     "WeavePorts",
     "decide_answer",
+    "detect_language",
     "run_chat_answer",
     "verify_citations",
 ]

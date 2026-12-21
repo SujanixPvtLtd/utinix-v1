@@ -18,12 +18,30 @@ import yaml
 from utinix.api.app import create_app
 from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
 from utinix.api.dev_identity import Principal, dev_principal_from_env
-from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
+from utinix.api.wiring import (
+    IST,
+    ChatServices,
+    InvalidAsOf,
+    ManifestSources,
+    Source,
+    UtcClock,
+    _hint_message,  # pyright: ignore[reportPrivateUsage] - covered to pin the hint wording (#77)
+    as_of_time,
+)
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
-from utinix.cortex.ports import RerankHit
+from utinix.cortex.ports import (
+    ChatAlias,
+    ChatEvent,
+    Finished,
+    Message,
+    OutputSchema,
+    RerankHit,
+    TextDelta,
+    Usage,
+)
 from utinix.vault.fakes import FakeChunk, FakeConversations, FakeRetrieval
 from utinix.vault.ports import NewCitation, Requester
 from utinix.weave import WeaveEvent
@@ -45,14 +63,17 @@ LANE = json.dumps({"lane": "policy", "as_of": None})
 
 def answer(
     quote: str = "The penalty for meter tampering is three times the assessed energy charge",
+    body: str = "Three times the assessed energy charge [1].",
+    language: str = "en",
 ) -> str:
     return json.dumps(
         {
             "verdict": {
                 "kind": "answered",
                 "quotes": [{"chunk_id": "S1", "text": quote}],
-                "answer": "Three times the assessed energy charge [1].",
+                "answer": body,
                 "refs": [1],
+                "language": language,
             }
         }
     )
@@ -491,9 +512,128 @@ async def test_reranker_timeout_mid_stream_emits_error_then_completed() -> None:
     assert got[-1]["outcome"] == "refused"
 
 
-def test_as_of_reads_dates_as_the_end_of_that_day() -> None:
-    assert as_of_time("2024-03-31", UtcClock()) == datetime(2024, 3, 31, 23, 59, 59, 999999, UTC)
-    assert as_of_time("garbage", UtcClock()).tzinfo is not None
+async def test_invalid_as_of_refuses_rather_than_answering_as_of_now() -> None:
+    """#79: a lane that names a nonexistent day (Feb 30) refuses with ``as_of_invalid``.
+
+    Before, the bad date silently became ``clock.now()`` and the user got an answer as of
+    the wrong moment with no sign of the mismatch.
+    """
+    lane_with_bad_date = json.dumps({"lane": "policy", "as_of": "2026-02-30"})
+    chat = await services(lane_with_bad_date, answer())
+    response = await post(chat, {"content": QUESTION})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "error",
+        "message.completed",
+    ]
+    assert got[1]["code"] == "as_of_invalid"
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+class _OneScoreReranker:
+    """Rerank score ``1.0`` for every passage; lets a Hindi query clear the sufficiency gate.
+
+    The dev reranker (``FakeReranker``) scores by word overlap with the English query, so a
+    Hindi query against an English chunk scores 0 and the sufficiency gate refuses before
+    the language check runs. These tests are about the language check, not retrieval.
+    """
+
+    async def rerank(
+        self, query: str, passages: Sequence[str], *, top_n: int
+    ) -> Sequence[RerankHit]:
+        del query
+        return [RerankHit(index=i, score=1.0) for i in range(min(len(passages), top_n))]
+
+
+async def test_a_hindi_question_that_gets_an_english_body_regenerates_and_answers_in_hindi() -> (
+    None
+):
+    """#76: the English prompt used to let Hindi questions get Hindi answers only by chance;
+    now the FSM regenerates when the body's script does not match the question's, and the
+    retry has a specific hint so the second attempt can land in the right language."""
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    quote = "The penalty for meter tampering is three times the assessed energy charge"
+    first_wrong = answer(quote=quote, body="Three times the assessed energy charge [1].")
+    second_right = answer(
+        quote=quote,
+        body="मीटर छेड़छाड़ पर तीन गुना शुल्क लगाया जाता है [1]।",
+    )
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, first_wrong, second_right]))
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    # The FSM buffers tokens until verify passes, so the user never sees the English first
+    # attempt. The Hindi second attempt streams as text.delta, citation, message.completed.
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "text.delta",
+        "citation",
+        "message.completed",
+    ]
+    assert "मीटर" in got[1]["text"]  # body is in Hindi
+    assert got[-1]["outcome"] == "answered"
+
+
+async def test_a_hindi_question_that_never_gets_a_hindi_body_refuses_rather_than_mismatch() -> None:
+    """#76: after two attempts in the wrong language the FSM refuses, so the user never
+    sees an answer in a different language than the question."""
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    always_english = answer(body="Three times the assessed energy charge [1].")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, always_english, always_english]))
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == ["message.started", "message.completed"]
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+def test_as_of_reads_dates_as_end_of_day_in_ist() -> None:
+    """#79: a bare date is read as end of day in Asia/Kolkata, not UTC.
+
+    A rule whose ``effective_from`` is 2026-04-01 00:00 IST must be excluded by "as of
+    2026-03-31": the moment returned here must precede it. Before the fix, ``time.max`` in
+    UTC was 05:29:59.999999 IST on 1 April — after the rule had already taken effect.
+    """
+    moment = as_of_time("2026-03-31", UtcClock())
+    assert moment == datetime(2026, 3, 31, 23, 59, 59, 999999, tzinfo=IST)
+    rule_start = datetime(2026, 4, 1, 0, 0, tzinfo=IST)
+    assert moment < rule_start
+
+
+def test_as_of_rejects_calendar_invalid_dates() -> None:
+    """#79: ``2026-02-30`` passes the regex but has no day; refuse rather than drift to now."""
+    with pytest.raises(InvalidAsOf):
+        as_of_time("2026-02-30", UtcClock())
+    with pytest.raises(InvalidAsOf):
+        as_of_time("garbage", UtcClock())
+
+
+def test_as_of_treats_a_naive_datetime_as_ist() -> None:
+    """#79: a naive full datetime is read as IST — the utility's working zone."""
+    moment = as_of_time("2026-04-01T09:30:00", UtcClock())
+    assert moment == datetime(2026, 4, 1, 9, 30, tzinfo=IST)
+
+
+def test_a_verify_failed_hint_with_refs_is_expanded_with_the_failing_refs_and_language() -> None:
+    """#77: the dynamic ``verify_failed:[2, 3]`` hint names the failing refs and reminds the
+    model to keep quotes in the source's language. A plain ``verify_failed`` (no refs)
+    still produces a hint with the standard guidance."""
+    message = _hint_message("verify_failed:[2, 3]")
+    assert message is not None
+    assert "[2, 3]" in message
+    assert "language" in message
+    plain = _hint_message("verify_failed")
+    assert plain is not None
+    assert "language" in plain
+    # An unknown shape returns no message, so the FSM does not append garbage.
+    assert _hint_message("something_else") is None
+    assert _hint_message(None) is None
 
 
 async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:
@@ -519,3 +659,36 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
     )
     assert principal is not None
     assert principal.groups == frozenset({"billing", "hr"})
+
+
+class _CountingModel(FakeChatModel):
+    """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
+
+    async def stream(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[ChatEvent]:
+        self.calls.append((alias, tuple(messages), output))
+        text = self._next()
+        yield TextDelta(text)
+        yield Finished(
+            finish_reason="stop",
+            usage=Usage(prompt_tokens=10, completion_tokens=4),
+            model="fake-counting",
+        )
+
+
+async def test_message_completed_reports_real_usage() -> None:
+    """#80: input_tokens is no longer 0 and output_tokens is not the answer's character count.
+    The totals are what the models reported, across the classifier call and the generator call."""
+    chat = await services(LANE, answer())
+    chat.gateway = FakeGateway(model=_CountingModel([LANE, answer()]))
+    response = await post(chat, {"content": QUESTION})
+    completed = events(response)[-1]
+    assert completed["outcome"] == "answered"
+    # two model calls (lane + generator), each reporting (10, 4)
+    assert completed["usage"] == {"input_tokens": 20, "output_tokens": 8}
