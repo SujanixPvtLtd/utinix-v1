@@ -24,18 +24,27 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Final, Literal, Protocol
 from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
 from utinix.conduit.ports import Caller, GatewayPort
-from utinix.cortex import ChatAlias, CortexError, Message, ModelOverloaded, OutputSchema, TextDelta
+from utinix.cortex import (
+    ChatAlias,
+    CortexError,
+    Message,
+    ModelOverloaded,
+    OutputSchema,
+    TextDelta,
+)
 from utinix.cortex.ports import EmbedderPort, RerankerPort
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
@@ -57,6 +66,7 @@ from utinix.vault.ports import (
     RetrievalScope,
 )
 from utinix.weave import (
+    LANGUAGE_NAMES,
     Answered,
     AuditSink,
     Citation,
@@ -64,12 +74,15 @@ from utinix.weave import (
     GenToken,
     Lane,
     LaneDecision,
+    Lang,
     ModelOutput,
     PortFailure,
     PriorTurn,
     RefusalType,
+    UsageTracker,
     VerificationResult,
     WeavePorts,
+    detect_language,
     verify_citations,
 )
 
@@ -176,6 +189,7 @@ class GatewayLaneClassifier:
 
     gateway: GatewayPort
     caller: Caller
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
     async def classify(self, query: str) -> LaneDecision:
         result = await self.gateway.complete(
@@ -183,6 +197,9 @@ class GatewayLaneClassifier:
             ChatAlias.SWIFT,
             [Message("system", _LANE_PROMPT), Message("user", query)],
             output=_LANE_SCHEMA,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
         )
         try:
             reply = _LaneReply.model_validate_json(result.text)
@@ -201,17 +218,44 @@ class _LaneReply(BaseModel):
     as_of: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+IST: Final = ZoneInfo("Asia/Kolkata")
+
+
+class InvalidAsOf(ValueError):
+    """``as_of`` named a day the calendar does not have (e.g. 2026-02-30) (#79).
+
+    ``VaultRetriever`` turns this into a ``PortFailure`` so the FSM refuses the answer with
+    one ``error`` event rather than falling back to ``clock.now()`` and silently answering as
+    of a different moment than the one the caller asked about.
+    """
+
+
 def as_of_time(value: str | None, clock: Clock) -> datetime:
-    """Weave passes ``as_of`` as text; Vault needs an aware datetime. A bare date means its end."""
+    """Weave passes ``as_of`` as text; Vault needs an aware datetime (#79).
+
+    ``YYYY-MM-DD`` is read as the end of that day in Asia/Kolkata, so "as of 31 March"
+    returns rules in force at 23:59:59.999999 IST on 31 March and excludes a rule whose
+    ``effective_from`` is 1 April 00:00 IST. A full ISO datetime is used as given; a naive
+    one is read as IST, since the utility and its users work in that zone and UTC midnight
+    is 05:30 IST — a 5½-hour drift we must not bake in.
+
+    A date the regex accepts but the calendar does not (``2026-02-30``) raises
+    ``InvalidAsOf`` instead of falling back to ``clock.now()``: silently "now" would answer
+    a different question than the one the caller asked.
+    """
     if value is None:
         return clock.now()
+    if len(value) == 10:  # YYYY-MM-DD
+        try:
+            day = date.fromisoformat(value)
+        except ValueError as exc:
+            raise InvalidAsOf(value) from exc
+        return datetime.combine(day, time.max, tzinfo=IST)
     try:
         parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return clock.now()
-    if len(value) == 10:  # YYYY-MM-DD: the rules in force at the end of that day
-        parsed = datetime.combine(date.fromisoformat(value), time.max)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise InvalidAsOf(value) from exc
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
 @dataclass
@@ -240,12 +284,21 @@ class VaultRetriever:
         if not groups:
             return []
         try:
+            moment = as_of_time(as_of, self.clock)
+        except InvalidAsOf as exc:
+            # A classifier that emits a date the calendar does not have (2026-02-30) must not
+            # answer as of "now" instead: refusing is honest about the mismatch (#79).
+            raise PortFailure(
+                code="as_of_invalid",
+                refusal_type=RefusalType.NOT_FOUND,
+            ) from exc
+        try:
             [vector] = await self.embedder.embed([query], kind="query")
             hits = await self.retrieval.retrieve(
                 RetrievalScope(org_id=self.org_id, groups=groups),
                 query,
                 vector,
-                as_of_time(as_of, self.clock),
+                moment,
                 k=min(limit, RETRIEVE_K),
             )
             if not hits:
@@ -298,7 +351,8 @@ _ANSWER_PROMPT = (
     "from one source each, with that source's label as chunk_id. Never shorten a quote with "
     "'...' and never join pieces: quote a shorter exact part instead;\n"
     "- refs: the citation number of each quote, 1 for the first quote, 2 for the second;\n"
-    "- answer: a short answer in the language of the question that cites with [1], [2].\n"
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n"
+    "- language: the same language code named below, exactly.\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
     "reason. Reply with JSON only."
 )
@@ -306,13 +360,41 @@ _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
         "A quote in your last reply was not copied exactly from its source. Copy each quote "
-        "exactly, with no '...'; drop a quote rather than refuse if another supports the answer."
+        "exactly, with no '...'; keep quotes in the source's own language; drop a quote "
+        "rather than refuse if another supports the answer."
     ),
     "refs_quotes_mismatch": "Give exactly one ref for each quote.",
+    # #76: the model declared the right language code but wrote the answer body in another
+    # script. The FSM regenerates once with this hint; a second miss refuses.
+    "language_body_mismatch": (
+        "Your last answer was written in a different script than the question. Write the "
+        "answer in the question's own language and script; translate quotes in your head "
+        "but keep them in their original language in ``quotes``."
+    ),
 }
+# #77: a verify-failed hint can name the failing refs. "verify_failed:[1, 2]" tells the
+# model which quotes to redo; the base verify_failed guidance still applies.
+_VERIFY_FAILED_WITH_REFS = re.compile(r"^verify_failed:(\[[^\]]+\])$")
 
 
-def _answer_schema(labels: Sequence[str]) -> OutputSchema:
+def _hint_message(hint: str | None) -> str | None:
+    """Expand ``hint`` to the sentence to append to the user turn; ``None`` to append nothing."""
+    if hint is None:
+        return None
+    if hint in _HINTS:
+        return _HINTS[hint]
+    match = _VERIFY_FAILED_WITH_REFS.match(hint)
+    if match is not None:
+        refs = match.group(1)
+        return (
+            f"Quotes {refs} in your last reply did not match their source after normalisation. "
+            f"Copy each exactly from its source (keep the source's language and script); "
+            f"drop an invalid quote rather than refuse if another supports the answer."
+        )
+    return None
+
+
+def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
     quote = {
         "type": "object",
         "additionalProperties": False,
@@ -325,7 +407,7 @@ def _answer_schema(labels: Sequence[str]) -> OutputSchema:
     answered = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["kind", "quotes", "answer", "refs"],
+        "required": ["kind", "quotes", "answer", "refs", "language"],
         "properties": {
             "kind": {"const": "answered"},
             "quotes": {"type": "array", "minItems": 1, "maxItems": 4, "items": quote},
@@ -336,6 +418,9 @@ def _answer_schema(labels: Sequence[str]) -> OutputSchema:
                 "maxItems": 4,
                 "items": {"type": "integer", "minimum": 1, "maximum": 4},
             },
+            # #76: pin to the question's language so a mismatching reply is invalid JSON and
+            # the FSM regenerates. The body-language check sits in the FSM after parse.
+            "language": {"const": language},
         },
     }
     refused = {
@@ -407,6 +492,7 @@ class GatewayQueryRewriter:
 
     gateway: GatewayPort
     caller: Caller
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
@@ -416,6 +502,9 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWRITE_PROMPT), Message("user", transcript)],
             output=_REWRITE_SCHEMA,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
         )
         try:
             reply = _RewriteReply.model_validate_json(result.text)
@@ -442,6 +531,7 @@ class GatewayGeneralResponder:
     gateway: GatewayPort
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
     async def stream(
         self, *, query: str, history: Sequence[PriorTurn] = ()
@@ -454,6 +544,11 @@ class GatewayGeneralResponder:
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
+            else:  # ChatEvent is exactly TextDelta | Finished
+                self.usage.add(
+                    input_tokens=event.usage.prompt_tokens,
+                    output_tokens=event.usage.completion_tokens,
+                )
         yield GenToken(kind="done")
 
 
@@ -469,7 +564,9 @@ class GatewayGenerator:
     gateway: GatewayPort
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
+    usage: UsageTracker = field(default_factory=UsageTracker)
     _labels: dict[str, str] = field(default_factory=dict[str, str])
+    _language: Lang = "en"
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -484,21 +581,27 @@ class GatewayGenerator:
     ) -> AsyncIterator[GenToken]:
         del lane, mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
+        # #76: pin the schema's language and tell the model which language to use. English
+        # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
+        # catches a model that declared the right code but wrote the answer in another script.
+        self._language = detect_language(query)
+        language_line = f"Language: {LANGUAGE_NAMES[self._language]} ({self._language})."
         sources = "\n\n".join(
             f"[S{i}] {chunk.title}\n{chunk.text}" for i, chunk in enumerate(evidence, start=1)
         )
         question = query if as_of is None else f"{query}\n(As of {as_of}.)"
-        if regenerate_hint in _HINTS:
-            question += f"\n\n{_HINTS[regenerate_hint]}"
+        hint_message = _hint_message(regenerate_hint)
+        if hint_message is not None:
+            question += f"\n\n{hint_message}"
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
         messages = [
-            Message("system", f"{_ANSWER_PROMPT}\n\nSources:\n\n{sources}"),
+            Message("system", f"{_ANSWER_PROMPT}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
             Message("user", question),
         ]
-        return self._tokens(messages, _answer_schema(list(self._labels)))
+        return self._tokens(messages, _answer_schema(list(self._labels), self._language))
 
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
@@ -506,6 +609,11 @@ class GatewayGenerator:
         async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
+            else:  # ChatEvent is exactly TextDelta | Finished
+                self.usage.add(
+                    input_tokens=event.usage.prompt_tokens,
+                    output_tokens=event.usage.completion_tokens,
+                )
         yield GenToken(kind="done")
 
     async def parse(self, buffer: str) -> ModelOutput:
@@ -681,8 +789,9 @@ class ChatServices:
 
             _log.warning("chat.audit_sink.missing", extra={"utinix.request_id": str(request_id)})
             audit_sink = NoopAuditSink()
+        usage = UsageTracker()  # one tracker for the whole request: classifier + rewriter + model
         return WeavePorts(
-            classifier=GatewayLaneClassifier(self.gateway, caller),
+            classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
             retriever=VaultRetriever(
                 self.retrieval,
                 self.embedder,
@@ -691,12 +800,13 @@ class ChatServices:
                 org_id=principal.org_id,
                 clock=self.clock,
             ),
-            generator=GatewayGenerator(self.gateway, caller),
+            generator=GatewayGenerator(self.gateway, caller, usage=usage),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller),
-            rewriter=GatewayQueryRewriter(self.gateway, caller),
+            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            rewriter=GatewayQueryRewriter(self.gateway, caller, usage=usage),
+            usage=usage,
         )
 
 
