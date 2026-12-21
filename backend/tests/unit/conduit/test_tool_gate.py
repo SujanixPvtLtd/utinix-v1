@@ -235,9 +235,7 @@ async def test_non_connected_status_denies() -> None:
 # ------------------------------------------------------------------ epoch (revoke-in-flight)
 
 
-async def test_stale_epoch_denies(
-    policy: FakeToolPolicyStore, store: FakeConnectionStore
-) -> None:
+async def test_stale_epoch_denies(policy: FakeToolPolicyStore, store: FakeConnectionStore) -> None:
     connector, conn = await _connected(store, policy)  # epoch 1
     await store.connect(USER, connector, _tokens())  # reconnect -> epoch 2
 
