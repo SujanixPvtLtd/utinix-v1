@@ -13,7 +13,7 @@ Built: sign-in with OIDC code + PKCE through Keycloak, server-side sessions (mig
 `authenticate()` for every route, CSRF on mutations, role checks on the ingestion routes, test
 users per group. Sign-in levels with step-up (AD-SH-01), one session per app with its own idle
 sign-out, and the role-permission table with admin roles withheld below a security key
-(AD-US-17): ADR 0011 decisions 8-10. Decision record: [ADR 0011](../../../../docs/adr/0011-keycloak-oidc-pkce-bff-session.md).
+(AD-US-17): ADR 0011 decisions 10-13. Decision record: [ADR 0011](../../../../docs/adr/0011-keycloak-oidc-pkce-bff-session.md).
 
 | Piece | Where |
 |---|---|
