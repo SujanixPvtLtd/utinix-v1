@@ -20,7 +20,7 @@ from uuid import UUID
 
 from utinix.cortex.ports import ChatAlias, ChatEvent, ChatResult, Message, OutputSchema
 from utinix.vault.ports import Caller as ConnectionCaller
-from utinix.vault.ports import ConnectionInfo
+from utinix.vault.ports import ConnectionInfo, ToolPolicy
 
 GENERAL_ROUTE = "general"
 
@@ -170,10 +170,10 @@ class GatewayPort(Protocol):
 # When the model wants to call a connector tool, Conduit decides allow / ask / deny from the
 # per-tool policy and the connection's live state (status + token epoch). It makes the decision
 # only; Relay performs the outbound call once allowed (the httpx wall keeps HTTP out of Conduit).
-# `ConnectionCaller` and `ConnectionInfo` are Vault's published types (migrations 0016/0017).
+# `ConnectionCaller`, `ConnectionInfo` and `ToolPolicy` are Vault's published types
+# (migrations 0016/0017/0018, issue #268). Conduit reads them; it defines none of its own.
 # ---------------------------------------------------------------------------
 
-ToolPolicy = Literal["always", "ask", "blocked", "blockedByAdmin"]
 ToolDecision = Literal["allow", "ask", "deny"]
 ToolDenyReason = Literal[
     "blocked_by_admin",  # an admin blocked this tool for everyone
@@ -210,10 +210,13 @@ class ToolGateResult:
         return self.decision == "allow"
 
 
-class ToolPolicyStore(Protocol):
-    """Per-tool policy (`always`/`ask`/`blocked`/`blockedByAdmin`). `None` => unknown, fail closed.
+class ToolPolicyLookup(Protocol):
+    """The read slice of Vault's `ToolPolicyStore` the gate uses (migration 0018, #268).
 
-    Set through `PATCH /connectors/{id}/tools/{tool}`; its storage is a follow-up on #170.
+    `policy()` returns the *effective* policy for the caller: `blockedByAdmin` when an admin
+    or a switched-off connector blocks the tool, else the caller's own setting, else `None`
+    (nothing set or the connector not visible), on which the gate denies (fail closed). Vault's
+    real `ToolPolicyStore` and its `FakeToolPolicyStore` both satisfy this.
     """
 
     async def policy(

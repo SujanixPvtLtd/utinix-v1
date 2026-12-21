@@ -1,7 +1,8 @@
 """The connector tool-call gate: allow / ask / deny, fail-closed (issue #170, ADR 0021).
 
-Exercised against Vault's real `FakeConnectionStore`, so revoke and epoch behaviour match
-production.
+Exercised against Vault's real `FakeConnectionStore` and `FakeToolPolicyStore`, so revoke,
+epoch and effective-policy behaviour (admin precedence, cross-org, fail-closed) match
+production (migrations 0017/0018, #268).
 """
 
 from __future__ import annotations
@@ -12,10 +13,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from utinix.conduit.fakes import FakeToolPolicy
 from utinix.conduit.internal.tool_gate import ToolGate
 from utinix.conduit.ports import ConnectionInfo, ToolCall, ToolDenyReason, ToolPolicy
-from utinix.vault.fakes import FakeConnectionStore
+from utinix.vault.fakes import FakeConnectionStore, FakeToolPolicyStore
 from utinix.vault.ports import Caller as ConnectionCaller
 from utinix.vault.ports import OAuthTokens, Secret
 
@@ -28,11 +28,28 @@ def _tokens() -> OAuthTokens:
     return OAuthTokens(access_token=Secret("at-xyz"))
 
 
-async def _connected(store: FakeConnectionStore) -> tuple[uuid.UUID, uuid.UUID]:
-    """A live connection owned by USER; returns (connector_id, connection_id)."""
+async def _connected(
+    store: FakeConnectionStore, policy: FakeToolPolicyStore
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """A live connection owned by USER, with its connector known to both stores.
+
+    Returns (connector_id, connection_id).
+    """
     connector = await store.add_connector(ADMIN, "sharepoint", "SharePoint", "oauth_api")
+    policy.add_connector(ORG, connector, enabled=True)
     info = await store.connect(USER, connector, _tokens())
     return connector, info.id
+
+
+@dataclass
+class _AlwaysPolicy:
+    """A policy lookup that allows every tool, to isolate the connection-state checks."""
+
+    async def policy(
+        self, caller: ConnectionCaller, connector_id: uuid.UUID, tool: str
+    ) -> ToolPolicy:
+        del caller, connector_id, tool
+        return "always"
 
 
 @pytest.fixture
@@ -41,11 +58,11 @@ def store() -> FakeConnectionStore:
 
 
 @pytest.fixture
-def policy() -> FakeToolPolicy:
-    return FakeToolPolicy()
+def policy() -> FakeToolPolicyStore:
+    return FakeToolPolicyStore()
 
 
-def gate(policy: FakeToolPolicy, store: FakeConnectionStore) -> ToolGate:
+def gate(policy: FakeToolPolicyStore, store: FakeConnectionStore) -> ToolGate:
     return ToolGate(policy, store)
 
 
@@ -53,10 +70,10 @@ def gate(policy: FakeToolPolicy, store: FakeConnectionStore) -> ToolGate:
 
 
 async def test_always_on_a_live_connection_allows(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    connector, conn = await _connected(store)
-    policy.policies[(connector, "search")] = "always"
+    connector, conn = await _connected(store, policy)
+    await policy.set_policy(USER, connector, "search", "always")
 
     result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search"))
 
@@ -67,10 +84,10 @@ async def test_always_on_a_live_connection_allows(
 
 
 async def test_ask_on_a_live_connection_asks(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    connector, conn = await _connected(store)
-    policy.policies[(connector, "upload_file")] = "ask"
+    connector, conn = await _connected(store, policy)
+    await policy.set_policy(USER, connector, "upload_file", "ask")
 
     result = await gate(policy, store).check(USER, ToolCall(connector, conn, "upload_file"))
 
@@ -82,18 +99,17 @@ async def test_ask_on_a_live_connection_asks(
 # ------------------------------------------------------------------ policy denials (no lookup)
 
 
-@pytest.mark.parametrize(
-    ("tool_policy", "reason"),
-    [("blocked", "blocked"), ("blockedByAdmin", "blocked_by_admin")],
-)
+@pytest.mark.parametrize("reason", ["blocked", "blocked_by_admin"])
 async def test_blocked_policies_deny_before_touching_the_connection(
-    policy: FakeToolPolicy,
+    policy: FakeToolPolicyStore,
     store: FakeConnectionStore,
-    tool_policy: ToolPolicy,
     reason: ToolDenyReason,
 ) -> None:
-    connector, conn = await _connected(store)
-    policy.policies[(connector, "send")] = tool_policy
+    connector, conn = await _connected(store, policy)
+    if reason == "blocked_by_admin":
+        await policy.block_for_org(ADMIN, connector, "send")  # org-wide, no one overrides
+    else:
+        await policy.set_policy(USER, connector, "send", "blocked")  # the user's own block
 
     result = await gate(policy, store).check(USER, ToolCall(connector, conn, "send"))
 
@@ -101,11 +117,22 @@ async def test_blocked_policies_deny_before_touching_the_connection(
     assert result.reason == reason
 
 
-async def test_unknown_policy_fails_closed(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+async def test_admin_block_wins_over_the_users_own_setting(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    policy.default = None  # the tool has no policy at all
-    connector, conn = await _connected(store)
+    connector, conn = await _connected(store, policy)
+    await policy.set_policy(USER, connector, "send", "always")  # the user said allow
+    await policy.block_for_org(ADMIN, connector, "send")  # an admin blocks it anyway
+
+    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "send"))
+
+    assert (result.decision, result.reason) == ("deny", "blocked_by_admin")
+
+
+async def test_unknown_policy_fails_closed(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
+) -> None:
+    connector, conn = await _connected(store, policy)  # nothing set for "search"
 
     result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search"))
 
@@ -113,13 +140,30 @@ async def test_unknown_policy_fails_closed(
     assert result.reason == "policy_unavailable"
 
 
-async def test_policy_store_outage_fails_closed(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+async def test_connector_from_another_org_fails_closed(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    policy.broken = True
-    connector, conn = await _connected(store)
+    connector, conn = await _connected(store, policy)
+    await policy.set_policy(USER, connector, "search", "always")
+    outsider = ConnectionCaller(org_id=uuid.uuid4(), user_id=uuid.uuid4(), roles=frozenset())
 
-    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search"))
+    result = await gate(policy, store).check(outsider, ToolCall(connector, conn, "search"))
+
+    assert (result.decision, result.reason) == ("deny", "policy_unavailable")
+
+
+async def test_policy_store_outage_fails_closed(store: FakeConnectionStore) -> None:
+    @dataclass
+    class _BrokenPolicy:
+        async def policy(
+            self, caller: ConnectionCaller, connector_id: uuid.UUID, tool: str
+        ) -> ToolPolicy | None:
+            del caller, connector_id, tool
+            raise ConnectionError("policy store down")
+
+    result = await ToolGate(_BrokenPolicy(), store).check(
+        USER, ToolCall(uuid.uuid4(), uuid.uuid4(), "search")
+    )
 
     assert (result.decision, result.reason) == ("deny", "policy_unavailable")
 
@@ -127,40 +171,41 @@ async def test_policy_store_outage_fails_closed(
 # ------------------------------------------------------------------ connection state
 
 
-async def test_missing_connection_is_not_found(
-    policy: FakeToolPolicy, store: FakeConnectionStore
-) -> None:
+async def test_missing_connection_is_not_found(store: FakeConnectionStore) -> None:
     connector = await store.add_connector(ADMIN, "sharepoint", "SharePoint", "oauth_api")
 
-    result = await gate(policy, store).check(USER, ToolCall(connector, uuid.uuid4(), "search"))
+    result = await ToolGate(_AlwaysPolicy(), store).check(
+        USER, ToolCall(connector, uuid.uuid4(), "search")
+    )
 
     assert (result.decision, result.reason) == ("deny", "not_found")
 
 
 async def test_connection_invisible_to_another_user_is_not_found(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    connector, conn = await _connected(store)
+    connector, conn = await _connected(store, policy)
     other = ConnectionCaller(org_id=ORG, user_id=uuid.uuid4(), roles=frozenset())
+    call = ToolCall(connector, conn, "search")
 
-    result = await gate(policy, store).check(other, ToolCall(connector, conn, "search"))
+    result = await ToolGate(_AlwaysPolicy(), store).check(other, call)
 
     assert (result.decision, result.reason) == ("deny", "not_found")
 
 
 async def test_revoked_connection_denies(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    connector, conn = await _connected(store)
+    connector, conn = await _connected(store, policy)
     assert await store.revoke(USER, conn)
 
-    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search"))
+    result = await ToolGate(_AlwaysPolicy(), store).check(USER, ToolCall(connector, conn, "search"))
 
     assert result.decision == "deny"
     assert result.reason == "revoked"
 
 
-async def test_non_connected_status_denies(policy: FakeToolPolicy) -> None:
+async def test_non_connected_status_denies() -> None:
     connector, conn = uuid.uuid4(), uuid.uuid4()
 
     @dataclass
@@ -178,7 +223,9 @@ async def test_non_connected_status_denies(policy: FakeToolPolicy) -> None:
                 connected_at=datetime.now(UTC),
             )
 
-    result = await ToolGate(policy, _Expired()).check(USER, ToolCall(connector, conn, "search"))
+    result = await ToolGate(_AlwaysPolicy(), _Expired()).check(
+        USER, ToolCall(connector, conn, "search")
+    )
 
     assert result.decision == "deny"
     assert result.reason == "not_connected"
@@ -188,32 +235,40 @@ async def test_non_connected_status_denies(policy: FakeToolPolicy) -> None:
 # ------------------------------------------------------------------ epoch (revoke-in-flight)
 
 
-async def test_stale_epoch_denies(policy: FakeToolPolicy, store: FakeConnectionStore) -> None:
-    connector, conn = await _connected(store)  # epoch 1
+async def test_stale_epoch_denies(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
+) -> None:
+    connector, conn = await _connected(store, policy)  # epoch 1
     await store.connect(USER, connector, _tokens())  # reconnect -> epoch 2
 
-    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search", epoch=1))
+    result = await ToolGate(_AlwaysPolicy(), store).check(
+        USER, ToolCall(connector, conn, "search", epoch=1)
+    )
 
     assert result.decision == "deny"
     assert result.reason == "epoch_stale"
     assert result.epoch == 2
 
 
-async def test_matching_epoch_allows(policy: FakeToolPolicy, store: FakeConnectionStore) -> None:
-    connector, conn = await _connected(store)  # epoch 1
+async def test_matching_epoch_allows(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
+) -> None:
+    connector, conn = await _connected(store, policy)  # epoch 1
 
-    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search", epoch=1))
+    result = await ToolGate(_AlwaysPolicy(), store).check(
+        USER, ToolCall(connector, conn, "search", epoch=1)
+    )
 
     assert result.decision == "allow"
 
 
 async def test_no_epoch_given_skips_the_epoch_check(
-    policy: FakeToolPolicy, store: FakeConnectionStore
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
 ) -> None:
-    connector, conn = await _connected(store)
+    connector, conn = await _connected(store, policy)
     await store.connect(USER, connector, _tokens())  # epoch 2
 
-    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search"))
+    result = await ToolGate(_AlwaysPolicy(), store).check(USER, ToolCall(connector, conn, "search"))
 
     assert result.decision == "allow"
     assert result.epoch == 2
@@ -222,14 +277,14 @@ async def test_no_epoch_given_skips_the_epoch_check(
 # ------------------------------------------------------------------ connection-store outage
 
 
-async def test_connection_store_outage_fails_closed(policy: FakeToolPolicy) -> None:
+async def test_connection_store_outage_fails_closed() -> None:
     @dataclass
     class _Broken:
         async def get(self, caller: ConnectionCaller, connection_id: uuid.UUID) -> ConnectionInfo:
             del caller, connection_id
             raise ConnectionError("connection store down")
 
-    result = await ToolGate(policy, _Broken()).check(
+    result = await ToolGate(_AlwaysPolicy(), _Broken()).check(
         USER, ToolCall(uuid.uuid4(), uuid.uuid4(), "search")
     )
 

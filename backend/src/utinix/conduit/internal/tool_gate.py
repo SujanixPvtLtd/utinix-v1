@@ -19,7 +19,7 @@ from utinix.conduit.ports import (
     ToolDenyReason,
     ToolGateResult,
     ToolPolicy,
-    ToolPolicyStore,
+    ToolPolicyLookup,
 )
 
 TOOL_GATE_FAILED_EVENT = "conduit.tool_gate_failed"
@@ -34,7 +34,7 @@ def _deny(reason: ToolDenyReason, epoch: int | None = None) -> ToolGateResult:
 class ToolGate:
     """Admission for connector tool calls. Reads policy and connection state; never calls out."""
 
-    def __init__(self, policy: ToolPolicyStore, connections: ConnectionLookup) -> None:
+    def __init__(self, policy: ToolPolicyLookup, connections: ConnectionLookup) -> None:
         self._policy = policy
         self._connections = connections
 

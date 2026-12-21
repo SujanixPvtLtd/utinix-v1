@@ -12,11 +12,10 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
 
 from utinix.conduit.errors import GatewayError, Unauthenticated
 from utinix.conduit.internal.limits import LIMITS_KEY
-from utinix.conduit.ports import Caller, ConnectionCaller, GatewayRequestRecord, ToolPolicy
+from utinix.conduit.ports import Caller, GatewayRequestRecord
 from utinix.cortex.fakes import FakeChatModel
 from utinix.cortex.ports import (
     ChatAlias,
@@ -179,27 +178,6 @@ class FakeGateway:
         return ChatResult("".join(parts), finished.finish_reason, finished.usage, finished.model)
 
 
-@dataclass
-class FakeToolPolicy:
-    """Implements ``ToolPolicyStore``. Per-(connector, tool) policy, with a default for the rest.
-
-    ``default = None`` makes every unset tool unknown (the gate then fails closed). Set
-    ``broken = True`` to simulate a policy-store outage.
-    """
-
-    policies: dict[tuple[UUID, str], ToolPolicy] = field(
-        default_factory=dict[tuple[UUID, str], ToolPolicy]
-    )
-    default: ToolPolicy | None = "always"
-    broken: bool = False
-    calls: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
-
-    async def policy(
-        self, caller: ConnectionCaller, connector_id: UUID, tool: str
-    ) -> ToolPolicy | None:
-        del caller
-        self.calls.append((connector_id, tool))
-        if self.broken:
-            raise ConnectionError("policy store down")
-        found = self.policies.get((connector_id, tool))
-        return found if found is not None else self.default
+# The tool-call gate's `ToolPolicyLookup` is a read slice of Vault's `ToolPolicyStore`; its fake
+# is `utinix.vault.fakes.FakeToolPolicyStore` (migration 0018 semantics). Conduit keeps none of
+# its own, so the gate is tested against the same effective-policy rules production uses.
