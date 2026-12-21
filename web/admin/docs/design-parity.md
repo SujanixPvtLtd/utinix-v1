@@ -1,7 +1,8 @@
 # Admin console: design parity with the mockup
 
-The reference design is MD sir's static admin mockup (Amplify app `utinix-admin`, branch `main`,
-<https://main.d35r2uagwjy2fe.amplifyapp.com>). Its look is defined by `css/app.css` and
+The reference design is MD sir's static admin mockup (Amplify app `d35r2uagwjy2fe`, served at
+<https://utinix-admin.d35r2uagwjy2fe.amplifyapp.com>). Our console's demo build is served from the
+same app's `utinix-admin-live` branch (<https://utinix-admin-live.d35r2uagwjy2fe.amplifyapp.com>). Its look is defined by `css/app.css` and
 `css/admin.css`; its screens by `js/acore.js` (shell, router) and `js/p1.js` to `js/p11.js`.
 That deployment is the reference only: it is not changed or redeployed from this repo.
 
@@ -24,7 +25,7 @@ and which backend each screen needs. Update it in every PR that changes either.
 |---|---|---|
 | DM Sans from Google Fonts | Noto Sans, self-hosted (`@utinix/design`) | DNR-103: no Google Fonts; Noto covers Hindi and Bengali |
 | Hard-coded person "Arjun Kumar", environment menu, "Sovereign mode" chip | Shown only on mocks | I-2 and issue 54: identity comes from the session; the rest waits for Keystone and Pulse |
-| Panel shortcuts with counts (approvals, alerts, requests) | Not shown | The counts need endpoints that are not P0; added with them |
+| Panel shortcuts with counts (approvals, alerts, requests) | Shown on the Overview panel; counts come from the integrations and monitoring endpoints, so they show on mocks only until those are real | Same flow; the endpoints are not P0 |
 | Every screen works | Only screens on real endpoints show with mocks off | Repo rule "hidden, not mocked" (`src/config/capabilities.ts`) |
 
 ## Visual changes (PR: match the mockup's styles, AD-SH-02)
@@ -85,3 +86,61 @@ features). Status: **live** (on main), **PR n** (open pull request), **todo**.
 
 Every new endpoint goes into `contracts/openapi/admin.yaml` first, checks the console session
 and role in `utinix.api.admin`, and requires the CSRF header on anything but GET.
+
+## Flow parity (2026-12-21, branch `feat/AD-SH-02-mockup-flows`)
+
+Goal: every click in the mockup does the same thing in the console. Each section got a
+hand-owned contract (types in `src/api/types/<section>.ts`, endpoints in
+`src/api/endpoints/<section>.ts`) and a computed mock in `src/mock-server/computed/<section>.ts`
+that keeps state for the session (a full reload resets it). The generated JSON mocks for a
+section were removed once its computed mock replaced them. All of this runs with mocks on only;
+none of it is live until the backend endpoints exist.
+
+| Section | What now works as in the mockup | Commit |
+|---|---|---|
+| Users & access | Departments, groups, permissions, admin roles, templates, document permissions and tester, reviews, delegations, joiners and leavers, requests, service accounts, sign-in conditions, users wizard and person page, vendors, external activity | 2b54313 to c0a6490 |
+| Assistants | Library, assistant tabs, owner changes, tool library | f58d120 |
+| Testing & release | Gates, scorecards, test sets, runs, review queue, playground | aa45f24 |
+| Agents | Registry, policy, runs and kill switch, approvals, audit | 8b18dd0 |
+| Workflows | Step builder, test run, publish, runs, tasks, start forms | 1eefc3c |
+| Knowledge | Collections, six-step wizard, first read, documents, sources, quality, access, settings | 000fa02 |
+| Guardrails | Check editor, decision details, masking tester, custom patterns, topic rails, policy approval, red team, maturity | b469775 |
+| AI gateway | Routes, keys with a one-time secret, live API example, budgets, request log, policies | 08d511c |
+| Models & GPUs | Register with approve and retire, add for review, pool panel, capacity planner, training jobs | d52aa89 |
+| Monitoring & audit | Usage by period, value report, cost, trace by request ID, audit search and records, alerts and rules, feedback, evidence | a5f90a4 |
+| Deployment | Environment, air-gap request, bundle upload and promote, key rotation, provenance, failover drill | 0638503 |
+| Settings | Organisation, editions and support cases, branding preview and banners, retention, legal holds, eDiscovery, erasure, notifications, webhooks | f8981df |
+| Integrations | Connector panel and token renewal, 149-connector catalogue with add, approval queue, channels, portal automation, MCP server review | 56a6943 |
+| Overview | Side-panel shortcuts with counts | f1cb59a |
+
+### Where the console is stricter than the mockup
+
+These follow the invariants in `AGENTS.md`; the mockup does them in one click.
+
+- **I-8 (approver is never the requester):** an assistant policy cannot be approved by the admin
+  who changed it, and an integration approval cannot be approved by the person who asked for it.
+- **I-9 (four-eyes policy changes):** a guardrail check or topic-rail change becomes a pending
+  proposal that waits for sign-off instead of applying at once. Air-gap changes, eDiscovery
+  searches and data erasure also wait for a second approver.
+- **I-6 (no unmask path):** the Personal data page no longer describes an unmask action.
+- **I-10 (secrets):** gateway key secrets come from `crypto.getRandomValues` (128 bits) and are
+  shown once.
+- **I-11 (180-day logs):** audit retention cannot be set below 180 days.
+- **Banned `requests`:** the Python snippet on the gateway's API example uses `httpx`.
+- Webhooks, connectors and MCP servers accept `https://` addresses only.
+
+### Bugs in the mockup that the console does not copy
+
+- **Gateway › Request log:** a later script reuses the name `D.requests` for access requests, so
+  the mockup's log shows the wrong rows. The console uses the request-log data the mockup meant.
+- **Integrations › Channels:** a later script reuses `D.channels` for consumer channels, so the
+  mockup lists Website chat, WhatsApp, the consumer app and IVR with their columns shifted. The
+  console lists the seven staff channels the page was written for.
+
+### Merging with the backend PRs
+
+PRs 202, 248, 250 and 254 put some of these pages on the real API through `src/api/live`. They
+touch the same page files (Collections, Documents, Groups, Request log, Decision log, Audit log,
+Overview, Models, Routing), so merging either way needs a hand merge: keep this branch's flows,
+and switch each page's reads to the live client where its route is in `liveRoutes`.
+
