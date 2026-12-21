@@ -1,6 +1,6 @@
 // Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Users & access endpoints (layer: keystone).
-import type { Stat, BreakdownItem, KeyValue, ListItem } from "./common";
+import type { BreakdownItem, KeyValue, ListItem, ListResponse, Stat } from "./common";
 
 /** Editable settings on Users & access › Users. */
 export interface UsersSettings {
@@ -71,15 +71,190 @@ export interface DelegationsRow {
   status: string;
 }
 
-/** A row of the "Groups" table on Users & access › Groups. */
+/** A directory group: which department it belongs to and which assistants its members can use. */
 export interface GroupsRow {
   id: string;
+  /** Group name as it comes from the directory (or as typed, for a local group). */
   group: string;
+  /** Department the group belongs to; null when it belongs to none and sees every department read-only. */
+  department: string | null;
+  /** Entra ID, Active Directory or Utinix (local). */
   source: string;
-  members: string;
+  members: number;
+  /** Office level the group's members work at. */
   scope: string;
-  assistants: string;
+  /** Names of the assistants rolled out to this group. */
+  assistants: string[];
+  /** Set instead of assistants for groups with a fixed purpose, such as auditors. */
+  note?: string;
+  /** Access template applied to the group. */
   template: string;
+}
+
+/** A person as offered in pickers. */
+export interface PersonChoice {
+  id: string;
+  name: string;
+  department: string;
+  office: string;
+}
+
+/** One assistant as listed for choosing in a group's or department's settings. */
+export interface AssistantChoice {
+  id: string;
+  name: string;
+  department: string;
+  status: string;
+}
+
+/** Users & access › Groups: the groups, plus what the new-group dialog offers. */
+export interface GroupsView extends ListResponse<GroupsRow> {
+  assistants: AssistantChoice[];
+  templates: string[];
+  departments: string[];
+  people: PersonChoice[];
+}
+
+/** Everything the group panel shows and edits. */
+export interface GroupDetail extends GroupsRow {
+  /** True for a group made in Utinix, whose members are managed here. */
+  local: boolean;
+  /** Date a local group's members are removed, if set. */
+  ends: string | null;
+  /** Department name, or "Cross-department". */
+  departmentLabel: string;
+  /** Members known to the console (a sample of a directory group). */
+  people: PersonChoice[];
+  assistantChoices: (AssistantChoice & { on: boolean })[];
+  collections: { name: string; on: boolean; allStaff: boolean; confidential: boolean }[];
+  features: { on: number; total: number; added: string[] };
+  templates: string[];
+  /** For the members editor of a local group: everyone, with whether they are in it. */
+  everyone: (PersonChoice & { member: boolean })[];
+}
+
+/** Body of PATCH /admin/v1/access/groups/{groupId}. Lists replace what is there. */
+export interface GroupUpdate {
+  /** Ids of the assistants the group can use. */
+  assistants?: string[];
+  /** Names of the collections the group can search (all-staff collections are left as they are). */
+  collections?: string[];
+  template?: string;
+}
+
+/** Body of POST /admin/v1/access/groups: a local group, for a team the directory has no group for. */
+export interface GroupCreate {
+  name: string;
+  /** Department, or null for cross-department (sees every department read-only). */
+  department: string | null;
+  template: string;
+  /** ISO date members are removed automatically, or null. */
+  ends: string | null;
+  members: string[];
+  assistants: string[];
+}
+
+/** Body of PUT /admin/v1/access/groups/{groupId}/members (local groups only). */
+export interface GroupMembers {
+  members: string[];
+}
+
+/** One feature or model and who has it: all staff by default, plus groups that add it. */
+export interface PermissionRow {
+  name: string;
+  allStaff: boolean;
+  /** Group name → allowed. A group column only adds to the all-staff default. */
+  groups: Record<string, boolean>;
+}
+
+/** A directory group as a column of the permission matrix. */
+export interface GroupColumn {
+  id: string;
+  name: string;
+  /** Department name, or "Cross-department". */
+  department: string;
+  members: number;
+}
+
+/** Users & access › Feature permissions: features and models by group, arranged by department. */
+export interface FeaturePermissionsView {
+  features: PermissionRow[];
+  models: PermissionRow[];
+  /** In department order. */
+  groups: GroupColumn[];
+  people: PersonChoice[];
+}
+
+/** One tick changed in the matrix. `group` null means the all-staff default. */
+export interface PermissionChange {
+  kind: "feature" | "model";
+  name: string;
+  group: string | null;
+  on: boolean;
+}
+
+/** Body of PATCH /admin/v1/access/feature-permissions. */
+export interface FeaturePermissionsUpdate {
+  changes: PermissionChange[];
+}
+
+/** Something a person can or cannot use, and the groups or rules that give it. */
+export interface AccessGrant {
+  name: string;
+  on: boolean;
+  /** e.g. "All staff (default)", a group name, "Named on the collection". */
+  via: string[];
+}
+
+/** Everything one person can use right now, and why. */
+export interface EffectiveAccess {
+  userId: string;
+  name: string;
+  groups: string[];
+  templates: string[];
+  assistants: { id: string; name: string; via: string[] }[];
+  features: AccessGrant[];
+  models: AccessGrant[];
+  collections: (AccessGrant & { confidential: boolean })[];
+  roles: { role: string; scope: string; expires: string }[];
+}
+
+/** A department: made of directory groups; decides what its members see and whose budget pays. */
+export interface DepartmentRow {
+  id: string;
+  name: string;
+  groups: string[];
+  members: number;
+  admin: string;
+  /** Assistants its members can use: its own and any rolled out to one of its groups. */
+  assistants: string[];
+  connectors: string[];
+  /** Monthly AI budget, formatted. */
+  budget: string;
+}
+
+/** Users & access › Departments. */
+export interface DepartmentsView extends ListResponse<DepartmentRow> {
+  peopleCovered: number;
+  /** Every directory group, for the department editor. */
+  groups: { name: string; members: number; department: string | null }[];
+  /** Groups not in any department: their members can open every department read-only. */
+  unmappedGroups: string[];
+  people: string[];
+}
+
+/** Body of PATCH /admin/v1/access/departments/{departmentId}. */
+export interface DepartmentUpdate {
+  /** Directory groups in the department (replaces the list; a group moves out of its old department). */
+  groups?: string[];
+}
+
+/** Body of POST /admin/v1/access/departments. */
+export interface DepartmentCreate {
+  name: string;
+  /** First directory group; it moves here from any other department. */
+  group: string;
+  admin: string;
 }
 
 /** A row of the "Admin roles" table on Users & access › Admin roles. */
@@ -95,30 +270,6 @@ export interface RolesRow {
   editKnowledge?: string;
   viewDashboards?: string;
   viewAuditLog?: string;
-}
-
-/** A row of the "Feature permissions" table on Users & access › Feature permissions. */
-export interface FeaturesRow {
-  id: string;
-  feature: string;
-  staffDefault: boolean;
-  commercialCo: boolean;
-  hrCo: boolean;
-  oMField: boolean;
-  ccAgents: boolean;
-  platform: boolean;
-}
-
-/** A row of the "Model access" table on Users & access › Feature permissions. */
-export interface ModelAccessRow {
-  id: string;
-  model: string;
-  staffDefault: boolean;
-  commercialCo: boolean;
-  hrCo: boolean;
-  oMField: boolean;
-  ccAgents: boolean;
-  platform: boolean;
 }
 
 /** Everything Users & access › Access templates shows apart from its tables. */

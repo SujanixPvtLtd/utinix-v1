@@ -15,12 +15,22 @@ import type {
   DocumentsRow,
   DocumentsSummary,
   ExternalSummary,
-  FeaturesRow,
   FlaggedRow,
+  DepartmentCreate,
+  DepartmentRow,
+  DepartmentsView,
+  DepartmentUpdate,
+  EffectiveAccess,
+  FeaturePermissionsUpdate,
+  FeaturePermissionsView,
+  GroupCreate,
+  GroupDetail,
+  GroupMembers,
   GroupsRow,
+  GroupsView,
+  GroupUpdate,
   LifecycleRow,
   LifecycleSummary,
-  ModelAccessRow,
   RequestsSummary,
   ReviewsRow,
   RolesRow,
@@ -314,16 +324,113 @@ export const createDelegation = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/access/delegations"],
 });
 
-export const listGroups = defineEndpoint<ListResponse<GroupsRow>>({
+export const listGroups = defineEndpoint<GroupsView>({
   id: "access.listGroups",
   method: "GET",
   path: "/admin/v1/access/groups",
   layer: "keystone",
   kind: "list",
-  summary: 'Rows of the "Groups" table on Users & access › Groups.',
-  response: "ListResponse<GroupsRow>",
-  mock: "access/groups.list.json",
+  summary: "Directory groups with their department, assistants and access template.",
+  response: "GroupsView",
+  usedBy: ["/access/groups", "/access/departments"],
+});
+
+export const getGroup = defineEndpoint<GroupDetail, undefined, { groupId: string }>({
+  id: "access.getGroup",
+  method: "GET",
+  path: "/admin/v1/access/groups/{groupId}",
+  layer: "keystone",
+  kind: "get",
+  summary: "One group: members, the assistants and collections it can use, its features and template.",
+  response: "GroupDetail",
+  pathParams: ["groupId"],
+  usedBy: ["/access/groups", "/access/features", "/access/documents", "/access/templates"],
+});
+
+export const createGroup = defineEndpoint<GroupsRow, GroupCreate>({
+  id: "access.createGroup",
+  method: "POST",
+  path: "/admin/v1/access/groups",
+  layer: "keystone",
+  kind: "action",
+  summary: "Create a local group for a team the directory has no group for. Recorded in the audit log.",
+  response: "GroupsRow",
+  request: "GroupCreate",
   usedBy: ["/access/groups"],
+});
+
+export const setGroupMembers = defineEndpoint<GroupsRow, GroupMembers, { groupId: string }>({
+  id: "access.setGroupMembers",
+  method: "PUT",
+  path: "/admin/v1/access/groups/{groupId}/members",
+  layer: "keystone",
+  kind: "update",
+  summary: "Replace the members of a local group. Directory groups are managed in the directory (409).",
+  response: "GroupsRow",
+  request: "GroupMembers",
+  pathParams: ["groupId"],
+  usedBy: ["/access/groups"],
+});
+
+export const deleteGroup = defineEndpoint<ActionResult, undefined, { groupId: string }>({
+  id: "access.deleteGroup",
+  method: "DELETE",
+  path: "/admin/v1/access/groups/{groupId}",
+  layer: "keystone",
+  kind: "action",
+  summary: "Delete a local group. Members lose what they had only through it. Directory groups cannot be deleted (409).",
+  response: "ActionResult",
+  pathParams: ["groupId"],
+  usedBy: ["/access/groups"],
+});
+
+export const updateGroup = defineEndpoint<GroupsRow, GroupUpdate, { groupId: string }>({
+  id: "access.updateGroup",
+  method: "PATCH",
+  path: "/admin/v1/access/groups/{groupId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change which assistants a group can use, or its access template. Recorded in the audit log.",
+  response: "GroupsRow",
+  request: "GroupUpdate",
+  pathParams: ["groupId"],
+  usedBy: ["/access/groups", "/access/features", "/access/documents"],
+});
+
+export const listDepartments = defineEndpoint<DepartmentsView>({
+  id: "access.listDepartments",
+  method: "GET",
+  path: "/admin/v1/access/departments",
+  layer: "keystone",
+  kind: "list",
+  summary: "Departments, the directory groups they are made of, and what their members see.",
+  response: "DepartmentsView",
+  usedBy: ["/access/departments"],
+});
+
+export const createDepartment = defineEndpoint<DepartmentRow, DepartmentCreate>({
+  id: "access.createDepartment",
+  method: "POST",
+  path: "/admin/v1/access/departments",
+  layer: "keystone",
+  kind: "action",
+  summary: "Create a department from a directory group. Recorded in the audit log.",
+  response: "DepartmentRow",
+  request: "DepartmentCreate",
+  usedBy: ["/access/departments"],
+});
+
+export const updateDepartment = defineEndpoint<DepartmentRow, DepartmentUpdate, { departmentId: string }>({
+  id: "access.updateDepartment",
+  method: "PATCH",
+  path: "/admin/v1/access/departments/{departmentId}",
+  layer: "keystone",
+  kind: "update",
+  summary: "Change the directory groups a department is made of. Recorded in the audit log.",
+  response: "DepartmentRow",
+  request: "DepartmentUpdate",
+  pathParams: ["departmentId"],
+  usedBy: ["/access/departments"],
 });
 
 export const syncNow = defineEndpoint<ActionResult, ActionRequest>({
@@ -362,80 +469,39 @@ export const assignRole = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/access/roles"],
 });
 
-export const listFeatures = defineEndpoint<ListResponse<FeaturesRow>>({
-  id: "access.listFeatures",
+export const getFeaturePermissions = defineEndpoint<FeaturePermissionsView>({
+  id: "access.getFeaturePermissions",
   method: "GET",
-  path: "/admin/v1/access/features",
+  path: "/admin/v1/access/feature-permissions",
   layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Feature permissions" table on Users & access › Feature permissions.',
-  response: "ListResponse<FeaturesRow>",
-  mock: "access/features.list.json",
+  kind: "get",
+  summary: "Which features and models each directory group can use, on top of the all-staff default.",
+  response: "FeaturePermissionsView",
   usedBy: ["/access/features"],
 });
 
-export const updateFeature = defineEndpoint<FeaturesRow, Partial<FeaturesRow>, { id: string }>({
-  id: "access.updateFeature",
+export const updateFeaturePermissions = defineEndpoint<FeaturePermissionsView, FeaturePermissionsUpdate>({
+  id: "access.updateFeaturePermissions",
   method: "PATCH",
-  path: "/admin/v1/access/features/{id}",
+  path: "/admin/v1/access/feature-permissions",
   layer: "keystone",
   kind: "update",
-  summary: 'Change a row of the "Feature permissions" table (the toggles and choices in its cells).',
-  response: "FeaturesRow",
-  request: "Partial<FeaturesRow>",
-  pathParams: ["id"],
-  mock: "access/features.list.json",
+  summary: "Save ticks changed in the feature and model matrix. Recorded in the audit log.",
+  response: "FeaturePermissionsView",
+  request: "FeaturePermissionsUpdate",
   usedBy: ["/access/features"],
 });
 
-export const listModelAccess = defineEndpoint<ListResponse<ModelAccessRow>>({
-  id: "access.listModelAccess",
+export const getEffectiveAccess = defineEndpoint<EffectiveAccess, undefined, { userId: string }>({
+  id: "access.getEffectiveAccess",
   method: "GET",
-  path: "/admin/v1/access/features/model-access",
+  path: "/admin/v1/users/{userId}/effective-access",
   layer: "keystone",
-  kind: "list",
-  summary: 'Rows of the "Model access" table on Users & access › Feature permissions.',
-  response: "ListResponse<ModelAccessRow>",
-  mock: "access/features.model-access.json",
-  usedBy: ["/access/features"],
-});
-
-export const updateModelAcces = defineEndpoint<ModelAccessRow, Partial<ModelAccessRow>, { id: string }>({
-  id: "access.updateModelAcces",
-  method: "PATCH",
-  path: "/admin/v1/access/features/model-access/{id}",
-  layer: "keystone",
-  kind: "update",
-  summary: 'Change a row of the "Model access" table (the toggles and choices in its cells).',
-  response: "ModelAccessRow",
-  request: "Partial<ModelAccessRow>",
-  pathParams: ["id"],
-  mock: "access/features.model-access.json",
-  usedBy: ["/access/features"],
-});
-
-export const previewPersonAccess = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.previewPersonAccess",
-  method: "POST",
-  path: "/admin/v1/access/features/actions/preview-person-access",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Preview a person’s access" on Users & access › Feature permissions.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/features"],
-});
-
-export const save = defineEndpoint<ActionResult, ActionRequest>({
-  id: "access.save",
-  method: "POST",
-  path: "/admin/v1/access/features/actions/save",
-  layer: "keystone",
-  kind: "action",
-  summary: '"Save" on Users & access › Feature permissions.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/access/features"],
+  kind: "get",
+  summary: "Everything a person can use right now (assistants, features, models, collections, roles) and why.",
+  response: "EffectiveAccess",
+  pathParams: ["userId"],
+  usedBy: ["/access/features", "/access/tester", "/user/:id/access"],
 });
 
 export const getTemplatesSummary = defineEndpoint<TemplatesSummary>({

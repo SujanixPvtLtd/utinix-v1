@@ -19,6 +19,7 @@ import { apiFetch, buildPath } from "../api/client";
 import type { EndpointMeta } from "../api/endpoint";
 import type { ActionResult } from "../api/types/common";
 import { StatusChip } from "./data";
+import { Icon } from "./Icon";
 import { useNotify } from "./notify";
 
 type Variant = "primary" | "default" | "danger";
@@ -39,7 +40,7 @@ const muiVariant = (v: Variant) => (v === "primary" ? "contained" : "outlined");
 const muiColor = (v: Variant) => (v === "danger" ? "error" : "primary");
 
 /** Button that POSTs an action endpoint and shows the API's confirmation. */
-export function ActionButton({ ep, params, label, variant = "default", body }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown> }) {
+export function ActionButton({ ep, params, label, variant = "default", body, icon }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown>; icon?: string }) {
   const notify = useNotify();
   const send = useSend<ActionResult>(ep, params);
   return (
@@ -47,6 +48,7 @@ export function ActionButton({ ep, params, label, variant = "default", body }: {
       variant={muiVariant(variant)}
       color={muiColor(variant)}
       loading={send.isPending}
+      startIcon={icon ? <Icon name={icon} fontSize="small" /> : undefined}
       onClick={() => { send.mutate(body ?? {}, { onSuccess: (r) => { notify(r.message); } }); }}
     >
       {label}
@@ -54,8 +56,8 @@ export function ActionButton({ ep, params, label, variant = "default", body }: {
   );
 }
 
-export function NavButton({ to, label, variant = "default" }: { to: string; label: string; variant?: Variant }) {
-  return <Button component={RouterLink} to={to} variant={muiVariant(variant)} color={muiColor(variant)}>{label}</Button>;
+export function NavButton({ to, label, variant = "default", icon }: { to: string; label: string; variant?: Variant; icon?: string }) {
+  return <Button component={RouterLink} to={to} variant={muiVariant(variant)} color={muiColor(variant)} startIcon={icon ? <Icon name={icon} fontSize="small" /> : undefined}>{label}</Button>;
 }
 
 export function NavLink({ to, children }: { to: string; children: ReactNode }) {

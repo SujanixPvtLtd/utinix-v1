@@ -296,6 +296,12 @@ export const navSections: NavSection[] = [
         group: "People",
       },
       {
+        key: "departments",
+        icon: "grid",
+        label: "Departments",
+        group: "Permissions",
+      },
+      {
         key: "groups",
         icon: "layers",
         label: "Groups",

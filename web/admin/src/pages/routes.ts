@@ -137,6 +137,7 @@ export const pageRoutes: PageRoute[] = [
   { path: "/access/create", section: "access", Component: lazy(() => import("./access/AccessCreatePage")) },
   { path: "/access/lifecycle", section: "access", Component: lazy(() => import("./access/AccessLifecyclePage")) },
   { path: "/access/delegations", section: "access", Component: lazy(() => import("./access/AccessDelegationsPage")) },
+  { path: "/access/departments", section: "access", Component: lazy(() => import("./access/AccessDepartmentsPage")) },
   { path: "/access/groups", section: "access", Component: lazy(() => import("./access/AccessGroupsPage")) },
   { path: "/access/roles", section: "access", Component: lazy(() => import("./access/AccessRolesPage")) },
   { path: "/access/features", section: "access", Component: lazy(() => import("./access/AccessFeaturesPage")) },

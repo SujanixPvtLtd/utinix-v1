@@ -79,7 +79,7 @@ export function StatGrid({ stats }: { stats: Stat[] | undefined }) {
           <Card key={k.label}>
             <CardContent sx={{ display: "flex", gap: 1.75, alignItems: "center" }}>
               <Box sx={{ width: 44, height: 44, borderRadius: "50%", bgcolor: bg, color: fg, display: "grid", placeItems: "center", flex: "none" }}>
-                <Icon name={statIcon[k.tone]} />
+                <Icon name={k.icon ?? statIcon[k.tone]} />
               </Box>
               <Box sx={{ minWidth: 0 }}>
                 <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{k.value}</Typography>

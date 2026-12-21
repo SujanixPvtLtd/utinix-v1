@@ -1,9 +1,11 @@
-// Mock Service Worker handlers: one per endpoint in the registry, answered from src/mocks/*.json.
+// Mock Service Worker handlers: one per endpoint in the registry, answered from the shared demo model
+// (./computed, ./model) where one is written, otherwise from src/mocks/*.json.
 // Changes (PATCH) are kept in memory until the page reloads, so toggles stick while you click around.
 import { delay, http, HttpResponse, type HttpHandler } from "msw";
 import type { EndpointMeta } from "../api/endpoint";
 import { endpoints } from "../api/registry";
 import type { ActionResult } from "../api/types/common";
+import { Problem, computed } from "./computed";
 
 const files = import.meta.glob<unknown>("../mocks/**/*.json", { eager: true, import: "default" });
 const store = new Map<string, unknown>();
@@ -38,6 +40,17 @@ function handler(ep: EndpointMeta): HttpHandler {
   return http[method](mswPath(ep.path), async ({ params, request }) => {
     await delay(150);
     const p = params as Record<string, string>;
+
+    const compute = computed[ep.id];
+    if (compute) {
+      const body = ep.method === "GET" ? undefined : await request.json().catch(() => undefined);
+      try {
+        return HttpResponse.json(compute({ params: p, body, query: new URL(request.url).searchParams }) as Json);
+      } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+        return HttpResponse.json({ type: "about:blank", title: e.message, status: e.status, code: e.code, detail: e.message }, { status: e.status });
+      }
+    }
 
     if (ep.kind === "action") {
       const result: ActionResult = { ok: true, message: `${ep.summary.replace(/^"([^"]+)".*$/, "$1")}: done` };
