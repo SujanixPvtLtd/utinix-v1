@@ -123,6 +123,28 @@ def test_admin_access_groups_read_shape() -> None:
     assert list_required == {"items", "total"}
 
 
+def test_admin_gateway_requests_read_shape() -> None:
+    """Gateway request log matches the admin SPA's hand-typed `RequestsRow`."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    assert "/admin/v1/gateway/requests" in spec["paths"]
+    schemas = spec["components"]["schemas"]
+    row_required = set(schemas["RequestsRow"]["required"])
+    assert row_required == {
+        "id",
+        "time",
+        "request",
+        "app",
+        "dept",
+        "routeModel",
+        "tokens",
+        "latency",
+        "status",
+        "cost",
+    }
+    list_required = set(schemas["RequestsList"]["required"])
+    assert list_required == {"items", "total"}
+
+
 def test_admin_documents_read_shape() -> None:
     """Documents view + rows match the admin SPA's hand-typed shapes."""
     spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")

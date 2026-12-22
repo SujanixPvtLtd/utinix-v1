@@ -309,6 +309,47 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/gateway/requests:
+    get:
+      operationId: listGatewayRequests
+      summary: Rows of the Request log table on AI gateway › Request log
+      description: |
+        One row per gateway request, drawn from `gateway.gateway_request`. Values are
+        display strings formatted by the backend (latency, tokens, cost); the client
+        never does unit formatting. Never contains the request body, the prompt, the
+        response or any PII values (I-1): `request` is a short label and `app`/`dept`
+        are already-resolved display names.
+        Row-level filtering (I-5) applies: a row from an app/department the caller
+        cannot see is omitted, never 403.
+        Role: any staff admin role (read-only).
+      tags: [gateway, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CursorAfter"
+      responses:
+        "200":
+          description: The matching request-log rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestsList"
+        "400":
+          description: "The cursor is malformed (`code: cursor_malformed`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "A parameter is out of range (`code: invalid_parameter`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -651,6 +692,70 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DocumentsRow"
+        total:
+          type: integer
+          minimum: 0
+          description: Total rows visible to this caller, before paging.
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; absent when there are no more rows.
+    RequestsRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One row of the Request log table on AI gateway › Request log. Every field is a
+        display string formatted by the backend. Never contains request bodies, prompts
+        or responses (I-1). `app` and `dept` are already-resolved display labels so the
+        client never joins to another table.
+      required: [id, time, request, app, dept, routeModel, tokens, latency, status, cost]
+      properties:
+        id:
+          type: string
+          description: Stable request id from `gateway.gateway_request`.
+          minLength: 1
+          maxLength: 128
+        time:
+          type: string
+          description: Request timestamp as a display string (IST).
+        request:
+          type: string
+          description: |
+            Short label for what was requested (route name or op id), never the body.
+        app:
+          type: string
+          description: Display name of the calling app.
+        dept:
+          type: string
+          description: Display name of the department the caller belongs to.
+        routeModel:
+          type: string
+          description: Model/route the gateway chose (for example `reason @ vLLM`).
+        tokens:
+          type: string
+          description: Token count as a formatted string (prompt + completion).
+        latency:
+          type: string
+          description: End-to-end latency as a formatted string.
+        status:
+          type: string
+          description: |
+            Row-level outcome (for example `ok`, `error`, `rate_limited`). Not the
+            `Tone` vocabulary.
+        cost:
+          type: string
+          description: INR cost as a formatted string.
+    RequestsList:
+      type: object
+      additionalProperties: false
+      description: |
+        Cursor-paged request-log response. `total` counts rows visible to the caller
+        (I-5); `next_cursor` is absent on the last page.
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequestsRow"
         total:
           type: integer
           minimum: 0
