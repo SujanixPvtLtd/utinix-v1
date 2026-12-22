@@ -3,7 +3,7 @@
 Date: 2026-12-22
 Owner: Narasimha (Lens, `@SujanixPvtLtd/lens`)
 Feature: KN-06 / AD-KN-13 (issue #132), plus the Lens parts of #86, #88, #93
-Status: Draft, waiting for owner approval
+Status: Approved by the owner, 2026-12-22. Batch 1 (PRs 1 to 5) is open as #363 to #367.
 Builds on: the Lens ingestion worker design of 2026-12-16 (on branch
 `docs/LN-01-ingestion-notes`, not yet on `main`) and `narasimha/lens_plan/lens_plan_claude.md`
 (extractor and embedder research, Flow E).
@@ -288,8 +288,8 @@ narrower whitelist on purpose, and is not reused.
 
 ## 10. PR sequence
 
-Each PR is a local branch off `origin/main`. Nothing is pushed or opened without the owner's
-go-ahead. PRs 1 to 5 are independent; 6 to 10 build on each other.
+Each PR is a branch off `origin/main`. The owner gave the go-ahead to push and open them on
+2026-12-22. PRs 1 to 5 are independent; 6 to 10 build on each other.
 
 | # | Branch | Scope | Size |
 |---|---|---|---|
