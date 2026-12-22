@@ -620,6 +620,38 @@ async def test_stop_of_an_unknown_or_finished_message_is_not_found() -> None:
             assert response.json()["code"] == "message_not_found"
 
 
+async def test_double_stop_is_idempotent_and_cancels_once() -> None:
+    """A repeated stop (double-click, retry) returns 204 without re-cancelling: Weave's cleanup
+    must not take a second CancelledError mid-unwind (lourdu-raju review, closed #261)."""
+    conv = FakeConversations()
+    chat = await services(LANE, answer(), messages=conv)
+    model = _BlockingModel([LANE, answer()])
+    chat.gateway = FakeGateway(model=model)
+    client, collected, mid, _chat_id, _requester, stream_task = await _running(chat, model)
+    try:
+        run = RUNS[mid]
+        first = await client.post(f"/api/v1/messages/{mid}:stop")
+        assert first.status_code == 204
+        assert run.stopping is True
+        cancel_count_after_first = sum(
+            1 for _ in range(1) if run.task is not None and run.task.cancelling() >= 1
+        )
+        # Fire two more stops before the task finishes unwinding.
+        second = await client.post(f"/api/v1/messages/{mid}:stop")
+        third = await client.post(f"/api/v1/messages/{mid}:stop")
+        assert second.status_code == 204
+        assert third.status_code == 204
+        # cancelling() is a monotonic counter in CPython; a well-behaved stop leaves it at the
+        # value it had right after the first cancel - the extra posts must not bump it.
+        assert run.task is not None
+        assert run.task.cancelling() == cancel_count_after_first  # one request = one cancel
+        await asyncio.wait_for(stream_task, timeout=10)
+        text = "".join(collected)
+        assert text.count("event: message.stopped") == 1  # still exactly one terminal event
+    finally:
+        await client.aclose()
+
+
 def test_the_stop_endpoint_is_in_the_contract() -> None:
     spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
     operation = spec["paths"]["/api/v1/messages/{mid}:stop"]["post"]

@@ -154,6 +154,9 @@ class _Run:
     requester: Requester
     queue: asyncio.Queue[_RunItem] = field(default_factory=_new_queue)
     task: asyncio.Task[None] | None = None
+    # True once a stop has been accepted. A repeat stop (double-click, retry) is a no-op: cancel
+    # fires only once, so Weave's cleanup never takes a second CancelledError mid-unwind.
+    stopping: bool = False
 
 
 RUNS: dict[UUID, _Run] = {}
@@ -382,6 +385,8 @@ async def stop_message(mid: str, request: Request) -> Response:
     run = RUNS.get(message_id)
     if run is None or run.requester != services.requester_for(principal):
         return problem(404, "message_not_found", "No such running message")
-    if run.task is not None:
-        run.task.cancel()
+    if not run.stopping:
+        run.stopping = True
+        if run.task is not None:
+            run.task.cancel()
     return Response(status_code=204)
