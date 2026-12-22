@@ -17,6 +17,7 @@ Owner: Weave (Madhan).
 from __future__ import annotations
 
 import itertools
+import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -31,7 +32,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
-from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason, StoredMessage
+from utinix.vault.ports import (
+    AssistantReply,
+    BufferedEvent,
+    NewCitation,
+    RefusalReason,
+    StoredMessage,
+)
 from utinix.weave import ChatAnswerRequest, PriorTurn, WeaveEvent, run_chat_answer
 from utinix.weave.internal.events import CitationEvent, ErrorEvent, MessageCompleted, TextDelta
 
@@ -152,10 +159,28 @@ def reply_from(
     return AssistantReply("refused", refusal_reason=reason)
 
 
+Buffer = Callable[[WeaveEvent], Awaitable[None]]
+
+
+def _buffered(event: WeaveEvent) -> BufferedEvent:
+    """Pack a WeaveEvent for the server replay buffer (CH-51). The payload is the SSE wire
+    body: `model_dump_json`'s shape, so a replayed frame is byte-identical to the live one."""
+    payload = event.model_dump(mode="json", exclude_none=True)
+    return BufferedEvent(seq=event.seq, event_type=event.type, payload=payload)
+
+
 async def _frames(
-    events: AsyncIterator[WeaveEvent], keep: Keep | None = None
+    events: AsyncIterator[WeaveEvent],
+    keep: Keep | None = None,
+    buffer: Buffer | None = None,
 ) -> AsyncIterator[str]:
     """Stream Weave events as SSE frames.
+
+    When ``buffer`` is given, each event is appended to Vault's replay buffer *before* it
+    reaches the wire (CH-51, #306): a client that drops mid-stream can reconnect with
+    ``Last-Event-ID`` and get what it missed within the 5-minute window. A buffer failure
+    is logged but never aborts the live stream — the live client takes priority over a
+    hypothetical reconnector.
 
     Last line of defence (issue #74): if ``run_chat_answer`` raises after any event has
     been yielded (a typed port error Weave did not know how to catch, or a bug), close
@@ -180,6 +205,14 @@ async def _frames(
                 if keep is not None:  # stored before the client hears the answer is complete
                     await keep(reply_from(event, "".join(text), citations))
                 _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
+            if buffer is not None:
+                try:
+                    await buffer(event)
+                except Exception:  # noqa: BLE001 - buffer failure never kills the live stream
+                    _log.exception(
+                        "api.chat.buffer_append_failed",
+                        extra={"utinix.message_id": str(event.message_id)},
+                    )
             yield sse_frame(event)
     except Exception:
         _log.exception("api.chat.unhandled", extra={"utinix.message_id": str(message_id)})
@@ -245,8 +278,70 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     events = run_chat_answer(
         request=answer, ports=services.ports_for(principal, request_id=message_id)
     )
+    buffer: Buffer | None = None
+    if services.events is not None and services.chats is not None:
+        who = services.requester_for(principal)
+        event_buffer = services.events
+
+        async def _append(event: WeaveEvent) -> None:
+            # LookupError here means the chat vanished after we opened the stream; drop the
+            # buffer silently so the live client still gets its answer (the chat existed when
+            # ``add_user_message`` succeeded earlier in this request).
+            try:
+                await event_buffer.append(who, chat, message_id, _buffered(event))
+            except LookupError:
+                return
+
+        buffer = _append
     return StreamingResponse(
-        _frames(events, keep),
+        _frames(events, keep, buffer),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/api/v1/messages/{mid}:events", operation_id="resumeMessage")
+async def resume_message(mid: str, request: Request) -> Response:  # noqa: PLR0911
+    """Resume an SSE stream dropped mid-answer (CH-51, #134, #306).
+
+    The client sends the last ``seq`` it saw as the ``Last-Event-ID`` header; the server
+    replays buffered events with ``seq > last`` in order, no gaps, within the 5-minute
+    replay window. P0 is replay-only: if the answer is still running when the resume
+    request arrives, the client gets what has been buffered so far and must call again to
+    see more. An unknown id, another user's message, or an expired window all answer 404
+    (I-2 — ownership from the session, not the id in the URL).
+    """
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    if services is None or services.events is None:
+        return problem(503, "chat_unavailable", "Chat is not configured on this server")
+    principal = await authenticate(request)  # Keystone's session, or the dev principal (I-2)
+    if isinstance(principal, JSONResponse):
+        return principal
+    try:
+        message_id = UUID(mid)
+    except ValueError:
+        return problem(404, "message_not_found", "No such message")
+
+    last_header = request.headers.get("Last-Event-ID", "")
+    try:
+        after_seq = int(last_header) if last_header else -1
+    except ValueError:
+        return problem(400, "invalid_request", "Last-Event-ID must be an integer seq")
+    if after_seq < -1:
+        return problem(400, "invalid_request", "Last-Event-ID must be a non-negative seq")
+
+    who = services.requester_for(principal)
+    buffered = await services.events.replay(who, message_id, after_seq)
+    if not buffered:
+        return problem(404, "message_not_found", "No such message, or its events have expired")
+
+    async def _replay_frames() -> AsyncIterator[str]:
+        for event in buffered:
+            data = json.dumps(event.payload, ensure_ascii=False)
+            yield f"id: {event.seq}\nevent: {event.event_type}\ndata: {data}\n\n"
+
+    return StreamingResponse(
+        _replay_frames(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
