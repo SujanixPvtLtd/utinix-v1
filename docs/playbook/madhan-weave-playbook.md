@@ -1,6 +1,6 @@
 # My work, end to end: Madhan
 
-**Utinix v1 · Work playbook · version 2.3 · 21 Dec 2026**
+**Utinix v1 · Work playbook · version 2.4 · 22 Dec 2026**
 
 Role: **Weave** (owner), the answer engine and HTTP/SSE surface: the layer that turns a chat
 message into a verified answer or a typed refusal, one event at a time. Team
@@ -183,6 +183,109 @@ PRs #288 and #289 both touch `backend/src/utinix/weave/internal/fsm.py` on adjac
 lines (`detect_language` vs `fold_char, normalize_for_verify`); whichever lands second
 needs a one-line rebase that keeps both imports. The other two shared files
 (`api/wiring.py`, `tests/unit/test_api_chat.py`) auto-merge cleanly.
+
+## Stage 5E · Admin Weave backend (#229, 92 endpoints) · PLANNED (22 Dec)
+
+The admin console catalogues **92 Weave-owned `/admin/v1/*` endpoints** that no backend
+serves on `main` today (only `/admin/v1/healthz` and the four `/admin/v1/ingestions`
+routes are live). Every agents, assistants and workflows screen in `web/admin/` runs on
+MSW mocks. This is the single biggest unbuilt P0 block.
+
+Scope split from `web/admin/src/api/endpoints/*.ts` and confirmed in [#229](https://github.com/SujanixPvtLtd/utinix-v1/issues/229):
+
+| Child | Area | Endpoints | SPA registry |
+|---|---|---|---|
+| **#230** | agents (overview, registry, runs, approvals, policy, audit, agent-runs, per-agent) | 28 | `web/admin/src/api/endpoints/agents.ts` |
+| **#231** | assistants (summary, settings, staff, owners, per-assistant prompts/knowledge/tools/guardrails/tests/rollout) | 33 | `web/admin/src/api/endpoints/assistants.ts` |
+| **#233** | workflows (overview, all, templates, runs, tasks, forms, per-workflow builder/runs/settings/versions) | 31 | `web/admin/src/api/endpoints/workflows.ts` |
+
+### Phase 0 · Prerequisites (must land before any child starts)
+
+| Prereq | Issue | Owner | Status |
+|---|---|---|---|
+| Admin API contracts foundation (role check, CSRF, problem shape) | **#135** | **no owner** — default proposal: me, since converse-chat admin contracts set the pattern | Unstarted |
+| Vault write primitives (`weave_message_event`, `weave_workflow_step`) | **#306** | Indra | In flight |
+| Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **new issue — to file** | **no owner** — default proposal: Lourdu Raju after #309 merges | Not filed; may need an ADR |
+
+Phase 0 is the gate. Without #135 the three children drift and `admin.yaml` breaks each
+time another lands; without #306 Workflows and Runs have no state table; without the
+four-eyes services every write re-invents I-8 / I-9.
+
+### Phase 1 · One thin vertical slice
+
+Pick **#230 Agents → overview page only**. Smallest coherent user-visible slice and the
+most-viewed admin screen. Four PRs stacked, each ≤ 400 lines:
+
+1. `contracts/openapi/admin.yaml` delta + regenerated TS client.
+2. `AdminAgentsOverview*` port Protocols in `weave/ports.py` + fakes.
+3. FastAPI routes with Keystone role check and I-5 SQL scope.
+4. Admin SPA flips `VITE_USE_MOCKS=0` on the `/agents/overview` route only.
+
+Scope — the first six reads:
+
+```http
+GET /admin/v1/agents/overview/summary
+GET /admin/v1/agents/overview/running-now
+GET /admin/v1/agents/registry
+GET /admin/v1/agents/runs
+GET /admin/v1/agents/approvals
+GET /admin/v1/agents/audit
+```
+
+Phase 1 is go / no-go for Phase 2. If the contract loop + mocks-off flip works cleanly
+for one page, Phase 2 fans out. If it is painful, fix the loop first.
+
+### Phase 2 · Fan out reads (parallel, three owners)
+
+| Child | Reads to ship | Owner (proposed) |
+|---|---|---|
+| **#230 Agents** remainder | ~8 more reads: `policy/summary`, `policy/settings`, `agents/{id}`, `agents/{id}/settings`, `agents/{id}/recent-runs`, `agent-runs/{id}`, `agent-runs/{id}/overview` | Indra |
+| **#231 Assistants** | 16 reads: `summary`, `settings`, list, `staff/summary`, `owners/summary`, `owners/waiting`, per-assistant {prompts, knowledge, tools, guardrails, tests, rollout} | Lourdu Raju, after #309 |
+| **#233 Workflows** | 13 reads: `overview/summary`, `needs-attention`, `all`, `runs`, `tasks`, `tasks/summary`, `forms`, `workflow-runs/{id}`, `{id}`, `{id}/builder`, `{id}/runs`, `{id}/settings`, `{id}/versions` | **no viable owner** — biggest gap; lead to assign or delay to a second batch |
+
+Each child = 6–8 PRs ≤ 400 lines. Three parallel owners → ~3 calendar weeks.
+
+### Phase 3 · Writes (I-8 / I-9 four-eyes)
+
+Only after Phase 2 lands and the Phase 0 four-eyes module exists.
+
+| Child | Writes | Invariants |
+|---|---|---|
+| Agents | `autonomy-policy`, `stop-agents`, `stop-department`, `stop-run`, `pause`, `remind`, `save-policy` | I-8 (actions) + I-9 (policy) |
+| Assistants | `new-assistant`, `save-draft`, `change-owner`, `test-promote`, `roll-back`, `approve`, `decline`, `run-tests-now`, `promote-next-stage` | I-8 (owner, approvals) + I-9 (prompt promotion, rollout) |
+| Workflows | `new-workflow`×3, `use-template`, `test-run`, `publish`, `change`, `transfer`, `restore`, `remind`, `reassign` | I-8 (transfer, reassign) + I-9 (publish, restore). Plus **I-7 (no OT path)** on `test-run` |
+
+~2 calendar weeks with the same three owners; writes are faster once the Phase 0
+module exists — each is one call plus the audit row (I-11).
+
+### Phase 4 · Integration
+
+`#130` (web connect admin to real API end-to-end), flip `VITE_USE_MOCKS=0` on every
+agents/assistants/workflows page, axe serious = 0, keyboard passes, Testcontainers
+integration per invariant class. Owner: Joel (converse-admin lead). ~1 calendar week.
+
+### Rough calendar
+
+| Phase | Working days |
+|---|---|
+| Phase 0 | 5 (overlaps with #135 and #306 in flight) |
+| Phase 1 | 5 |
+| Phase 2 | 15 |
+| Phase 3 | 10 |
+| Phase 4 | 5 |
+| **Total** | **~7 working weeks**, three parallel owners through 2 and 3 |
+
+### Hard asks before anyone starts
+
+1. **Who owns #135?** Without it, no child can start contract-first.
+2. **Who owns Workflows (#233)?** None of Indra / Lourdu Raju / me can take a third
+   30-endpoint area without dropping something else. Either pull an engineer from
+   converse-admin for Workflows, or delay #233 behind #230 and #231.
+3. **Four-eyes ADR.** The three children all need `ActionRequest` and `ChangeRequest`
+   services. Current code has no shared implementation. Needs an ADR before any write
+   endpoint lands (touches I-8, I-9, I-11).
+4. **Feature IDs.** All three children carry `TBD from docs/plans/03-utility-implementation-plan.pdf`
+   (proposed `AD-AG-*`, `AD-AS-*`, `AD-WF-*`); lead to confirm.
 
 ## Scope decision · 21 Dec · PDF / arbitrary-format upload path
 
