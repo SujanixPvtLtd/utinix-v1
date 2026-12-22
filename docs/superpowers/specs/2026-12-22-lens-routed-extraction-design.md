@@ -194,8 +194,10 @@ narrower whitelist on purpose, and is not reused.
   pickle.
 - **Limits per parse:**
   - Wall clock. The child reports the page count as soon as the file is open. The deadline is
-    60 s plus 3 s per page, capped at 900 s. On expiry the parent kills the child and starts a
-    new one.
+    60 s plus 3 s per page, capped at 780 s. On expiry the parent kills the child and starts a
+    new one. The cap plus the 30 s child start-up limit must stay under the 900 s job deadline,
+    with margin, so a slow parse ends as `parse_timeout` (and can fall back) rather than as
+    `job_deadline`; the worker refuses to start if it does not.
   - Memory. On Linux the parent polls the child's resident memory (`/proc/<pid>/status`) and kills
     it above the cap (default 3 GiB). `RLIMIT_AS` is not used, because torch reserves large
     address ranges at start-up.

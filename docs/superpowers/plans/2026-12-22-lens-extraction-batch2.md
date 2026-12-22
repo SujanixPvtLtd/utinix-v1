@@ -42,7 +42,7 @@
   - The worker itself cannot start on Windows (`loop.add_signal_handler`), so the worker wiring is covered by unit tests only.
   - `parsers`-marked tests run on Windows once the extra and the weights are installed. Linux arm64 CI is the authority for them.
 - **Spec values** used verbatim below:
-  - deadline 60 s + 3 s/page, cap 900 s;
+  - deadline 60 s + 3 s/page, cap 780 s (was 900 s; lowered by the final review so it stays under the 900 s job deadline);
   - memory cap 3 GiB (`/proc/<pid>/status` VmRSS, Linux only);
   - payload cap 64 MiB, recycle after 50 parses, pool size 1;
   - OCR thresholds: < 30 text characters with image coverage > 0.5, or > 30 % replacement/control characters;
