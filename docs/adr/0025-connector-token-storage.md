@@ -1,4 +1,4 @@
-# 0023. Connector token storage and revocation
+# 0025. Connector token storage and revocation
 
 - Status: Proposed
 - Date: 2026-12-17
