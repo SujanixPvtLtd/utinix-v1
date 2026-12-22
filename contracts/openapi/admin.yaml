@@ -309,6 +309,90 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit:
+    get:
+      operationId: listMonitoringAudit
+      summary: Rows of the Audit log table on Monitoring & audit › Audit log
+      description: |
+        One row per `utinix_audit` entry visible to the caller. Values are display
+        strings formatted by the backend: `actor` resolves the \`actor_hmac\` via
+        Keystone (I-1 is preserved - no HMAC bytes ever leave the server), `event` is
+        the code's human-readable label, `target` is the already-resolved object name.
+        Retention follows I-11 (180 days IST). Hash-chain verification is a Pulse
+        concern - this endpoint does not expose chain state.
+        Row-level filtering (I-5) applies: rows the caller lacks the role to see are
+        omitted from the list; the audit chain itself is never redacted at storage.
+        Role: admin role with `view_audit_log` permission (not every admin role).
+      tags: [monitoring, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CursorAfter"
+      responses:
+        "200":
+          description: The matching audit rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          description: "The cursor is malformed (`code: cursor_malformed`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "A parameter is out of range (`code: invalid_parameter`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/guardrails/decisions:
+    get:
+      operationId: listGuardrailDecisions
+      summary: Rows of the Decision log table on Guardrails › Decision log
+      description: |
+        One row per `governance.shield_decision` visible to the caller. Values are
+        display strings formatted by the backend. Never contains the request/response
+        text that triggered the decision (I-1); `asked` is a short label of the
+        prompt's category, not the prompt. `reason` is the decision's stable code's
+        human label.
+        Row-level filtering (I-5) applies: rows the caller lacks the role to see are
+        omitted from the list.
+        Role: admin role with `view_audit_log` permission (Shield decisions are part
+        of the governance audit surface).
+      tags: [guardrails, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CursorAfter"
+      responses:
+        "200":
+          description: The matching decision rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DecisionsList"
+        "400":
+          description: "The cursor is malformed (`code: cursor_malformed`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "A parameter is out of range (`code: invalid_parameter`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/gateway/requests:
     get:
       operationId: listGatewayRequests
@@ -780,6 +864,118 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RequestsRow"
+        total:
+          type: integer
+          minimum: 0
+          description: Total rows visible to this caller, before paging.
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; absent when there are no more rows.
+    AuditRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One row of the Audit log table on Monitoring & audit › Audit log. Values are
+        display strings formatted by the backend. `actor` is Keystone's resolved name
+        for the row's \`actor_hmac\` - the HMAC itself never leaves the server (I-1).
+        `event` and `target` are human-readable labels of the row's stable code.
+        The hash-chained row id in `utinix_audit` is not exposed here; chain
+        verification is a Pulse concern.
+      required: [id, time, actor, event, target, ip]
+      properties:
+        id:
+          type: string
+          description: Opaque display id (not the row's chain seq).
+          minLength: 1
+          maxLength: 128
+        time:
+          type: string
+          description: Audit timestamp as a display string (IST, I-11).
+        actor:
+          type: string
+          description: Keystone-resolved display name for the row's `actor_hmac`.
+        event:
+          type: string
+          description: Human-readable label of the audit event code.
+        target:
+          type: string
+          description: Display name of the object the event was on.
+        ip:
+          type: string
+          description: |
+            Source IP of the signed-in session as display text. Backend may truncate
+            (for example to /24) per site policy; this contract does not pin a format.
+    AuditList:
+      type: object
+      additionalProperties: false
+      description: |
+        Cursor-paged audit response. `total` counts rows visible to the caller (I-5);
+        `next_cursor` is absent on the last page. The underlying audit chain is never
+        altered by this endpoint.
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditRow"
+        total:
+          type: integer
+          minimum: 0
+          description: Total rows visible to this caller, before paging.
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; absent when there are no more rows.
+    DecisionsRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One row of the Decision log table on Guardrails › Decision log. Values are
+        display strings formatted by the backend. Never contains request/response
+        text (I-1); `asked` is a short category label, not the prompt.
+      required: [id, time, request, assistant, asked, check, decision, reason]
+      properties:
+        id:
+          type: string
+          description: Stable id of the `governance.shield_decision` row.
+          minLength: 1
+          maxLength: 128
+        time:
+          type: string
+          description: Decision timestamp as a display string (IST).
+        request:
+          type: string
+          description: Short label for the triggering request (route or op id).
+        assistant:
+          type: string
+          description: Display name of the assistant (or empty for direct-API calls).
+        asked:
+          type: string
+          description: |
+            Category label of what the user asked (`retrieval`, `generation`,
+            `tool_call`). Never the prompt itself.
+        check:
+          type: string
+          description: Display name of the Shield check that fired.
+        decision:
+          type: string
+          description: |
+            Outcome label (`allowed`, `masked`, `refused`, `blocked`). Not the `Tone`
+            vocabulary.
+        reason:
+          type: string
+          description: Human-readable label of the decision's stable code.
+    DecisionsList:
+      type: object
+      additionalProperties: false
+      description: |
+        Cursor-paged decision-log response. `total` counts rows visible to the caller
+        (I-5); `next_cursor` is absent on the last page.
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DecisionsRow"
         total:
           type: integer
           minimum: 0

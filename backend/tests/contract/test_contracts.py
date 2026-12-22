@@ -123,6 +123,37 @@ def test_admin_access_groups_read_shape() -> None:
     assert list_required == {"items", "total"}
 
 
+def test_admin_monitoring_audit_read_shape() -> None:
+    """Monitoring audit log matches the admin SPA's hand-typed `AuditRow`."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    assert "/admin/v1/monitoring/audit" in spec["paths"]
+    schemas = spec["components"]["schemas"]
+    row_required = set(schemas["AuditRow"]["required"])
+    assert row_required == {"id", "time", "actor", "event", "target", "ip"}
+    list_required = set(schemas["AuditList"]["required"])
+    assert list_required == {"items", "total"}
+
+
+def test_admin_guardrail_decisions_read_shape() -> None:
+    """Guardrail decisions log matches the admin SPA's hand-typed `DecisionsRow`."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    assert "/admin/v1/guardrails/decisions" in spec["paths"]
+    schemas = spec["components"]["schemas"]
+    row_required = set(schemas["DecisionsRow"]["required"])
+    assert row_required == {
+        "id",
+        "time",
+        "request",
+        "assistant",
+        "asked",
+        "check",
+        "decision",
+        "reason",
+    }
+    list_required = set(schemas["DecisionsList"]["required"])
+    assert list_required == {"items", "total"}
+
+
 def test_admin_gateway_requests_read_shape() -> None:
     """Gateway request log matches the admin SPA's hand-typed `RequestsRow`."""
     spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
