@@ -123,6 +123,38 @@ def test_admin_access_groups_read_shape() -> None:
     assert list_required == {"items", "total"}
 
 
+def test_admin_documents_read_shape() -> None:
+    """Documents view + rows match the admin SPA's hand-typed shapes."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    paths = spec["paths"]
+    assert "/admin/v1/collections/{collectionId}/documents" in paths
+    assert "/admin/v1/collections/{collectionId}/documents/documents" in paths
+    assert "CollectionId" in spec["components"]["parameters"]
+    schemas = spec["components"]["schemas"]
+    assert schemas["DocumentsRow"]["required"] == ["id"]
+    row_props = set(schemas["DocumentsRow"]["properties"])
+    assert row_props == {
+        "id",
+        "document",
+        "documentNote",
+        "documentStatus",
+        "whereCame",
+        "version",
+        "effective",
+        "pages",
+        "readQuality",
+        "readQualityPct",
+        "status",
+    }
+    pct = schemas["DocumentsRow"]["properties"]["readQualityPct"]
+    assert pct["minimum"] == 0
+    assert pct["maximum"] == 100
+    list_required = set(schemas["DocumentsList"]["required"])
+    assert list_required == {"items", "total"}
+    view_props = set(schemas["DocumentsView"]["properties"])
+    assert view_props == {"title", "subtitle", "settings"}
+
+
 def test_gates_only_ratchet_upward() -> None:
     """A later phase may never loosen an earlier phase's gate (plan: no phase regresses a gate)."""
     phases = _load_yaml(EVALS / "gates.yaml")["phases"]

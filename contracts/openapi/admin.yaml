@@ -228,6 +228,87 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/collections/{collectionId}/documents:
+    get:
+      operationId: getCollectionDocumentsView
+      summary: Page-level view data for Collection › documents
+      description: |
+        Everything the Collection › documents page shows apart from the row table (title,
+        subtitle, editable settings). The row table is served by the sibling
+        `/documents/documents` endpoint.
+        Row-level visibility (I-5) is enforced upstream: if the caller cannot see this
+        collection at all, the response is 404 `not_found`, not 403 - so the mere
+        existence of a hidden collection never leaks.
+        Role: any staff admin role (read-only).
+      tags: [knowledge, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/CollectionId"
+      responses:
+        "200":
+          description: The page view
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentsView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "The collection does not exist or the caller cannot see it (`code: not_found`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/collections/{collectionId}/documents/documents:
+    get:
+      operationId: listCollectionDocuments
+      summary: Rows of the documents table on Collection › documents
+      description: |
+        One row per document version visible to the caller. Values are display strings
+        formatted by the backend (versions, effective dates, page counts); the client
+        never does unit/date formatting. `readQualityPct` is a 0-100 integer that drives
+        the display bar; `readQuality` is its label.
+        Row-level filtering (I-5) applies to individual documents too: a row the caller
+        cannot see is omitted from the list. If the caller cannot see the collection,
+        the response is 404 `not_found`.
+        Role: any staff admin role (read-only).
+      tags: [knowledge, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/CollectionId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CursorAfter"
+      responses:
+        "200":
+          description: The matching document versions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentsList"
+        "400":
+          description: "The cursor is malformed (`code: cursor_malformed`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "The collection does not exist or the caller cannot see it (`code: not_found`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "A parameter is out of range (`code: invalid_parameter`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -267,6 +348,15 @@ components:
         type: string
         minLength: 1
         maxLength: 512
+    CollectionId:
+      name: collectionId
+      in: path
+      required: true
+      description: The collection's stable id (UUID or slug).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
   responses:
     Unauthorized:
       description: "The session cookie is missing, expired or invalid (`code: not_authenticated`)."
@@ -465,6 +555,102 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GroupsRow"
+        total:
+          type: integer
+          minimum: 0
+          description: Total rows visible to this caller, before paging.
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; absent when there are no more rows.
+    DocumentsSettings:
+      type: object
+      additionalProperties: false
+      description: Editable settings on the Collection › documents page.
+      properties:
+        indexedNeedsReviewHeld:
+          type: [string, "null"]
+          description: |
+            Current state of the "indexed / needs review / held" switch as a display
+            string. The write endpoint returns the canonical value.
+    DocumentsView:
+      type: object
+      additionalProperties: false
+      description: |
+        Page-level view data for Collection › documents - the frame around the row
+        table. The row table lives at the sibling `.../documents/documents` endpoint.
+      properties:
+        title:
+          type: [string, "null"]
+          description: Collection display title as shown in the page header.
+        subtitle:
+          type: [string, "null"]
+          description: Secondary header line; already formatted for display.
+        settings:
+          anyOf:
+            - $ref: "#/components/schemas/DocumentsSettings"
+            - type: "null"
+    DocumentsRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One row of the documents table on Collection › documents. Most fields are
+        optional because a freshly-queued document may still be missing version,
+        effective dates or read-quality figures until Lens finishes extraction.
+        Values are display strings formatted by the backend; the client never does
+        unit or date formatting. No document text appears here (I-1).
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: Stable document-version id.
+          minLength: 1
+          maxLength: 128
+        document:
+          type: [string, "null"]
+          description: Document display name.
+        documentNote:
+          type: [string, "null"]
+          description: Secondary line under the document name (origin, department).
+        documentStatus:
+          type: [string, "null"]
+          description: Optional badge next to the name (`preview`, `superseded`).
+        whereCame:
+          type: [string, "null"]
+          description: Formatted source string (for example `Entra ID`, `Upload`).
+        version:
+          type: [string, "null"]
+          description: Version label as a display string.
+        effective:
+          type: [string, "null"]
+          description: Effective date range as a formatted string (IST).
+        pages:
+          type: [string, "null"]
+          description: Page count as a formatted string (for example `12 pages`).
+        readQuality:
+          type: [string, "null"]
+          description: Read-quality label (for example `Clean`, `Mixed`, `Low`).
+        readQualityPct:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 100
+          description: |
+            Read-quality percentage driving the display bar, 0-100. The label in
+            `readQuality` is the human-readable form of the same figure.
+        status:
+          type: [string, "null"]
+          description: Row-level document status (not the same vocabulary as `Tone`).
+    DocumentsList:
+      type: object
+      additionalProperties: false
+      description: |
+        Cursor-paged documents response. `total` counts rows visible to the caller
+        (I-5); `next_cursor` is absent on the last page.
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentsRow"
         total:
           type: integer
           minimum: 0
