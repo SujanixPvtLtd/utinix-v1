@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Literal, cast
+from typing import Final, Literal, cast
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -47,11 +47,14 @@ from utinix.vault.ports import (
     OAuthTokens,
     ObjectOwner,
     ObjectUsage,
+    PendingObject,
     PersonalToolPolicy,
     PrivacyClass,
     Requester,
     RetrievalScope,
     RetrievedChunk,
+    ScannerUnavailableError,
+    ScanResult,
     ScanVerdict,
     SessionRecord,
     SignIn,
@@ -328,6 +331,20 @@ class FakeConversations:
         except LookupError:
             return []
 
+    async def find(self, who: Requester, message_id: UUID) -> StoredMessage | None:
+        """Resolve a bare message id to its `StoredMessage`, scoped to the caller's chats.
+
+        Mirrors RLS: a message in another user's chat behaves as missing, so the route can
+        answer 404 without leaking whether the id exists.
+        """
+        for chat in self.chats.values():
+            if chat.owner != who:
+                continue
+            for message in chat.messages:
+                if message.ref.id == message_id:
+                    return message
+        return None
+
     async def rate(
         self,
         who: Requester,
@@ -570,6 +587,16 @@ class FakeObjectStore:
     async def usage(self, created_by: UUID) -> ObjectUsage:
         mine = [data for i, data in self.objects.items() if self.uploader.get(i) == created_by]
         return ObjectUsage(files=len(mine), bytes=sum(len(data) for data in mine))
+
+    async def pending(self, limit: int = 50) -> list[PendingObject]:
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be 1 to 1000")
+        waiting = [i for i, st in self.status.items() if st == "pending" and i in self.objects]
+        return [
+            PendingObject(i, o.kind if isinstance(o := self.identity[i][0], ObjectOwner) else None,
+                          len(self.objects[i]))
+            for i in waiting[:limit]
+        ]  # fmt: skip
 
     async def release(self, object_id: UUID) -> bool:
         self._live(object_id)
@@ -957,3 +984,22 @@ class FakeWorkflowStepLog:
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         return [s for (w, _), (owner, s) in self.steps_by_key.items()
                 if w == workflow_id and owner == who]  # fmt: skip  # insertion order
+
+
+EICAR: Final = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+
+
+@dataclass
+class FakeVirusScanner:
+    """Blocks anything containing the EICAR test string; `up=False` is a scanner outage."""
+
+    up: bool = True
+    seen: int = 0
+
+    async def scan(self, data: bytes) -> ScanResult:
+        if not self.up:
+            raise ScannerUnavailableError("virus scanner unavailable")
+        self.seen += 1
+        if EICAR in data:
+            return ScanResult(clean=False, engine="fake:1", reason="malware")
+        return ScanResult(clean=True, engine="fake:1")
