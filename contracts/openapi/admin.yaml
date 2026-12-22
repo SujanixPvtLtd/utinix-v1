@@ -188,6 +188,46 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/access/groups:
+    get:
+      operationId: listAccessGroups
+      summary: Rows of the Groups table on Users & access › Groups
+      description: |
+        Identity-provider (Entra/Keycloak/LDAP) groups mapped into the utility's access
+        model. Row-level filtering (I-5) applies: a caller without the role to see a
+        group does not see it in the list - never 403.
+        Values here are display strings formatted by the backend (member counts and
+        assistant lists are already formatted). Never contains individual member names,
+        emails or identifier values (I-1).
+        Role: any staff admin role (read-only).
+      tags: [access, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CursorAfter"
+      responses:
+        "200":
+          description: The matching groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupsList"
+        "400":
+          description: "The cursor is malformed (`code: cursor_malformed`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "A parameter is out of range (`code: invalid_parameter`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -365,6 +405,66 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CollectionsRow"
+        total:
+          type: integer
+          minimum: 0
+          description: Total rows visible to this caller, before paging.
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; absent when there are no more rows.
+    GroupsRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One row of the Groups table on Users & access › Groups. Values are display
+        strings formatted by the backend; the client never does unit formatting.
+        `source` names the identity provider the group came from (`Entra ID`, `Keycloak`,
+        `LDAP`, `Internal`); the token carries no member identities.
+      required: [id, group, source, members, scope, assistants, template]
+      properties:
+        id:
+          type: string
+          description: Stable group id - the IdP's group id when applicable.
+          minLength: 1
+          maxLength: 128
+        group:
+          type: string
+          description: Display name of the group.
+          minLength: 1
+          maxLength: 255
+        source:
+          type: string
+          description: Identity provider the group was synced from.
+          minLength: 1
+          maxLength: 64
+        members:
+          type: string
+          description: Member count as a formatted string (for example `86`).
+        scope:
+          type: string
+          description: |
+            Scope label (for example `Corporate office`, `Division`, `Site`). Not the
+            same vocabulary as collection audience labels.
+        assistants:
+          type: string
+          description: |
+            Comma-joined list of the assistants this group can reach, truncated by the
+            backend when long. Display only.
+        template:
+          type: string
+          description: Permission template applied to the group.
+    GroupsList:
+      type: object
+      additionalProperties: false
+      description: |
+        Cursor-paged Groups response. `total` counts rows visible to the caller
+        (I-5); `next_cursor` is absent on the last page.
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupsRow"
         total:
           type: integer
           minimum: 0

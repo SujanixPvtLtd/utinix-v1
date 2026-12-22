@@ -104,6 +104,25 @@ def test_admin_collections_read_shapes() -> None:
     assert tone_values == {"ok", "warn", "err", "pri", "sec", "mut"}
 
 
+def test_admin_access_groups_read_shape() -> None:
+    """ACL groups list matches the admin SPA's hand-typed `GroupsRow`."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    assert "/admin/v1/access/groups" in spec["paths"]
+    schemas = spec["components"]["schemas"]
+    row_required = set(schemas["GroupsRow"]["required"])
+    assert row_required == {
+        "id",
+        "group",
+        "source",
+        "members",
+        "scope",
+        "assistants",
+        "template",
+    }
+    list_required = set(schemas["GroupsList"]["required"])
+    assert list_required == {"items", "total"}
+
+
 def test_gates_only_ratchet_upward() -> None:
     """A later phase may never loosen an earlier phase's gate (plan: no phase regresses a gate)."""
     phases = _load_yaml(EVALS / "gates.yaml")["phases"]
