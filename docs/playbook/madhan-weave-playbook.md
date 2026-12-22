@@ -1,6 +1,6 @@
 # My work, end to end: Madhan
 
-**Utinix v1 · Work playbook · version 2.4 · 22 Dec 2026**
+**Utinix v1 · Work playbook · version 2.4.1 · 22 Dec 2026**
 
 Role: **Weave** (owner), the answer engine and HTTP/SSE surface: the layer that turns a chat
 message into a verified answer or a typed refusal, one event at a time. Team
@@ -201,15 +201,29 @@ Scope split from `web/admin/src/api/endpoints/*.ts` and confirmed in [#229](http
 
 ### Phase 0 · Prerequisites (must land before any child starts)
 
-| Prereq | Issue | Owner | Status |
+| Prereq | Issue | Owner | Status (22 Dec) |
 |---|---|---|---|
-| Admin API contracts foundation (role check, CSRF, problem shape) | **#135** | **no owner** — default proposal: me, since converse-chat admin contracts set the pattern | Unstarted |
+| Admin API contracts foundation — reads only | **#135** | me | **Read-only arc complete.** Five stacked PRs, all gates green, awaiting review: [#351](https://github.com/SujanixPvtLtd/utinix-v1/pull/351) conventions + Collections, [#352](https://github.com/SujanixPvtLtd/utinix-v1/pull/352) ACL groups, [#353](https://github.com/SujanixPvtLtd/utinix-v1/pull/353) documents, [#354](https://github.com/SujanixPvtLtd/utinix-v1/pull/354) gateway request log, [#355](https://github.com/SujanixPvtLtd/utinix-v1/pull/355) audit + decision logs. |
+| Admin API contracts — writes | **#135** (same issue, later steps) | me, after #326 | **Blocked on #326.** Per-resource write endpoints (`actions/*`, PATCH) are each one stacked PR after the four-eyes service lands. |
 | Vault write primitives (`weave_message_event`, `weave_workflow_step`) | **#306** | Indra | In flight |
-| Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **new issue — to file** | **no owner** — default proposal: Lourdu Raju after #309 merges | Not filed; may need an ADR |
+| Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **#326** | **no owner** — default proposal: Lourdu Raju after #309 merges | Filed 22 Dec; needs an ADR. |
 
-Phase 0 is the gate. Without #135 the three children drift and `admin.yaml` breaks each
-time another lands; without #306 Workflows and Runs have no state table; without the
-four-eyes services every write re-invents I-8 / I-9.
+Phase 0 is the gate. The read half of #135 is now unblocked by this PR's five stacked
+contracts — a child can start drafting its reads against the same conventions
+(`Limit`, `CursorAfter`, `RequestId`, `CollectionId` parameters; `Unauthorized`,
+`Forbidden` responses; the shared `Problem.code` vocabulary; `Tone`/`Stat` schemas;
+the `{ items, total, next_cursor? }` envelope). The write half still waits on
+issues #326 and #306.
+
+#### What the read contracts give the children
+
+| Convention | Lives in | Used by every child's reads |
+|---|---|---|
+| Role gate | `Unauthorized` / `Forbidden` responses | `/admin/v1/agents/*`, `/assistants/*`, `/workflows/*` all gate the same way |
+| Row-level filtering (I-5) | Documented on each list endpoint; hidden parents return **404 not_found**, not 403 | Agent-run detail reads, assistant drill-downs, workflow version lists all follow this |
+| Cursor pagination | `Limit` + `CursorAfter` parameters, `next_cursor` in every list envelope | All ~56 list endpoints across the three children |
+| Problem vocabulary | `Problem.code` enum with 9 shared codes | Error paths reuse these, never invent new codes without a contracts PR |
+| Display-only strings | Documented pattern (no raw bytes, no PII values, backend formats) | Same for agent-run figures, assistant usage, workflow task counts |
 
 ### Phase 1 · One thin vertical slice
 
