@@ -12,7 +12,7 @@ Builds on: the Lens ingestion worker design of 2026-12-16 (on branch
 
 | Decision | Choice |
 |---|---|
-| Relation to Madhan's #295/#296 (pypdf, DOCX) | Docling first; his extractors are the fallback |
+| Relation to Madhan's #295/#296 (pypdf, DOCX) | Docling first for PDF and PPTX; his extractors are the fallback. **Amended 2026-12-22:** DOCX reads with python-docx (built on #296) first and Docling second, because Docling drops Word's automatic numbering (3.2.1, (a)), and those numbers are the clause citations #132 needs |
 | Where Docling runs | B: a sandboxed parser process pool inside the worker |
 | Scope this round | Lens bugs first, then Docling with a page quality check. OCR, Tika, archives and the embedding test come next, flagged |
 | Synthetic data | Documents only. Source-database rows are never embedded |
