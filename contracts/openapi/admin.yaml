@@ -7,7 +7,10 @@ info:
     client in web/shared is generated from it. Conventions (plan section 4.8):
     cursor pagination, Idempotency-Key on mutating calls, ETag/If-Match on updates,
     errors as application/problem+json with a stable `code`. Identity comes from the
-    session cookie only; no request carries a user id.
+    session cookie only; no request carries a user id (I-2, I-3). Mutating calls carry a
+    double-submit CSRF token; role checks on each endpoint are tagged below. Permissions
+    are enforced in the retrieval SQL, never by the model (I-5). Audit retention follows
+    I-11 (180 days IST).
 servers:
   - url: /
 paths:
@@ -128,6 +131,63 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/knowledge/collections/summary:
+    get:
+      operationId: getKnowledgeCollectionsSummary
+      summary: Headline figures for Knowledge › Collections
+      description: |
+        Stats only - no row-level data, no document text, no identifier values (I-1).
+        Role: any staff admin role (read-only).
+      tags: [knowledge, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: The summary figures
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionsSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /admin/v1/knowledge/collections:
+    get:
+      operationId: listKnowledgeCollections
+      summary: Rows of the Collections table on Knowledge › Collections
+      description: |
+        Owner-visible fields only. The caller's permissions are enforced in retrieval SQL
+        (I-5): a collection whose audience excludes the caller does not appear.
+        Role: any staff admin role (read-only).
+      tags: [knowledge, read]
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/CursorAfter"
+      responses:
+        "200":
+          description: The matching collections
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionsList"
+        "400":
+          description: "The cursor is malformed (`code: cursor_malformed`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "A parameter is out of range (`code: invalid_parameter`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -135,6 +195,54 @@ components:
       in: cookie
       name: __Host-utinix_session
       description: HttpOnly, Secure, SameSite=Strict BFF session cookie (invariant I-3)
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: |
+        Correlation id echoed back on the response and in Pulse spans. Clients may set it
+        or let the server generate one. Never contains user text (I-1).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: How many rows to return. Default 50, maximum 200.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    CursorAfter:
+      name: cursor_after
+      in: query
+      required: false
+      description: |
+        Opaque cursor returned by the previous page's `next_cursor`. Omit for the first page.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+  responses:
+    Unauthorized:
+      description: "The session cookie is missing, expired or invalid (`code: not_authenticated`)."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: |
+        The caller is signed in but lacks the role for this endpoint
+        (`code: not_permitted`). Row-level filtering (I-5) never raises 403: rows the caller
+        cannot see are omitted from the list.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
   schemas:
     Health:
       type: object
@@ -148,14 +256,122 @@ components:
           type: string
     Problem:
       type: object
-      description: RFC 9457 problem details with a stable machine-readable code
+      description: |
+        RFC 9457 problem details with a stable machine-readable `code`. `code` is the
+        single-source-of-truth field - `title` and `detail` may be translated. Codes
+        marked (shared) appear across admin endpoints; endpoint-specific ones live next
+        to the endpoint that emits them.
       required: [type, title, status, code]
       properties:
         type: { type: string }
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
-        code: { type: string }
+        code:
+          type: string
+          description: |
+            Stable code vocabulary. Add new values with a contracts PR, never a backend-only
+            change. Shared codes:
+            - `not_authenticated` (401) session is missing/expired/invalid
+            - `not_permitted` (403) caller lacks the role
+            - `not_found` (404) target does not exist, or caller is not permitted to see it
+            - `precondition_failed` (412) `If-Match` ETag did not match
+            - `conflict` (409) idempotency or concurrent-write collision
+            - `invalid_parameter` (422) a query or body field is out of range
+            - `cursor_malformed` (400) opaque cursor is unusable
+            - `rate_limited` (429) too many requests
+            - `internal_error` (500) unexpected failure; see `request_id`
+            Endpoint-specific codes documented on the endpoint that emits them
+            (for example `idempotency_key_required` on POST /admin/v1/ingestions).
+        request_id:
+          type: string
+          description: Correlation id (same as the `X-Request-Id` response header).
+    Tone:
+      type: string
+      description: Status colour the figure should carry, matching the admin design tokens.
+      enum: [ok, warn, err, pri, sec, mut]
+    Stat:
+      type: object
+      additionalProperties: false
+      description: One headline figure on an admin page.
+      required: [label, value, tone]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        tone: { $ref: "#/components/schemas/Tone" }
+        note: { type: [string, "null"] }
+    CollectionsSummary:
+      type: object
+      additionalProperties: false
+      description: |
+        Everything Knowledge › Collections shows apart from its tables. Row-level fields
+        never appear here: the list endpoint owns those.
+      required: [stats]
+      properties:
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+    CollectionsRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One row of the Collections table. Fields are display strings formatted by the
+        backend; the client never does unit/date formatting.
+      required: [id, collection, department, owner, docs, source, refresh, status, to]
+      properties:
+        id:
+          type: string
+          description: Stable collection id (UUID or slug).
+          minLength: 1
+          maxLength: 128
+        collection:
+          type: string
+          description: Display name of the collection.
+          minLength: 1
+          maxLength: 255
+        collectionStatus:
+          type: [string, "null"]
+          description: Optional badge next to the name (for example `preview`).
+        department: { type: string, minLength: 1, maxLength: 255 }
+        owner: { type: string, minLength: 1, maxLength: 255 }
+        docs:
+          type: string
+          description: Document count as a formatted string (for example `12 docs`).
+        source: { type: string, minLength: 1, maxLength: 255 }
+        refresh:
+          type: string
+          description: |
+            Refresh cadence as a formatted string (for example `Nightly`, `Manual`).
+        status:
+          type: string
+          description: |
+            Row-level status label (for example `Healthy`, `Stale`, `Needs review`). Not
+            the same vocabulary as the `Tone` enum.
+        to:
+          type: string
+          description: Deep-link target the row navigates to on click.
+          minLength: 1
+          maxLength: 255
+    CollectionsList:
+      type: object
+      additionalProperties: false
+      description: |
+        Cursor-paged response. `total` counts rows matching the caller's permissions, so
+        it is already filtered by I-5. `next_cursor` is absent on the last page.
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionsRow"
+        total:
+          type: integer
+          minimum: 0
+          description: Total rows visible to this caller, before paging.
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque cursor for the next page; absent when there are no more rows.
     IngestionRequest:
       type: object
       additionalProperties: false

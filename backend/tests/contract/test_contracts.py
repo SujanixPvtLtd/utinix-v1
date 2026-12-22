@@ -55,6 +55,55 @@ async def test_health_matches_contract(name: str, path: str) -> None:
     assert set(body) == {"status", "version"}
 
 
+def test_admin_shared_conventions_present() -> None:
+    """The shared admin conventions `/admin/v1` endpoints build on - params, responses, codes."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    params = spec["components"]["parameters"]
+    responses = spec["components"]["responses"]
+    assert set(params) >= {"RequestId", "Limit", "CursorAfter"}
+    assert set(responses) >= {"Unauthorized", "Forbidden"}
+    problem_code = spec["components"]["schemas"]["Problem"]["properties"]["code"]
+    shared_codes = {
+        "not_authenticated",
+        "not_permitted",
+        "not_found",
+        "precondition_failed",
+        "conflict",
+        "invalid_parameter",
+        "cursor_malformed",
+        "rate_limited",
+        "internal_error",
+    }
+    for code in shared_codes:
+        assert code in problem_code["description"], f"shared code {code} absent from Problem.code"
+
+
+def test_admin_collections_read_shapes() -> None:
+    """Collections list + summary match the admin SPA's hand-typed shapes."""
+    spec = _load_yaml(CONTRACTS / "openapi" / "admin.yaml")
+    paths = spec["paths"]
+    assert "/admin/v1/knowledge/collections" in paths
+    assert "/admin/v1/knowledge/collections/summary" in paths
+    schemas = spec["components"]["schemas"]
+    assert schemas["CollectionsSummary"]["required"] == ["stats"]
+    row_required = set(schemas["CollectionsRow"]["required"])
+    assert row_required == {
+        "id",
+        "collection",
+        "department",
+        "owner",
+        "docs",
+        "source",
+        "refresh",
+        "status",
+        "to",
+    }
+    list_required = set(schemas["CollectionsList"]["required"])
+    assert list_required == {"items", "total"}
+    tone_values = set(schemas["Tone"]["enum"])
+    assert tone_values == {"ok", "warn", "err", "pri", "sec", "mut"}
+
+
 def test_gates_only_ratchet_upward() -> None:
     """A later phase may never loosen an earlier phase's gate (plan: no phase regresses a gate)."""
     phases = _load_yaml(EVALS / "gates.yaml")["phases"]
