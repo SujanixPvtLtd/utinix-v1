@@ -426,6 +426,36 @@ _ANSWER_PROMPT = (
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
     "reason. Reply with JSON only."
 )
+# ADR 0026: the ``blocks`` answer schema. The model writes typed blocks instead of one string;
+# Weave joins them for verify and Shield, then sends each block for the chat to render.
+_BLOCKS_LINES = (
+    "- blocks: the answer as a few blocks, written in the language named below. Every "
+    "sentence, list item and table row that states a fact ends with the [n] of its quote, "
+    "for example 'Casual leave is 12 days a year [2].' Start with a paragraph of one or two "
+    "sentences that answers "
+    "directly. Use a list for several items or cases (ordered=true for steps in order); a "
+    "table with head and rows when two or more cases share the same attributes (short cells; "
+    "the last cell of every row ends with that row's [n], like '12 days a year [2]'); a "
+    "callout with tone=warn for a condition or exception the reader "
+    "must not miss; a heading only to split a long answer. Put the key figure or term in "
+    "**bold**, sparingly. No other markup: no '#', no links, no HTML, no '*' bullets;\n"
+    "- followups: up to 3 short questions the user may ask next that these sources answer, "
+    "with no [n] and no facts;\n"
+)
+_ANSWER_PROMPT_BLOCKS = _ANSWER_PROMPT.replace(
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n",
+    _BLOCKS_LINES,
+)
+AnswerFormat = Literal["string", "blocks"]
+ANSWER_FORMAT_ENV: Final = "UTINIX_WEAVE_ANSWER_SCHEMA"
+
+
+def answer_format_from_env(env: Mapping[str, str]) -> AnswerFormat:
+    """The server-side switch of ADR 0026: ``blocks`` turns structured answers on; anything
+    else (unset included) keeps the plain-string answer, so a bad value never breaks chat."""
+    return "blocks" if env.get(ANSWER_FORMAT_ENV, "").strip().lower() == "blocks" else "string"
+
+
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
@@ -466,7 +496,66 @@ def _hint_message(hint: str | None) -> str | None:
     return None
 
 
-def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
+_CELL = {"type": "string", "maxLength": 300}
+_TEXT = {"type": "string", "minLength": 1, "maxLength": 1200}
+_BLOCK_SCHEMAS: Final = [
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "text"],
+        "properties": {"type": {"const": "paragraph"}, "text": _TEXT},
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "ordered", "items"],
+        "properties": {
+            "type": {"const": "list"},
+            "ordered": {"type": "boolean"},
+            "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT},
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "head", "rows"],
+        "properties": {
+            "type": {"const": "table"},
+            "head": {"type": "array", "minItems": 1, "maxItems": 8, "items": _CELL},
+            "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 30,
+                "items": {"type": "array", "minItems": 1, "maxItems": 8, "items": _CELL},
+            },
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "tone", "text"],
+        "properties": {
+            "type": {"const": "callout"},
+            "tone": {"enum": ["info", "warn", "success"]},
+            "text": _TEXT,
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "text", "level"],
+        "properties": {
+            "type": {"const": "heading"},
+            "text": {"type": "string", "minLength": 1, "maxLength": 200},
+            "level": {"enum": [2, 3]},
+        },
+    },
+]
+
+
+def _answer_schema(
+    labels: Sequence[str], language: str, answer_format: AnswerFormat = "string"
+) -> OutputSchema:
     quote = {
         "type": "object",
         "additionalProperties": False,
@@ -476,25 +565,53 @@ def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
             "text": {"type": "string", "minLength": 1, "maxLength": QUOTE_MAX},
         },
     }
-    answered = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["kind", "quotes", "answer", "refs", "language"],
-        "properties": {
-            "kind": {"const": "answered"},
-            "quotes": {"type": "array", "minItems": 1, "maxItems": 4, "items": quote},
-            "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
-            "refs": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 4,
-                "items": {"type": "integer", "minimum": 1, "maximum": 4},
-            },
-            # #76: pin to the question's language so a mismatching reply is invalid JSON and
-            # the FSM regenerates. The body-language check sits in the FSM after parse.
-            "language": {"const": language},
-        },
+    refs = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 4,
+        "items": {"type": "integer", "minimum": 1, "maximum": 4},
     }
+    quotes = {"type": "array", "minItems": 1, "maxItems": 4, "items": quote}
+    # #76: pin to the question's language so a mismatching reply is invalid JSON and the FSM
+    # regenerates. The body-language check sits in the FSM after parse.
+    pinned = {"const": language}
+    answered: dict[str, object]
+    if answer_format == "blocks":
+        answered = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "quotes", "blocks", "refs", "followups", "language"],
+            "properties": {
+                "kind": {"const": "answered"},
+                "quotes": quotes,
+                "blocks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {"anyOf": _BLOCK_SCHEMAS},
+                },
+                "refs": refs,
+                "followups": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 120},
+                },
+                "language": pinned,
+            },
+        }
+    else:
+        answered = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "quotes", "answer", "refs", "language"],
+            "properties": {
+                "kind": {"const": "answered"},
+                "quotes": quotes,
+                "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
+                "refs": refs,
+                "language": pinned,
+            },
+        }
     refused = {
         "type": "object",
         "additionalProperties": False,
@@ -661,6 +778,7 @@ class GatewayGenerator:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
 
@@ -692,12 +810,14 @@ class GatewayGenerator:
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
+        prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
         messages = [
-            Message("system", f"{_ANSWER_PROMPT}\n\n{language_line}\n\nSources:\n\n{sources}"),
+            Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
             Message("user", question),
         ]
-        return self._tokens(messages, _answer_schema(list(self._labels), self._language))
+        schema = _answer_schema(list(self._labels), self._language, self.answer_format)
+        return self._tokens(messages, schema)
 
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
@@ -863,6 +983,7 @@ class ChatServices:
     # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
+    answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -914,7 +1035,9 @@ class ChatServices:
                 org_id=principal.org_id,
                 clock=self.clock,
             ),
-            generator=GatewayGenerator(self.gateway, caller, usage=usage),
+            generator=GatewayGenerator(
+                self.gateway, caller, usage=usage, answer_format=self.answer_format
+            ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,

@@ -32,6 +32,7 @@ from collections.abc import AsyncIterator, Sequence
 from pydantic import ValidationError
 
 from utinix.weave.api import (
+    AnswerBlock,
     Answered,
     ChatAnswerRequest,
     Citation,
@@ -39,9 +40,12 @@ from utinix.weave.api import (
     GateVerdict,
     Lane,
     LaneDecision,
+    ListBlock,
     RefusalType,
     Refused,
+    TableBlock,
     WeavePorts,
+    blocks_text,
 )
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
@@ -194,6 +198,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     continue
 
                 verdict = output.verdict
+                if isinstance(verdict, Answered) and verdict.blocks and not verdict.answer:
+                    # ADR 0026: every check below reads one body, so the blocks are joined
+                    # in reading order and held to I-4 exactly like a string answer.
+                    verdict = verdict.model_copy(update={"answer": blocks_text(verdict.blocks)})
 
                 if isinstance(verdict, Refused):
                     refusal = RefusalType(verdict.refusal_type)
@@ -213,13 +221,13 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     regenerate_hint = "language_body_mismatch"
                     continue
 
-                resolved = _citations_from(verdict)
+                resolved = _citations_from(verdict, evidence)
                 if resolved is None:
                     # A body marker with no quote behind it, or duplicate refs: a failed
                     # verify, never a footnote without a source (I-4).
                     regenerate_hint = "refs_quotes_mismatch"
                     continue
-                citations, answer_text = resolved
+                citations, answer_text, remap = resolved
 
                 verify_result = await ports.verifier.verify(citations, evidence)
                 if not verify_result.ok:
@@ -263,8 +271,28 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
 
                 # Shield's text when it changed the answer (masked numbers, a notice: REDACT).
                 shown = response_gate.text if response_gate.text is not None else answer_text
+                # Blocks go out only when Shield changed nothing beyond masking, which each
+                # block field gets on its own below; a notice or redaction ships as plain text.
+                rich = verdict.blocks is not None and (
+                    response_gate.text is None
+                    or response_gate.text == _shown_quote(ports, answer_text)
+                )
+                if rich:
+                    # The steps trace under the answer (#488 step 3): what Weave did, as the
+                    # two tool calls the chat's "Worked" disclosure lists. Labels carry counts
+                    # only, never content (I-1).
+                    for call_id, tool, label in (
+                        ("search", "search_documents", f"Searched {len(evidence)} passages"),
+                        ("verify", "verify_quotes", f"Checked {len(citations)} quotes"),
+                    ):
+                        yield emitter.tool_started(call_id=call_id, tool=tool, label=label)
+                        yield emitter.tool_finished(call_id=call_id, status="ok")
                 if shown:
-                    yield emitter.text_delta(shown)
+                    # The store keeps this text for a reopened chat, so it carries no marks.
+                    yield emitter.text_delta(shown.replace("**", "") if rich else shown)
+                if rich and verdict.blocks is not None:
+                    for block in _shown_blocks(verdict.blocks, remap, citations, ports):
+                        yield emitter.block(block)
                 for citation, chunk in cited:
                     if chunk is None:  # narrowed above; keeps the type checker honest
                         continue
@@ -277,6 +305,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         quote=_shown_quote(ports, original_span(chunk.text, citation.quote)),
                         chunk_id=chunk.chunk_id,
                     )
+                followups = _shown_followups(verdict.followups, ports) if rich else []
+                if followups:
+                    yield emitter.block({"type": "followups", "items": followups})
                 await ports.audit.record_answered(
                     chat_id=request.chat_id,
                     message_id=request.message_id,
@@ -443,11 +474,14 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
 _MARKER_RE = re.compile(r"\[(\d+)\]")
 
 
-def _citations_from(verdict: Answered) -> tuple[tuple[Citation, ...], str] | None:
+def _citations_from(
+    verdict: Answered, evidence: Sequence[EvidenceChunk] = ()
+) -> tuple[tuple[Citation, ...], str, dict[int, int]] | None:
     """Build Citations and the answer with its ``[n]`` markers renumbered to ``1..n``.
 
-    Returns ``(citations, answer)`` or ``None`` when the verdict would ship a footnote with no
-    source behind it (#78, I-4); the FSM treats ``None`` as a failed verify and regenerates.
+    Returns ``(citations, answer, remap)`` or ``None`` when the verdict would ship a footnote
+    with no source behind it (#78, I-4); the FSM treats ``None`` as a failed verify and
+    regenerates. ``remap`` maps the model's numbers to the new ones, for the blocks.
 
     ``refs[i]`` is the citation number of ``quotes[i]`` (the prompt says so). The rules:
 
@@ -462,21 +496,97 @@ def _citations_from(verdict: Answered) -> tuple[tuple[Citation, ...], str] | Non
 
     The model also numbers refs by source label (``[2], [3]``) rather than ``1..n``, so the
     paired refs are renumbered to ``1..n`` in quote order and the body's markers rewritten.
+    It sometimes does the same with a marker alone: refs ``[1..4]`` but ``[6]`` in the body,
+    meaning source S6. A marker that is not a ref but names a source (``evidence[n-1]``) that
+    one of the quotes was taken from cites that quote; on Spark A this refused EX-02 in blocks
+    mode. Any other marker without a quote still returns ``None``.
     """
     refs, quotes = verdict.refs, verdict.quotes
     if len(set(refs)) != len(refs):
         return None
     paired = refs[: len(quotes)]
-    markers_in_text = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
-    if not markers_in_text.issubset(set(paired)):
-        return None
     remap = {old: new for new, old in enumerate(paired, start=1)}
-    answer = _MARKER_RE.sub(lambda m: f"[{remap[int(m.group(1))]}]", verdict.answer)
+    for marker in {int(m) for m in _MARKER_RE.findall(verdict.answer)} - set(paired):
+        if not 1 <= marker <= len(evidence):
+            return None
+        source = evidence[marker - 1].chunk_id
+        from_source = [i for i, quote in enumerate(quotes, start=1) if quote.chunk_id == source]
+        if not from_source:
+            return None
+        remap[marker] = from_source[0]
     citations = tuple(
         Citation(ref=new, chunk_id=quote.chunk_id, quote=quote.text)
         for new, quote in enumerate(quotes, start=1)
     )
-    return citations, answer
+    return citations, _renumbered(verdict.answer, remap), remap
+
+
+def _renumbered(text: str, remap: dict[int, int]) -> str:
+    """``text`` with each ``[n]`` rewritten to its new number; every marker is in ``remap``
+    because ``_citations_from`` checked the whole body, which holds every block's text."""
+    return _MARKER_RE.sub(lambda m: f"[{remap[int(m.group(1))]}]", text)
+
+
+def _shown_blocks(
+    blocks: Sequence[AnswerBlock],
+    remap: dict[int, int],
+    citations: Sequence[Citation],
+    ports: WeavePorts,
+) -> list[dict[str, object]]:
+    """The blocks as they go on the wire (ADR 0026 section 4).
+
+    Markers are renumbered and written as the block contract's ``[cite ref=N]`` token, and
+    every text field is masked on its own (I-6), so masking never runs across a field
+    boundary. A table row the model left uncited gets the ``[n]`` of the verified quote that
+    holds all its numbers (``_cited_row``).
+    """
+
+    def wire_text(text: str) -> str:
+        return _MARKER_RE.sub(r"[cite ref=\1]", _shown_quote(ports, text))
+
+    def shown(text: str) -> str:
+        return wire_text(_renumbered(text, remap))
+
+    out: list[dict[str, object]] = []
+    for block in blocks:
+        wire = block.model_dump()
+        if isinstance(block, ListBlock):
+            wire["items"] = [shown(item) for item in block.items]
+        elif isinstance(block, TableBlock):
+            wire["head"] = [shown(cell) for cell in block.head]
+            rows = [
+                _cited_row([_renumbered(c, remap) for c in row], citations) for row in block.rows
+            ]
+            wire["rows"] = [[wire_text(cell) for cell in row] for row in rows]
+        else:
+            wire["text"] = shown(block.text)
+        out.append(wire)
+    return out
+
+
+_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _cited_row(row: list[str], citations: Sequence[Citation]) -> list[str]:
+    """``row`` with a ``[n]`` on its last cell when it has none and exactly one kind of proof
+    exists: a verified quote that contains every number in the row. Never a guess: a row with
+    no numbers, or numbers no quote holds, stays as the model wrote it."""
+    if any(_MARKER_RE.search(cell) for cell in row):
+        return row
+    numbers = _NUMBER_RE.findall(" ".join(row))
+    if not numbers:
+        return row
+    for citation in citations:
+        held = set(_NUMBER_RE.findall(citation.quote))
+        if all(number in held for number in numbers):
+            return [*row[:-1], f"{row[-1]} [{citation.ref}]"]
+    return row
+
+
+def _shown_followups(followups: Sequence[str], ports: WeavePorts) -> list[str]:
+    """Follow-up chips are prompts, not facts: no ``[n]`` and no marks, masked like answers."""
+    plain = (_MARKER_RE.sub("", f).replace("**", "").strip() for f in followups)
+    return [_shown_quote(ports, chip) for chip in plain if chip]
 
 
 def original_span(chunk_text: str, quote: str) -> str:
