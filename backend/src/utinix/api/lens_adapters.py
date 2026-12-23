@@ -7,6 +7,11 @@ and Cortex objects are built in `utinix_server` (the module walls keep drivers o
 Two processes use this module. The API creates and reads jobs (`build_api_deps`): it never
 ingests, so its other ports refuse. The Lens worker (`build_worker_deps`) claims and runs them.
 
+Failures are typed for Lens (#86, Lens part closed). A model outage (unavailable, timeout,
+overloaded) becomes a `ConnectionError`, so the pipeline retries it and does not quarantine a
+good document. A missing object is terminal, not an outage: the queue row points at an object
+that is gone, and waiting will not bring it back (design 7.1).
+
 P0 gaps, on purpose:
 - Masking is Shield's document view (`ShieldMask`): identifiers masked, names kept.
 - The audit record goes to the log, as ids and counts only, until the audit database is wired.
@@ -25,11 +30,14 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
+from functools import wraps
 from pathlib import Path
-from typing import Final
+from types import CoroutineType
+from typing import Any, Final
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from utinix.cortex.errors import ModelOverloaded, ModelTimeout, ModelUnavailable
 from utinix.cortex.ports import EmbedderPort
 from utinix.lens.api import (
     MAX_ATTEMPTS,
@@ -39,15 +47,18 @@ from utinix.lens.api import (
     FailureReason,
     FailureRecord,
     IngestionDeps,
+    IngestionError,
     IngestionJob,
     JobState,
     StoredChunk,
+    WorkerMustStop,
     default_registry,
     document_family,
 )
 from utinix.shield import api as shield
 from utinix.vault.ports import (
     ChunkRepository,
+    DatabaseConfigError,
     IngestionJobRow,
     IngestionQueue,
     KnowledgeIntake,
@@ -57,6 +68,23 @@ from utinix.vault.ports import (
 )
 
 _log = logging.getLogger("utinix.api.lens")
+
+
+def _stops_worker[**P, R](
+    call: Callable[P, CoroutineType[Any, Any, R]],
+) -> Callable[P, CoroutineType[Any, Any, R]]:
+    """Vault's `DatabaseConfigError` becomes Lens's `WorkerMustStop`: a refused login is the
+    worker's configuration, never the document's fault, so no document is quarantined (#442)."""
+
+    @wraps(call)
+    async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return await call(*args, **kwargs)
+        except DatabaseConfigError as error:
+            raise WorkerMustStop(error.kind) from error
+
+    return guarded
+
 
 IST: Final = ZoneInfo("Asia/Kolkata")
 
@@ -213,6 +241,7 @@ class VaultJobStore:
         row = await self._queue.find_by_key(idempotency_key)
         return None if row is None else to_job(row)
 
+    @_stops_worker
     async def claim_pending(self) -> IngestionJob | None:
         row = await self._queue.claim(self._worker)
         if row is None:
@@ -238,6 +267,7 @@ class VaultJobStore:
             # A heartbeat that failed only risks a reap; the outcome is still reported below.
             _log.warning("lens.job.heartbeat_failed", extra={"error.type": type(error).__name__})
 
+    @_stops_worker
     async def update(self, job: IngestionJob) -> None:
         await self._stop_beat(job.job_id)
         job_id = UUID(job.job_id)
@@ -315,6 +345,7 @@ class VaultChunkStore:
             return self._clock()
         return datetime.combine(effective_from, time.min, tzinfo=IST)
 
+    @_stops_worker
     async def write(
         self,
         *,
@@ -347,6 +378,7 @@ class VaultChunkStore:
         if self._on_published is not None:
             self._on_published(version, document_id, title)
 
+    @_stops_worker
     async def has_content(
         self, *, collection_id: str, doc_family_id: str, content_sha256: str
     ) -> bool:
@@ -360,7 +392,11 @@ class CortexDocumentEmbedder:
     embedder: EmbedderPort
 
     async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:
-        vectors = await self.embedder.embed(list(texts), kind="document")
+        try:
+            vectors = await self.embedder.embed(list(texts), kind="document")
+        except (ModelUnavailable, ModelTimeout, ModelOverloaded) as error:
+            # An outage is retried by the pipeline; the message never carries document text (I-1).
+            raise ConnectionError("embedding model unavailable") from error
         return tuple(Embedding(dense=tuple(v), sparse={}) for v in vectors)
 
 
@@ -378,12 +414,25 @@ class ShieldMask:
 
 @dataclass(frozen=True, slots=True)
 class VaultObjects:
-    """`ObjectStorePort` over Vault's object store. An unknown ref is a bad document."""
+    """`ObjectStorePort` over Vault's object store.
+
+    Faults are typed so the pipeline can tell a bad object from an outage: missing, blocked by
+    the scanner (a `PermissionError`, which is an `OSError`: caught first so it never retries)
+    and checksum mismatch are terminal `CORRUPT`. A `ConnectionError` passes through to retry.
+    """
 
     store: ObjectStore
 
+    @_stops_worker
     async def fetch(self, object_ref: str) -> bytes:
-        return await self.store.get(UUID(object_ref))
+        try:
+            return await self.store.get(UUID(object_ref))
+        except PermissionError as error:
+            raise IngestionError(FailureReason.CORRUPT, "object_blocked") from error
+        except LookupError as error:
+            raise IngestionError(FailureReason.CORRUPT, "object_missing") from error
+        except ValueError as error:
+            raise IngestionError(FailureReason.CORRUPT, "object_checksum") from error
 
 
 class LoggedAudit:

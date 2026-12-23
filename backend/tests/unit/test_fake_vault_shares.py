@@ -161,7 +161,11 @@ async def test_two_creates_produce_distinct_tokens(
     b = await shares.create(alice, chat_id)
     assert a != b
     # Both resolve to the same chat while both are live.
-    assert (await shares.resolve(a)).chat_id == chat_id
-    assert (await shares.resolve(b)).chat_id == chat_id
+    view_a = await shares.resolve(a)
+    view_b = await shares.resolve(b)
+    assert view_a is not None
+    assert view_b is not None
+    assert view_a.chat_id == chat_id
+    assert view_b.chat_id == chat_id
     # Revoke clears both.
     assert await shares.revoke(alice, chat_id) == 2

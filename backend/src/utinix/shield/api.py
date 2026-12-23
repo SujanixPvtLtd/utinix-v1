@@ -6,7 +6,7 @@ Owner: Shield + Proof (Kartick).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
@@ -74,6 +74,7 @@ from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.tool_rails import ToolPermissionRail
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.internal.topic_seeds import TOPIC_RAIL_SEEDS, seed_topic_rails
+from utinix.shield.internal.upload_scan import scan_upload
 from utinix.shield.ports import (
     ClaimVerifier,
     Clock,
@@ -82,7 +83,9 @@ from utinix.shield.ports import (
     EntityDetector,
     IdentifierKind,
     InputRequest,
+    LanguageGuess,
     LanguageIdentifier,
+    MalwareScanner,
     MaskReport,
     OutputRequest,
     PassageScan,
@@ -94,6 +97,8 @@ from utinix.shield.ports import (
     ToolCall,
     ToolOutputRequest,
     TopicJudge,
+    UploadBlockReason,
+    UploadVerdict,
     Verdict,
 )
 
@@ -171,6 +176,114 @@ def try_masking(text: str, draft: CustomPatternSet | None = None) -> MaskPreview
     return MaskPreview(preview.text, preview.counts, tuple(errors))
 
 
+type LanguageCodeLookup = Callable[[str], Awaitable[str | LanguageGuess]]
+
+_LANGUAGE_CODES: Mapping[str, str] = MappingProxyType(
+    {
+        "as": "as",
+        "asm": "as",
+        "assamese": "as",
+        "bn": "bn",
+        "ben": "bn",
+        "bengali": "bn",
+        "bangla": "bn",
+        "brx": "brx",
+        "bodo": "brx",
+        "doi": "doi",
+        "dogri": "doi",
+        "gu": "gu",
+        "guj": "gu",
+        "gujarati": "gu",
+        "hi": "hi",
+        "hin": "hi",
+        "hindi": "hi",
+        "hinglish": "hi-Latn",
+        "roman-hindi": "hi-Latn",
+        "kn": "kn",
+        "kan": "kn",
+        "kannada": "kn",
+        "ks": "ks",
+        "kas": "ks",
+        "kashmiri": "ks",
+        "kok": "kok",
+        "konkani": "kok",
+        "mai": "mai",
+        "maithili": "mai",
+        "ml": "ml",
+        "mal": "ml",
+        "malayalam": "ml",
+        "mni": "mni",
+        "manipuri": "mni",
+        "meitei": "mni",
+        "mr": "mr",
+        "mar": "mr",
+        "marathi": "mr",
+        "ne": "ne",
+        "nep": "ne",
+        "nepali": "ne",
+        "or": "or",
+        "ori": "or",
+        "odia": "or",
+        "oriya": "or",
+        "pa": "pa",
+        "pan": "pa",
+        "punjabi": "pa",
+        "sa": "sa",
+        "san": "sa",
+        "sanskrit": "sa",
+        "sat": "sat",
+        "santali": "sat",
+        "sd": "sd",
+        "snd": "sd",
+        "sindhi": "sd",
+        "ta": "ta",
+        "tam": "ta",
+        "tamil": "ta",
+        "te": "te",
+        "tel": "te",
+        "telugu": "te",
+        "ur": "ur",
+        "urd": "ur",
+        "urdu": "ur",
+        "en": "en",
+        "eng": "en",
+        "english": "en",
+        "und": "und",
+        "unknown": "und",
+    }
+)
+_LATN_SUFFIXES = frozenset({"latn", "latin", "roman", "romanised", "romanized"})
+
+
+def normalise_language_code(code: str) -> str:
+    """Normalise a language identifier code to BCP 47, keeping Romanized script explicit."""
+    value = code.strip().lower().replace("_", "-").replace(" ", "-")
+    if value in _LANGUAGE_CODES:
+        return _LANGUAGE_CODES[value]
+    base, _, suffix = value.partition("-")
+    canonical = _LANGUAGE_CODES.get(base, "und")
+    if canonical.endswith("-Latn"):
+        return canonical
+    if suffix in _LATN_SUFFIXES:
+        return "und" if canonical == "und" else f"{canonical}-Latn"
+    return canonical
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageIdentifierAdapter:
+    """Adapts an injected language-code function to Shield's LanguageIdentifier port."""
+
+    lookup: LanguageCodeLookup
+    confidence: float = 1.0
+    source: str = "indiclid"
+
+    async def identify(self, text: str) -> LanguageGuess:
+        guess = await self.lookup(text)
+        if isinstance(guess, LanguageGuess):
+            return replace(guess, code=normalise_language_code(guess.code))
+        return LanguageGuess(normalise_language_code(guess), self.confidence, self.source)
+
+
 @dataclass(frozen=True, slots=True)
 class ShieldPorts:
     """What Shield needs from other layers. A rail whose model port is missing is not run."""
@@ -208,6 +321,11 @@ class Shield:
     def _view(self, audience: Audience, *, permitted: bool = False) -> PiiView:
         ports = self._ports
         return PiiView(audience, ports.pii_policy, permitted, ports.internal_domains)
+
+    def mask_answer(self, text: str, *, permitted: bool = False) -> MaskedText:
+        """Text shown to the user (an answer's quote, say), masked by the answers policy, as
+        ``check_output`` masks the answer itself."""
+        return mask_text(text, self._view("answer", permitted=permitted)).text
 
     async def mask_message(self, text: str) -> MaskReport:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
@@ -344,6 +462,8 @@ __all__ = [
     "DecisionSummary",
     "DetectorInfo",
     "FileTarget",
+    "LanguageIdentifierAdapter",
+    "MalwareScanner",
     "MaskPreview",
     "PiiAction",
     "PiiRule",
@@ -353,6 +473,8 @@ __all__ = [
     "ShieldPorts",
     "TargetReport",
     "Tier0Masker",
+    "UploadBlockReason",
+    "UploadVerdict",
     "check_of",
     "explain",
     "india_pii_pack",
@@ -362,7 +484,9 @@ __all__ = [
     "mask_for_logs",
     "mask_with_report",
     "maturity_level",
+    "normalise_language_code",
     "scan_for_identifiers",
+    "scan_upload",
     "seed_topic_rails",
     "summarise",
     "to_log_row",

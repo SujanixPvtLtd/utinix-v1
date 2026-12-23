@@ -8,6 +8,9 @@ any particular format is parsed.
 from __future__ import annotations
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
+from utinix.lens.internal.extractors.docx import DocxExtractor
+from utinix.lens.internal.extractors.jsondoc import JsonExtractor
+from utinix.lens.internal.extractors.pdf import PdfExtractor
 from utinix.lens.internal.extractors.tabular import TabularExtractor
 from utinix.lens.internal.extractors.text import TextExtractor
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
@@ -40,6 +43,7 @@ from utinix.lens.ports import (
     MaskPort,
     ObjectStorePort,
     StoredChunk,
+    WorkerMustStop,
 )
 
 
@@ -50,7 +54,15 @@ def default_registry() -> ExtractorRegistry:
     registration order. Docling, OCR, email, archives and the catch-all join this list as
     they land, which is the whole point of routing by type.
     """
-    return ExtractorRegistry((TextExtractor(), TabularExtractor()))
+    return ExtractorRegistry(
+        (
+            PdfExtractor(),
+            DocxExtractor(),
+            JsonExtractor(),
+            TextExtractor(),
+            TabularExtractor(),
+        )
+    )
 
 
 __all__ = [
@@ -79,6 +91,7 @@ __all__ = [
     "ParsedDocument",
     "Span",
     "StoredChunk",
+    "WorkerMustStop",
     "chunk_document",
     "default_registry",
     "document_family",
