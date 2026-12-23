@@ -6,7 +6,8 @@ Pins the behaviours the audit-sink + HMAC-key-stability fix brings:
   across restarts;
 - ``UTINIX_AUDIT_DATABASE_URL`` wires a real ``AuditRepository`` into ``ChatServices.audit``;
 - dev identity may skip audit with a warning, but non-dev refuses to start without it;
-- a missing / malformed HMAC key file is refused outside dev.
+- a missing / malformed HMAC key file is refused outside dev;
+- Conduit's token limits come from Policy (``gateway.limits``), not fixed dev values (#177).
 
 The vault factories are patched to object stubs — the fix is start-up logic, not Postgres
 behaviour, and the Postgres adapters have their own integration tests.
@@ -23,6 +24,8 @@ from uuid import UUID
 
 import pytest
 
+from utinix.policy.api import GATEWAY_LIMITS, GATEWAY_LIMITS_KEYS, PolicyValueMissing
+from utinix.vault.fakes import FakePolicyValueReader
 from utinix.vault.ports import AuditEvent
 from utinix_server import main as server_main
 from utinix_server.main import (
@@ -232,3 +235,36 @@ def test_chat_services_returns_none_without_database_url(tmp_path: Path) -> None
     """An operator that forgot to set the DB URL keeps the old 503 behaviour, not a crash."""
     env: dict[str, Any] = {"UTINIX_HMAC_KEY_FILE": str(_hmac_file(tmp_path))}
     assert chat_services_from_env(env) is None
+
+
+# ---- Conduit limits come from Policy, never fixed values (#177, #138) ---
+
+
+async def test_gateway_reads_limits_from_policy_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_vault(monkeypatch)
+    store = FakePolicyValueReader()
+    built_for: list[UUID] = []
+
+    def fake_reader(_engine: object, org: UUID) -> FakePolicyValueReader:
+        built_for.append(org)
+        return store
+
+    gateway_kwargs: dict[str, Any] = {}
+
+    def fake_gateway(*_a: object, **kw: Any) -> object:
+        gateway_kwargs.update(kw)
+        return object()
+
+    monkeypatch.setattr(server_main.vault, "create_policy_value_reader", fake_reader)
+    monkeypatch.setattr(server_main, "Gateway", fake_gateway)
+    chat_services_from_env(_dev_env(hmac_file=_hmac_file(tmp_path), audit_url=None))
+
+    assert built_for == [UUID("00000000-0000-0000-0000-000000000001")]
+    policy = gateway_kwargs["policy"]
+    with pytest.raises(PolicyValueMissing):  # nothing applied yet: Conduit denies, no defaults
+        await policy.get(GATEWAY_LIMITS, "department:unassigned")
+    limits = dict.fromkeys(GATEWAY_LIMITS_KEYS, 1_000)
+    store.values[GATEWAY_LIMITS, "department:unassigned"] = limits
+    assert await policy.get(GATEWAY_LIMITS, "department:unassigned") == limits
