@@ -89,3 +89,22 @@ def test_verify_accepts_each_whitelisted_kind() -> None:
     assert verify(_minimal_docx(), DOCX_MIME) is True
     assert verify(b"plain text\n", TXT_MIME) is True
     assert verify(b'{"ok": true}', JSON_MIME) is True
+
+
+# #458: a multi-byte UTF-8 character straddling the 1 MiB peek window must not be read as
+# "undecodable text". Odia and Devanagari characters are three bytes each, so the product's
+# main languages hit this often — every one of the three byte offsets within a three-byte
+# character is a potential failure, so we check all three.
+def test_text_over_the_peek_window_is_recognised_when_a_character_straddles_the_cut() -> None:
+    odia = "\u0b15"  # ODIA LETTER KA; UTF-8: e0 ad 95 (3 bytes)
+    assert len(odia.encode("utf-8")) == 3
+    for pre in (1024 * 1024 - 2, 1024 * 1024 - 1, 1024 * 1024):
+        payload = (b"a" * pre) + odia.encode("utf-8") + (b"b" * 16)
+        assert sniff(payload) == TXT_MIME, f"failed at pre-cut offset {pre}"
+
+
+# #458: 0x7F-0x9F (DEL and C1 controls) are not TAB/LF/CR and must not be reported as text,
+# even though they decode as valid UTF-8.
+def test_a_c1_control_byte_makes_the_sniff_refuse_text() -> None:
+    for c1 in (0x7F, 0x80, 0x85, 0x9F):
+        assert sniff(bytes([ord("a"), c1, ord("b")])) is None, f"C1 {c1:#x} leaked through"

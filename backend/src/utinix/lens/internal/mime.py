@@ -12,6 +12,7 @@ reach an extractor via a plausible extension.
 
 from __future__ import annotations
 
+import codecs
 import json
 import zipfile
 from io import BytesIO
@@ -60,7 +61,7 @@ def _try_decode_utf8(payload: bytes) -> str | None:
 def _is_text_safe(text: str) -> bool:
     """Reject stray C0/C1 controls (NUL, bell, etc.); allow TAB/LF/CR."""
     return all(
-        ord(ch) in _TEXT_CONTROL_WHITELIST or ord(ch) >= 0x20
+        ord(ch) in _TEXT_CONTROL_WHITELIST
         for ch in text
         if ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F  # C0 and C1 ranges
     )
@@ -91,9 +92,13 @@ def _looks_like_text(payload: bytes) -> bool:
     """
     if not payload:
         return False
-    head = payload[:_TEXT_PEEK_BYTES]
-    text = _try_decode_utf8(head)
-    return text is not None and _is_text_safe(text)
+    head = payload[:_TEXT_PEEK_BYTES].removeprefix(b"\xef\xbb\xbf")
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+    try:
+        text = decoder.decode(head, final=len(payload) <= _TEXT_PEEK_BYTES)
+    except UnicodeDecodeError:
+        return False
+    return _is_text_safe(text)
 
 
 def sniff(payload: bytes) -> str | None:
