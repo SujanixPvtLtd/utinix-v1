@@ -4,6 +4,9 @@ Status: Proposed
 Date: 2026-12-23
 Owner: Weave (Madhan); Converse chat: Ajith
 Issue: [#488](https://github.com/SujanixPvtLtd/utinix-v1/issues/488)
+Plan overridden: **03 §7.1** (the grounded-answer schema stays `answer: string`
+for P0). This ADR replaces that string with a bounded `blocks[]` discriminated
+union; acceptance needs the leads' sign-off, not the author's.
 Invariants touched: **I-4** (verify every quote before text reaches the wire),
 **I-6** (mask PII at every text field), **MR-37** (never render model-supplied HTML).
 
@@ -49,20 +52,26 @@ both Proposed. A lead should pick one to renumber; this ADR skips to 0026.
 | `table` | `table.schema.json` | Row / column data with a Copy and a CSV button |
 | `code` | `code.schema.json` | Verbatim snippet, monospace, no highlight at P0 |
 | `callout` | `callout.schema.json` | A boxed one-line fact (not a notice) |
-| `source-chips` | `source-chips.schema.json` | The citation strip under an answer |
+| `source-chips` | `source-chips.schema.json` | Rendered from `citation` events, **not emitted** as a block by Weave |
 | `notice` | `notice.schema.json` | Shield's `guard` / `info` / `error`; the FSM already emits this |
 | `status-line` | `status-line.schema.json` | One terse state line: "Answered · 2 quotes" |
-| `action` | `action.schema.json` | I-8 approval prompts (grey-box in P0, wire in Phase 3) |
-| `followups` | `followups.schema.json` | Up to 3 chips at the end of an answer |
+| `followups` | `followups.schema.json` | Up to 3 chip prompts at the end of an answer |
 
+`action` is **not** in the P0 block set. The schema exists on disk for the
+I-8 approval path, but the block ships only when `ActionRequest` (CH-23,
+tracked as #229) lands — never as a grey-boxed, non-functional control.
 `README.md`'s outdated one-liner is fixed in this PR. Nothing in the schemas
 themselves changes.
 
 ### 2. Inline emphasis in text fields: only `**bold**` and `` `code` ``
 
-- `paragraph.text`, `list.items[].text`, `table.cells[].text`,
-  `callout.text`, `heading.text` and `followups.items[].text` may contain
-  `**…**` (bold) and `` `…` `` (inline code).
+- `paragraph.text`, `list.items[].text`, `heading.text`, `callout.text`,
+  `table.head[]`, `table.rows[][]` and `table.foot[]` may contain `**…**`
+  (bold) and `` `…` `` (inline code).
+- `followups.items[]` is a plain prompt string — **no inline marks, no `[N]`
+  citation refs, no facts that need verification**. A chip is a prompt the
+  user would click to send; verified content belongs in the preceding
+  blocks, not the follow-up strip.
 - No other markdown: no headings inside paragraphs (`#`), no links
   (`[]()`), no images, no raw HTML, no `<script>`, no `>` blockquotes, no
   horizontal rules.
@@ -75,33 +84,55 @@ themselves changes.
   grammar. Characters `*` and `` ` `` are allowed; the parser handles
   escapes (`\*`, `` \` ``).
 
-### 3. Capability flag: `VITE_RICH_ANSWERS`
+### 3. Rollout: a server-side switch in Weave, with a client-side mirror
 
-- Add `richAnswers = import.meta.env.VITE_RICH_ANSWERS === "1"` to
-  `web/chat/src/config.ts`.
-- When **off** (the default, until we roll forward): the SPA renders
-  `text.delta` as today and ignores every `block` event whose
-  `block_type` is not `notice`. `notice` keeps working for Shield's
+A client-only flag is not enough — the SPA cannot ask Weave for blocks it
+does not yet constrain the model to produce, and a shipped SPA cannot force
+an older Weave to emit them. The authoritative switch lives on the server;
+the client flag only decides what the SPA will render when blocks arrive.
+
+- **Server-side switch (authoritative).** `weave.config.answer_schema:
+  Literal["string", "blocks"]` (default `"string"`) is read at FSM start.
+  `"string"`: `_answer_schema` stays `answer: string`, FSM emits
+  `text.delta` and `citation` as today; **no `block` event is emitted
+  beyond `notice`**.
+  `"blocks"`: `_answer_schema` is the discriminated union from this ADR,
+  FSM emits `block` events in reading order (and still emits a
+  concatenated `text.delta` for one release as the fallback).
+- The switch is wired per Weave process at P0, lifted to a per-tenant
+  governance value after the Proof goldens pass on the structured path.
+- **Client-side mirror: `VITE_RICH_ANSWERS`.** Default `"0"`. When `"0"`,
+  the SPA renders `text.delta` as today and ignores every `block` event
+  whose `block_type` is not `notice`. `notice` keeps working for Shield's
   helpline (`#419` fix in `#478`) so distress replies are unaffected.
-- When **on**: the SPA renders `block` events through `BlockRenderer`
-  and treats `text.delta` as the one-release fallback (step 2 of #488).
-- The flag is set alongside `VITE_REAL_CHAT` in the environment file; no
-  code path reads it unless it is explicitly `"1"`.
-- Flag is removed in the release after Proof goldens pass on the
-  structured path (owner: me, deadline: one release after merge of the
-  FSM change).
+  When `"1"`, the SPA renders `block` events through `BlockRenderer` and
+  treats `text.delta` as the one-release fallback.
+- Both flags are removed in the release after the goldens are green
+  (owner: me, deadline: one release after merge of the FSM change).
 
-### 4. I-4 and I-6 move per-field, not per-string
+### 4. I-4 per-field; Shield splits: `check_response` joined, `mask_answer` per-field
 
-- `QuoteVerifier` scans **every text field in every block**: paragraph
-  text, heading text, list items, table cells, callout text and the
-  followups chips. A `[N]` reference in any of them must point to a
-  verified quote. A block that makes an uncited claim refuses the whole
-  answer with `invalid_citation`, same as today.
-- `Shield.check_response` and `Shield.mask_answer` run per-field. The
-  existing joined-string pre-check is dropped. Shield's masked text
-  replaces the field's text in the block before it leaves the FSM
-  (keeps the `GateVerdict.text` path from `#478`).
+- **I-4 (quote verification) moves per-field.** `QuoteVerifier` scans every
+  text field that *may* carry a `[N]` reference: paragraph text, heading
+  text, list items, table `head` / `rows` / `foot` cells and callout text.
+  Followups are **not** scanned — chips carry no verified facts and no
+  `[N]`. A block that makes an uncited claim refuses the whole answer with
+  `invalid_citation`, same as today.
+- **I-6 split.** The output-safety rail and PII masking are not the same
+  shape, so they split cleanly:
+  - **`Shield.check_response` stays joined-text.** Output safety (harm,
+    self-harm, helpline triggers) is a judgement over the *whole* answer,
+    not any one field — a block-local rewrite can miss a pattern that
+    spans a paragraph and a table cell. The FSM joins every field in
+    reading order into one string, runs `check_response` once, and uses
+    the verdict as before (`allow` / `block` / `handover`). Block paths
+    stay unchanged.
+  - **`Shield.mask_answer` runs per-field.** PII masking is a
+    field-local substitution, and masking across joined text would
+    corrupt the field boundaries. The FSM calls `mask_answer` on each
+    text field and writes the masked value back into the block before
+    the block leaves the FSM (keeps the `GateVerdict.text` path from
+    `#478`).
 - Nothing new on the wire **before** verify: blocks are buffered after
   parse, verified together, then emitted as `block` events, in order.
 
@@ -116,10 +147,11 @@ After `message.started` and before `message.completed`, the FSM emits:
 3. One `text.delta` of the concatenated text (the one-release fallback).
 4. `block` events in reading order (paragraphs, then a table, then a
    callout, etc.).
-5. `citation` events as today, one per verified quote.
-6. `source-chips` block.
-7. `followups` block, if any.
-8. `message.completed`.
+5. `citation` events as today, one per verified quote. The SPA builds
+   the citation strip from these — **no separate `source-chips` block is
+   emitted**; a second wire path would duplicate the same data.
+6. `followups` block, if any.
+7. `message.completed`.
 
 `text.delta` is removed in the release after.
 
@@ -131,12 +163,15 @@ After `message.started` and before `message.completed`, the FSM emits:
   `type`. xgrammar still constrains the model.
 - **Weave FSM (`weave/internal/fsm.py`)** buffers blocks and verifies them
   before any `text.delta` or `block` reaches the wire (I-4 unchanged).
-- **Shield** gains a per-field hook; no new rails.
+- **Shield** splits: `check_response` stays joined over the assembled
+  answer text (output safety is a whole-answer judgement); `mask_answer`
+  gets a per-field hook for PII. No new rails.
 - **Proof** golden set gains EX-01 as a structured-answer regression
   (requires #133 harness).
-- **Converse SPA** adds the inline-mark parser, `[N]` inside table cells
-  and list items, and the block-event ordering. `VITE_RICH_ANSWERS` gates
-  the new render path.
+- **Converse SPA** adds the inline-mark parser, `[N]` inside list items
+  and table cells (`head` / `rows` / `foot`), and the block-event
+  ordering. `VITE_RICH_ANSWERS` gates the new render path; the Weave
+  server-side `answer_schema` switch decides what reaches the wire.
 - **Docs/README hygiene** fixed in this PR: `contracts/blocks/README.md`
   P0 line matches `catalogue.md`.
 
