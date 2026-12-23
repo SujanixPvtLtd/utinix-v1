@@ -7,6 +7,7 @@ import type { Message } from "components/blocks/types";
 import { useChat } from "providers/ChatProvider";
 import FollowupsRow from "./FollowupsRow";
 import MessageSteps from "./MessageSteps";
+import { refusalCopy } from "./refusalCopy";
 import UtinixMark from "./UtinixMark";
 import ResearchCard from "./ResearchCard";
 import SourcesRow from "./SourcesRow";
@@ -237,11 +238,28 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
             Stopped generating.
           </Typography>
         ) : null}
-        {message.outcome === "refused" ? (
-          <Typography variant="caption" color="text.secondary">
-            Refused{message.refusalType ? ` (${message.refusalType.replace(/_/g, " ")})` : ""}.
-          </Typography>
-        ) : null}
+        {message.outcome === "refused"
+          ? (() => {
+              const { title, hint } = refusalCopy(message.refusalType);
+              return (
+                <Box
+                  role="status"
+                  sx={{
+                    borderLeft: "3px solid var(--color-line2)",
+                    pl: 1.5,
+                    py: 0.5,
+                  }}
+                >
+                  <Typography variant="body2" sx={{ color: "var(--color-text)" }}>
+                    {title}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+                    {hint}
+                  </Typography>
+                </Box>
+              );
+            })()
+          : null}
         {!streaming ? (
           <Stack direction="row" spacing={0.25} sx={{ color: "var(--color-text2)", alignItems: "center" }}>
             <Tooltip title={copied ? "Copied" : "Copy response"}>
