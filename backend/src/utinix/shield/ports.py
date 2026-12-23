@@ -349,15 +349,15 @@ class Clock(Protocol):
 # refuses the file when a known signature or policy rule fires.
 
 UploadBlockReason = Literal[
-    "malware_eicar",       # the universal AV test string; a real scanner would catch it too
-    "malware_signature",   # a signature from the plug-in MalwareScanner
-    "macro_enabled",       # DOCX with vbaProject.bin
-    "pdf_javascript",      # PDF with a /JavaScript action
-    "pdf_embedded_file",   # PDF with an /EmbeddedFile; carrier for a payload the scan misses
-    "pdf_encrypted",       # encrypted PDF: cannot scan; cannot ingest
-    "docx_bad_zip",        # a DOCX that does not open as a ZIP
-    "upload_too_large",    # defence in depth; the port layer also caps this
-    "unsupported_mime",    # scan_upload was called with a MIME outside the whitelist
+    "malware_eicar",  # the universal AV test string; a real scanner would catch it too
+    "malware_signature",  # a signature from the plug-in MalwareScanner
+    "macro_enabled",  # DOCX with vbaProject.bin
+    "pdf_javascript",  # PDF with a /JavaScript action
+    "pdf_embedded_file",  # PDF with an /EmbeddedFile; carrier for a payload the scan misses
+    "pdf_encrypted",  # encrypted PDF: cannot scan; cannot ingest
+    "docx_bad_zip",  # a DOCX that does not open as a ZIP
+    "upload_too_large",  # defence in depth; the port layer also caps this
+    "unsupported_mime",  # scan_upload was called with a MIME outside the whitelist
 ]
 
 
