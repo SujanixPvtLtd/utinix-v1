@@ -162,7 +162,7 @@ class DecisionSummary:
     decisions: Mapping[str, int]
     hits: Mapping[CheckId, int]
     shadow_hits: Mapping[CheckId, int]
-    requests: int = 0
+    requests: int
 
 
 def summarise(records: Iterable[DecisionRecord]) -> DecisionSummary:

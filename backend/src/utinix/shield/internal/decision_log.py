@@ -37,7 +37,7 @@ _ACTION: dict[Outcome, Action] = {
     Outcome.BLOCK: "block",
 }
 _MODE: dict[RailMode, LogMode] = {RailMode.SHADOW: "shadow", RailMode.ENFORCE: "enforce"}
-TIER0_VERSION = "v1"  # the rule version of ingress masking rows
+TIER0_VERSION = "v1.0"  # the rule version of ingress masking rows
 LOG_ONLY_RAILS = frozenset({"output_safety"})  # answer harm check: log-only in P0
 
 

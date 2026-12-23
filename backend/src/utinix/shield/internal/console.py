@@ -2,8 +2,9 @@
 
 Built from Shield's own registry, rails, modes, decision counts and masker, so the admin API
 shows what Shield does, not a copy that can drift. The example column is produced by masking
-the policy's example with the real Tier-0 rules: consumer numbers come out masked, never as a
-token, and no mask keeps more than the last four characters (I-6, ADR 0007).
+the policy's example with the real Tier-0 rules, so consumer numbers come out masked, never as a
+token, and Aadhaar, phone, consumer and voter-id masks keep at most the last four characters
+(I-6, ADR 0007).
 
 Owner: Shield + Proof (Kartick).
 """
@@ -16,7 +17,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from utinix.shield.internal.checks import CheckId, CheckInfo, DecisionSummary
-from utinix.shield.internal.pii_policy import DEFAULT_POLICY, LOG, PiiAction, PiiRule
+from utinix.shield.internal.pii_policy import DEFAULT_POLICY, PiiAction, PiiRule, PiiView
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.ports import IdentifierKind, RailMode
 
@@ -37,8 +38,8 @@ PII_ACTION_LABEL: Mapping[PiiAction, str] = MappingProxyType(
 @dataclass(frozen=True, slots=True)
 class CheckRow:
     """One row of the Checks table. ``rule_version`` is the highest version among the check's
-    running rails, empty when none runs; ``hits_24h`` counts non-pass decisions, enforced or
-    shadow, in the summary given."""
+    running rails, empty when none runs; ``hits`` counts non-pass decisions, enforced or shadow,
+    in the summary given (the caller picks the window, e.g. the last 24 hours)."""
 
     id: CheckId
     check: str
@@ -46,7 +47,7 @@ class CheckRow:
     catches: str
     on_failure: str
     mode: str
-    hits_24h: int
+    hits: int
     rule_version: str
 
 
@@ -96,10 +97,11 @@ def check_rows(
 
 def pii_rows(policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY) -> list[PiiRow]:
     """Rows for every identifier kind, in ``IdentifierKind`` order."""
+    log = PiiView("log", policy=policy)
     rows: list[PiiRow] = []
     for kind in IdentifierKind:
         rule = policy.get(kind) or DEFAULT_POLICY[kind]
-        example = mask_text(rule.example, LOG).text.value
+        example = mask_text(rule.example, log).text.value
         rows.append(
             PiiRow(
                 kind,
