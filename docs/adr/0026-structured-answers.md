@@ -75,8 +75,8 @@ themselves changes.
 - No other markdown: no headings inside paragraphs (`#`), no links
   (`[]()`), no images, no raw HTML, no `<script>`, no `>` blockquotes, no
   horizontal rules.
-- Parsed in the SPA by a hand-written parser (`web/chat/src/lib/inlineMarks.ts`,
-  new in step 5 of #488), not by a markdown library. The parser emits a
+- Parsed in the SPA by the hand-written parser `web/chat/src/components/blocks/Inline.tsx`
+  (merged in #495; step 5 of #488 applies it to every text field), not by a markdown library. The parser emits a
   React tree of `<strong>` and `<code>` nodes only. **No code path renders
   HTML from the model** (MR-37 invariant).
 - JSON schema change (step 2 of #488) adds a `pattern`-free `string` for
@@ -172,8 +172,8 @@ After `message.started` and before `message.completed`, the FSM emits:
   and table cells (`head` / `rows` / `foot`), and the block-event
   ordering. `VITE_RICH_ANSWERS` gates the new render path; the Weave
   server-side `answer_schema` switch decides what reaches the wire.
-- **Docs/README hygiene** fixed in this PR: `contracts/blocks/README.md`
-  P0 line matches `catalogue.md`.
+- **Docs/README hygiene** in this PR: `contracts/blocks/README.md` keeps the plan's P0 line
+  and notes what this ADR would add; it changes when the ADR is Accepted.
 
 ## Alternatives rejected
 
@@ -191,8 +191,8 @@ After `message.started` and before `message.completed`, the FSM emits:
 
 ## What this PR does, and what it does not
 
-- **This PR, as hygiene:** adds this ADR as Proposed; fixes the stale
-  P0 line in `contracts/blocks/README.md` to match `catalogue.md`.
+- **This PR:** adds this ADR as Proposed, and notes in `contracts/blocks/README.md` what it
+  would add to the P0 set.
 - **This PR does not:** touch `_answer_schema`, the FSM, Shield,
   Proof goldens or the SPA. Those are step 2 onwards of #488 and start
   after the lead ruling on this ADR.
