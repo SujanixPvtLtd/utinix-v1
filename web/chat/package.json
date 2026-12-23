@@ -8,6 +8,7 @@
     "preview": "vite preview --port 5173",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "licences": "node scripts/licences.mjs",
     "lint": "eslint 'src/**/*.{ts,tsx}'"
   },
   "dependencies": {
