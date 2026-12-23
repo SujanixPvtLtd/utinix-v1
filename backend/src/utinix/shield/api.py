@@ -24,6 +24,14 @@ from utinix.shield.internal.checks import (
     maturity_level,
     summarise,
 )
+from utinix.shield.internal.console import (
+    MODE_LABEL,
+    PII_ACTION_LABEL,
+    CheckRow,
+    PiiRow,
+    check_rows,
+    pii_rows,
+)
 from utinix.shield.internal.custom_patterns import (
     INDIA_PII_PACK,
     CustomPattern,
@@ -35,7 +43,12 @@ from utinix.shield.internal.custom_patterns import (
     mask_all,
     validate,
 )
-from utinix.shield.internal.decision_log import DecisionLogRow, ingress_rows, to_log_row
+from utinix.shield.internal.decision_log import (
+    TIER0_VERSION,
+    DecisionLogRow,
+    ingress_rows,
+    to_log_row,
+)
 from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
 from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.entities import apply_spans
@@ -359,6 +372,29 @@ class Shield:
             out.append((check, mode))
         return out
 
+    def check_rows(self, summary: DecisionSummary | None = None) -> list[CheckRow]:
+        """The console's Checks table: wording, current mode (Enforce, Monitor or Off), the
+        highest version among the check's running rails, and hits from ``summary``."""
+        rails = [
+            *self.input_rails(),
+            *self.output_rails(),
+            *self.passage_rails(),
+            *self.tool_rails(),
+        ]
+        running = {
+            r.name: r.version
+            for r in rails
+            if self._modes.get(r.name, r.default_mode) is not RailMode.OFF
+        }
+        running["tier0"] = TIER0_VERSION
+        return check_rows(
+            (
+                (check, mode, [running[r] for r in check.rails if r in running])
+                for check, mode in self.checks()
+            ),
+            summary,
+        )
+
     def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""
         ports = self._ports
@@ -452,9 +488,12 @@ __all__ = [
     "DEFAULT_POLICY",
     "MATURITY_CRITERIA",
     "MATURITY_LEVELS",
+    "MODE_LABEL",
+    "PII_ACTION_LABEL",
     "TOPIC_RAIL_SEEDS",
     "CheckId",
     "CheckInfo",
+    "CheckRow",
     "CustomPattern",
     "CustomPatternRegistry",
     "CustomPatternSet",
@@ -466,6 +505,7 @@ __all__ = [
     "MalwareScanner",
     "MaskPreview",
     "PiiAction",
+    "PiiRow",
     "PiiRule",
     "PiiView",
     "SeedSet",
@@ -485,6 +525,7 @@ __all__ = [
     "mask_with_report",
     "maturity_level",
     "normalise_language_code",
+    "pii_rows",
     "scan_for_identifiers",
     "scan_upload",
     "seed_topic_rails",
