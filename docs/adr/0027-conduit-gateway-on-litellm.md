@@ -19,9 +19,10 @@ Leadership has since decided to adopt **LiteLLM** as the product's AI gateway en
 foreseeable future, rather than keep maintaining our own, to stop carrying bespoke dispatch code
 and gain provider flexibility.
 
-> **Decision record (to complete before this ADR is marked Accepted).** Meeting: MD + leads,
-> `<date — Dasharatha to fill>`; attendees `<names>`; minutes `<link>`. This ADR is the written
-> form of that decision; it stays **Proposed** until the record is filled and leads sign off.
+> **Decision record.** Decided at a leadership meeting on **23 Dec 2026**, held **offline (in
+> person)**; attendees: the **MD, leads and the ML team**. No written minutes (offline). This ADR
+> is the written form of that decision. The *direction* is decided; this ADR document stays
+> **Proposed** until leads sign off on it here (review is open), per ADR process.
 
 This is a deliberate, leadership-level acceptance of the supply-chain risk 0002/0012 were avoiding.
 It is **not** an acceptance of dropping the regulatory controls Conduit enforces (I-1 content-free
