@@ -41,8 +41,9 @@ client (it pulls `httpx`, `openai`, `aiohttp`), so:
   Hence **Cortex/Forge co-owns this ADR.**
 - **Conduit does not change.** The admission pipeline, token buckets, concurrency shedding, the
   circuit breaker, the I-1 request log and `GatewayPort` are untouched; Conduit keeps calling
-  `ChatModelPort`. Verified: `lint-imports` keeps all 8 contracts with the LiteLLM engine in
-  Cortex; it would **break** `httpx-only-cortex-relay` if placed in Conduit.
+  `ChatModelPort`. Verified: `lint-imports` keeps all 8 contracts today with the LiteLLM engine in
+  Cortex; it would **break** `httpx-only-cortex-relay` if placed in Conduit. The engine PR adds two
+  more (below), for **10** total.
 
 So "our own thin gateway" is not being torn out — only the model-dispatch client underneath it is.
 
@@ -99,8 +100,16 @@ complete, exact set is hash-pinned in `backend/uv.lock`.
 ## Plans overridden
 
 LiteLLM is excluded not only by 0002/0012 but by the plans; per AGENTS.md a plan change needs an
-ADR, so this one overrides: **plan 01 "Conduit"**, **plan 02** (gateway section), and **plan 03 §3**
-(stack defaults). `<exact section anchors — to confirm with leads during review>`.
+ADR, so this one overrides the following sections:
+
+- **Plan 01 (production plan):** p.6 — the layer table's Conduit row ("Thin in-house gateway") and
+  the note below it ("Thin gateway over LiteLLM for Conduit…", the supply-chain / CVE paragraph);
+  and p.21 — the risk-register row "Gateway or third-party supply-chain" (mitigation "No LiteLLM.
+  Digest pins. Signed…").
+- **Plan 02 (layer tool options):** p.4 — the Conduit row of the layer summary table; and
+  pp.24–25 — the LiteLLM v1.113.0 tool entry and the open question "If LiteLLM is reconsidered…".
+- **Plan 03 (implementation plan):** §3.1 "The thirteen platform layers", p.8 — the Conduit row
+  ("In-process gateway — LiteLLM is excluded").
 
 ## Consequences / the standing cost
 
@@ -127,7 +136,13 @@ request content in a log or any off-prem egress.
 ## Migration (contracts-first, `GatewayPort` and `ChatModelPort` held stable)
 
 0. This ADR Accepted; `renovate.json` + ADR 0002 + plans updated; `litellm` pinned, scanned.
-1. LiteLLM in-process (SDK/Router) as a `ChatModelPort` in **Cortex**, sovereign config on.
+1. LiteLLM in-process (SDK/Router) as a `ChatModelPort` in **Cortex**, sovereign config on. The
+   **same PR adds two import-linter contracts** (turning the layer + licence commitments into CI
+   failures, not review discipline), taking the suite from 8 to **10**:
+   - `litellm-only-cortex` — only `utinix.cortex` may import `litellm` (same shape as
+     `httpx-only-cortex-relay`);
+   - a `forbidden` contract on `litellm.enterprise` for every layer (keeps us on the MIT subtree,
+     never the commercial `enterprise/` code).
 2. Conduit unchanged.
 3. **Parity gate — two parts.** (a) Conduit's **265** unit tests run against *fake* models, so they
    prove admission is unaffected and must stay green — but they do **not** exercise LiteLLM. (b) New
