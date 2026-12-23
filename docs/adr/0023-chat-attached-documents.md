@@ -1,9 +1,20 @@
 # 0023. Chat-attached documents
 
-- Status: Accepted
-- Date: 2026-12-21
+- Status: Proposed
+- Date: 2026-12-21 (status corrected 2026-12-23 after #455)
 - Owner: Lens (Narashimha), with Weave (Madhan), Shield (Kartick) and Vault (Indra)
 - Reviewers: leads, layer owners of Lens / Weave / Shield / Vault
+
+> **Phase note (2026-12-23).** Plan 03 lists CH-03 / CH-04 / CH-08 (attach menu,
+> upload from computer, attachment chips) under **P1: core workspace**, not P0.
+> The playbook on #312 records a 2026-12-21 scope decision to defer ephemeral
+> chat-attached uploads until the admin collections flow is live on Spark A
+> (option A vs B). Shipping the stack in P0 therefore needs a lead ruling that
+> re-phases the three catalogue items into P0, or the route must live behind an
+> off-by-default server-side capability flag (AGENTS.md: "Build only features
+> in the current phase. Anything else is hidden behind a capability flag.")
+> until the ruling lands. This ADR stays **Proposed** until then; see #455 for
+> the open thread.
 
 ## Context
 
