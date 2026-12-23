@@ -495,6 +495,7 @@ class PendingObject:
     id: UUID
     owner_kind: OwnerKind | None
     size_bytes: int
+    privacy_class: PrivacyClass = "ORG"
 
 
 @dataclass(frozen=True, slots=True)

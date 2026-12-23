@@ -8,6 +8,7 @@ any particular format is parsed.
 from __future__ import annotations
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
+from utinix.lens.internal.detect import DetectedType, detect_type, refine_container
 from utinix.lens.internal.extractors.tabular import TabularExtractor
 from utinix.lens.internal.extractors.text import TextExtractor
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
@@ -62,6 +63,7 @@ __all__ = [
     "BlockKind",
     "Chunk",
     "ChunkStorePort",
+    "DetectedType",
     "DocumentMeta",
     "EmbedPort",
     "Embedding",
@@ -83,7 +85,9 @@ __all__ = [
     "WorkerMustStop",
     "chunk_document",
     "default_registry",
+    "detect_type",
     "document_family",
     "ingest_object",
+    "refine_container",
     "run_pending_job",
 ]
