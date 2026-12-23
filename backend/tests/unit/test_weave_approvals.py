@@ -48,7 +48,7 @@ def approvals() -> ApprovalsFixture:
     return svc, actions, changes, audit
 
 
-async def test_request_action_opens_a_pending_request(approvals) -> None:
+async def test_request_action_opens_a_pending_request(approvals: ApprovalsFixture) -> None:
     svc, actions, _, audit = approvals
     request = await svc.request_action(
         requester_hmac="alice-hmac",
@@ -62,7 +62,7 @@ async def test_request_action_opens_a_pending_request(approvals) -> None:
     assert audit.actions_approved == []  # audit is on approve, not on open
 
 
-async def test_approve_action_records_audit_and_marks_decided(approvals) -> None:
+async def test_approve_action_records_audit_and_marks_decided(approvals: ApprovalsFixture) -> None:
     svc, _, _, audit = approvals
     request = await svc.request_action(
         requester_hmac="alice", action="agent.enable", target="agent:1", payload={}
@@ -86,7 +86,7 @@ async def test_approve_action_records_audit_and_marks_decided(approvals) -> None
     }
 
 
-async def test_approver_cannot_be_requester_at_service_level(approvals) -> None:
+async def test_approver_cannot_be_requester_at_service_level(approvals: ApprovalsFixture) -> None:
     """I-8: service refuses *before* the storage write, so a buggy adapter can't land it."""
     svc, actions, _, audit = approvals
     request = await svc.request_action(
@@ -99,7 +99,7 @@ async def test_approver_cannot_be_requester_at_service_level(approvals) -> None:
     assert audit.actions_approved == []
 
 
-async def test_approver_cannot_be_requester_at_fake_level(approvals) -> None:
+async def test_approver_cannot_be_requester_at_fake_level(approvals: ApprovalsFixture) -> None:
     """Second line of defence: the fake refuses even if a test calls `approve` directly."""
     svc, actions, _, _ = approvals
     request = await svc.request_action(
@@ -112,7 +112,7 @@ async def test_approver_cannot_be_requester_at_fake_level(approvals) -> None:
         )
 
 
-async def test_approve_same_request_twice_is_refused(approvals) -> None:
+async def test_approve_same_request_twice_is_refused(approvals: ApprovalsFixture) -> None:
     svc, _, _, audit = approvals
     request = await svc.request_action(
         requester_hmac="alice", action="agent.enable", target="agent:1", payload={}
@@ -124,13 +124,13 @@ async def test_approve_same_request_twice_is_refused(approvals) -> None:
     assert len(audit.actions_approved) == 1
 
 
-async def test_approve_unknown_action_raises_unknown_request(approvals) -> None:
+async def test_approve_unknown_action_raises_unknown_request(approvals: ApprovalsFixture) -> None:
     svc, _, _, _ = approvals
     with pytest.raises(UnknownRequestError):
         await svc.approve_action(request_id=uuid4(), approver_hmac="bob")
 
 
-async def test_codes_only_rejects_text_in_payload(approvals) -> None:
+async def test_codes_only_rejects_text_in_payload(approvals: ApprovalsFixture) -> None:
     svc, _, _, _ = approvals
     too_long = "x" * 200  # > _MAX_CODE_LEN
     with pytest.raises(CodesOnlyError, match="longer than"):
@@ -142,7 +142,7 @@ async def test_codes_only_rejects_text_in_payload(approvals) -> None:
         )
 
 
-async def test_codes_only_rejects_non_serialisable_values(approvals) -> None:
+async def test_codes_only_rejects_non_serialisable_values(approvals: ApprovalsFixture) -> None:
     svc, _, _, _ = approvals
     with pytest.raises(CodesOnlyError):
         await svc.request_action(
@@ -153,7 +153,7 @@ async def test_codes_only_rejects_non_serialisable_values(approvals) -> None:
         )
 
 
-async def test_codes_only_rejects_deep_nesting(approvals) -> None:
+async def test_codes_only_rejects_deep_nesting(approvals: ApprovalsFixture) -> None:
     svc, _, _, _ = approvals
     deep = {"a": {"b": {"c": {"d": 1}}}}  # depth 4
     with pytest.raises(CodesOnlyError, match="nested beyond"):
@@ -165,7 +165,7 @@ async def test_codes_only_rejects_deep_nesting(approvals) -> None:
         )
 
 
-async def test_request_change_and_approve_change_full_cycle(approvals) -> None:
+async def test_request_change_and_approve_change_full_cycle(approvals: ApprovalsFixture) -> None:
     svc, _, changes, audit = approvals
     request = await svc.request_change(
         requester_hmac="alice",
@@ -183,7 +183,7 @@ async def test_request_change_and_approve_change_full_cycle(approvals) -> None:
     assert set(row.keys()) == {"request_id", "scope", "requester_hmac", "approver_hmac", "at"}
 
 
-async def test_change_approver_cannot_be_requester(approvals) -> None:
+async def test_change_approver_cannot_be_requester(approvals: ApprovalsFixture) -> None:
     svc, _, _, audit = approvals
     request = await svc.request_change(
         requester_hmac="alice", scope="conduit.lane.chat.burst", before=10, after=20
@@ -193,7 +193,7 @@ async def test_change_approver_cannot_be_requester(approvals) -> None:
     assert audit.changes_applied == []
 
 
-async def test_bad_code_fields_are_rejected(approvals) -> None:
+async def test_bad_code_fields_are_rejected(approvals: ApprovalsFixture) -> None:
     svc, _, _, _ = approvals
     with pytest.raises(CodesOnlyError, match="action"):
         await svc.request_action(requester_hmac="alice", action="", target="agent:1", payload={})

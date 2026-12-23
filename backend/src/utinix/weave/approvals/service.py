@@ -14,8 +14,9 @@ Owner: Weave (Madhan).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import cast
 from uuid import UUID, uuid4
 
 from utinix.weave.approvals.ports import (
@@ -49,7 +50,7 @@ class UnknownRequestError(LookupError):
     """No such request_id. The admin console treats this as 404."""
 
 
-def _check_code(value: str, *, name: str) -> None:
+def _check_code(value: object, *, name: str) -> None:  # callers may pass anything
     if not isinstance(value, str) or not value:
         raise CodesOnlyError(f"{name} must be a non-empty string")
     if len(value) > _MAX_CODE_LEN:
@@ -64,11 +65,11 @@ def _check_codes_only_value(value: object, *, depth: int = 0) -> None:
             raise CodesOnlyError(f"string longer than {_MAX_CODE_LEN} chars")
         return
     if isinstance(value, list | tuple):
-        for item in value:
+        for item in cast("Sequence[object]", value):
             _check_codes_only_value(item, depth=depth + 1)
         return
     if isinstance(value, Mapping):
-        for key, item in value.items():
+        for key, item in cast("Mapping[object, object]", value).items():
             if not isinstance(key, str) or len(key) > _MAX_CODE_LEN:
                 raise CodesOnlyError("payload keys must be short strings")
             _check_codes_only_value(item, depth=depth + 1)
