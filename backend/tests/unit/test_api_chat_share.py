@@ -90,6 +90,8 @@ async def test_redeem_returns_a_masked_chat_view_without_owner_identity() -> Non
     # to serve. The POST /chats path persists through Weave's FSM, which these unit
     # tests don't drive end to end.
     store = chat.chats
+    assert isinstance(store, FakeConversations)  # the fake wired by _bare_shared_chat
+    assert chat.principal is not None
     who = chat.requester_for(chat.principal)
     await store.add_user_message(who, UUID(chat_id), MaskedText("tell me more"))
     await store.add_reply(
