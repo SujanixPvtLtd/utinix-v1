@@ -85,48 +85,95 @@ def _format_checks(payload: bytes, mime: str) -> UploadVerdict | None:
 
 
 def _scan_pdf(payload: bytes) -> UploadVerdict | None:
-    """Refuse PDFs we will not ingest: encrypted, or carrying JavaScript or embedded files.
+    """Refuse PDFs we will not ingest: encrypted, or carrying JavaScript, auto-actions or
+    embedded files.
 
-    The scan is a byte search for the PDF name tokens. False positives are acceptable: the
-    user re-exports the PDF without the feature, which is also how a real DLP would act.
+    The scan reads PDF names as PDF 32000 §7.3.5 defines them: a ``/`` begins a name, which
+    runs until a delimiter and may use ``#xx`` hex escapes for any byte. So ``/J#61vaScript``
+    is the same name as ``/JavaScript`` (``#61`` = ``a``) and matches. Known limitation
+    (#459 follow-up): names inside compressed object streams (``/ObjStm``, Flate-encoded,
+    standard since PDF 1.5) are not inspected here — that path is left to the plug-in
+    ``MalwareScanner`` or a future lens-side PDF walker that can decode streams.
     """
-    if _contains_name(payload, b"/Encrypt"):
-        return UploadVerdict(Outcome.BLOCK, reason="pdf_encrypted", rail="pdf_policy")
-    if _contains_name(payload, b"/JavaScript") or _contains_name(payload, b"/JS"):
-        return UploadVerdict(Outcome.BLOCK, reason="pdf_javascript", rail="pdf_policy")
-    if _contains_name(payload, b"/EmbeddedFile"):
-        return UploadVerdict(Outcome.BLOCK, reason="pdf_embedded_file", rail="pdf_policy")
+    for name in _pdf_names(payload):
+        if name == b"/Encrypt":
+            return UploadVerdict(Outcome.BLOCK, reason="pdf_encrypted", rail="pdf_policy")
+        if name in _PDF_JS_NAMES:
+            return UploadVerdict(Outcome.BLOCK, reason="pdf_javascript", rail="pdf_policy")
+        if name in _PDF_EMBED_NAMES:
+            return UploadVerdict(Outcome.BLOCK, reason="pdf_embedded_file", rail="pdf_policy")
     return None
 
 
 _PDF_NAME_DELIMITERS = frozenset(b" \t\r\n/<([>")
+# ``/JavaScript`` and ``/JS`` are the direct action names; ``/OpenAction`` and ``/AA``
+# (Additional Actions) are PDF entries that reference a JS action object — refusing them is
+# cheaper than tracing the indirect reference and loses no legitimate ingest use case.
+_PDF_JS_NAMES: frozenset[bytes] = frozenset({b"/JavaScript", b"/JS", b"/OpenAction", b"/AA"})
+# ``/EmbeddedFile`` is the subtype, ``/EmbeddedFiles`` the Names-tree entry; a file carrying
+# either is refused.
+_PDF_EMBED_NAMES: frozenset[bytes] = frozenset({b"/EmbeddedFile", b"/EmbeddedFiles"})
 
 
-def _contains_name(payload: bytes, token: bytes) -> bool:
-    """A PDF name token is followed by a delimiter (space, newline, ``/``, ``(``, ``<``).
+def _pdf_names(payload: bytes) -> list[bytes]:
+    """Every ``/name`` in the PDF, with ``#xx`` escapes decoded to their actual bytes.
 
-    Matching on the delimiter avoids ``/JavaScript`` falsely firing on ``/JavaScriptxyz``.
+    The payload is bytes, so we iterate on bytes: ``payload[i]`` is an ``int`` (0-255) and
+    ``bytes((b,))`` makes it a single-byte bytes value.
     """
-    start = 0
-    name_len = len(token)
-    while True:
-        idx = payload.find(token, start)
-        if idx < 0:
-            return False
-        after = idx + name_len
-        if after >= len(payload) or payload[after] in _PDF_NAME_DELIMITERS:
-            return True
-        start = idx + 1
+    names: list[bytes] = []
+    i = 0
+    length = len(payload)
+    while i < length:
+        if payload[i] != _SLASH:
+            i += 1
+            continue
+        start = i
+        i += 1
+        decoded = bytearray(b"/")
+        while i < length and payload[i] not in _PDF_NAME_DELIMITERS:
+            if payload[i] == _HASH and i + 2 < length:
+                hi = _HEX_DIGITS.get(payload[i + 1])
+                lo = _HEX_DIGITS.get(payload[i + 2])
+                if hi is not None and lo is not None:
+                    decoded.append((hi << 4) | lo)
+                    i += 3
+                    continue
+            decoded.append(payload[i])
+            i += 1
+        if len(decoded) > 1:
+            names.append(bytes(decoded))
+        if i == start:  # defensive; should not happen since we advance on '/'
+            i += 1
+    return names
+
+
+_SLASH = ord("/")
+_HASH = ord("#")
+_HEX_DIGITS: dict[int, int] = {
+    **{ord(c): int(c, 16) for c in "0123456789"},
+    **{ord(c): int(c, 16) for c in "abcdef"},
+    **{ord(c): int(c, 16) for c in "ABCDEF"},
+}
 
 
 def _scan_docx(payload: bytes) -> UploadVerdict | None:
-    """DOCX is a ZIP; refuse one that will not open, or that carries a macro project."""
+    """DOCX is a ZIP; refuse one that will not open, or that carries a macro project.
+
+    OOXML (ECMA-376) locates parts through ``[Content_Types].xml`` and relationships, not
+    through hard-coded part names: a macro project stored at ``word/renamed.bin`` is still a
+    macro as long as ``application/vnd.ms-office.vbaProject`` is declared for it. So we
+    check the content-types manifest and the legacy part name, and refuse if either fires.
+    """
     try:
         with zipfile.ZipFile(BytesIO(payload)) as archive:
             names = set(archive.namelist())
-    except zipfile.BadZipFile:
+            content_types = (
+                archive.read("[Content_Types].xml") if "[Content_Types].xml" in names else b""
+            )
+    except (zipfile.BadZipFile, KeyError):
         return UploadVerdict(Outcome.BLOCK, reason="docx_bad_zip", rail="docx_policy")
-    if "word/vbaProject.bin" in names:
+    if "word/vbaProject.bin" in names or b"vnd.ms-office.vbaProject" in content_types:
         return UploadVerdict(Outcome.BLOCK, reason="macro_enabled", rail="docx_policy")
     return None
 

@@ -162,3 +162,60 @@ async def test_eicar_wins_over_format_specific_scans(mime: str) -> None:
     verdict = await scan_upload(payload, mime)
     assert verdict.outcome is Outcome.BLOCK
     assert verdict.reason == "malware_eicar"
+
+
+# #459: byte-level obfuscation of the PDF/DOCX policy tokens must not get past the gate.
+
+
+# PDF 32000 §7.3.5 says a name may encode any byte as ``#xx`` (hex). ``/J#61vaScript`` is
+# ``/JavaScript``, etc.
+@pytest.mark.parametrize(
+    ("obfuscated", "reason"),
+    [
+        (b"/J#61vaScript", "pdf_javascript"),  # #61 == 'a' -> /JavaScript
+        (b"/J#53", "pdf_javascript"),  # #53 == 'S' -> /JS
+        (b"/#4A#53", "pdf_javascript"),  # #4A == 'J', #53 == 'S' -> /JS
+        (b"/#4AavaScript", "pdf_javascript"),  # #4A == 'J' -> /JavaScript
+        (b"/#45mbeddedFile", "pdf_embedded_file"),  # #45 == 'E' -> /EmbeddedFile
+        (b"/#45ncrypt", "pdf_encrypted"),  # #45 == 'E' -> /Encrypt
+    ],
+)
+async def test_pdf_hex_escaped_names_are_still_refused(obfuscated: bytes, reason: str) -> None:
+    body = b"1 0 obj\n<< /S " + obfuscated + b" (x) >>\nendobj\n"
+    verdict = await scan_upload(_tiny_pdf(body), PDF)
+    assert verdict.outcome is Outcome.BLOCK
+    assert verdict.reason == reason
+
+
+async def test_pdf_openaction_and_additional_actions_are_refused() -> None:
+    # ``/OpenAction`` and ``/AA`` carry indirect references to JS actions; refuse both.
+    for token in (b"/OpenAction", b"/AA"):
+        body = b"1 0 obj\n<< " + token + b" 2 0 R >>\nendobj\n"
+        verdict = await scan_upload(_tiny_pdf(body), PDF)
+        assert verdict.outcome is Outcome.BLOCK, f"{token!r} slipped through"
+        assert verdict.reason == "pdf_javascript"
+
+
+async def test_pdf_names_tree_embedded_files_is_refused() -> None:
+    body = b"1 0 obj\n<< /EmbeddedFiles 2 0 R >>\nendobj\n"
+    verdict = await scan_upload(_tiny_pdf(body), PDF)
+    assert verdict.outcome is Outcome.BLOCK
+    assert verdict.reason == "pdf_embedded_file"
+
+
+async def test_docx_with_a_renamed_macro_part_declared_in_content_types_is_refused() -> None:
+    # OOXML locates the VBA part through its content type; a renamed binary is still a macro.
+    content_types = (
+        b"<?xml version='1.0'?><Types>"
+        b'<Override PartName="/word/renamed.bin" '
+        b'ContentType="application/vnd.ms-office.vbaProject"/>'
+        b"</Types>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("word/document.xml", b"<?xml version='1.0'?><document/>")
+        archive.writestr("word/renamed.bin", b"MACRO")
+    verdict = await scan_upload(buf.getvalue(), DOCX)
+    assert verdict.outcome is Outcome.BLOCK
+    assert verdict.reason == "macro_enabled"
