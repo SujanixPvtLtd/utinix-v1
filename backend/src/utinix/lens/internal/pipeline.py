@@ -57,7 +57,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
-from utinix.lens.internal.detect import detect_type
+from utinix.lens.internal.detect import detect_type, refine_container
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection
 from utinix.lens.internal.model import (
@@ -84,6 +84,7 @@ from utinix.lens.ports import (
     MaskPort,
     ObjectStorePort,
     StoredChunk,
+    WorkerMustStop,
 )
 
 # Errors that mean "a dependency is down", not "this document is bad". Deliberately narrow:
@@ -293,7 +294,9 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     with _dependency("object_fetch", errors=_FETCH_ERRORS):
         payload = await deps.objects.fetch(job.object_ref)
 
-    detected = detect_type(payload[:_SNIFF_BYTES], job.filename)
+    detected = await asyncio.to_thread(
+        refine_container, payload, detect_type(payload[:_SNIFF_BYTES], job.filename)
+    )
     candidates = deps.registry.resolve(detected.media_type)
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
@@ -379,6 +382,8 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
                 retryable=not exhausted,
             ),
         )
+    except WorkerMustStop:
+        raise  # the worker's configuration, not the document: judge nothing (#442)
     except Exception as error:  # noqa: BLE001 - converts, does not swallow; see below
         # An ordinary bug in a handler used to escape here, skipping both the job update and
         # the audit row: the job sat in RUNNING forever and nothing recorded that the document
