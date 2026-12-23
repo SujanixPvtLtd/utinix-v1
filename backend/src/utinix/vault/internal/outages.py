@@ -2,10 +2,10 @@
 
 Callers such as the Lens worker retry `ConnectionError`/`TimeoutError`/`OSError` and quarantine
 anything else as a bad document. A database restart or an unreachable object store is an
-outage, not a bad document, but it surfaces as SQLAlchemy's `OperationalError` or botocore's
-`EndpointConnectionError`, neither of which is a `ConnectionError`. Translate only those
-transport failures; every other database or S3 error (constraint, permission, missing key)
-passes through unchanged, so a bug is never retried as an outage.
+outage, not a bad document, but it surfaces as SQLAlchemy's `OperationalError`, which is not a
+`ConnectionError`. Translate only those transport failures; every other database error
+(constraint, permission) passes through unchanged, so a bug is never retried as an outage. The
+object store is a local folder (ADR 0027): its failures are already `OSError`.
 
 Database errors are typed by SQLSTATE (#88): class 08, class 53 (insufficient resources: disk
 full, out of memory, too many connections), class 58 (system error: I/O) and the transient
@@ -26,8 +26,6 @@ from collections.abc import Generator
 from contextlib import contextmanager
 
 import psycopg
-from botocore.exceptions import ConnectionError as BotoConnectionError
-from botocore.exceptions import HTTPClientError
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from utinix.vault.ports import DatabaseConfigError
@@ -77,8 +75,6 @@ def outages_as_connection_error() -> Generator[None]:
         if failure is None:
             raise
         raise failure from error
-    except (BotoConnectionError, HTTPClientError) as error:
-        raise ConnectionError("object store unavailable") from error
 
 
 def _database_failure(error: DBAPIError) -> Exception | None:

@@ -20,7 +20,6 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.36",
     "psycopg[binary]>=3.2.3",
     "alembic>=1.16",
-    "boto3>=1.40",    # Apache-2.0. Vault only: the S3 client for SeaweedFS (ADR 0014).
     # Apache-2.0 OR BSD-3-Clause (cffi MIT, pycparser BSD). Vault only: envelope encryption of
     # RST columns with per-org data keys (ADR 0013 rule 4).
     "cryptography>=44",
@@ -45,7 +44,6 @@ dev = [
     "types-pyyaml>=6.0",
     "types-jsonschema>=4.23",
     "testcontainers[postgres]>=4.9",  # Apache-2.0; integration tests only
-    "types-boto3-lite[s3]>=1.40",  # MIT; type stubs for boto3, checking only
 ]
 
 [build-system]
@@ -184,7 +182,7 @@ allow_indirect_imports = true  # going through utinix.pulse is the point
 
 [[tool.importlinter.contracts]]
 id = "vault-owns-the-driver"
-name = "Only vault imports the database driver, the ORM, Alembic, the S3 client and the cipher"
+name = "Only vault imports the database driver, the ORM, Alembic and the cipher"
 type = "forbidden"
 source_modules = [
     "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
@@ -192,7 +190,7 @@ source_modules = [
     "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
     "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
 ]
-forbidden_modules = ["sqlalchemy", "psycopg", "alembic", "boto3", "botocore", "cryptography"]
+forbidden_modules = ["sqlalchemy", "psycopg", "alembic", "cryptography"]
 
 [[tool.importlinter.contracts]]
 id = "pypdf-only-lens"

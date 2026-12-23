@@ -124,7 +124,7 @@ Credentials are CNPG-managed secrets, rotated by CNPG; the app never sees the su
    |  retrieval: search_chunks() only door                     (P3 agents)  |
    +-----------------------------------------------------------------------+
             |                         |
-     WAL + base backups        WORM export (Object Lock)
+     WAL + base backups        WORM export
             v                         v
-     SeaweedFS bucket          SeaweedFS bucket            (ADR 0014)
+     backup disk               backup disk     (no object store: ADR 0027)
 ```

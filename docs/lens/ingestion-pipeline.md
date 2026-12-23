@@ -872,7 +872,7 @@ pins this.
 
 **Why the split exists.** A deterministic fault — corrupt file, wrong password, injection payload,
 nothing extractable — will fail identically on every retry, so retrying wastes GPU and hides the
-problem; a human must look at it. A dependency fault — SeaweedFS unreachable, Cortex down,
+problem; a human must look at it. A dependency fault — object store unreadable, Cortex down,
 Postgres restarting — says nothing about the document, and the same bytes will ingest fine in ten
 minutes. Collapsing the two lets one Cortex outage bury a day of good documents in a quarantine
 queue nobody re-runs. The enum comment, the OpenAPI description and the `JobState` docstring all

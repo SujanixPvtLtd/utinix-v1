@@ -2,11 +2,12 @@
 
 Bytes live under a content-addressed key (`sha256/ab/cd/<sha256>`, the table's own check) and
 carry no names or owners. Who owns them, their privacy class and their scan state live in
-`storage.stored_object`, under the organisation's row-level security. Both adapters share
-that bookkeeping and differ only in where the bytes go:
+`storage.stored_object`, under the organisation's row-level security.
 
-- `LocalObjectStore`: a folder on one machine (P0 development).
-- `S3ObjectStore`: SeaweedFS (or any S3 API) in the `ut-*` buckets.
+`LocalObjectStore` keeps the bytes in one private folder (ADR 0027, which replaced ADR 0014's
+SeaweedFS). The `ut-*` bucket names stay as labels on each row: they say what a file is
+(quarantine, document, user file, artifact) and drive the scan and lifecycle rules, while every
+bucket shares the one folder.
 
 Bytes are written before their row: a crash in between leaves unreferenced bytes, which the
 reconciler removes, never a row without bytes. Reads check the bytes against the recorded
@@ -20,17 +21,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import uuid
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import Final, Protocol, cast
 
-import boto3
-from botocore.config import Config
-from botocore.exceptions import ClientError
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -51,9 +50,6 @@ from utinix.vault.ports import (
     require_masked,
 )
 
-if TYPE_CHECKING:
-    from types_boto3_s3 import S3Client
-
 QUARANTINE: Final = "ut-quarantine"
 BUCKETS: Final = ("ut-quarantine", "ut-documents", "ut-derived", "ut-user-files", "ut-artifacts")
 MAX_NAME: Final = 255  # the column's length check
@@ -62,6 +58,9 @@ PRIVATE_FILE: Final = 0o600
 _BINARY: Final[int] = getattr(os, "O_BINARY", 0)  # Windows only; 0 elsewhere
 MAX_SWEEP: Final = 1000  # objects one retention sweep releases
 MAX_OBJECT_BYTES: Final = 200 * 1024 * 1024  # the upload limit shown to staff (200 MB a file)
+
+
+_KEY_SHAPE: Final = re.compile(r"sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}")
 
 
 def object_key(digest: str) -> str:
@@ -382,10 +381,12 @@ class _FolderBytes:
         return True
 
     def _path(self, key: str) -> Path:
-        path = (self._root / key).resolve()
-        if self._root.resolve() not in path.parents:
+        # Only the content-addressed shape is a path: no `..`, drive or leading slash can pass.
+        # Not `resolve()`: on Windows it can return a `\\?\` path while another writer
+        # replaces the file, which made a valid key look as if it left the folder.
+        if not _KEY_SHAPE.fullmatch(key):
             raise ValueError("object key escapes the store")
-        return path
+        return self._root / key
 
     def _write_once(self, path: Path, data: bytes) -> None:
         """Write once, atomically: a reader sees the whole file or none of it."""
@@ -396,7 +397,14 @@ class _FolderBytes:
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BINARY, PRIVATE_FILE)
         with os.fdopen(fd, "wb") as out:
             out.write(data)
-        partial.replace(path)
+        try:
+            partial.replace(path)
+        except PermissionError:
+            # Windows refuses to replace a file another writer has just put in place. The key
+            # is content-addressed, so a file already there holds these same bytes.
+            partial.unlink(missing_ok=True)
+            if not path.exists():
+                raise
 
     def _private_folders(self, folder: Path) -> None:
         """Make each missing folder below the root 0700 (`mkdir(parents=True)` gives only the
@@ -428,120 +436,11 @@ class _FolderBytes:
         return None  # no links from a local folder: the API streams
 
 
-async def _s3[T](call: Callable[..., T], *args: object, **kwargs: object) -> T:
-    """One blocking S3 call off the event loop; an unreachable store is a `ConnectionError`."""
-    with outages_as_connection_error():
-        return await asyncio.to_thread(call, *args, **kwargs)
-
-
-class _S3Bytes:
-    """Bytes in an S3 bucket. boto3 is synchronous, so each call runs on a worker thread."""
-
-    def __init__(self, client: S3Client) -> None:
-        self._client = client
-
-    @property
-    def shared_by_buckets(self) -> bool:
-        return False
-
-    def _exists(self, bucket: str, key: str) -> bool:
-        try:
-            self._client.head_object(Bucket=bucket, Key=key)
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
-                return False
-            raise
-        return True
-
-    def _write(self, bucket: str, key: str, data: bytes) -> None:
-        if not self._exists(bucket, key):
-            self._client.put_object(
-                Bucket=bucket, Key=key, Body=data, ContentType="application/octet-stream"
-            )
-
-    def _read(self, bucket: str, key: str, size: int) -> bytes:
-        found = self._client.get_object(Bucket=bucket, Key=key)
-        if found.get("ContentLength") != size:
-            found["Body"].close()  # refuse before reading the body
-            raise ValueError("stored bytes do not match their recorded size")
-        return found["Body"].read()
-
-    def _link(self, bucket: str, key: str, seconds: int) -> str:
-        return self._client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": bucket, "Key": key, "ResponseContentDisposition": "attachment",
-                    "ResponseContentType": "application/octet-stream"},
-            ExpiresIn=seconds,
-        )  # fmt: skip
-
-    async def write(self, bucket: str, key: str, data: bytes) -> None:
-        await _s3(self._write, bucket, key, data)
-
-    async def copy(self, key: str, source: str, target: str) -> None:
-        await _s3(
-            self._client.copy_object,
-            Bucket=target,
-            Key=key,
-            CopySource={"Bucket": source, "Key": key},
-        )
-
-    async def delete(self, bucket: str, key: str) -> None:
-        await _s3(self._client.delete_object, Bucket=bucket, Key=key)
-
-    async def link(self, bucket: str, key: str, seconds: int) -> str | None:
-        return await _s3(self._link, bucket, key, seconds)
-
-    async def read(self, bucket: str, key: str, size: int) -> bytes:
-        return await _s3(self._read, bucket, key, size)
-
-
 class LocalObjectStore(_RecordedObjectStore):
-    """`ObjectStore` on a local folder. P0 only: one machine, no replication."""
+    """`ObjectStore` on a private folder (ADR 0027). One machine: back the folder up with the
+    database, and give it a disk of its own."""
 
     def __init__(
         self, engine: AsyncEngine, org_id: uuid.UUID, root: Path, roles: Sequence[str] = ()
     ) -> None:
         super().__init__(engine, org_id, _FolderBytes(root), roles)
-
-
-class S3ObjectStore(_RecordedObjectStore):
-    """`ObjectStore` on SeaweedFS through its S3 API (ADR 0014)."""
-
-    def __init__(
-        self, engine: AsyncEngine, org_id: uuid.UUID, client: S3Client, roles: Sequence[str] = ()
-    ) -> None:
-        super().__init__(engine, org_id, _S3Bytes(client), roles)
-
-
-def s3_client(endpoint_url: str, access_key: str, secret_key: str) -> S3Client:
-    """A client for the in-network S3 endpoint. Path-style addressing (SeaweedFS has no
-    per-bucket DNS); checksums only when an operation requires them, which every S3-compatible
-    server accepts. Our own sha256 check on read covers integrity."""
-    config = Config(
-        signature_version="s3v4",
-        s3={"addressing_style": "path"},
-        request_checksum_calculation="when_required",
-        response_checksum_validation="when_required",
-        retries={"max_attempts": 3, "mode": "standard"},
-        connect_timeout=5,
-        read_timeout=60,
-    )
-    client: S3Client = boto3.client(
-        "s3",
-        endpoint_url=endpoint_url,
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        region_name="us-east-1",  # SeaweedFS ignores it; SigV4 needs one
-        config=config,
-    )
-    return client
-
-
-def ensure_buckets(client: S3Client) -> list[str]:
-    """Create any missing `ut-*` bucket (development and tests; Bedrock provisions production
-    with versioning and locks). Returns the buckets it created."""
-    have = {b.get("Name") for b in client.list_buckets().get("Buckets", [])}
-    created = [b for b in BUCKETS if b not in have]
-    for bucket in created:
-        client.create_bucket(Bucket=bucket)
-    return created

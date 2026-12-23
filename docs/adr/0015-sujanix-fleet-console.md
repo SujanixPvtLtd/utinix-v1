@@ -35,7 +35,7 @@ One signed JSON report every 5 minutes, defined by `contracts/fleet/beacon-repor
 |---|---|
 | Identity | deployment id, customer id, edition, bundle version and digest, report time |
 | Platform | node count and status, k3s version, CPU/RAM/disk %, `MemAvailable`, GPU memory and temperature |
-| Services | up/down and restart count per component (api, worker, vLLM, Postgres, SeaweedFS, Keycloak) |
+| Services | up/down and restart count per component (api, worker, vLLM, Postgres, Keycloak) |
 | Quality | TTFT p50/p95, error rate, refusal rate by type, Proof gate result of the running release |
 | Operations | last successful backup and restore drill, certificate expiry, NTP drift, disk forecast |
 | Usage (counts only) | active users 1/7/30 days, seats licensed vs used, requests per day, tokens per day |

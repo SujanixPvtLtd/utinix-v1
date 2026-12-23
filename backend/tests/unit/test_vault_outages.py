@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import psycopg
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 
 from utinix.vault.internal.outages import outages_as_connection_error
@@ -24,10 +23,8 @@ from .fixtures.libpq_connect_failures import (
     [
         OperationalError("SELECT 1", {}, Exception("connection refused")),
         DBAPIError("SELECT 1", {}, Exception("server closed"), connection_invalidated=True),
-        EndpointConnectionError(endpoint_url="http://objects:8333"),
-        ReadTimeoutError(endpoint_url="http://objects:8333"),
     ],
-    ids=["db-operational", "db-invalidated", "s3-unreachable", "s3-read-timeout"],
+    ids=["db-operational", "db-invalidated"],
 )
 def test_an_outage_becomes_a_connection_error(outage: Exception) -> None:
     with pytest.raises(ConnectionError) as caught, outages_as_connection_error():
@@ -41,10 +38,10 @@ def test_an_outage_becomes_a_connection_error(outage: Exception) -> None:
     [
         IntegrityError("INSERT", {}, Exception("duplicate key")),
         DBAPIError("SELECT 1", {}, Exception("permission denied")),
-        ClientError({"Error": {"Code": "NoSuchKey", "Message": "missing"}}, "GetObject"),
+        FileNotFoundError("no stored bytes"),
         ValueError("stored bytes do not match their recorded size"),
     ],
-    ids=["db-constraint", "db-permission", "s3-missing-key", "own-error"],
+    ids=["db-constraint", "db-permission", "missing-file", "own-error"],
 )
 def test_other_errors_pass_through_unchanged(error: Exception) -> None:
     with pytest.raises(type(error)) as caught, outages_as_connection_error():

@@ -674,7 +674,7 @@ class ObjectLifecycle(Protocol):
 
 
 class ManagedObjectStore(ObjectStore, ObjectLifecycle, Protocol):
-    """An object store that also runs the lifecycle (the SeaweedFS and local adapters)."""
+    """An object store that also runs the lifecycle (the folder adapter)."""
 
 
 class KnowledgeIntake(Protocol):

@@ -1,7 +1,7 @@
 """Start-up for the scan worker: ClamAV verdicts for new uploads.
 
 Every upload waits in quarantine (`scan_status = 'pending'`) until this worker has had ClamAV
-look at it; only then can anyone download it (ADR 0014).
+look at it; only then can anyone download it (ADR 0014, storage per ADR 0027).
 
 P0: one organisation per worker (the dev org), like the Lens worker.
 
@@ -10,9 +10,8 @@ Environment:
     UTINIX_DEV_ORG_ID           the organisation whose uploads this worker scans
     UTINIX_CLAMD_HOST           clamd's address (default 127.0.0.1)
     UTINIX_CLAMD_PORT           clamd's TCP port (default 3310)
-    UTINIX_S3_ENDPOINT, UTINIX_S3_ACCESS_KEY, UTINIX_S3_SECRET_KEY
-                                the object store (SeaweedFS); without them, the local folder
-    UTINIX_OBJECT_ROOT          the local folder (default ~/.local/share/utinix/objects)
+    UTINIX_OBJECT_ROOT          the object store folder, the same one the API and the Lens
+                                worker use (default ~/.local/share/utinix/objects; ADR 0027)
 
 Owner: Vault (Indra), wiring by Bedrock.
 """

@@ -30,7 +30,7 @@ from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
-from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.objects import LocalObjectStore
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
@@ -153,23 +153,6 @@ def create_session_store(engine: AsyncEngine) -> SessionStore:
     return PostgresSessionStore(engine)
 
 
-def create_s3_object_store(  # noqa: PLR0913 - connection settings plus the caller's roles
-    engine: AsyncEngine,
-    org_id: uuid.UUID,
-    *,
-    endpoint_url: str,
-    access_key: str,
-    secret_key: str,
-    roles: Sequence[str] = (),
-) -> ManagedObjectStore:
-    """Uploads in SeaweedFS (S3 API), recorded in `storage.stored_object` (ADR 0014).
-
-    `roles` are request-context roles: `scanner` for the scan job, `security_admin` for legal
-    holds. They only work together with the database login that allows them."""
-    client = s3_client(endpoint_url, access_key, secret_key)
-    return S3ObjectStore(engine, org_id, client, roles)
-
-
 def create_object_store_from_env(
     engine: AsyncEngine,
     org_id: uuid.UUID,
@@ -177,23 +160,15 @@ def create_object_store_from_env(
     default_root: Path,
     roles: Sequence[str] = (),
 ) -> ManagedObjectStore:
-    """SeaweedFS when `UTINIX_S3_ENDPOINT` is set (with `UTINIX_S3_ACCESS_KEY` and
-    `UTINIX_S3_SECRET_KEY`), otherwise the local folder. A half-set S3 config is an error,
-    never a silent fall back to local disk."""
-    endpoint = env.get("UTINIX_S3_ENDPOINT", "")
-    if not endpoint:
-        return LocalObjectStore(engine, org_id, default_root, roles)
-    access, secret = env.get("UTINIX_S3_ACCESS_KEY", ""), env.get("UTINIX_S3_SECRET_KEY", "")
-    if not access or not secret:
-        raise ValueError("UTINIX_S3_ENDPOINT is set: set UTINIX_S3_ACCESS_KEY and _SECRET_KEY")
-    return create_s3_object_store(
-        engine, org_id, endpoint_url=endpoint, access_key=access, secret_key=secret, roles=roles
-    )
+    """The object store in the folder `default_root` (ADR 0027; callers resolve it from
+    `UTINIX_OBJECT_ROOT`).
 
-
-def prepare_object_buckets(*, endpoint_url: str, access_key: str, secret_key: str) -> list[str]:
-    """Create the missing `ut-*` buckets (development and tests). Returns those created."""
-    return ensure_buckets(s3_client(endpoint_url, access_key, secret_key))
+    SeaweedFS was removed (ADR 0027 replaces ADR 0014's choice). A leftover `UTINIX_S3_*`
+    setting stops start-up rather than being ignored, so nobody believes files go to S3."""
+    leftover = sorted(name for name in env if name.startswith("UTINIX_S3_"))
+    if leftover:
+        raise ValueError(f"S3 storage was removed (ADR 0027): unset {', '.join(leftover)}")
+    return LocalObjectStore(engine, org_id, default_root, roles)
 
 
 def create_kek_from_env(env: Mapping[str, str]) -> KeyEncryptionKey:

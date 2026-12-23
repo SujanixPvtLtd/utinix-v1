@@ -23,7 +23,7 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0011](0011-keycloak-oidc-pkce-bff-session.md) | Keycloak, OIDC code + PKCE, server-side BFF session | Proposed | Keystone (Rajesh) |
 | [0012](0012-conduit-in-process-gateway.md) | Conduit as an in-process module (no LiteLLM) | Proposed | Conduit (Dasharatha) |
 | [0013](0013-databases-schemas-and-roles.md) | Databases, schemas and roles | Proposed | Vault (Indra) |
-| [0014](0014-object-storage-for-files-and-artifacts.md) | Object storage for uploaded files and artifacts | Proposed | Vault (Indra) + Bedrock |
+| [0014](0014-object-storage-for-files-and-artifacts.md) | Object storage for uploaded files and artifacts | Proposed; storage engine replaced by 0027 | Vault (Indra) + Bedrock |
 | [0015](0015-sujanix-fleet-console.md) | Sujanix fleet console (super-admin portal) | Proposed (new scope) | Pulse (Lourdu Raju, Indra) |
 | [0016](0016-vllm-for-all-servers.md) | vLLM 0.33 for all three model servers | Accepted | Cortex + Forge (Lourdu Raju) |
 | [0017](0017-pulse-stack-versions.md) | Pulse stack: Tempo 2.10 and the local Compose stack | Accepted | Pulse (Lourdu Raju, Indra) |
@@ -32,3 +32,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0021](0021-general-chat-without-refusal.md) | General chat is answered, not refused | Accepted | Weave (Madhan) |
 | [0022](0022-standalone-follow-up-questions.md) | Follow-ups are made standalone before routing and retrieval | Accepted | Weave (Madhan) |
 | [0025](0025-connector-token-storage.md) | Connector token storage and revocation | Proposed | Conduit (Dasharatha) |
+| [0027](0027-files-in-a-local-folder-not-seaweedfs.md) | Files in a private local folder, not SeaweedFS | Proposed | Vault (Indra) |

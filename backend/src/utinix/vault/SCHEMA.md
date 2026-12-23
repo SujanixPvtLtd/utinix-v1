@@ -85,7 +85,7 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 
 `search_chunks()` (ADR 0006). No tables, ever.
 
-### `storage` (P0): metadata for every object in SeaweedFS (ADR 0014)
+### `storage` (P0): metadata for every stored file (ADR 0014; bytes in a folder, ADR 0027)
 
 | Table | Key columns | Notes |
 |---|---|---|

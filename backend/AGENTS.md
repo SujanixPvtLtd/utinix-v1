@@ -51,7 +51,7 @@ add a `forbidden` contract in the same PR so only `utinix.vault` may import `sql
 |---|---|---|
 | `tests/unit/` | Pure logic against fakes | No network, no database, no sleep |
 | `tests/contract/` | API and SSE against `/contracts` | Every endpoint and event |
-| `tests/integration/` | Real Postgres, SeaweedFS, Keycloak in Testcontainers | Mark `integration`; never a live DB |
+| `tests/integration/` | Real Postgres, Keycloak in Testcontainers | Mark `integration`; never a live DB |
 | `tests/leak/` | Cross-group permission probes | Mark `leak`; the gate is zero leaks |
 
 `tests/conftest.py` aborts the session if `DATABASE_URL` is set. Do not weaken it.

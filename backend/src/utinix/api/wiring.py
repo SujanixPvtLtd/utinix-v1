@@ -942,7 +942,7 @@ def build_ingestion_deps() -> IngestionDeps:
     default - builds as before. Remove the guard only together with the fakes it protects.
 
     Replace, in order of arrival:
-      objects  -> SeaweedFS reader        (Relay: Joel, Ajith)
+      objects  -> object store reader     (Relay: Joel, Ajith)
       mask     -> Shield masking port     (Shield: Kartick)
       embedder -> bge-m3 via vLLM         (Cortex/Forge: Lourdu Raju)
       chunks   -> Postgres + pgvector     (Vault: Indra)

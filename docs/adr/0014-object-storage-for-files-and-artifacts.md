@@ -1,6 +1,6 @@
 # 0014. Object storage for uploaded files and artifacts
 
-- Status: Proposed
+- Status: Proposed; the storage engine (SeaweedFS) is replaced by [ADR 0027](0027-files-in-a-local-folder-not-seaweedfs.md)
 - Date: 2026-12-15
 - Owner: Vault (Indra), with Bedrock (Lourdu Raju)
 - Reviewers: Shield + Proof (Kartick), Lens (Narashimha), Keystone (Rajesh), leads

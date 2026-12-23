@@ -1,4 +1,4 @@
-"""FakeObjectStore follows the same lifecycle rules as the S3 and folder adapters."""
+"""FakeObjectStore follows the same lifecycle rules as the folder adapter."""
 
 from __future__ import annotations
 

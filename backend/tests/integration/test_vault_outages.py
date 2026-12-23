@@ -1,4 +1,4 @@
-"""#86 on real drivers: an unreachable database or object store is a retryable
+"""#86 on real drivers: an unreachable database is a retryable
 `ConnectionError`, so Lens retries the job instead of quarantining a good document."""
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from utinix.vault.api import (
     create_ingestion_queue,
     create_knowledge_intake,
     create_object_store,
-    create_s3_object_store,
 )
 
 pytestmark = pytest.mark.integration
@@ -40,12 +39,3 @@ async def test_a_database_outage_is_a_connection_error(
         await create_knowledge_intake(dead_engine, org).collection("safety")
     with pytest.raises(ConnectionError, match="database"):
         await create_object_store(dead_engine, org, tmp_path).get(uuid.uuid4())
-
-
-async def test_an_object_store_outage_is_a_connection_error(api_engine: AsyncEngine) -> None:
-    store = create_s3_object_store(
-        api_engine, uuid.uuid4(), endpoint_url="http://127.0.0.1:9",
-        access_key="nobody", secret_key="not-a-secret",  # noqa: S106 - unreachable endpoint
-    )  # fmt: skip
-    with pytest.raises(ConnectionError, match="object store"):
-        await store.put(b"Safety SOP", mime="text/plain", privacy_class="ORG")

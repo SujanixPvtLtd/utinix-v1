@@ -12,7 +12,7 @@ import pytest
 from utinix.vault.internal.objects import _FolderBytes  # pyright: ignore[reportPrivateUsage] - the byte layer has no public seam
 
 POSIX = pytest.mark.skipif(os.name == "nt", reason="POSIX file modes; Windows uses ACLs")
-KEY = "sha256/ab/cd/abcd"
+KEY = "sha256/ab/cd/" + "abcd" * 16  # the full content-addressed shape
 
 
 def mode(path: Path) -> int:
