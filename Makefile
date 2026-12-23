@@ -8,18 +8,19 @@ SHELL := /usr/bin/env bash
 BACKEND := backend
 WEB     := web
 UV      := uv --directory $(BACKEND)
-# pnpm: UTINIX_PNPM (a pnpm.mjs) if set, else pnpm on PATH (CI), else the newest pnpm corepack
-# has unpacked: the same lookup as `cli/utinix`. A pnpm.mjs runs on UTINIX_NODE, by default Node 22
-# from ~/.local/node22 when it exists, which also goes first on PATH for the scripts pnpm runs.
-# Nothing found: run `corepack prepare pnpm@12.29.0` or `corepack enable`.
-UTINIX_NODE ?= $(or $(wildcard $(HOME)/.local/node22/bin/node),node)
-PNPM_MJS    := $(or $(UTINIX_PNPM),$(if $(shell command -v pnpm),,$(shell \
-                 ls -d $(HOME)/.cache/node/corepack/v1/pnpm/*/bin/pnpm.mjs 2>/dev/null | sort -V | tail -1)))
-PNPM_BIN    := $(if $(PNPM_MJS),$(UTINIX_NODE) $(PNPM_MJS),pnpm)
-ifneq ($(and $(PNPM_MJS),$(findstring /,$(UTINIX_NODE))),)
-export PATH := $(dir $(UTINIX_NODE)):$(PATH)
+PNPM    := pnpm --dir $(WEB)
+
+# pnpm not on PATH (CI has it there): use the newest pnpm corepack has unpacked, the same lookup
+# as `cli/utinix`, or UTINIX_PNPM=/path/to/pnpm/<version>/bin/pnpm.mjs. Its folder goes first on
+# PATH, so the `pnpm -r` in web/package.json finds it too, with Node 22 from ~/.local/node22 when
+# that exists. Neither found: run `corepack prepare pnpm@12.29.0` (or `corepack enable`).
+ifeq ($(shell command -v pnpm),)
+UTINIX_PNPM ?= $(shell ls -d $(HOME)/.cache/node/corepack/v1/pnpm/*/bin/pnpm.mjs 2>/dev/null \
+                 | sort -V | tail -1)
+ifneq ($(UTINIX_PNPM),)
+export PATH := $(abspath $(dir $(UTINIX_PNPM))..):$(if $(wildcard $(HOME)/.local/node22/bin/node),$(HOME)/.local/node22/bin:)$(PATH)
 endif
-PNPM    := $(PNPM_BIN) --dir $(WEB)
+endif
 
 .PHONY: help
 help: ## List targets
