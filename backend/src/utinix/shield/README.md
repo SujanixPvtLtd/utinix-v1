@@ -64,7 +64,7 @@ leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 | Topic rails, editable and versioned (AD-SF-07) | `internal/topic_rails.py` | off |
 | Output: answer masking, harm (Qwen3Guard, log-only), format, grounding (multilingual NLI), bill-dispute notice | `internal/output_rails.py`, `internal/harm_rails.py`, `internal/grounding.py` | masking on, rest shadow |
 | Retrieved passages and tool results | `internal/passage_scan.py` | shadow |
-| Seeded-identifier scan | `internal/seeded_scan.py` | run in the P0 gate |
+| Seeded-identifier scan | `internal/seeded_scan.py`; `make pii-scan` (`evals/recorded/README.md`) | run in the P0 gate |
 | The console's eleven checks, decision labels, reasons, overview counts, maturity | `internal/checks.py` | - |
 | Tool permission and approval (I-7, I-8) | `internal/tool_rails.py` | enforced |
 | Personal data actions per identifier for prompts, answers and logs | `internal/pii_policy.py` | on |

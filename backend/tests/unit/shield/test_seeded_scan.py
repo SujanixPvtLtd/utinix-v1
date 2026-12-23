@@ -10,6 +10,7 @@ from utinix.shield.api import FileTarget, SeedSet, mask, mask_with_report, scan_
 from utinix.shield.fakes import FakeScanTarget
 from utinix.shield.internal.seeded_scan import seed_hits
 from utinix.shield.internal.tier0 import verhoeff_valid
+from utinix.shield.ports import IdentifierKind
 
 SEEDS = SeedSet.for_run("p0-scan")
 
@@ -47,8 +48,18 @@ async def test_scan_reports_counts_per_store(tmp_path: Path) -> None:
     leaky = FakeScanTarget("vector_index", ["chunk one", f"note: {SEEDS.sentence()}"])
     reports = await scan_for_identifiers([FileTarget("logs", tmp_path), leaky], SEEDS)
     logs, index = reports
-    assert (logs.target, logs.chunks, logs.clean) == ("logs", 1, True)
+    assert (logs.target, logs.chunks, logs.clean) == ("logs", 2, True)
     assert (index.chunks, index.clean) == (2, False)
     assert dict(index.seed_hits) == {"aadhaar": 1, "phone": 1, "consumer_number": 1, "pan": 1}
     assert index.unmasked["aadhaar"] == 1
+    assert dict(index.where) == dict.fromkeys(index.seed_hits, ("vector_index:1",))
     assert SEEDS.aadhaar not in repr(reports)
+
+
+async def test_scan_names_the_line_and_only_the_kinds_asked_for(tmp_path: Path) -> None:
+    (tmp_path / "api.jsonl").write_text(f"ok\nPAN {SEEDS.pan} phone {SEEDS.phone}\n", "utf-8")
+    (report,) = await scan_for_identifiers(
+        [FileTarget("logs", tmp_path)], SeedSet.for_run("other"), {IdentifierKind.PHONE}
+    )
+    assert dict(report.unmasked) == {"phone": 1}  # the PAN is not a kind asked for
+    assert dict(report.where) == {"phone": ("api.jsonl:2",)}
