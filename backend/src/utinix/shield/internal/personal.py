@@ -4,7 +4,9 @@ Rules with cues, no model: an email has a fixed shape; a name is masked after a 
 "my name is" (in English, romanised and 11 Indian scripts), "I am Ramesh", "Shri" or "S/o"; an
 address after "my address is" (22 scheduled languages), a form label such as "Vill:" or "P.O.",
 a PIN code, a street ("12 Lake Road"), or "Kolkata - 700001". Names with no cue need a model
-(Presidio, behind ``EntityDetector``). Masks keep nothing of the value.
+(Presidio, behind ``EntityDetector``). Masks keep nothing of the value. Names are numbered in
+order of first appearance within one text (``[NAME_1]``, ``[NAME_2]``, #260), and a titled
+public figure named for a holiday is kept (#152, ``public_names``).
 
 Owner: Shield + Proof (Kartick).
 """
@@ -14,9 +16,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
+from utinix.shield.internal.public_names import is_public_name, normalise_name
 from utinix.shield.ports import IdentifierKind
 
 Hit = Callable[[IdentifierKind, str, str], str]  # kind, mask, original
+NAME_MASK = "[NAME]"  # what ``hit`` is asked for; the text gets a numbered ``name_token``
 
 EMAIL = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])"
@@ -142,17 +146,37 @@ def own_name_tokens(own_name: str | None) -> frozenset[str]:
     return frozenset({" ".join(parts), parts[0]})
 
 
+def name_token(number: int) -> str:
+    """The mask for the ``number``-th distinct name in one text: ``[NAME_1]``, ``[NAME_2]``."""
+    return f"[NAME_{number}]"
+
+
 def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -> str:
-    def group(name: str, kind: IdentifierKind, mask: str) -> Callable[[re.Match[str]], str]:
+    # Distinct names numbered in order of first appearance, for this call only (#260): the dict
+    # dies with the call, so there is no key, no hash and nothing kept between texts (ADR 0007).
+    numbers: dict[str, int] = {}
+
+    def masked_name(original: str) -> str:
+        value = hit(IdentifierKind.NAME, NAME_MASK, original)
+        if value != NAME_MASK:  # the view keeps names (a document)
+            return value
+        return name_token(numbers.setdefault(normalise_name(original), len(numbers) + 1))
+
+    def group(name: str, mask: Callable[[str], str]) -> Callable[[re.Match[str]], str]:
         def sub(m: re.Match[str]) -> str:
             start, end = m.span(name)
-            value = hit(kind, mask, m[name])
+            value = mask(m[name])
             return m[0][: start - m.start()] + value + m[0][end - m.start() :]
 
         return sub
 
-    name = group("name", IdentifierKind.NAME, "[NAME]")
+    name = group("name", masked_name)
     own = own_name_tokens(own_name)
+
+    def titled_name(m: re.Match[str]) -> str:
+        # A titled name is a third party and masked, unless it is a listed public figure named
+        # for a holiday ("Dr B R Ambedkar Jayanti", #152).
+        return m[0] if is_public_name(m["name"]) else name(m)
 
     def self_name(m: re.Match[str]) -> str:
         # The caller's own name, after a self-introduction cue, is left as typed (#CH-33): only
@@ -162,10 +186,10 @@ def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -
             return m[0]
         return name(m)
 
-    address = group("address", IdentifierKind.ADDRESS, "[ADDRESS]")
+    address = group("address", lambda v: hit(IdentifierKind.ADDRESS, "[ADDRESS]", v))
     for pattern in (_NAME_ANY_CASE, _NAME_INDIC, _NAME_INTRO):  # self-introduction
         text = pattern.sub(self_name, text)
-    text = _NAME_TITLED.sub(name, text)  # a titled name is a third party; always masked
+    text = _NAME_TITLED.sub(titled_name, text)
     text = _ADDRESS_CUE.sub(address, text)
     text = _ADDRESS_FIELD.sub(address, text)
     text = _POST_OFFICE.sub(address, text)

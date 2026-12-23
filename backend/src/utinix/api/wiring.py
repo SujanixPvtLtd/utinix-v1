@@ -542,7 +542,7 @@ _REWRITE_SCHEMA = OutputSchema(
         "properties": {"question": {"type": "string", "maxLength": _REWRITE_MAX}},
     },
 )
-_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
+_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z0-9_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
 _REWRITE_PROMPT = (
     "You rewrite the last message of a chat between a staff member of an Indian electricity "
     "distribution utility and its assistant, so that it can be understood without the chat.\n"

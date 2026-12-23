@@ -29,8 +29,9 @@ def test_a_documents_names_addresses_and_emails_are_kept(text: str) -> None:
 
 
 def test_the_prompt_view_still_masks_a_name_the_document_view_keeps() -> None:
-    text = "Dr B R Ambedkar Jayanti"
-    assert mask_with_report(text).text.value != text
+    # A public figure named for a holiday is kept in prompts too (#152, test_name_tokens.py).
+    text = "Shri Ravi Das is hereby posted as AE"
+    assert mask_with_report(text).text.value == "Shri [NAME_1] is hereby posted as AE"
     assert mask_document(text).text.value == text
 
 

@@ -15,6 +15,8 @@ from collections.abc import Sequence
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.personal import name_token
+from utinix.shield.internal.public_names import normalise_name
 from utinix.shield.ports import EntitySpan, IdentifierKind, MaskReport
 
 _MASKS = {
@@ -22,6 +24,7 @@ _MASKS = {
     IdentifierKind.ADDRESS: "[ADDRESS]",
     IdentifierKind.EMAIL: "[EMAIL]",
 }
+_NAME_NUMBER = re.compile(r"\[NAME_(\d+)\]")
 _EXISTING = re.compile(r"\[[A-Z_ ]+[^\]]*\]|X{4,}[ X]*[0-9A-Z]{0,4}")
 
 
@@ -41,7 +44,21 @@ def apply_spans(report: MaskReport, spans: Sequence[EntitySpan], threshold: floa
         chosen.append(span)
         taken.append((span.start, span.end))
     counts = Counter(report.counts)
+    masks = _numbered_names(text, chosen)
     for span in sorted(chosen, key=lambda s: s.start, reverse=True):
-        text = text[: span.start] + _MASKS[span.kind] + text[span.end :]
+        text = text[: span.start] + masks.get(span, _MASKS[span.kind]) + text[span.end :]
         counts[span.kind] += 1
     return MaskReport(MaskedText(text), MappingProxyType(dict(counts)), report.complete)
+
+
+def _numbered_names(text: str, spans: Sequence[EntitySpan]) -> dict[EntitySpan, str]:
+    """Name tokens for the detector's spans, carrying on after the rules' highest ``[NAME_n]``;
+    the same name twice gets the same number. Local to this call, like the rules' (#260)."""
+    used = [int(n) for n in _NAME_NUMBER.findall(text)]
+    numbers: dict[str, int] = {}
+    masks: dict[EntitySpan, str] = {}
+    for span in sorted((s for s in spans if s.kind is IdentifierKind.NAME), key=lambda s: s.start):
+        key = normalise_name(text[span.start : span.end])
+        number = numbers.setdefault(key, max(used, default=0) + len(numbers) + 1)
+        masks[span] = name_token(number)
+    return masks
