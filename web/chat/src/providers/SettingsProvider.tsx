@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import useSWR from "swr";
-import { initialConfig } from "config";
+import { initialConfig, mockEnabled } from "config";
 import { patchAppearance } from "services/api/me";
 import type { Appearance } from "services/api/types";
 import type { AppConfig } from "types/config";
@@ -20,7 +20,11 @@ const SettingsContext = createContext<SettingsContextValue | null>(null);
 export const SettingsProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const [settings, setSettings] = useState<AppConfig>(initialConfig);
   const hydrated = useRef(false);
-  const { data: remote, mutate } = useSWR<Appearance>("/me/appearance", { shouldRetryOnError: false });
+  const { data: remote, mutate } = useSWR<Appearance>(
+    // No /me/appearance route in P0: the real build keeps the defaults instead of a 404 per page.
+    mockEnabled ? "/me/appearance" : null,
+    { shouldRetryOnError: false },
+  );
 
   useEffect(() => {
     if (remote === undefined || hydrated.current) return;
