@@ -76,7 +76,7 @@ const KnowledgeLayout = ({
         </Stack>
         {c !== undefined && c.role !== "none" && (
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" onClick={onAddToAssistant} startIcon={<Icon icon="material-symbols:smart-toy-outline-rounded" width={18} />}>
+            <Button variant="outlined" color="inherit" onClick={onAddToAssistant} startIcon={<Icon icon="material-symbols:auto-awesome-outline-rounded" width={18} />}>
               Add to my assistant
             </Button>
             {canEdit ? (

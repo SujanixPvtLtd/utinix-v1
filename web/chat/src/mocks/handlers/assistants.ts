@@ -214,10 +214,13 @@ export const assistantsHandlers = [
   http.post(api("/assistants/:id/collections"), async ({ params, request }) => {
     const a = assistantById(String(params.id));
     if (!a) return notFound();
+    // Only the owner may give an assistant more knowledge.
+    if (a.ownerId !== ME.id) return new HttpResponse(null, { status: 403 });
     const b = (await request.json()) as { collectionId: string };
     const k = knowledgeById(b.collectionId);
     if (!k) return notFound();
-    const existing = a.collections.find((x) => x.id === k.id);
+    // The seed data gives assistants their own collection ids, so match the name as well.
+    const existing = a.collections.find((x) => x.id === k.id || x.name === k.name);
     if (existing) existing.on = true;
     else a.collections.push({ id: k.id, name: k.name, on: true });
     touch(a, `Searched ${k.name}`);
