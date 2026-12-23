@@ -47,6 +47,7 @@ from utinix.weave.api import (
     WeavePorts,
     blocks_text,
 )
+from utinix.weave.internal.blocks import plain_text, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
 from utinix.weave.internal.language import detect_language
@@ -116,11 +117,20 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         ):
                             yield event
                         return
-                    if response_gate.text is not None:  # Shield's masked text (REDACT)
-                        yield emitter.text_delta(response_gate.text)
-                    else:
-                        for part in reply:
-                            yield emitter.text_delta(part)
+                    # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
+                    said = without_placeholders(
+                        response_gate.text if response_gate.text is not None else "".join(reply)
+                    )
+                    general_blocks = text_blocks(said) if ports.rich_answers else []
+                    if general_blocks:
+                        # ADR 0026: the chat renders blocks, so the model's markdown ("*"
+                        # bullets, "1." steps) becomes list and paragraph blocks; the stored
+                        # text keeps no marks.
+                        yield emitter.text_delta(plain_text(general_blocks))
+                        for block in general_blocks:
+                            yield emitter.block(block)
+                    elif said:
+                        yield emitter.text_delta(said)
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
@@ -204,6 +214,14 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     verdict = verdict.model_copy(update={"answer": blocks_text(verdict.blocks)})
 
                 if isinstance(verdict, Refused):
+                    retry = _second_look(verdict.reason, evidence)
+                    if retry is not None and regenerate_hint not in _SECOND_LOOK_HINTS:
+                        # The model refused while quoting the answer ("they only state it
+                        # must be taken 'Within 6 months of the birth'"), or with sources the
+                        # reranker found plainly relevant. One more attempt, told so; a second
+                        # refusal stands.
+                        regenerate_hint = retry
+                        continue
                     refusal = RefusalType(verdict.refusal_type)
                     await _record_refused(request, ports, refusal)
                     yield emitter.message_completed(
@@ -289,6 +307,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         yield emitter.tool_finished(call_id=call_id, status="ok")
                 if shown:
                     # The store keeps this text for a reopened chat, so it carries no marks.
+                    shown = without_placeholders(shown)
                     yield emitter.text_delta(shown.replace("**", "") if rich else shown)
                 if rich and verdict.blocks is not None:
                     for block in _shown_blocks(verdict.blocks, remap, citations, ports):
@@ -521,6 +540,35 @@ def _citations_from(
     return citations, _renumbered(verdict.answer, remap), remap
 
 
+_REASON_QUOTE_RE = re.compile(r"[\"'\u2018\u201c]([^\"'\u2019\u201d]{12,})[\"'\u2019\u201d]")
+
+
+# A reranker score this high means the chunk is about the question; on Spark A a not_found
+# refusal with such a chunk was wrong in the HR and commercial runs (HR-02, 1 run in 5).
+_STRONG_EVIDENCE = 0.9
+_SECOND_LOOK_HINTS = frozenset({"refused_but_found", "refused_strong_sources"})
+
+
+def _second_look(reason: str, evidence: Sequence[EvidenceChunk]) -> str | None:
+    """The regenerate hint for a refusal worth a second attempt, or ``None`` to let it stand."""
+    if _reason_quotes_evidence(reason, evidence):
+        return "refused_but_found"
+    if any((chunk.score or 0.0) >= _STRONG_EVIDENCE for chunk in evidence):
+        return "refused_strong_sources"
+    return None
+
+
+def _reason_quotes_evidence(reason: str, evidence: Sequence[EvidenceChunk]) -> bool:
+    """True when a refusal's reason quotes, in quote marks, at least 12 characters that one of
+    the retrieved chunks contains: the model found the answer and refused anyway."""
+    chunks = [normalize_for_verify(chunk.text) for chunk in evidence]
+    for span in _REASON_QUOTE_RE.findall(reason):
+        needle = normalize_for_verify(span)
+        if len(needle) >= 12 and any(needle in chunk for chunk in chunks):
+            return True
+    return False
+
+
 def _renumbered(text: str, remap: dict[int, int]) -> str:
     """``text`` with each ``[n]`` rewritten to its new number; every marker is in ``remap``
     because ``_citations_from`` checked the whole body, which holds every block's text."""
@@ -542,7 +590,7 @@ def _shown_blocks(
     """
 
     def wire_text(text: str) -> str:
-        return _MARKER_RE.sub(r"[cite ref=\1]", _shown_quote(ports, text))
+        return _MARKER_RE.sub(r"[cite ref=\1]", without_placeholders(_shown_quote(ports, text)))
 
     def shown(text: str) -> str:
         return wire_text(_renumbered(text, remap))
@@ -586,7 +634,7 @@ def _cited_row(row: list[str], citations: Sequence[Citation]) -> list[str]:
 def _shown_followups(followups: Sequence[str], ports: WeavePorts) -> list[str]:
     """Follow-up chips are prompts, not facts: no ``[n]`` and no marks, masked like answers."""
     plain = (_MARKER_RE.sub("", f).replace("**", "").strip() for f in followups)
-    return [_shown_quote(ports, chip) for chip in plain if chip]
+    return [without_placeholders(_shown_quote(ports, chip)) for chip in plain if chip]
 
 
 def original_span(chunk_text: str, quote: str) -> str:
@@ -617,9 +665,38 @@ def original_span(chunk_text: str, quote: str) -> str:
         for sub in folded.casefold():
             chars.append(sub)
             index.append(i)
+    chars, index = _without_dropped_tokens(chars, index)
     normalised = "".join(chars)
     start = normalised.find(target)
     end = start + len(target) - 1
     if start < 0 or end >= len(index):
         return quote
     return chunk_text[index[start] : index[end] + 1]
+
+
+# The whole-token folds of ``normalize_for_verify``: a lone ``-``/``+`` bullet and a markdown
+# table rule (``---``). A pipe folds to a space, so a table row can also leave a double space.
+_DROPPED_TOKEN_RE = re.compile(r"[-+]|:?-{3,}:?")
+
+
+def _without_dropped_tokens(chars: list[str], index: list[int]) -> tuple[list[str], list[int]]:
+    """``chars`` (with ``index``) as ``normalize_for_verify`` would leave it: single spaces, and
+    no token it drops, so a quote verified after those folds still maps back to its span."""
+    out_chars: list[str] = []
+    out_index: list[int] = []
+    j, n = 0, len(chars)
+    while j < n:
+        if chars[j] == " ":
+            if out_chars and out_chars[-1] != " ":
+                out_chars.append(" ")
+                out_index.append(index[j])
+            j += 1
+            continue
+        k = j
+        while k < n and chars[k] != " ":
+            k += 1
+        if not _DROPPED_TOKEN_RE.fullmatch("".join(chars[j:k])):
+            out_chars.extend(chars[j:k])
+            out_index.extend(index[j:k])
+        j = k
+    return out_chars, out_index

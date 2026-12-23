@@ -119,7 +119,7 @@ async def test_blocks_go_out_renumbered_as_cite_tokens_after_verify_and_in_order
             "ordered": False,
             "items": ["Earned leave: 30 days [cite ref=1]", "Casual leave: 12 [cite ref=2]"],
         },
-        {"type": "followups", "items": ["Can earned leave be encashed ?"]},
+        {"type": "followups", "items": ["Can earned leave be encashed?"]},
     ]
     kinds = [type(e).__name__ for e in events]
     # The steps trace, then the stored text, the blocks, the citations, the chips, completed.

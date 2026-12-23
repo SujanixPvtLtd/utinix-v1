@@ -180,11 +180,14 @@ _LANE_SCHEMA = OutputSchema(
 )
 _LANE_PROMPT = (
     "Classify a question from a staff member of an Indian electricity distribution utility.\n"
-    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says; "
+    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says, "
+    "or any fact about working at the utility or serving its consumers: leave, holidays, pay, "
+    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT; "
     "draft = asks for a letter, note, table or message to be written from the utility's own "
     "documents or records; chit_chat = a greeting, thanks or small talk; out_of_scope = anything "
     "else, including general-knowledge questions, questions about the assistant itself, and "
-    "requests to write something that is not based on the utility's documents.\n"
+    "requests to write something that is not based on the utility's documents. When unsure "
+    "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
     "Reply with JSON only."
 )
@@ -410,7 +413,8 @@ _ANSWER_PROMPT = (
     "The question may be in Hindi or another Indian language while the sources are in English: "
     "match them by meaning.\n"
     "A source addresses the question when it states the fact asked for, even inside a table, "
-    "list, heading or footnote. When the sources give different answers for different cases, "
+    "list, heading or footnote, and even in another unit or wording than the question uses "
+    "(months when asked for days). When the sources give different answers for different cases, "
     "that IS an answer: reply kind=answered and give each case with its own quote. If any "
     "source states the answer, you MUST reply kind=answered; refusing when the answer is in "
     "the sources is an error. Refuse only when no source addresses the question at all.\n"
@@ -424,7 +428,11 @@ _ANSWER_PROMPT = (
     "- answer: a short answer that cites with [1], [2], written in the language named below;\n"
     "- language: the same language code named below, exactly.\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
-    "reason. Reply with JSON only."
+    "reason. "
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'.\n"
+    "Reply with JSON only."
 )
 # ADR 0026: the ``blocks`` answer schema. The model writes typed blocks instead of one string;
 # Weave joins them for verify and Shield, then sends each block for the chat to render.
@@ -462,6 +470,17 @@ _HINTS = {
         "A quote in your last reply was not copied exactly from its source. Copy each quote "
         "exactly, with no '...'; keep quotes in the source's own language; drop a quote "
         "rather than refuse if another supports the answer."
+    ),
+    "refused_but_found": (
+        "You refused, but your reason quotes the sources stating the answer. A source that "
+        "states the fact asked for, in any unit or wording, answers the question: reply "
+        "kind=answered with that text as a quote."
+    ),
+    "refused_strong_sources": (
+        "You refused, but the sources were ranked as closely matching the question. Read each "
+        "source again. If any states the fact asked for, in any wording (a rule that something "
+        "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
+        "refuse only if none does."
     ),
     "refs_quotes_mismatch": (
         "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
@@ -642,11 +661,17 @@ _GENERAL_PROMPT = (
     "own documents (rules, circulars, tariffs, procedures, safety and HR policies), and you may "
     "give a few example questions the user could ask. For general knowledge, answer what you "
     "know; if a fact may be out of date or you are unsure, say so briefly rather than refusing.\n"
-    "You do not have the utility's documents in this turn. Never state, quote, quantify, guess "
+    "You do not have the utility's documents in this turn; do not tell the user so, just invite "
+    "them to ask their question directly. Never state, quote, quantify, guess "
     "or invent the utility's own rules, tariffs, circulars, procedures, figures, or anyone's "
     "personal details. If the user asks for any of those, tell them you answer such questions "
     "from the utility's documents and ask them to put the question directly, naming what they "
     "want.\n"
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'.\n"
+    "Use short paragraphs; use '-' bullets or '1.' steps only for real lists; no tables, links "
+    "or HTML.\n"
     "Earlier messages of this chat are context only: you may say what was asked or answered, "
     "but never add to, explain or extend the utility's rules from them or from your own "
     "knowledge."
@@ -1047,6 +1072,7 @@ class ChatServices:
             ),
             safety=safety,
             usage=usage,
+            rich_answers=self.answer_format == "blocks",
         )
 
 

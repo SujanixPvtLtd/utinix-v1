@@ -448,6 +448,8 @@ class WeavePorts:
     safety: SafetyGate | None = None
     # What the models consumed for this request (#80); the adapters share the one tracker.
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # ADR 0026's server switch: free-text replies (general chat) go out as blocks too.
+    rich_answers: bool = False
 
 
 def verify_citations(
