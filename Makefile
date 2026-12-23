@@ -8,7 +8,18 @@ SHELL := /usr/bin/env bash
 BACKEND := backend
 WEB     := web
 UV      := uv --directory $(BACKEND)
-PNPM    := pnpm --dir $(WEB)
+# pnpm: UTINIX_PNPM (a pnpm.mjs) if set, else pnpm on PATH (CI), else the newest pnpm corepack
+# has unpacked: the same lookup as `cli/utinix`. A pnpm.mjs runs on UTINIX_NODE, by default Node 22
+# from ~/.local/node22 when it exists, which also goes first on PATH for the scripts pnpm runs.
+# Nothing found: run `corepack prepare pnpm@12.29.0` or `corepack enable`.
+UTINIX_NODE ?= $(or $(wildcard $(HOME)/.local/node22/bin/node),node)
+PNPM_MJS    := $(or $(UTINIX_PNPM),$(if $(shell command -v pnpm),,$(shell \
+                 ls -d $(HOME)/.cache/node/corepack/v1/pnpm/*/bin/pnpm.mjs 2>/dev/null | sort -V | tail -1)))
+PNPM_BIN    := $(if $(PNPM_MJS),$(UTINIX_NODE) $(PNPM_MJS),pnpm)
+ifneq ($(and $(PNPM_MJS),$(findstring /,$(UTINIX_NODE))),)
+export PATH := $(dir $(UTINIX_NODE)):$(PATH)
+endif
+PNPM    := $(PNPM_BIN) --dir $(WEB)
 
 .PHONY: help
 help: ## List targets
