@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 if TYPE_CHECKING:
     from utinix.weave.internal.events import WeaveEvent
     from utinix.weave.ports import (
+        ArtifactWriter,
         AuditSink,
         Clock,
         GeneralResponder,
@@ -36,6 +37,10 @@ class RefusalType(StrEnum):
     NOT_FOUND = "not_found"
     NOT_PERMITTED = "not_permitted"
     OUT_OF_SCOPE = "out_of_scope"
+    # #536/ADR 0029: Code is never rewritten by Shield's output rail. A PII
+    # detector hit on a Code reply refuses the whole message rather than
+    # returning a REDACTed body that would corrupt literals.
+    UNSAFE_OUTPUT = "unsafe_output"
 
 
 class Lane(StrEnum):
@@ -450,6 +455,11 @@ class WeavePorts:
     usage: UsageTracker = field(default_factory=UsageTracker)
     # ADR 0026's server switch: free-text replies (general chat) go out as blocks too.
     rich_answers: bool = False
+    # ADR 0029 step 4: when wired and the user asks for one, the FSM stores a Document (from
+    # the policy/draft lane with its verified citations) or a Code (general lane) and emits
+    # ``block {type:"art", artifactId}`` before ``message.completed``. ``None`` leaves the FSM
+    # on its usual path; a store failure never interrupts the answer.
+    artifact_writer: ArtifactWriter | None = None
 
 
 def verify_citations(

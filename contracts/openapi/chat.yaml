@@ -1475,7 +1475,7 @@ components:
         followups: { type: array, items: { type: string } }
         feedback: { type: string, enum: [up, down] }
         outcome: { type: string, enum: [answered, partial, refused, stopped] }
-        refusalType: { type: string, enum: [not_found, not_permitted, out_of_scope] }
+        refusalType: { type: string, enum: [not_found, not_permitted, out_of_scope, unsafe_output] }
         usage:
           type: object
           properties:
