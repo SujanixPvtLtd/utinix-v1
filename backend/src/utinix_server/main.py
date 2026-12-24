@@ -33,8 +33,10 @@ from utinix.api.wiring import (
 )
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
-from utinix.cortex.catalogue import Catalogue, load_catalogue
+from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.claude import ClaudeChatModel, ClaudeSettings
 from utinix.cortex.client import VLLMCortex
+from utinix.cortex.ports import ChatModelPort
 from utinix.keystone import (
     ADMIN_ROLES,
     CONSOLE,
@@ -246,23 +248,45 @@ class _NullDecisionSink:
         return None
 
 
-def _build_shield(cortex: VLLMCortex, catalogue: Catalogue) -> shield.Shield | None:
+def _build_shield(model: ChatModelPort, guard_served: bool) -> shield.Shield | None:
     """A Shield whose only wired model is the Qwen3Guard-Gen safety classifier, served through
-    Cortex's ``guard`` alias. Returns ``None`` when the catalogue has no ``guard`` alias, so the
-    chat FSM's gate stays a no-op until the guard model is served (the #358 seam).
+    Cortex's ``guard`` alias. Returns ``None`` when no guard model is served (the catalogue has no
+    ``guard`` alias and chat is not on Claude), so the chat FSM's gate stays a no-op (the #358
+    seam). On Claude the guard alias runs there too and answers in Qwen3Guard-Gen's format.
 
     The input harm rail enforces — a genuinely unsafe question is refused before any model call.
     The output harm rail keeps its shadow default (log-only in P0, plan 03 s.10.4); Weave's own
     grounding and quote verification already constrain answers (I-4). Injection (Prompt Guard 2)
     and abuse (MuRIL) stay unwired until those models are served."""
-    if "guard" not in catalogue.aliases:
+    if not guard_served:
         return None
     ports = shield.ShieldPorts(
         sink=_NullDecisionSink(),
         clock=UtcClock(),
-        safety=CortexSafetyClassifier(cortex),
+        safety=CortexSafetyClassifier(model),
     )
     return shield.Shield(ports, modes={"harm": RailMode.ENFORCE})
+
+
+def chat_model_from_env(env: Mapping[str, str], forge: VLLMCortex) -> ChatModelPort:
+    """The model behind the generation aliases: Forge (default) or, opt-in, Claude (ADR 0030).
+
+    ``UTINIX_CHAT_MODEL=claude`` sends chat generation and the guard check to the Claude API
+    while Forge is not serving. Text leaves the premises, already masked at ingress (I-6), so it
+    stays off unless set. Embeddings and reranking stay on Forge either way. Credentials come
+    from ``ANTHROPIC_API_KEY`` or an ``ant auth login`` profile, never from this code.
+    """
+    choice = env.get("UTINIX_CHAT_MODEL", "forge").strip().lower()
+    if choice == "forge":
+        return forge
+    if choice == "claude":
+        model = ClaudeChatModel(ClaudeSettings.from_env(env))
+        logging.getLogger(__name__).warning(
+            "chat generation runs on the Claude API (%s), not Forge: ADR 0030", model.model
+        )
+        return model
+    msg = f"UTINIX_CHAT_MODEL must be 'forge' or 'claude', not {choice!r}"
+    raise ValueError(msg)
 
 
 def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
@@ -290,12 +314,13 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
     apply_gateway_engine(env)  # ADR 0027: optionally route the reason server via the LiteLLM proxy
     cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
+    chat_model = chat_model_from_env(env, cortex)  # ADR 0030: Forge, or Claude when opted in
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
     gateway = Gateway(
         GatewayConfig(hmac_key=hmac_key),
-        model=cortex,
+        model=chat_model,
         policy=DevLimits(),
         sink=sink if sink is not None else _NoSink(),
     )
@@ -310,7 +335,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
-        shield_engine=_build_shield(cortex, cat),
+        shield_engine=_build_shield(chat_model, "guard" in cat.aliases or chat_model is not cortex),
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
     )

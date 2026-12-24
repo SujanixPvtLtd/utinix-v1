@@ -31,6 +31,20 @@ fake in `fakes.py`.
 There is no `guard` or `judge` alias. Shield has only a memory reservation (0.095) in the
 catalogue; guard models are not served yet. The Proof judge is chosen in ADR 0009.
 
+## Interim: Claude for generation (ADR 0030)
+
+While Forge does not serve the chat aliases, `claude.py` (`ClaudeChatModel`) can serve `reason`,
+`draft`, `swift` and `guard` from the Claude API. It is off by default; to use it on a dev machine:
+
+```bash
+ant auth login            # or export ANTHROPIC_API_KEY=...
+export UTINIX_CHAT_MODEL=claude
+# optional: UTINIX_CLAUDE_MODEL=claude-opus-5-5, UTINIX_CLAUDE_FALLBACKS=off
+```
+
+Embeddings and reranking stay on Forge. Synthetic and dev-seed data only until ADR 0030 is
+accepted. Switching back is unsetting `UTINIX_CHAT_MODEL`.
+
 ## P0 scope
 
 - vLLM 0.33.0 from the pinned environment at `VLLM_VENV` (default `~/llm-prod/serving/.venv`);

@@ -18,16 +18,19 @@ import contextlib
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
+from utinix.cortex.claude import ClaudeChatModel
+from utinix.cortex.client import VLLMCortex
 from utinix.vault.ports import AuditEvent
 from utinix_server import main as server_main
 from utinix_server.main import (
     StartupError,
     audit_repository_from_env,
+    chat_model_from_env,
     chat_services_from_env,
     load_hmac_key,
 )
@@ -72,8 +75,8 @@ def _patch_vault(monkeypatch: pytest.MonkeyPatch, *, audit: object | None = None
         # so the chat FSM's Shield gate stays a no-op in this audit-focused test.
         return SimpleNamespace(aliases={})
 
-    def fake_gateway(*_a: object, **_kw: object) -> object:
-        return object()
+    def fake_gateway(*_a: object, **kw: object) -> object:
+        return SimpleNamespace(model=kw.get("model"))
 
     monkeypatch.setattr(server_main.vault, "create_engine", fake_engine)
     monkeypatch.setattr(server_main.vault, "create_audit_repository", fake_audit)
@@ -232,3 +235,34 @@ def test_chat_services_returns_none_without_database_url(tmp_path: Path) -> None
     """An operator that forgot to set the DB URL keeps the old 503 behaviour, not a crash."""
     env: dict[str, Any] = {"UTINIX_HMAC_KEY_FILE": str(_hmac_file(tmp_path))}
     assert chat_services_from_env(env) is None
+
+
+# ---- UTINIX_CHAT_MODEL: Forge by default, Claude only when asked (ADR 0030) ---
+
+
+def test_chat_model_is_forge_unless_claude_is_asked_for() -> None:
+    forge = cast("VLLMCortex", object())
+    assert chat_model_from_env({}, forge) is forge
+    assert chat_model_from_env({"UTINIX_CHAT_MODEL": "forge"}, forge) is forge
+
+
+def test_chat_model_refuses_an_unknown_choice() -> None:
+    with pytest.raises(ValueError, match="UTINIX_CHAT_MODEL"):
+        chat_model_from_env({"UTINIX_CHAT_MODEL": "gpt"}, cast("VLLMCortex", object()))
+
+
+def test_claude_carries_generation_and_the_guard_rail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_vault(monkeypatch)
+    monkeypatch.delenv("ANTHROPIC_LOG", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key")  # never called: no request is made
+    env = _dev_env(hmac_file=_hmac_file(tmp_path), audit_url=None)
+    env["UTINIX_CHAT_MODEL"] = "claude"
+
+    services = chat_services_from_env(env)
+
+    assert services is not None
+    assert isinstance(cast("SimpleNamespace", services.gateway).model, ClaudeChatModel)
+    # The catalogue has no guard alias, but Claude serves one, so the harm rail is wired.
+    assert services.shield_engine is not None
