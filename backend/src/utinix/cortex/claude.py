@@ -1,4 +1,4 @@
-"""Interim chat model: Claude behind ``ChatModelPort`` (ADR 0027).
+"""Interim chat model: Claude behind ``ChatModelPort`` (ADR 0030).
 
 Forge's own models are not serving yet, so this lets chat run on the Claude API until they are.
 It is opt-in (``UTINIX_CHAT_MODEL=claude`` in the server wiring) and changes nothing for callers:
