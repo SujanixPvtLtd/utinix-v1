@@ -12,9 +12,11 @@ from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix_server.gateway_engine import (
     DEFAULT_PROXY_URL,
     ENGINE_ENV,
+    KEY_ENV,
     PROXY_URL_ENV,
     REASON_OVERRIDE_ENV,
     apply_gateway_engine,
+    proxy_auth,
 )
 
 CAT = Path(__file__).resolve().parents[3] / "deploy" / "cortex" / "catalogue.yaml"
@@ -64,3 +66,32 @@ def test_unknown_engine_fails_closed() -> None:
     with pytest.raises(ValueError, match=ENGINE_ENV):
         apply_gateway_engine({ENGINE_ENV: "openai"})
     assert REASON_OVERRIDE_ENV not in os.environ
+
+
+def test_operator_reason_override_is_never_silently_replaced() -> None:
+    os.environ[REASON_OVERRIDE_ENV] = "http://somewhere-else:8000"
+    with pytest.raises(ValueError, match=REASON_OVERRIDE_ENV):
+        apply_gateway_engine({ENGINE_ENV: "litellm"})
+    assert os.environ[REASON_OVERRIDE_ENV] == "http://somewhere-else:8000"
+
+
+def test_same_override_as_the_proxy_is_fine() -> None:
+    os.environ[REASON_OVERRIDE_ENV] = DEFAULT_PROXY_URL
+    assert apply_gateway_engine({ENGINE_ENV: "litellm"}) == "litellm"
+
+
+# --- the proxy key: Cortex sends it (VLLMCortex(proxy_auth=...)); this only reads the env ------
+
+
+def test_vllm_engine_needs_no_proxy_auth() -> None:
+    assert proxy_auth({}) is None
+
+
+def test_litellm_engine_requires_the_key() -> None:
+    with pytest.raises(ValueError, match=KEY_ENV):
+        proxy_auth({ENGINE_ENV: "litellm"})
+
+
+def test_litellm_engine_returns_proxy_url_and_key() -> None:
+    env = {ENGINE_ENV: "litellm", KEY_ENV: "sk-test", PROXY_URL_ENV: "http://proxy:4000/"}
+    assert proxy_auth(env) == ("http://proxy:4000", "sk-test")

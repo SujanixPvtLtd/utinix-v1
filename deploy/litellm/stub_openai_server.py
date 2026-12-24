@@ -33,6 +33,8 @@ _CHUNKS: list[dict[str, Any]] = [
 @app.post("/v1/chat/completions")
 async def chat(request: Request) -> Any:
     body: dict[str, Any] = await request.json()
+    if body.get("max_tokens") == -1:  # the smoke's error path: an upstream 400 like vLLM's
+        return JSONResponse({"error": {"message": "max_tokens must be at least 1"}}, status_code=400)
     LAST.clear()
     LAST.update(body)
     COUNT.append(1)

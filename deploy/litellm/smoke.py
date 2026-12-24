@@ -91,6 +91,26 @@ def check_no_content_in_proxy_logs() -> None:
     assert MARKER not in logs.stdout + logs.stderr, "prompt content found in proxy logs"
 
 
+def check_refuses_calls_without_the_key() -> None:
+    """Nothing reaches the model through the proxy without the master key (no Conduit bypass)."""
+    r = httpx.post(f"{PROXY}/v1/chat/completions", json=_base(False) | {"stream": False}, timeout=30)
+    assert r.status_code == 401, r.status_code
+
+
+def check_no_content_in_proxy_logs_on_error() -> None:
+    """I-1 on the error path too: an upstream 400 must not make the proxy log the prompt."""
+    marker = f"{MARKER}-ERR"
+    body = _base(False) | {"stream": False, "max_tokens": -1}
+    body["messages"] = [{"role": "user", "content": f"{marker} hi"}]
+    r = httpx.post(f"{PROXY}/v1/chat/completions", json=body, headers=AUTH, timeout=30)
+    assert r.status_code >= 400, f"expected an error, got {r.status_code}"
+    logs = subprocess.run(
+        ["docker", "logs", "utinix-litellm"], capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
+    assert marker not in logs.stdout + logs.stderr, "prompt content found in proxy logs on the error path"
+    assert marker not in r.text, "the error response echoes the prompt"
+
+
 def check_health_is_cached() -> None:
     c0 = httpx.get(f"{STUB}/_count").json()["count"]
     httpx.get(f"{PROXY}/health", headers=AUTH, timeout=30)
@@ -158,6 +178,8 @@ def main() -> int:
         check_usage_equality,
         check_no_content_in_proxy_logs,
         check_health_is_cached,
+        check_refuses_calls_without_the_key,
+        check_no_content_in_proxy_logs_on_error,
     ]
     failed = 0
     for check in checks:

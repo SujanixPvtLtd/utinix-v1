@@ -22,7 +22,7 @@ services:
       # No LITELLM_DATABASE_URL: DB-less (we don't use its keys/budgets/spend).
       # REQUIRED: current LiteLLM refuses to start without a master key (verified, Task 1).
       # Supplied from deploy/litellm/.env (gitignored) or a k8s secret — never committed.
-      # Consequence: Cortex must send `Authorization: Bearer <key>` to the proxy (follow-up).
+      # The API passes it to Cortex (UTINIX_LITELLM_KEY), which sends it to this proxy only.
       LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in deploy/litellm/.env}"
     volumes:
       - ./litellm-config.yaml:/etc/litellm/config.yaml:ro
@@ -36,5 +36,7 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+    # Budgeted in deploy/cortex/catalogue.yaml (tenants.litellm: 1.5 GiB); ~0.85 GiB measured idle.
+    mem_limit: 1536m
     # No outbound internet is required at runtime; block egress at the network layer so a
     # regression cannot phone home (sovereign mode / I-1).
