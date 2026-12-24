@@ -43,13 +43,24 @@ precedence".
    owner, chat, message, type, title, current version, timestamps) and `artifact_version`
    (artifact, version, object key, size ≤ 64 KiB, citations, created_at, created_by), in the
    `conversation` schema. RLS: the owner only (I-5); identity from the verified session
-   (I-2). Bodies are masked before they are stored (I-6).
+   (I-2). Masking (I-6) depends on the type:
+   - **Document:** the body goes through the same masking path as a chat answer
+     (`mask_answer`, on every block field) before it is stored.
+   - **Code:** never rewritten, because masking number-shaped literals (ports, UUIDs, test
+     data) would corrupt the source. Shield's PII detectors run on the body instead, and a hit
+     refuses the artifact (`unsafe_output`). Nothing PII-shaped is stored, and nothing is
+     silently changed.
 4. **Generation (Weave).** An artifact is a *body Weave already produced and checked*:
    - From the utility's documents (policy and draft lanes): the body is a block answer held to
      I-4 exactly like one shown in chat (every `[n]` verified, else regenerate once, else a
      typed refusal). Its citations are stored with the version.
-   - Code: only from the general lane, and only code; it may not state utility rules or
-     figures (ADR 0021).
+   - Code: only from the general lane, and only code. "Checked" for Code means all of these,
+     and nothing more (no parse or compile check in this step):
+     1. Shield's output rails (`check_response`), as on any general reply;
+     2. the PII detectors in decision 3; a hit refuses;
+     3. no utility rule or figure in the body (ADR 0021), held by Proof cases from #536
+        rather than a model judgement at run time;
+     4. rendered only as text in a code block: never executed, never rendered as HTML (MR-37).
    - Weave asks Vault to store the body, *then* emits `block {type:"art", artifactId}`
      (`contracts/blocks/art.schema.json`). Nothing reaches the wire before it is stored and
      checked.
