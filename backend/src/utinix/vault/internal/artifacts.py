@@ -32,6 +32,7 @@ from utinix.vault.ports import (
     ArtifactType,
     ArtifactVersion,
     NewArtifact,
+    ObjectOwner,
     ObjectStore,
     Requester,
     StoredArtifact,
@@ -129,16 +130,12 @@ class PostgresArtifactRepository:
     async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
         check_new_artifact(new)
         body_bytes = new.body.value.encode("utf-8")
-        # Upload first so a transaction failure does not leave an orphan row with a dead
-        # object_id. The bytes live in the per-org bucket; without an owner the retention
-        # policy treats them as the caller's own (same pattern as POST /api/v1/uploads).
-        object_store = self._object_store_for(who.org_id)
-        object_id = await object_store.put(
-            body_bytes,
-            mime="text/plain",
-            privacy_class="PER",
-            created_by=who.user_id,
-        )
+        # Insert the artifact row first (inside a transaction) so the body upload can
+        # carry ``owner=ObjectOwner(kind='artifact', id=<artifact id>)`` — the scanner
+        # decides the clean bucket from the owner, and retention + release tie the bytes
+        # back to the row (Lourdu's note on #546, storage option B per #169). If the
+        # upload fails, the transaction rolls back and the artifact row disappears, so
+        # there is no orphan row with a dead object_id.
         async with _as_user(self._engine, who) as conn:
             chat_exists = await conn.execute(
                 sql("SELECT 1 FROM conversation.chat WHERE id = :c AND deleted_at IS NULL"),
@@ -165,6 +162,13 @@ class PostgresArtifactRepository:
                 },
             )
             artifact_row = _row_to_artifact(inserted.one())
+            object_id = await self._object_store_for(who.org_id).put(
+                body_bytes,
+                mime="text/plain",
+                privacy_class="PER",
+                owner=ObjectOwner(kind="artifact", id=artifact_row.id),
+                created_by=who.user_id,
+            )
             await conn.execute(
                 sql(
                     "INSERT INTO conversation.artifact_version "
