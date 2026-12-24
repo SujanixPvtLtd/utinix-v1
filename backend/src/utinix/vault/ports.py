@@ -45,7 +45,7 @@ class RetrievalPort(Protocol):
       `scope.org_id`, is `effective`, and its validity contains `as_of`;
     - the filter applies to the lexical and the dense leg **before** fusion;
     - empty groups return `[]`; any storage error returns `[]` (fail closed);
-    - an empty `dense` runs the lexical leg only (no embedding model serving, ADR 0027);
+    - an empty `dense` runs the lexical leg only (no embedding model serving, ADR 0030);
     - a naive `as_of` raises `ValueError` before any query runs.
     """
 

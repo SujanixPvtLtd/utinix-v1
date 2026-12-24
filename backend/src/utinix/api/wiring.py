@@ -336,7 +336,7 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
 class VaultRetriever:
     """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank.
 
-    With ``terms`` set (Claude-only mode, ADR 0027) there is no embedding model: the question
+    With ``terms`` set (Claude-only mode, ADR 0030) there is no embedding model: the question
     becomes a few keyword searches, each runs on Vault's lexical leg, and the merged hits are
     reranked. Vault's permission filter applies to every one of those searches (I-5).
     """
@@ -886,7 +886,7 @@ class ChatServices:
     reranker: RerankerPort
     sources: SourceLookup
     hmac_key: bytes = field(repr=False)
-    # Claude-only mode (ADR 0027): keyword searches in place of a query vector.
+    # Claude-only mode (ADR 0030): keyword searches in place of a query vector.
     search_terms: SearchTermsPort | None = None
     audit: AuditRepository | None = None
     chats: ChatRepository | None = None

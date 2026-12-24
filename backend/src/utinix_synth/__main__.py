@@ -81,7 +81,7 @@ def _local_cortex() -> VLLMCortex:
 
 async def _publish(world: World) -> dict[str, int]:
     if claude_only(os.environ):
-        # Claude-only (ADR 0027): no embedding model; chunks are found by the lexical leg.
+        # Claude-only (ADR 0030): no embedding model; chunks are found by the lexical leg.
         return await corpus.publish(world, NoVectors())
     cortex = _local_cortex()
     try:

@@ -110,7 +110,7 @@ async def test_chunks_without_vectors_are_stored_null_and_found_by_keywords(
     migrated_engine: Engine,
     document: tuple[uuid.UUID, uuid.UUID],
 ) -> None:
-    """Claude-only mode (ADR 0027): nothing is embedded, the lexical leg still finds the chunk,
+    """Claude-only mode (ADR 0030): nothing is embedded, the lexical leg still finds the chunk,
     and the permission filter still applies (I-5)."""
     org, doc = document
     bare = NewChunk(content="earned leave rules", embedding=(), audience=frozenset({"HR-CO"}))

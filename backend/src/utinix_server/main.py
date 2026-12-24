@@ -267,7 +267,7 @@ def _build_shield(model: ChatModelPort, guard_served: bool) -> shield.Shield | N
 
 
 def chat_model_from_env(env: Mapping[str, str], forge: VLLMCortex) -> ChatModelPort:
-    """The model behind the generation aliases: Forge (default) or, opt-in, Claude (ADR 0027).
+    """The model behind the generation aliases: Forge (default) or, opt-in, Claude (ADR 0030).
 
     ``UTINIX_CHAT_MODEL=claude`` sends every model call (answers, the guard check, keyword
     searches and reranking) to the Claude API while Forge is not serving, and nothing is
@@ -281,7 +281,7 @@ def chat_model_from_env(env: Mapping[str, str], forge: VLLMCortex) -> ChatModelP
     if choice == "claude":
         model = ClaudeChatModel(ClaudeSettings.from_env(env))
         logging.getLogger(__name__).warning(
-            "chat generation runs on the Claude API (%s), not Forge: ADR 0027", model.model
+            "chat generation runs on the Claude API (%s), not Forge: ADR 0030", model.model
         )
         return model
     msg = f"UTINIX_CHAT_MODEL must be 'forge' or 'claude', not {choice!r}"
@@ -326,7 +326,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         principal=principal,
         gateway=gateway,
         retrieval=vault.create_retrieval(engine),
-        # Claude-only (ADR 0027): no vectors; Claude writes keyword searches and reranks.
+        # Claude-only (ADR 0030): no vectors; Claude writes keyword searches and reranks.
         embedder=NoVectors() if on_claude else cortex,
         reranker=ClaudeReranker(chat_model) if on_claude else cortex,
         search_terms=ClaudeSearchTerms(chat_model) if on_claude else None,

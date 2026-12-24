@@ -238,7 +238,7 @@ def test_chat_services_returns_none_without_database_url(tmp_path: Path) -> None
     assert chat_services_from_env(env) is None
 
 
-# ---- UTINIX_CHAT_MODEL: Forge by default, Claude only when asked (ADR 0027) ---
+# ---- UTINIX_CHAT_MODEL: Forge by default, Claude only when asked (ADR 0030) ---
 
 
 def test_chat_model_is_forge_unless_claude_is_asked_for() -> None:

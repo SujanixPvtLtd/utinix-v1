@@ -1,4 +1,4 @@
-# ADR 0027 — Claude as an interim chat model behind Cortex
+# ADR 0030 — Claude as an interim chat model behind Cortex
 
 Status: Proposed
 Date: 2026-12-24
@@ -8,6 +8,10 @@ Plan overridden: **ADR 0012 AD-GW-11** (sovereign mode: model traffic stays on t
 for development only, and only while the switch below is on. Acceptance needs the Cortex owner
 and a lead, not the author.
 Invariants touched: **I-1** (no content in telemetry), **I-6** (masking at ingress), **I-7**.
+Related: [ADR 0030](0027-conduit-gateway-on-litellm.md) (Conduit's gateway on LiteLLM, which
+supersedes 0012) leaves an external model such as Claude to its own ADR: this one. Claude is
+called by Cortex directly, not through the LiteLLM proxy, whose model list stays local vLLM
+only and egress-blocked. Numbered 0030 because 0028 (#524) and 0029 are taken.
 
 ## Context
 

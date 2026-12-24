@@ -31,7 +31,7 @@ fake in `fakes.py`.
 There is no `guard` or `judge` alias. Shield has only a memory reservation (0.095) in the
 catalogue; guard models are not served yet. The Proof judge is chosen in ADR 0009.
 
-## Interim: Claude for generation (ADR 0027)
+## Interim: Claude for generation (ADR 0030)
 
 While Forge does not serve the chat aliases, `claude.py` (`ClaudeChatModel`) can serve `reason`,
 `draft`, `swift` and `guard` from the Claude API. It is off by default; to use it on a dev machine:
@@ -45,7 +45,7 @@ export UTINIX_CHAT_MODEL=claude
 Then nothing calls Forge: there are no vectors (`NoVectors`; chunks are stored with a `NULL`
 embedding), Claude writes keyword searches for Vault's lexical leg (`ClaudeSearchTerms`) and
 reranks (`ClaudeReranker`). The Lens worker and `utinix_synth` read the same variable. Storage
-stays local (Postgres, the object store). Synthetic and dev-seed data only until ADR 0027 is
+stays local (Postgres, the object store). Synthetic and dev-seed data only until ADR 0030 is
 accepted. Switching back is unsetting `UTINIX_CHAT_MODEL` and re-ingesting, so chunks get vectors.
 
 ## P0 scope

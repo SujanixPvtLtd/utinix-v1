@@ -33,7 +33,7 @@ async def _begin(engine: AsyncEngine) -> AsyncGenerator[AsyncConnection]:
 
 
 def _vector(embedding: Sequence[float]) -> str | None:
-    """A chunk with no embedding is stored with ``NULL`` (ADR 0027): the lexical leg still finds
+    """A chunk with no embedding is stored with ``NULL`` (ADR 0030): the lexical leg still finds
     it, and re-embedding later fills the column without a new version."""
     if not embedding:
         return None

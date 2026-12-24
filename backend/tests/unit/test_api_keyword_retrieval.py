@@ -1,4 +1,4 @@
-"""VaultRetriever in Claude-only mode (ADR 0027): keyword searches on the lexical leg, no vector."""
+"""VaultRetriever in Claude-only mode (ADR 0030): keyword searches on the lexical leg, no vector."""
 
 from __future__ import annotations
 

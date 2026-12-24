@@ -112,7 +112,7 @@ async def run(env: Mapping[str, str]) -> None:
         intake=vault.create_knowledge_intake(engine, org_id),
         chunks=vault.create_chunk_repository(engine),
         objects=vault.create_object_store_from_env(engine, org_id, env, default_object_root(env)),
-        # Claude-only (ADR 0027): chunks are stored without vectors; search runs on keywords.
+        # Claude-only (ADR 0030): chunks are stored without vectors; search runs on keywords.
         embedder=NoVectors() if claude_only(env) else cortex,
         manifest=Path(sources) if sources else None,
     )

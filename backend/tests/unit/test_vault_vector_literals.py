@@ -1,4 +1,4 @@
-"""Vault's vector literals: an empty vector is SQL NULL (ADR 0027), any other must be 1024-d."""
+"""Vault's vector literals: an empty vector is SQL NULL (ADR 0030), any other must be 1024-d."""
 
 from __future__ import annotations
 

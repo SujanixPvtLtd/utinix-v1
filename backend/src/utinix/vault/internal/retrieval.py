@@ -31,7 +31,7 @@ _SEARCH = text(
 
 def _vector_literal(dense: Sequence[float]) -> str | None:
     """The pgvector literal, or ``None`` for no vector: the SQL then runs the lexical leg only
-    (ADR 0027, when no embedding model is serving)."""
+    (ADR 0030, when no embedding model is serving)."""
     if not dense:
         return None
     if len(dense) != EMBEDDING_DIM:

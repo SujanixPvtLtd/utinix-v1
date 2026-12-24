@@ -1,4 +1,4 @@
-"""Claude-only retrieval helpers (ADR 0027) on FakeChatModel: no network, no model."""
+"""Claude-only retrieval helpers (ADR 0030) on FakeChatModel: no network, no model."""
 
 from __future__ import annotations
 

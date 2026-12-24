@@ -1,4 +1,4 @@
-"""Retrieval without Forge: Claude reranks and writes keyword searches (ADR 0027).
+"""Retrieval without Forge: Claude reranks and writes keyword searches (ADR 0030).
 
 Claude has no embeddings endpoint, so in Claude-only mode chunks are stored without vectors and
 Vault's search runs its lexical leg alone. These adapters make that usable:
