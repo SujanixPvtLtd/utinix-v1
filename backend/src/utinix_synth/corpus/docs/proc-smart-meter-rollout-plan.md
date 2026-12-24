@@ -1,7 +1,7 @@
 ---
 title: "Smart-meter Rollout Plan Note, Phase 1 (synthetic)"
 collection: Procurement
-audience: [management, procurement, commercial, it, meter-reading]
+audience: [management, procurement, commercial, billing, it, meter-reading]
 effective_from: 2026-09-15
 language: en
 ---
