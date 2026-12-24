@@ -26,6 +26,7 @@ from utinix.weave.api import (
     Quote,
     RefusalType,
     Refused,
+    Sampling,
     VerificationResult,
 )
 from utinix.weave.internal.verification import verify_citations
@@ -109,6 +110,9 @@ class FakeGenerator:
     # One entry per stream() call; ``None`` on the first attempt, then the hint for retries.
     # Tests use it to check that the FSM asks for a specific regenerate (#77).
     regenerate_hints: list[str | None] = field(default_factory=list[str | None])
+    # #510 item 7: one entry per ``stream`` call; ``None`` on the first attempt, then
+    # the retry's ``Sampling``. Tests use it to pin retry temperature and seed.
+    sampling_calls: list[Sampling | None] = field(default_factory=list["Sampling | None"])
 
     def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
@@ -120,11 +124,13 @@ class FakeGenerator:
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[GenToken]:
         del evidence, lane, as_of, mode
         self.query_seen = query
         self.history_seen = tuple(history)
         self.regenerate_hints.append(regenerate_hint)
+        self.sampling_calls.append(sampling)
         index = min(self.stream_calls, max(len(self.token_batches) - 1, 0))
         self.stream_calls += 1
         tokens = list(self.token_batches[index]) if self.token_batches else []

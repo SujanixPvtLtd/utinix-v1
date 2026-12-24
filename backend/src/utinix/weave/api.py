@@ -15,6 +15,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+# #510 item 7: ``Sampling`` lives in Cortex (the deepest layer) so every layer in the
+# Weave → Conduit → Cortex chain can type its kwarg without crossing the wall upward.
+# Re-exported here so Weave callers see ``weave.Sampling`` without importing cortex.
+from utinix.cortex.ports import Sampling as Sampling  # noqa: PLC0414 - deliberate re-export
+
 if TYPE_CHECKING:
     from utinix.weave.internal.events import WeaveEvent
     from utinix.weave.ports import (

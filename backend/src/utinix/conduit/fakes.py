@@ -27,6 +27,7 @@ from utinix.cortex.ports import (
     LiteLLMTeam,
     Message,
     OutputSchema,
+    Sampling,
     TextDelta,
 )
 
@@ -228,6 +229,7 @@ class FakeGateway:
         max_tokens: int | None = None,
         new_question: bool = True,
         message_id: UUID | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         if not _verified(caller):
             raise Unauthenticated
@@ -236,7 +238,9 @@ class FakeGateway:
         self.message_ids.append(message_id)
         if self.deny is not None:
             raise self.deny
-        async for event in self.model.stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in self.model.stream(
+            alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
+        ):
             yield event
 
     async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
@@ -249,6 +253,7 @@ class FakeGateway:
         max_tokens: int | None = None,
         new_question: bool = True,
         message_id: UUID | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
@@ -260,6 +265,7 @@ class FakeGateway:
             max_tokens=max_tokens,
             new_question=new_question,
             message_id=message_id,
+            sampling=sampling,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)

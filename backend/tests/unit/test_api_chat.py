@@ -53,6 +53,7 @@ from utinix.cortex.ports import (
     Message,
     OutputSchema,
     RerankHit,
+    Sampling,
     TextDelta,
     Usage,
 )
@@ -558,7 +559,7 @@ class _BlockingModel(FakeChatModel):
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -566,11 +567,12 @@ class _BlockingModel(FakeChatModel):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
         async for event in super().stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag, sampling=sampling
         ):
             yield event
 
@@ -1080,7 +1082,7 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
 class _CountingModel(FakeChatModel):
     """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -1088,9 +1090,11 @@ class _CountingModel(FakeChatModel):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         del max_tokens, tag
         self.calls.append((alias, tuple(messages), output))
+        self.sampling_calls.append(sampling)
         text = self._next()
         yield TextDelta(text)
         yield Finished(

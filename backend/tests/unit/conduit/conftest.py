@@ -25,6 +25,7 @@ from utinix.cortex.ports import (
     Finished,
     Message,
     OutputSchema,
+    Sampling,
     TextDelta,
     Usage,
 )
@@ -59,7 +60,7 @@ class ScriptedModel:
     closed: int = 0
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -67,8 +68,9 @@ class ScriptedModel:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        del messages, output
+        del messages, output, sampling
         self.calls.append((alias, max_tokens))
         self.tags.append(tag)
         self.running += 1
@@ -90,7 +92,7 @@ class ScriptedModel:
         if self.fail is not None and index == self.fail_at:
             raise self.fail
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -98,6 +100,7 @@ class ScriptedModel:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:  # pragma: no cover - the gateway builds complete() on stream()
         raise NotImplementedError
 

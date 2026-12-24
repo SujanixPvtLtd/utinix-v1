@@ -19,6 +19,7 @@ from utinix.cortex.ports import (
     OcrReader,
     OutputSchema,
     RerankHit,
+    Sampling,
     TextDelta,
     Usage,
     Vector,
@@ -35,6 +36,9 @@ class FakeChatModel:
         default_factory=list[tuple[ChatAlias, tuple[Message, ...], OutputSchema | None]]
     )
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])  # one per call
+    # #510 item 7: one entry per ``stream`` call; ``None`` on the first attempt, then
+    # the retry's ``Sampling``. Tests read this to pin the retry temperature and seed.
+    sampling_calls: list[Sampling | None] = field(default_factory=list["Sampling | None"])
 
     def _next(self) -> str:
         return self.script.pop(0) if self.script else self.default
@@ -47,10 +51,12 @@ class FakeChatModel:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         del max_tokens
         self.calls.append((alias, tuple(messages), output))
         self.tags.append(tag)
+        self.sampling_calls.append(sampling)
         text = self._next()
         for piece in re.findall(r"\S+\s*|\s+", text):
             yield TextDelta(piece)
@@ -71,11 +77,12 @@ class FakeChatModel:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag, sampling=sampling
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
