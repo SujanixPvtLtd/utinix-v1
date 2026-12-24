@@ -20,6 +20,7 @@ Owner: Weave (Madhan); the ingestion-deps section is owned by Lens (Narashimha).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -46,7 +47,13 @@ from utinix.cortex import (
     OutputSchema,
     TextDelta,
 )
-from utinix.cortex.ports import ChatModelPort, EmbedderPort, RerankerPort
+from utinix.cortex.ports import (
+    ChatModelPort,
+    EmbedderPort,
+    RerankerPort,
+    RerankHit,
+    SearchTermsPort,
+)
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
     FakeAudit,
@@ -68,6 +75,7 @@ from utinix.vault.ports import (
     Requester,
     RetrievalPort,
     RetrievalScope,
+    RetrievedChunk,
     ShareRepository,
 )
 from utinix.weave import (
@@ -334,7 +342,12 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
 
 @dataclass
 class VaultRetriever:
-    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank."""
+    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank.
+
+    With ``terms`` set (Claude-only mode, ADR 0030) there is no embedding model: the question
+    becomes a few keyword searches, each runs on Vault's lexical leg, and the merged hits are
+    reranked. Vault's permission filter applies to every one of those searches (I-5).
+    """
 
     retrieval: RetrievalPort
     embedder: EmbedderPort
@@ -342,6 +355,7 @@ class VaultRetriever:
     sources: SourceLookup
     org_id: UUID
     clock: Clock = field(default_factory=UtcClock)
+    terms: SearchTermsPort | None = None
 
     async def retrieve(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -366,15 +380,14 @@ class VaultRetriever:
                 code="as_of_invalid",
                 refusal_type=RefusalType.NOT_FOUND,
             ) from exc
+        scope = RetrievalScope(org_id=self.org_id, groups=groups)
+        k = min(limit, RETRIEVE_K)
         try:
-            [vector] = await self.embedder.embed([query], kind="query")
-            hits = await self.retrieval.retrieve(
-                RetrievalScope(org_id=self.org_id, groups=groups),
-                query,
-                vector,
-                moment,
-                k=min(limit, RETRIEVE_K),
-            )
+            if self.terms is None:
+                [vector] = await self.embedder.embed([query], kind="query")
+                hits = await self.retrieval.retrieve(scope, query, vector, moment, k=k)
+            else:
+                hits = await self._lexical(self.terms, scope, query, moment, k)
             if not hits:
                 return []
             ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
@@ -390,6 +403,36 @@ class VaultRetriever:
                 retry_after_s=int(retry_after) if retry_after is not None else None,
             ) from exc
         sources = await self.sources.describe({h.document_version_id for h in hits})
+        return self._evidence(hits, ranked, sources)
+
+    async def _lexical(
+        self,
+        terms: SearchTermsPort,
+        scope: RetrievalScope,
+        query: str,
+        moment: datetime,
+        k: int,
+    ) -> list[RetrievedChunk]:
+        """One lexical search per keyword search, merged by chunk, best rank first."""
+        searches = list(dict.fromkeys([query, *await terms.terms(query)]))
+        results = await asyncio.gather(
+            *(self.retrieval.retrieve(scope, s, (), moment, k=k) for s in searches)
+        )
+        merged: dict[UUID, tuple[int, RetrievedChunk]] = {}
+        for result in results:
+            for rank, hit in enumerate(result):
+                best = merged.get(hit.chunk_id)
+                if best is None or rank < best[0]:
+                    merged[hit.chunk_id] = (rank, hit)
+        ordered = sorted(merged.values(), key=lambda item: (item[0], -item[1].score))
+        return [hit for _, hit in ordered[:k]]
+
+    def _evidence(
+        self,
+        hits: Sequence[RetrievedChunk],
+        ranked: Sequence[RerankHit],
+        sources: Mapping[UUID, Source],
+    ) -> list[EvidenceChunk]:
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
             hit = hits[rank.index]
@@ -1046,6 +1089,8 @@ class ChatServices:
     reranker: RerankerPort
     sources: SourceLookup
     hmac_key: bytes = field(repr=False)
+    # Claude-only mode (ADR 0030): keyword searches in place of a query vector.
+    search_terms: SearchTermsPort | None = None
     audit: AuditRepository | None = None
     chats: ChatRepository | None = None
     messages: MessageRepository | None = None
@@ -1117,6 +1162,7 @@ class ChatServices:
                 self.sources,
                 org_id=principal.org_id,
                 clock=self.clock,
+                terms=self.search_terms,
             ),
             generator=GatewayGenerator(
                 self.gateway, caller, usage=usage, answer_format=self.answer_format

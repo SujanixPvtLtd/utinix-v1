@@ -27,6 +27,7 @@ import psycopg
 import yaml
 
 from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.claude_retrieval import NoVectors, claude_only
 from utinix.cortex.client import VLLMCortex
 from utinix_synth import db
 from utinix_synth.billing import writer as billing
@@ -79,6 +80,9 @@ def _local_cortex() -> VLLMCortex:
 
 
 async def _publish(world: World) -> dict[str, int]:
+    if claude_only(os.environ):
+        # Claude-only (ADR 0030): no embedding model; chunks are found by the lexical leg.
+        return await corpus.publish(world, NoVectors())
     cortex = _local_cortex()
     try:
         return await corpus.publish(world, cortex)

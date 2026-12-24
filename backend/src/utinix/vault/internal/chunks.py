@@ -32,6 +32,14 @@ async def _begin(engine: AsyncEngine) -> AsyncGenerator[AsyncConnection]:
             yield conn
 
 
+def _vector(embedding: Sequence[float]) -> str | None:
+    """A chunk with no embedding is stored with ``NULL`` (ADR 0030): the lexical leg still finds
+    it, and re-embedding later fills the column without a new version."""
+    if not embedding:
+        return None
+    return "[" + ",".join(repr(float(x)) for x in embedding) + "]"
+
+
 class PostgresChunkRepository:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -119,6 +127,6 @@ class PostgresChunkRepository:
                     {"id": uuid.uuid4(), "o": org_id, "v": version_id,
                      "c": clauses.get(chunk.clause_key or ""), "n": ordinal,
                      "a": sorted(chunk.audience), "t": effective_from, "content": chunk.content,
-                     "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]"},
+                     "e": _vector(chunk.embedding)},
                 )  # fmt: skip
         return version_id

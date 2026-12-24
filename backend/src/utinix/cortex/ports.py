@@ -138,6 +138,14 @@ class RerankerPort(Protocol):
 
 
 @runtime_checkable
+class SearchTermsPort(Protocol):
+    """Short keyword searches for a question, for the lexical leg when no embedding model serves
+    (ADR 0030). Never logged; the question is already masked (I-6)."""
+
+    async def terms(self, question: str) -> list[str]: ...
+
+
+@runtime_checkable
 class CallObserver(Protocol):
     """Implemented by Pulse. Cortex reports every call; it never decides where metrics go."""
 

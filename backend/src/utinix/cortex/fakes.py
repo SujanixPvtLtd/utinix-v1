@@ -111,3 +111,15 @@ class FakeReranker:
         ]
         hits.sort(key=lambda h: (-h.score, h.index))
         return hits[:top_n] if top_n is not None else hits
+
+
+@dataclass
+class FakeSearchTerms:
+    """Returns ``terms`` for every question and remembers the questions asked."""
+
+    terms_for: list[str] = field(default_factory=list[str])
+    questions: list[str] = field(default_factory=list[str])
+
+    async def terms(self, question: str) -> list[str]:
+        self.questions.append(question)
+        return list(self.terms_for)

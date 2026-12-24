@@ -35,6 +35,11 @@ from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.claude import ClaudeChatModel, ClaudeSettings
+from utinix.cortex.claude_retrieval import (
+    ClaudeReranker,
+    ClaudeSearchTerms,
+    NoVectors,
+)
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ports import ChatModelPort
 from utinix.keystone import (
@@ -271,10 +276,11 @@ def _build_shield(model: ChatModelPort, guard_served: bool) -> shield.Shield | N
 def chat_model_from_env(env: Mapping[str, str], forge: VLLMCortex) -> ChatModelPort:
     """The model behind the generation aliases: Forge (default) or, opt-in, Claude (ADR 0030).
 
-    ``UTINIX_CHAT_MODEL=claude`` sends chat generation and the guard check to the Claude API
-    while Forge is not serving. Text leaves the premises, already masked at ingress (I-6), so it
-    stays off unless set. Embeddings and reranking stay on Forge either way. Credentials come
-    from ``ANTHROPIC_API_KEY`` or an ``ant auth login`` profile, never from this code.
+    ``UTINIX_CHAT_MODEL=claude`` sends every model call (answers, the guard check, keyword
+    searches and reranking) to the Claude API while Forge is not serving, and nothing is
+    embedded. Text leaves the premises, already masked at ingress (I-6), so it stays off unless
+    set. Credentials come from ``ANTHROPIC_API_KEY`` or an ``ant auth login`` profile, never
+    from this code.
     """
     choice = env.get("UTINIX_CHAT_MODEL", "forge").strip().lower()
     if choice == "forge":
@@ -324,18 +330,21 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         policy=DevLimits(),
         sink=sink if sink is not None else _NoSink(),
     )
+    on_claude = chat_model is not cortex
     return ChatServices(
         principal=principal,
         gateway=gateway,
         retrieval=vault.create_retrieval(engine),
-        embedder=cortex,
-        reranker=cortex,
+        # Claude-only (ADR 0030): no vectors; Claude writes keyword searches and reranks.
+        embedder=NoVectors() if on_claude else cortex,
+        reranker=ClaudeReranker(chat_model) if on_claude else cortex,
+        search_terms=ClaudeSearchTerms(chat_model) if on_claude else None,
         sources=ManifestSources(sources),
         hmac_key=hmac_key,
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
-        shield_engine=_build_shield(chat_model, "guard" in cat.aliases or chat_model is not cortex),
+        shield_engine=_build_shield(chat_model, "guard" in cat.aliases or on_claude),
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
     )

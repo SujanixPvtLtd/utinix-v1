@@ -137,7 +137,12 @@ class FakeRetrieval:
             (c for c in allowed if query & _terms(c.content)),
             key=lambda c: -len(query & _terms(c.content)),
         )
-        semantic = sorted(allowed, key=lambda c: -_cosine(dense, c.embedding))
+        # No query vector, or chunks stored without one: lexical leg only, as in the SQL.
+        semantic = (
+            sorted((c for c in allowed if c.embedding), key=lambda c: -_cosine(dense, c.embedding))
+            if dense
+            else []
+        )
 
         fused: dict[UUID, float] = {}
         for ranking in (lexical, semantic):
