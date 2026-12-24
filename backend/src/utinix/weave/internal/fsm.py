@@ -217,9 +217,12 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     continue
 
                 verdict = output.verdict
-                if isinstance(verdict, Answered) and verdict.blocks and not verdict.answer:
+                if isinstance(verdict, Answered) and verdict.blocks:
                     # ADR 0026: every check below reads one body, so the blocks are joined
-                    # in reading order and held to I-4 exactly like a string answer.
+                    # in reading order and held to I-4 exactly like a string answer. The
+                    # schema makes the model send ``answer`` too, but the user is shown the
+                    # blocks: checking the string let a table cell's [2] through with its
+                    # quote dropped as an unused extra (Spark A, 24 Dec, e2).
                     verdict = verdict.model_copy(update={"answer": blocks_text(verdict.blocks)})
 
                 if isinstance(verdict, Refused):
