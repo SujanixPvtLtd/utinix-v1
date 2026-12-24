@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Literal, Protocol, cast, get_args
@@ -1176,3 +1176,23 @@ class WorkflowStepLog(Protocol):
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
         ...
+
+
+type TextStore = Literal["db", "index"]
+
+
+@dataclass(frozen=True, slots=True)
+class StoredText:
+    """One stored text value. `ref` is `schema.table.column:row-key`: where, never what (I-1)."""
+
+    ref: str
+    text: str = field(repr=False)
+
+
+class StoredTextReader(Protocol):
+    """Every text column the API or the workers write, read-only, for the clear-text identifier
+    scan (`make pii-scan`, CH-33, I-6). `"db"` is conversations and objects; `"index"` is the
+    retrieval chunk store. Every org's rows: the login must bypass RLS, else PermissionError
+    (an RLS-filtered read would see nothing and look clean)."""
+
+    def rows(self, store: TextStore) -> AsyncIterator[StoredText]: ...

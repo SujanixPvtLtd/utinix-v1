@@ -62,6 +62,11 @@ test-integration: ## Integration tests on Testcontainers (needs Docker)
 leak: ## Cross-group permission leak suite (gate: zero leaks)
 	$(UV) run pytest -m leak
 
+.PHONY: pii-scan
+pii-scan: ## Clear-text Aadhaar/phone/consumer no. in DB, chunk index, logs (I-6; gate: zero)
+	$(UV) run python -m utinix_server.pii_scan --logs $(UTINIX_LOG_DIR) \
+	  --out $(CURDIR)/evals/recorded/pii-scan/$$(date -u +%Y%m%dT%H%M%SZ).json
+
 .PHONY: web-ci
 web-ci: ## Web typecheck, lint, unit tests and build
 	$(PNPM) typecheck

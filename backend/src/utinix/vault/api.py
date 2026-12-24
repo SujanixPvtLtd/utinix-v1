@@ -33,6 +33,7 @@ from utinix.vault.internal.ingestion import (
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
+from utinix.vault.internal.stored_text import PostgresStoredTextReader
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
@@ -50,6 +51,7 @@ from utinix.vault.ports import (
     ObjectStore,
     RetrievalPort,
     SessionStore,
+    StoredTextReader,
     ToolPolicyStore,
     VirusScanner,
     WorkflowStepLog,
@@ -240,6 +242,12 @@ def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
 def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
     """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
     return PostgresWorkflowStepLog(engine)
+
+
+def create_stored_text_reader(engine: AsyncEngine) -> StoredTextReader:
+    """For `make pii-scan` only: read-only, every org. The engine's login must bypass RLS
+    (the database owner in P0); any other login gets PermissionError before a row is read."""
+    return PostgresStoredTextReader(engine)
 
 
 def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:

@@ -267,13 +267,22 @@ class ConversationState(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ScanChunk:
+    """Text from one place in a store. ``ref`` says where (``table.column:row`` or
+    ``file:line``), never what, so a scan report can carry it (I-1)."""
+
+    ref: str
+    text: str = field(repr=False)
+
+
 class ScanTarget(Protocol):
     """One store for the seeded-identifier scan. Adapters live with the store's owner."""
 
     @property
     def name(self) -> str: ...
 
-    def chunks(self) -> AsyncIterator[str]: ...
+    def chunks(self) -> AsyncIterator[ScanChunk]: ...
 
 
 @dataclass(frozen=True, slots=True)

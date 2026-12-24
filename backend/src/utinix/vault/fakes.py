@@ -11,7 +11,7 @@ import hashlib
 import math
 import secrets
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal, cast
@@ -64,6 +64,8 @@ from utinix.vault.ports import (
     SignIn,
     StoredAttachment,
     StoredMessage,
+    StoredText,
+    TextStore,
     ToolCall,
     ToolPolicy,
     WorkflowStep,
@@ -1275,3 +1277,20 @@ class FakeVirusScanner:
         if EICAR in data:
             return ScanResult(clean=False, engine="fake:1", reason="malware")
         return ScanResult(clean=True, engine="fake:1")
+
+
+@dataclass
+class FakeStoredTextReader:
+    """Implements `StoredTextReader` over rows held per store; `bypasses_rls=False` acts as a
+    login that RLS would filter, which the real adapter refuses."""
+
+    stores: dict[TextStore, list[StoredText]] = field(
+        default_factory=dict[TextStore, list[StoredText]]
+    )
+    bypasses_rls: bool = True
+
+    async def rows(self, store: TextStore) -> AsyncIterator[StoredText]:
+        if not self.bypasses_rls:
+            raise PermissionError("the scan login must bypass RLS")
+        for row in self.stores.get(store, []):
+            yield row
