@@ -32,6 +32,7 @@ dependencies = [
 utinix-api = "utinix_server.main:main"
 utinix-lens-worker = "utinix_server.lens_worker:main"
 utinix-scan-worker = "utinix_server.scan_worker:main"
+utinix-siem-shipper = "utinix_server.siem_shipper:main"
 
 [dependency-groups]
 dev = [

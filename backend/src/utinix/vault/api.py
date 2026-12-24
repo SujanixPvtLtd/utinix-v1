@@ -33,10 +33,12 @@ from utinix.vault.internal.ingestion import (
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
+from utinix.vault.internal.siem_feed import PostgresAuditFeed
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
     AttachmentRepository,
+    AuditFeed,
     AuditRepository,
     ChatRepository,
     ChunkRepository,
@@ -108,6 +110,11 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
     login from the application engine.
     """
     return PostgresAuditRepository(audit_engine)
+
+
+def create_audit_feed(audit_engine: AsyncEngine) -> AuditFeed:
+    """The SIEM shipper's reader for `utinix_audit`; the user must be in `utinix_audit_shipper`."""
+    return PostgresAuditFeed(audit_engine)
 
 
 def create_chat_repository(engine: AsyncEngine) -> ChatRepository:
