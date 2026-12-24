@@ -262,7 +262,7 @@ def _build_shield(model: ChatModelPort, guard_served: bool) -> shield.Shield | N
 
 
 def chat_model_from_env(env: Mapping[str, str], forge: VLLMCortex) -> ChatModelPort:
-    """The model behind the generation aliases: Forge (default) or, opt-in, Claude (ADR 0027).
+    """The model behind the generation aliases: Forge (default) or, opt-in, Claude (ADR 0030).
 
     ``UTINIX_CHAT_MODEL=claude`` sends chat generation and the guard check to the Claude API
     while Forge is not serving. Text leaves the premises, already masked at ingress (I-6), so it
@@ -275,7 +275,7 @@ def chat_model_from_env(env: Mapping[str, str], forge: VLLMCortex) -> ChatModelP
     if choice == "claude":
         model = ClaudeChatModel(ClaudeSettings.from_env(env))
         logging.getLogger(__name__).warning(
-            "chat generation runs on the Claude API (%s), not Forge: ADR 0027", model.model
+            "chat generation runs on the Claude API (%s), not Forge: ADR 0030", model.model
         )
         return model
     msg = f"UTINIX_CHAT_MODEL must be 'forge' or 'claude', not {choice!r}"
