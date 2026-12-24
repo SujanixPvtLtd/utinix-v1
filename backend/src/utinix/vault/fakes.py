@@ -61,6 +61,7 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     ShareView,
+    ShieldLogRow,
     SignIn,
     StoredAttachment,
     StoredMessage,
@@ -68,6 +69,7 @@ from utinix.vault.ports import (
     ToolPolicy,
     WorkflowStep,
     WorkflowStepType,
+    check_decision_rows,
     check_event,
     check_new_attachment,
     check_new_job,
@@ -234,6 +236,23 @@ class FakeGatewayRequestRepository:
         ):
             raise ValueError("duplicate request log row")  # the table's primary key
         self.rows.append(record)
+
+
+@dataclass
+class FakeShieldDecisionRepository:
+    """Implements `ShieldDecisionRepository`. Set `broken = True` to simulate a storage error.
+
+    Rejects what the adapter rejects before a query (naive time, non-uuid request id) and keeps
+    a call's rows together, like the adapter's one transaction."""
+
+    rows: list[ShieldLogRow] = field(default_factory=list[ShieldLogRow])
+    broken: bool = False
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
+        check_decision_rows(rows)
+        if self.broken:
+            raise ConnectionError("decision log store down")
+        self.rows.extend(rows)
 
 
 @dataclass
