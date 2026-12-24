@@ -77,6 +77,61 @@ async def chat(request: Request) -> Any:
     )
 
 
+# --- Anthropic Messages API stand-in: proves what LiteLLM sends to Claude (upstream=anthropic) ---
+ANTHROPIC_LAST: dict[str, Any] = {}
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps({'type': event, **data})}\n\n"
+
+
+@app.post("/v1/messages")
+async def anthropic_messages(request: Request) -> Any:
+    body: dict[str, Any] = await request.json()
+    ANTHROPIC_LAST.clear()
+    ANTHROPIC_LAST.update(
+        body=body,
+        header_names=sorted(request.headers.keys()),  # names only: never record key values
+        anthropic_beta=request.headers.get("anthropic-beta", ""),
+    )
+    model = body.get("model", "")
+    structured = body.get("output_format") or (body.get("output_config") or {}).get("format")
+    text = ['{"a": ', '"Tamper penalty is 2x."}'] if structured else ["Tamper ", "penalty is 2x."]
+    if not body.get("stream"):
+        return JSONResponse(
+            {
+                "id": "msg_x", "type": "message", "role": "assistant", "model": model,
+                "content": [{"type": "text", "text": "".join(text)}],
+                "stop_reason": "end_turn", "stop_sequence": None,
+                "usage": {"input_tokens": 42, "output_tokens": 7},
+            }
+        )  # fmt: skip
+
+    async def gen() -> AsyncIterator[str]:
+        msg = {"id": "msg_x", "type": "message", "role": "assistant", "model": model,
+               "content": [], "stop_reason": None, "stop_sequence": None,
+               "usage": {"input_tokens": 42, "output_tokens": 1}}  # fmt: skip
+        yield _sse("message_start", {"message": msg})
+        # Opus 5.5 always thinks; with display "omitted" the block carries no text.
+        yield _sse("content_block_start", {"index": 0, "content_block": {"type": "thinking", "thinking": ""}})
+        yield _sse("content_block_delta", {"index": 0, "delta": {"type": "signature_delta", "signature": "sig"}})
+        yield _sse("content_block_stop", {"index": 0})
+        yield _sse("content_block_start", {"index": 1, "content_block": {"type": "text", "text": ""}})
+        for t in text:
+            yield _sse("content_block_delta", {"index": 1, "delta": {"type": "text_delta", "text": t}})
+        yield _sse("content_block_stop", {"index": 1})
+        yield _sse("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                     "usage": {"output_tokens": 7}})  # fmt: skip
+        yield _sse("message_stop", {})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@app.get("/_anthropic_last")
+async def anthropic_last() -> dict[str, Any]:
+    return ANTHROPIC_LAST
+
+
 @app.get("/v1/models")
 async def models() -> dict[str, Any]:
     return {"object": "list", "data": [{"id": "reason", "object": "model"}]}

@@ -1,0 +1,26 @@
+# GENERATED from deploy/cortex/catalogue.yaml - do not edit (ADR 0027).
+# Regenerate: uv run python -m utinix_server.litellm_config --upstream anthropic > ../deploy/litellm/litellm-config.anthropic.yaml
+version: '1'
+model_list:
+- model_name: reason
+  litellm_params:
+    model: anthropic/claude-opus-5-5
+    api_key: os.environ/ANTHROPIC_API_KEY
+    max_parallel_requests: 32
+    additional_drop_params:
+    - chat_template_kwargs
+    - thinking_token_budget
+    reasoning_effort: low
+litellm_settings:
+  turn_off_message_logging: true
+  telemetry: false
+  success_callback: []
+  failure_callback: []
+  callbacks: []
+  drop_params: true
+general_settings:
+  background_health_checks: true
+  health_check_interval: 300
+  store_prompts_in_spend_logs: false
+  disable_error_logs: true
+  maximum_spend_logs_retention_period: 180d

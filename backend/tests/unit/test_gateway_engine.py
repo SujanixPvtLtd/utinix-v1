@@ -6,15 +6,18 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix_server.gateway_engine import (
     DEFAULT_PROXY_URL,
     ENGINE_ENV,
+    KEY_ENV,
     PROXY_URL_ENV,
     REASON_OVERRIDE_ENV,
     apply_gateway_engine,
+    cortex_http_client,
 )
 
 CAT = Path(__file__).resolve().parents[3] / "deploy" / "cortex" / "catalogue.yaml"
@@ -64,3 +67,43 @@ def test_unknown_engine_fails_closed() -> None:
     with pytest.raises(ValueError, match=ENGINE_ENV):
         apply_gateway_engine({ENGINE_ENV: "openai"})
     assert REASON_OVERRIDE_ENV not in os.environ
+
+
+# --- the proxy key (Cortex follow-up #521, done in the composition root, not in Cortex) ---------
+
+
+def test_vllm_engine_builds_no_client() -> None:
+    assert cortex_http_client({}) is None
+
+
+def test_litellm_engine_requires_the_proxy_key() -> None:
+    with pytest.raises(ValueError, match=KEY_ENV):
+        cortex_http_client({ENGINE_ENV: "litellm"})
+
+
+def _sent(auth: httpx.Auth, url: str) -> httpx.Request:
+    return next(auth.sync_auth_flow(httpx.Request("GET", url)))
+
+
+def test_key_goes_to_the_proxy_and_nowhere_else() -> None:
+    client = cortex_http_client({ENGINE_ENV: "litellm", KEY_ENV: "sk-test"})
+    assert client is not None
+    auth = client.auth
+    assert auth is not None
+    assert _sent(auth, f"{DEFAULT_PROXY_URL}/v1/chat/completions").headers["authorization"] == (
+        "Bearer sk-test"
+    )
+    assert _sent(auth, f"{DEFAULT_PROXY_URL}/health").headers["authorization"] == "Bearer sk-test"
+    # embed / rerank / guard stay direct to vLLM and must never see the proxy key
+    assert "authorization" not in _sent(auth, "http://forge-embed:8001/v1/embeddings").headers
+    assert "authorization" not in _sent(auth, "http://127.0.0.1:4001/v1/x").headers  # other port
+
+
+def test_key_follows_a_custom_proxy_url() -> None:
+    env = {ENGINE_ENV: "litellm", KEY_ENV: "sk-test", PROXY_URL_ENV: "http://proxy:4000/"}
+    client = cortex_http_client(env)
+    assert client is not None
+    auth = client.auth
+    assert auth is not None
+    assert "authorization" in _sent(auth, "http://proxy:4000/v1/chat/completions").headers
+    assert "authorization" not in _sent(auth, f"{DEFAULT_PROXY_URL}/v1/x").headers
