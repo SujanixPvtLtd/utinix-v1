@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 app = FastAPI()
 LAST: dict[str, Any] = {}
 COUNT: list[int] = []
+STREAMS: dict[str, int] = {"finished": 0, "aborted": 0}
 
 _USAGE = {"prompt_tokens": 42, "completion_tokens": 7}
 _CHUNKS: list[dict[str, Any]] = [
@@ -37,10 +38,19 @@ async def chat(request: Request) -> Any:
     await asyncio.sleep(float(os.environ.get("SLEEP_S", "0")))
     if body.get("stream"):
 
+        chunk_sleep = float(os.environ.get("CHUNK_SLEEP_S", "0"))
+
         async def gen() -> AsyncIterator[str]:
-            for c in _CHUNKS:
-                yield f"data: {json.dumps({'id': 'x', 'object': 'chat.completion.chunk', 'created': 0, **c})}\n\n"
-            yield "data: [DONE]\n\n"
+            done = False
+            try:
+                for c in _CHUNKS:
+                    payload = {"id": "x", "object": "chat.completion.chunk", "created": 0, **c}
+                    yield f"data: {json.dumps(payload)}\n\n"
+                    await asyncio.sleep(chunk_sleep)
+                yield "data: [DONE]\n\n"
+                done = True
+            finally:
+                STREAMS["finished" if done else "aborted"] += 1
 
         return StreamingResponse(gen(), media_type="text/event-stream")
     return JSONResponse(
@@ -74,6 +84,11 @@ async def last_request() -> dict[str, Any]:
 @app.get("/_count")
 async def count() -> dict[str, int]:
     return {"count": len(COUNT)}
+
+
+@app.get("/_streams")
+async def streams() -> dict[str, int]:
+    return dict(STREAMS)
 
 
 @app.get("/health")

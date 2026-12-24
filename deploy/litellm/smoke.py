@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -118,8 +119,32 @@ def check_concurrency_backstop() -> None:
     print(f"   shed by proxy: {len(shed)} (informational)")
 
 
+def check_disconnect_propagates() -> None:
+    """A client that hangs up mid-stream must abort the upstream vLLM generation too.
+
+    Otherwise vLLM keeps generating after Conduit has released its permit, and real load at vLLM
+    drifts past 32. Needs the stub started with CHUNK_SLEEP_S=2.
+    """
+    before = httpx.get(f"{STUB}/_streams").json()
+    with httpx.stream(
+        "POST", f"{PROXY}/v1/chat/completions", json=_base(False), headers=AUTH, timeout=60
+    ) as r:
+        for line in r.iter_lines():
+            if line.startswith("data:"):
+                break  # first chunk received; hang up now
+    deadline = time.monotonic() + 15
+    after = before
+    while time.monotonic() < deadline:
+        after = httpx.get(f"{STUB}/_streams").json()
+        if after["aborted"] > before["aborted"] or after["finished"] > before["finished"]:
+            break
+        time.sleep(0.5)
+    assert after["aborted"] == before["aborted"] + 1, f"upstream not aborted: {before} -> {after}"
+
+
 def main() -> int:
-    checks = [check_concurrency_backstop] if sys.argv[1:] == ["concurrency"] else [
+    modes = {"concurrency": [check_concurrency_backstop], "disconnect": [check_disconnect_propagates]}
+    checks = modes[sys.argv[1]] if sys.argv[1:] else [
         check_models,
         check_passthrough_reason,
         check_passthrough_draft,

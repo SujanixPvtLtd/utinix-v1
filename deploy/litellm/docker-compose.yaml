@@ -26,8 +26,12 @@ services:
       LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in deploy/litellm/.env}"
     volumes:
       - ./litellm-config.yaml:/etc/litellm/config.yaml:ro
+    # host.docker.internal exists only on Docker Desktop; this maps it on Linux (Spark A) too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:4000/health/readiness"]
+      # The image has no curl; Python is present.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3

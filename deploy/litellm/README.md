@@ -34,17 +34,32 @@ cd backend && uv run python -m utinix_server.litellm_config > ../deploy/litellm/
 (`UTINIX_LITELLM_PROXY_URL`, default `http://127.0.0.1:4000`). Default `vllm` = direct, unchanged.
 Rollback = unset the variable. Any other value fails start-up.
 
-**Blocker before it works end to end:** the proxy requires a master key, and Cortex does not yet
-send `Authorization: Bearer <key>`. That is a small Cortex change (owner: Cortex/Raju).
+**Follow-ups in Cortex before it works end to end (owner: Cortex/Raju):**
+1. The proxy requires a master key; Cortex does not yet send `Authorization: Bearer <key>`.
+2. `VLLMCortex.ready()` probes `GET {base}/health` with no auth. On the proxy `/health` returns
+   **401** (and means "cached model health", not liveness). Probe `/health/readiness` on the proxy,
+   or send the key. Today only `cortex/bench.py` calls `ready()`.
 
-## Sovereign posture (enforced here)
+**Linux hosts:** `host.docker.internal` only exists on Docker Desktop; the compose file maps it with
+`extra_hosts: host-gateway`, so it also resolves on Spark A. Set `FORGE_REASON_BASE` explicitly if
+vLLM is elsewhere.
 
-- `telemetry: false`, `turn_off_message_logging: true` — no beacons, no prompt/response storage.
+## Sovereign posture
+
+**Enforced by config (in this directory):**
+- `telemetry: false`, `turn_off_message_logging: true`, empty callbacks — verified: prompt text
+  never appears in proxy logs.
 - `LITELLM_LOCAL_MODEL_COST_MAP=True` — no GitHub cost-map fetch at import.
-- `model_list` is local vLLM only; no external provider keys; egress blocked at the network.
-- Bound to localhost/LAN only; image digest-pinned (TODO, Bedrock); no `litellm` import anywhere
-  (import-linter contract `no-litellm-import`).
-- `--num_workers 1` (in-memory limits are per worker).
+- `model_list` is the local vLLM only; no external provider keys.
+- Port bound to `127.0.0.1` only; `--num_workers 1` (in-memory limits are per worker).
+- No `litellm` import in our code (import-linter contract `no-litellm-import`).
+
+**Required before production — NOT yet done:**
+- **Egress blocking.** The compose file does not block outbound traffic; the container currently has
+  internet access. Block egress at the host/network (or an `internal: true` network that still
+  reaches vLLM) so a future LiteLLM release cannot phone home.
+- **Image digest pin.** `:main-stable` is a moving tag; pin `@sha256:…` (Bedrock).
+- **Proxy bearer key from Cortex** and **Cortex readiness probe** — see the follow-ups below.
 
 ## Databases — DB-less now
 
@@ -85,6 +100,8 @@ Image `ghcr.io/berriai/litellm:main-stable`, config as committed, DB-less, `--nu
 | streamed `usage` via proxy == vLLM's exact (42, 7); text identical | PASS |
 | prompt content absent from proxy logs (`turn_off_message_logging`) | PASS |
 | `/health` does not call the model (`background_health_checks`) | PASS |
+| client hangs up mid-stream → proxy aborts the upstream vLLM generation (control: direct, then via proxy) | PASS |
+| container healthcheck (python urllib → `/health/readiness`) → `healthy` | PASS |
 | concurrency: 40 parallel with `global_max_parallel_requests: 32` | **no 429** — proxy forwards all; not a gate (Conduit's permit sheds first) |
 
 Settings that passed: `litellm_settings: {turn_off_message_logging: true, telemetry: false,
@@ -104,5 +121,13 @@ uv run uvicorn --app-dir ../deploy/litellm stub_openai_server:app --port 18000 -
 (cd ../deploy/litellm && set -a && . ./.env && set +a && docker compose up -d)
 set -a; . ../deploy/litellm/.env; set +a
 uv run python ../deploy/litellm/smoke.py               # 6 checks
-SLEEP_S=3 (restart stub) ; uv run python ../deploy/litellm/smoke.py concurrency
+# restart the stub with SLEEP_S=3, then:       uv run python ../deploy/litellm/smoke.py concurrency
+# restart the stub with CHUNK_SLEEP_S=2, then: uv run python ../deploy/litellm/smoke.py disconnect
 ```
+
+## Status (2026-12-23)
+
+Built and verified locally on branch `feat/conduit-litellm-gateway`; **not pushed**. Unit gate green
+(3 pre-existing failures unrelated to this work); `lint-imports` 9/9; smoke 6/6 + disconnect PASS;
+container `healthy`. Ready for Cortex/Raju's two follow-ups (bearer key, readiness probe), then
+bring-up in the testing env against real vLLM, then the ADR 0027 acceptance gate.
