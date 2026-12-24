@@ -37,6 +37,10 @@ class RefusalType(StrEnum):
     NOT_FOUND = "not_found"
     NOT_PERMITTED = "not_permitted"
     OUT_OF_SCOPE = "out_of_scope"
+    # #536/ADR 0029: Code is never rewritten by Shield's output rail. A PII
+    # detector hit on a Code reply refuses the whole message rather than
+    # returning a REDACTed body that would corrupt literals.
+    UNSAFE_OUTPUT = "unsafe_output"
 
 
 class Lane(StrEnum):

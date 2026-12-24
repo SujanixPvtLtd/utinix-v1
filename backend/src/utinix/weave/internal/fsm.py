@@ -119,6 +119,25 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         ):
                             yield event
                         return
+                    # ADR 0029 step 4: Code artifacts come from the general lane only
+                    # (ADR 0021). Per the lead's note on #530, Code is never rewritten —
+                    # rewriting a literal would corrupt it — so a PII detector that
+                    # would REDACT the reply refuses the whole message with
+                    # ``unsafe_output`` instead. Checked BEFORE any text leaves, so
+                    # nothing PII-shaped reaches the chat or the artifact store.
+                    wants_code = artifact_intent(request.query) == "Code"
+                    if (
+                        wants_code
+                        and response_gate.text is not None
+                        and response_gate.text != "".join(reply)
+                    ):
+                        await _record_refused(request, ports, RefusalType.UNSAFE_OUTPUT)
+                        yield emitter.message_completed(
+                            outcome="refused",
+                            refusal_type=RefusalType.UNSAFE_OUTPUT,
+                            usage=ports.usage.totals,
+                        )
+                        return
                     # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
                     said = without_placeholders(
                         response_gate.text if response_gate.text is not None else "".join(reply)
@@ -133,12 +152,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         yield emitter.text_delta(blocks_markdown(general_blocks))
                     elif said:
                         yield emitter.text_delta(said)
-                    # ADR 0029 step 4: Code artifacts come from the general lane only (ADR
-                    # 0021). Shield's output rail already ran above; the reply is what the
-                    # user sees, which is what gets stored as the Code body.
                     if (
                         said
-                        and artifact_intent(request.query) == "Code"
+                        and wants_code
                         and ports.artifact_writer is not None
                     ):
                         try:
