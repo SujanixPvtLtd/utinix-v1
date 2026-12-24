@@ -45,7 +45,9 @@ class MessageStarted(_Envelope):
 class MessageCompleted(_Envelope):
     type: Literal["message.completed"] = "message.completed"
     outcome: Literal["answered", "partial", "refused"]
-    refusal_type: Literal["not_found", "not_permitted", "out_of_scope"] | None = None
+    refusal_type: (
+        Literal["not_found", "not_permitted", "out_of_scope", "unsafe_output"] | None
+    ) = None
     usage: dict[str, int] | None = None
 
 

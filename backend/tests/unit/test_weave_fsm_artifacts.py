@@ -27,6 +27,7 @@ from utinix.weave.fakes import (
     FakeGenerator,
     FakeLaneClassifier,
     FakeRetriever,
+    FakeSafetyGate,
 )
 from utinix.weave.internal.events import BlockEvent, MessageCompleted, TextDelta
 from utinix.weave.internal.fsm import run_chat_answer
@@ -180,3 +181,39 @@ async def test_code_intent_without_writer_leaves_general_chat_alone() -> None:
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
     assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
+
+
+async def test_code_intent_refuses_with_unsafe_output_when_shield_would_redact() -> None:
+    """Lead ADR 0029 decision 3: Code is never rewritten, since that would corrupt
+    literals. A Shield PII hit on a Code reply refuses the whole message with
+    ``unsafe_output`` BEFORE any text is emitted — so nothing PII-shaped reaches the
+    chat or the artifact store."""
+    writer = FakeArtifactWriter()
+    safety = FakeSafetyGate(answer_mask=lambda s: s.replace("98765", "[REDACTED]"))
+    ports = make_ports(
+        classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+        retriever=FakeRetriever(),
+        generator=FakeGenerator(),
+    )
+    ports = dataclasses.replace(
+        ports,
+        artifact_writer=writer,
+        general=FakeGeneralResponder(parts=("SELECT * FROM users WHERE phone='98765';",)),
+        safety=safety,
+        rich_answers=False,
+    )
+    req = make_request(
+        query="Write the SQL that joins our customer phone 98765.",
+        lane_override=Lane.CHIT_CHAT,
+    )
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert writer.calls == []
+    assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
+    # No text leaves, since the whole reply would have carried the masked literal.
+    assert not any(isinstance(e, TextDelta) for e in events)
+    completed = [e for e in events if isinstance(e, MessageCompleted)]
+    assert completed
+    assert completed[0].outcome == "refused"
+    assert completed[0].refusal_type == "unsafe_output"
