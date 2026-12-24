@@ -1,0 +1,24 @@
+# LiteLLM proxy — local/dev Docker service (ADR 0027). DRAFT for Bedrock/Forge infra review.
+#
+# Runs the LiteLLM proxy sovereign: local vLLM only, telemetry off, local model-cost map, content
+# logging off. Conduit (the policy brain) sits in front; this container only dispatches + caps
+# concurrency. Pin `image` to a digest before this leaves draft.
+services:
+  litellm:
+    # TODO(ADR-0027): pin by digest, e.g. ghcr.io/berriai/litellm@sha256:... (no `enterprise`).
+    image: ghcr.io/berriai/litellm:main-stable
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
+    ports:
+      - "127.0.0.1:4000:4000"   # LAN/local only; never bind 0.0.0.0 in prod
+    environment:
+      # Sovereign posture (ADR 0027):
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"   # do NOT fetch the cost map from GitHub at import
+      LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
+      FORGE_REASON_BASE: "${FORGE_REASON_BASE:-http://host.docker.internal:18000}"
+      LITELLM_DATABASE_URL: "${LITELLM_DATABASE_URL}"   # local Postgres, own schema (Indra sign-off)
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"        # set via env/secret, never committed
+    volumes:
+      - ./litellm-config.yaml:/etc/litellm/config.yaml:ro
+    restart: unless-stopped
+    # No outbound internet is required at runtime; egress should be blocked at the network layer
+    # so a regression cannot phone home (sovereign mode / I-1).
