@@ -71,6 +71,7 @@ from utinix.vault.ports import (
     RetrievalScope,
     ShareRepository,
     StaffDirectory,
+    TraceStore,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -1066,6 +1067,7 @@ class ChatServices:
     # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
     audit_reader: AuditReader | None = None
     staff: StaffDirectory | None = None
+    traces: TraceStore | None = None  # Monitoring & audit > Traces (request log, Shield)
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
