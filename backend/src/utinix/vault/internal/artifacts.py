@@ -135,7 +135,7 @@ class PostgresArtifactRepository:
         object_store = self._object_store_for(who.org_id)
         object_id = await object_store.put(
             body_bytes,
-            mime="text/plain; charset=utf-8",
+            mime="text/plain",
             privacy_class="PER",
             created_by=who.user_id,
         )
