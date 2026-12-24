@@ -25,6 +25,7 @@ from utinix.cortex.ports import (
     Finished,
     Message,
     OutputSchema,
+    Sampling,
     TextDelta,
 )
 
@@ -138,7 +139,7 @@ class FakeGateway:
     deny: GatewayError | None = None
     calls: list[tuple[str, ChatAlias]] = field(default_factory=list[tuple[str, ChatAlias]])
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -146,16 +147,19 @@ class FakeGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         if not _verified(caller):
             raise Unauthenticated
         self.calls.append((caller.user_id, alias))
         if self.deny is not None:
             raise self.deny
-        async for event in self.model.stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in self.model.stream(
+            alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
+        ):
             yield event
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -163,11 +167,12 @@ class FakeGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            caller, alias, messages, output=output, max_tokens=max_tokens
+            caller, alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)

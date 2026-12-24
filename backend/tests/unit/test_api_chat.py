@@ -47,6 +47,7 @@ from utinix.cortex.ports import (
     Message,
     OutputSchema,
     RerankHit,
+    Sampling,
     TextDelta,
     Usage,
 )
@@ -531,10 +532,13 @@ class _BlockingModel(FakeChatModel):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
-        async for event in super().stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in super().stream(
+            alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
+        ):
             yield event
 
 
@@ -875,8 +879,11 @@ class _CountingModel(FakeChatModel):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
+        del max_tokens
         self.calls.append((alias, tuple(messages), output))
+        self.sampling_calls.append(sampling)
         text = self._next()
         yield TextDelta(text)
         yield Finished(

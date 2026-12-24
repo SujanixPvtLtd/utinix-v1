@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import cast
+from uuid import uuid4
 
 import pytest
 
@@ -55,7 +56,12 @@ from utinix.weave.internal.events import (
     TextDelta,
     WeaveEvent,
 )
-from utinix.weave.internal.fsm import PortFailure, run_chat_answer
+from utinix.weave.internal.fsm import (
+    _RETRY_TEMPERATURE,  # pyright: ignore[reportPrivateUsage]
+    PortFailure,
+    _retry_sampling,  # pyright: ignore[reportPrivateUsage]
+    run_chat_answer,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -1263,3 +1269,61 @@ async def test_fsm_without_a_safety_gate_runs_unchanged() -> None:
     events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
     assert_answered(events)
     assert [e for e in events if isinstance(e, TextDelta)]
+
+
+# ---- #510 item 7: retry uses a higher-temperature deterministic-seed sampling ----
+
+
+async def test_fsm_first_attempt_uses_alias_default_sampling() -> None:
+    """The first generator call passes ``sampling=None`` — the alias's defaults win."""
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    events = [
+        e
+        async for e in run_chat_answer(request=make_request(lane_override=Lane.POLICY), ports=ports)
+    ]
+    assert_answered(events)
+    assert generator.sampling_calls == [None]
+
+
+async def test_fsm_retry_bumps_temperature_and_pins_a_seed() -> None:
+    """After a ``verify_failed``, the second generator call carries the retry sampling:
+    temperature 0.4 and a non-None deterministic seed (#510 item 7)."""
+    generator = FakeGenerator(
+        token_batches=[tokens_for("first"), tokens_for("second")],
+        outputs=[bad_output(), good_output()],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    events = [
+        e
+        async for e in run_chat_answer(request=make_request(lane_override=Lane.POLICY), ports=ports)
+    ]
+    assert_answered(events)
+    assert len(generator.sampling_calls) == 2
+    assert generator.sampling_calls[0] is None
+    retry = generator.sampling_calls[1]
+    assert retry is not None
+    assert retry.temperature == _RETRY_TEMPERATURE
+    assert retry.seed is not None
+
+
+async def test_retry_sampling_is_deterministic_in_message_id_and_attempt() -> None:
+    """Same ``(message_id, attempt)`` yields the same seed every time; a different
+    ``message_id`` on the same attempt yields a different seed. Needed so eval reruns
+    stay reproducible while live chats do not collide (#510 item 7)."""
+    mid_a = uuid4()
+    mid_b = uuid4()
+    assert _retry_sampling(mid_a, 1) == _retry_sampling(mid_a, 1)
+    assert _retry_sampling(mid_a, 1).seed != _retry_sampling(mid_b, 1).seed
+    # Same message_id but different attempts should also diverge.
+    assert _retry_sampling(mid_a, 1).seed != _retry_sampling(mid_a, 2).seed

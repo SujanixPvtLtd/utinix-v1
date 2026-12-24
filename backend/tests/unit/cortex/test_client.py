@@ -20,7 +20,7 @@ from utinix.cortex.errors import (
     ModelTimeout,
     ModelUnavailable,
 )
-from utinix.cortex.ports import ChatAlias, Finished, Message, OutputSchema, TextDelta
+from utinix.cortex.ports import ChatAlias, Finished, Message, OutputSchema, Sampling, TextDelta
 
 from .conftest import Handler, Recorder, chunk, sse
 
@@ -84,6 +84,40 @@ async def test_stream_yields_visible_text_and_drops_reasoning(
     assert call.outcome == "ok"
     assert call.first_token_ms is not None
     assert (call.prompt_tokens, call.completion_tokens) == (42, 7)
+
+
+async def test_sampling_overrides_alias_temperature_and_adds_seed(catalogue: Catalogue) -> None:
+    """#510 item 7, Dasharatha review: ``Sampling`` on the retry pass must override the
+    alias's temperature and add ``seed`` to the outgoing vLLM body. ``None`` leaves the
+    alias default in place and sends no ``seed``. Without this test, ``_chat_body`` could
+    drop ``seed`` or ignore the override and every other Cortex test would still pass."""
+    reason_default = catalogue.aliases["reason"].temperature
+    assert reason_default is not None  # sanity: catalogue.yaml pins reason at 0.1
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return stream_response(sse(chunk("ok"), chunk(finish="stop")))
+
+    client = make(catalogue, handler)
+
+    # (a) No sampling: alias default, no seed.
+    await client.complete(ChatAlias.REASON, MSGS)
+    body = seen[-1]
+    assert body["temperature"] == reason_default
+    assert "seed" not in body
+
+    # (b) Override + seed: both reach the body verbatim.
+    await client.complete(ChatAlias.REASON, MSGS, sampling=Sampling(temperature=0.4, seed=123))
+    body = seen[-1]
+    assert body["temperature"] == 0.4
+    assert body["seed"] == 123
+
+    # (c) Seed only: alias temperature stays, seed is sent.
+    await client.complete(ChatAlias.REASON, MSGS, sampling=Sampling(seed=456))
+    body = seen[-1]
+    assert body["temperature"] == reason_default
+    assert body["seed"] == 456
 
 
 async def test_draft_alias_turns_thinking_on_and_caps_max_tokens(catalogue: Catalogue) -> None:

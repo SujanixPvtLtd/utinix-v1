@@ -65,6 +65,7 @@ from utinix.cortex.ports import (
     Finished,
     Message,
     OutputSchema,
+    Sampling,
     TextDelta,
 )
 from utinix.pulse import record_span
@@ -211,7 +212,7 @@ class Gateway:
         if self._pending:
             await asyncio.gather(*self._pending, return_exceptions=True)
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -219,6 +220,7 @@ class Gateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         user_id = _verified_user(caller)
         if user_id is None:
@@ -236,7 +238,9 @@ class Gateway:
             if output is not None:
                 attempt.structured_text = []
             attempt.dispatched = True
-            upstream = self._model.stream(alias_ok, messages, output=output, max_tokens=output_cap)
+            upstream = self._model.stream(
+                alias_ok, messages, output=output, max_tokens=output_cap, sampling=sampling
+            )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.
             deadline = asyncio.get_running_loop().time() + self._config.generation_timeout_s
@@ -277,7 +281,7 @@ class Gateway:
                 await _close_quietly(cast("AsyncGenerator[ChatEvent]", upstream))
             await asyncio.shield(persist)
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -285,11 +289,12 @@ class Gateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            caller, alias, messages, output=output, max_tokens=max_tokens
+            caller, alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)

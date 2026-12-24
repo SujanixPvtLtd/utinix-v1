@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from utinix.cortex.ports import ChatAlias, ChatEvent, ChatResult, Message, OutputSchema
+from utinix.cortex.ports import ChatAlias, ChatEvent, ChatResult, Message, OutputSchema, Sampling
 from utinix.vault.ports import Caller as ConnectionCaller
 from utinix.vault.ports import ConnectionInfo, ToolPolicy
 
@@ -143,7 +143,7 @@ class GatewayPort(Protocol):
     one mid-stream. The stream yields Cortex's events unchanged: text, then one ``Finished``.
     """
 
-    def stream(
+    def stream(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -151,9 +151,10 @@ class GatewayPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]: ...
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -161,6 +162,7 @@ class GatewayPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult: ...
 
 

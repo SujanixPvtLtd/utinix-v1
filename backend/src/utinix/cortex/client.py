@@ -41,6 +41,7 @@ from utinix.cortex.ports import (
     Outcome,
     OutputSchema,
     RerankHit,
+    Sampling,
     TextDelta,
     Usage,
     Vector,
@@ -137,13 +138,14 @@ class VLLMCortex:
         return out
 
     # ------------------------------------------------------------------ chat
-    def _chat_body(
+    def _chat_body(  # noqa: PLR0913, PLR0917 - mirrors the full vLLM request body
         self,
         name: str,
         cfg: Alias,
         messages: Sequence[Message],
         output: OutputSchema | None,
         max_tokens: int | None,
+        sampling: Sampling | None = None,
     ) -> _Json:
         body: _Json = {
             "model": name,
@@ -163,10 +165,19 @@ class VLLMCortex:
             body["thinking_token_budget"] = cfg.thinking_budget
         if limit is not None:
             body["max_tokens"] = min(limit, cfg.max_tokens) if cfg.max_tokens else limit
-        if cfg.temperature is not None:
-            body["temperature"] = cfg.temperature
+        # Per-call Sampling (#510 item 7) overrides the alias default, so the retry pass can
+        # explore an alternative. ``None`` on a field means "keep the alias default".
+        temperature = (
+            sampling.temperature
+            if sampling is not None and sampling.temperature is not None
+            else cfg.temperature
+        )
+        if temperature is not None:
+            body["temperature"] = temperature
         if cfg.top_p is not None:
             body["top_p"] = cfg.top_p
+        if sampling is not None and sampling.seed is not None:
+            body["seed"] = sampling.seed
         if output is not None:
             body["response_format"] = {
                 "type": "json_schema",
@@ -181,10 +192,11 @@ class VLLMCortex:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
         url = f"{self._cat.base_url(name)}/v1/chat/completions"
-        body = self._chat_body(name, cfg, messages, output, max_tokens)
+        body = self._chat_body(name, cfg, messages, output, max_tokens, sampling)
         # httpx's read timeout bounds the wait for headers and any single silent gap;
         # _StreamState bounds first visible token and the whole answer.
         timeout = httpx.Timeout(connect=2.0, read=cfg.first_token_timeout_s, write=10.0, pool=5.0)
@@ -231,10 +243,13 @@ class VLLMCortex:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in self.stream(
+            alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
+        ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:

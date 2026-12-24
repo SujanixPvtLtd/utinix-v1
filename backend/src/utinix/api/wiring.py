@@ -84,6 +84,7 @@ from utinix.weave import (
     PortFailure,
     PriorTurn,
     RefusalType,
+    Sampling,
     UsageTracker,
     VerificationResult,
     WeavePorts,
@@ -875,6 +876,7 @@ class GatewayGenerator:
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[GenToken]:
         del lane, mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
@@ -900,12 +902,14 @@ class GatewayGenerator:
             Message("user", question),
         ]
         schema = _answer_schema(list(self._labels), self._language, self.answer_format)
-        return self._tokens(messages, schema)
+        return self._tokens(messages, schema, sampling)
 
     async def _tokens(
-        self, messages: Sequence[Message], output: OutputSchema
+        self, messages: Sequence[Message], output: OutputSchema, sampling: Sampling | None = None
     ) -> AsyncIterator[GenToken]:
-        async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
+        async for event in self.gateway.stream(
+            self.caller, self.alias, messages, output=output, sampling=sampling
+        ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
             else:  # ChatEvent is exactly TextDelta | Finished
