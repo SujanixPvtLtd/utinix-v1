@@ -336,7 +336,7 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
-def _spread(
+def spread_evidence(
     ranked: Sequence[RerankHit], documents: Sequence[UUID], n: int = EVIDENCE_N
 ) -> list[RerankHit]:
     """The best ``n`` hits, at most ``EVIDENCE_PER_DOCUMENT`` from one document while hits
@@ -403,7 +403,7 @@ class VaultRetriever:
             )
             if not hits:
                 return []
-            ranked = _spread(
+            ranked = spread_evidence(
                 await self.reranker.rerank(query, [h.content for h in hits], top_n=len(hits)),
                 [h.document_version_id for h in hits],
             )
