@@ -1,10 +1,8 @@
 """CortexSafetyClassifier: the Qwen3Guard-Gen adapter behind Shield's SafetyClassifier, and the
-``_build_shield`` composition gate that only wires it when the catalogue serves a ``guard`` alias.
+``_build_shield`` composition gate that only wires it when a guard model is served.
 """
 
 from __future__ import annotations
-
-from types import SimpleNamespace
 
 import pytest
 
@@ -65,14 +63,16 @@ async def test_model_failure_becomes_rail_unavailable() -> None:
         await CortexSafetyClassifier(_Boom()).classify("x", role="prompt")  # type: ignore[arg-type]
 
 
+# The composition gate is private wiring; these tests pin it directly.
+build_shield = server_main._build_shield  # pyright: ignore[reportPrivateUsage] - see above
+
+
 def test_build_shield_is_none_without_a_guard_alias() -> None:
-    catalogue = SimpleNamespace(aliases={"reason": object(), "swift": object()})
-    assert server_main._build_shield(FakeChatModel(), catalogue) is None  # type: ignore[arg-type]
+    assert build_shield(FakeChatModel(), guard_served=False) is None
 
 
 def test_build_shield_wires_an_enforcing_harm_rail_when_guard_is_served() -> None:
-    catalogue = SimpleNamespace(aliases={"guard": object()})
-    shield_engine = server_main._build_shield(FakeChatModel(), catalogue)  # type: ignore[arg-type]
+    shield_engine = build_shield(FakeChatModel(), guard_served=True)
     assert shield_engine is not None
     input_rail_names = [rail.name for rail in shield_engine.input_rails()]
     assert "harm" in input_rail_names  # the safety classifier is wired
