@@ -55,12 +55,23 @@ from utinix.weave.internal.language import detect_language
 from utinix.weave.internal.verification import fold_char, normalize_for_verify
 from utinix.weave.ports import GatewayFailure, PortFailure
 
-# POL-KN-04: top rerank score below this → not_found, no generation.
+# POL-KN-04: top rerank score below this → no generation. The FSM either emits a
+# helpful "partial" with the closest clause cited (#510 item 5, when evidence is
+# scored but under the bar) or refuses not_found (empty, or any score missing).
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 
 _MAX_ATTEMPTS = 2
+
+# #510 item 5: shown to the reader when retrieval found on-topic chunks but none
+# clears the sufficiency bar. Backend-constructed so the model never gets a chance
+# to guess a figure (plan 03 §7.1 demo step 6: "won't guess a rate"). The `[1]`
+# marker is bound to the single citation event emitted alongside it.
+_PARTIAL_NOT_FOUND_TEMPLATE = (
+    "I couldn't find a direct answer in the sources I can see — the closest "
+    "related clause is cited below [1]."
+)
 
 
 async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transitions are the module
@@ -183,6 +194,17 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     first=evidence,
                 )  # fmt: skip
             if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+                # #510 item 5: a helpful not-found. When every chunk has a score and
+                # the top score is just below the threshold, retrieval found on-topic
+                # passages but nothing strong enough to answer — cite the closest
+                # clause and finish ``partial`` instead of a bare refusal. Missing
+                # scores (retrieval bug per POL-KN-04) still fail-closed as not_found.
+                if _scored_but_below_threshold(evidence, request.sufficiency_threshold):
+                    async for event in _partial_with_closest_clause(
+                        request, ports, emitter, evidence
+                    ):
+                        yield event
+                    return
                 await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
                     outcome="refused",
@@ -556,6 +578,70 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
     if any(s is None for s in scores):
         return False
     return max(s for s in scores if s is not None) >= threshold
+
+
+def _scored_but_below_threshold(evidence: Sequence[EvidenceChunk], threshold: float) -> bool:
+    """True when every chunk has a score and the top score is below the threshold.
+
+    Distinct from an empty retrieval (nothing to cite) and from a missing
+    score (a retrieval bug per POL-KN-04); only this case may finish
+    ``partial`` with the closest clause cited (#510 item 5).
+    """
+    if not evidence:
+        return False
+    scores = [chunk.score for chunk in evidence]
+    if any(s is None for s in scores):
+        return False
+    present = [s for s in scores if s is not None]
+    return max(present) < threshold
+
+
+async def _partial_with_closest_clause(
+    request: ChatAnswerRequest,
+    ports: WeavePorts,
+    emitter: EventEmitter,
+    evidence: Sequence[EvidenceChunk],
+) -> AsyncIterator[WeaveEvent]:
+    """#510 item 5: emit a helpful not-found that cites the closest clause.
+
+    The reply text is backend-constructed (plan 03 §7.1 demo step 6: "won't
+    guess a rate"), so the model never gets to invent a figure. The citation
+    is the chunk with the highest rerank score; its quote still passes
+    through ``_shown_quote`` (Shield's PII mask), and Shield's output rails
+    run on the template too — a template is deterministic but the overall
+    output goes to the user, so the gate is consulted either way.
+    """
+    top = max(evidence, key=lambda c: c.score or 0.0)
+    response_gate = await _check_response(
+        request=request, ports=ports, answer=_PARTIAL_NOT_FOUND_TEMPLATE
+    )
+    if response_gate.outcome != "allow":
+        async for event in _stopped_by_shield(request, ports, emitter, response_gate):
+            yield event
+        return
+    shown = response_gate.text if response_gate.text is not None else _PARTIAL_NOT_FOUND_TEMPLATE
+    yield emitter.text_delta(shown)
+    yield emitter.citation(
+        ref=1,
+        document_version_id=top.document_version_id,
+        clause_id=top.clause_id,
+        title=top.title,
+        page=top.page,
+        quote=_shown_quote(ports, top.text),
+        chunk_id=top.chunk_id,
+    )
+    await ports.audit.record_answered(
+        chat_id=request.chat_id,
+        message_id=request.message_id,
+        actor_hmac=request.actor_hmac,
+        quote_count=1,
+        output_tokens=ports.usage.output_tokens,
+    )
+    yield emitter.message_completed(
+        outcome="partial",
+        refusal_type=None,
+        usage=ports.usage.totals,
+    )
 
 
 _MARKER_RE = re.compile(r"\[(\d+)\]")

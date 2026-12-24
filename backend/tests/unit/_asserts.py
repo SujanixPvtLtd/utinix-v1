@@ -44,6 +44,22 @@ def assert_answered(events: Sequence[WeaveEvent]) -> MessageCompleted:
     return completed
 
 
+def assert_partial(events: Sequence[WeaveEvent]) -> MessageCompleted:
+    """Return the final MessageCompleted event and assert partial outcome.
+
+    #510 item 5: a helpful not-found with a citation. The reply text and the
+    closest-clause citation precede the completed event; refusal_type stays None.
+    """
+    assert len(events) >= 2, f"expected started+completed; got {len(events)}"
+    completed = events[-1]
+    assert isinstance(completed, MessageCompleted), (
+        f"not MessageCompleted: {type(completed).__name__}"
+    )
+    assert completed.outcome == "partial", f"outcome={completed.outcome}"
+    assert completed.refusal_type is None
+    return completed
+
+
 def assert_refused(
     events: Sequence[WeaveEvent],
     refusal_type: Literal["not_found", "not_permitted", "out_of_scope"],

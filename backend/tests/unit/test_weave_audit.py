@@ -132,7 +132,10 @@ async def test_audit_empty_evidence_records_not_found() -> None:
     assert audit.answered == []
 
 
-async def test_audit_insufficient_score_records_not_found() -> None:
+async def test_audit_scored_but_below_threshold_records_partial_as_answered() -> None:
+    """#510 item 5: a scored-but-below-threshold partial is cited with the closest
+    clause and audited as one answered row with ``quote_count=1`` — the user got a
+    verified citation, not a bare refusal."""
     audit = FakeAuditSink()
     ports = make_ports(
         classifier=policy_classifier(),
@@ -143,9 +146,10 @@ async def test_audit_insufficient_score_records_not_found() -> None:
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
-    assert_refused(events, "not_found")
-    assert len(audit.refused) == 1
-    assert audit.refused[0][3] == RefusalType.NOT_FOUND
+    assert events[-1].outcome == "partial"  # type: ignore[attr-defined]
+    assert audit.refused == []
+    assert len(audit.answered) == 1
+    assert audit.answered[0][3] == 1  # quote_count: the closest clause
 
 
 async def test_audit_two_verify_fails_record_single_refusal() -> None:
