@@ -442,8 +442,9 @@ Keystone sign-in (dev only: Keycloak on 127.0.0.1:18080, realm utinix, synthetic
   keystone login USER   sign in through the real login page and show /me (hr-staff,
                         commercial-staff, hr-commercial, platform-admin, knowledge-owner)
 
-Office LAN (dev only: HTTPS through utinix-lan-proxy; databases, models and console stay local)
-  lan up|down|status|logs   chat UI :5443, admin UI :5444, API :8443, Keycloak :18443, CA :18889
+Office LAN (dev only: HTTPS through utinix-lan-proxy; databases and models stay local)
+  lan up|down|status|logs   chat UI :5443, admin UI :5444, API :8443, Keycloak :18443, CA :18889,
+                        ops console :13443 (console sign-in with platform_admin only)
 
 Lens ingestion (dev only: masking by Shield's document view)
   lens start|stop|status|logs   the worker that turns queued files into searchable chunks

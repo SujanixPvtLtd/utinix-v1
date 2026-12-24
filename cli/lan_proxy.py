@@ -9,8 +9,10 @@ drops them on plain http to a LAN address, so sign-in would fail. Caddy's own lo
 certificate for the Spark's IP. Each person installs that CA once (served at the CA URL below)
 or accepts the browser warning; service workers (the admin console's mocks) need the CA.
 
-What is exposed: the chat and admin UIs, the API and Keycloak. Not exposed: the databases, the
-model servers and the ops console (it can start and stop services and has no sign-in).
+What is exposed: the chat and admin UIs, the API, Keycloak and the ops console. The console has
+no login of its own (it can start and stop services), so Caddy asks `cli/console_gate.py` before
+every request: only a Keystone console sign-in holding platform_admin gets through. Not exposed:
+the databases and the model servers.
 Each UI's origin also carries the API's `/api`, `/auth` (and, for admin, `/admin/v1`) paths, so
 the session cookie and sign-in callback stay on the page's own origin.
 """
@@ -35,6 +37,7 @@ HOME = Path(
 CA_NAME = "utinix-dev-ca.crt"
 
 API_PORT, KEYCLOAK_PORT, CHAT_PORT, ADMIN_PORT, CA_PORT = 8443, 18443, 5443, 5444, 18889
+CONSOLE_PORT, CONSOLE_UPSTREAM = 13443, 13080  # the ops console (cli/console.py) and its gate
 
 
 def lan_host() -> str:
@@ -52,9 +55,12 @@ API_URL = f"https://{HOST}:{API_PORT}"
 KEYCLOAK_URL = f"https://{HOST}:{KEYCLOAK_PORT}"
 CHAT_URL = f"https://{HOST}:{CHAT_PORT}"
 ADMIN_URL = f"https://{HOST}:{ADMIN_PORT}"
+CONSOLE_URL = f"https://{HOST}:{CONSOLE_PORT}"
 CA_URL = f"http://{HOST}:{CA_PORT}/{CA_NAME}"
 # Every origin the API answers sign-ins on through this proxy (Keycloak must allow each).
-CALLBACKS = tuple(f"{origin}/auth/callback" for origin in (API_URL, CHAT_URL, ADMIN_URL))
+CALLBACKS = tuple(
+    f"{origin}/auth/callback" for origin in (API_URL, CHAT_URL, ADMIN_URL, CONSOLE_URL)
+)
 
 
 def ca_file() -> Path:
@@ -106,6 +112,28 @@ https://{HOST}:{KEYCLOAK_PORT} {{
 \treverse_proxy 127.0.0.1:18080
 }}
 {ui(CHAT_PORT, 5173, "/api/* /auth/*")}{ui(ADMIN_PORT, 5174, "/admin/v1/* /api/* /auth/*")}
+https://{HOST}:{CONSOLE_PORT} {{
+\ttls internal
+\t# Sign-in lands on this origin, so the session cookie is the console's own.
+\thandle /auth/* {{
+\t\treverse_proxy 127.0.0.1:8000
+\t}}
+\thandle {{
+\t\t# console_gate: a console sign-in holding platform_admin, or no further.
+\t\tforward_auth 127.0.0.1:{CONSOLE_UPSTREAM} {{
+\t\t\turi /lan-gate
+\t\t\theader_up Host 127.0.0.1:{CONSOLE_UPSTREAM}
+\t\t\theader_up -Origin
+\t\t}}
+\t\t# The console accepts only its own host and origin (no DNS rebinding, no cross-site POST).
+\t\treverse_proxy 127.0.0.1:{CONSOLE_UPSTREAM} {{
+\t\t\theader_up Host 127.0.0.1:{CONSOLE_UPSTREAM}
+\t\t\theader_up Origin {CONSOLE_URL} http://127.0.0.1:{CONSOLE_UPSTREAM}
+\t\t\tflush_interval -1
+\t\t}}
+\t}}
+}}
+
 http://{HOST}:{CA_PORT} {{
 \troot * /srv/public
 \tfile_server
@@ -170,6 +198,7 @@ def cmd_status() -> None:
         f"lan proxy {state} on {HOST}\n"
         f"  chat UI     {CHAT_URL}\n"
         f"  admin UI    {ADMIN_URL}\n"
+        f"  ops console {CONSOLE_URL}  (console sign-in, platform_admin only)\n"
         f"  API         {API_URL}\n"
         f"  sign-in     {KEYCLOAK_URL}  (Keycloak)\n"
         f"  CA to trust {CA_URL}\n"

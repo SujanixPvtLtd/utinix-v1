@@ -6,11 +6,13 @@
 Runs in the backend venv (for PyYAML). Reads model ports and aliases from the Forge catalogue,
 so this file never disagrees with what runs. No user text is logged or stored anywhere: the
 server writes no access log, and questions go straight to the model and back (I-1).
-Bound to 127.0.0.1: the question box and the model controls have no login, so the page is not
-for the office LAN. Model start, stop and switch run deploy/cortex/run-local.sh (the same checks
-as the CLI, memory floor included), one action at a time. Every request must name this host
-(no DNS rebinding) and every POST must come from this console's own pages (no cross-site
-requests): the classic page sends its per-start token, the built page sends same-origin JSON.
+Bound to 127.0.0.1: the question box and the model controls have no login of their own. The
+office LAN reaches it only through `cli/lan_proxy.py`, which asks `console_gate` (a Keystone
+console sign-in with platform_admin) before every request. Model start, stop and switch run
+deploy/cortex/run-local.sh (the same checks as the CLI, memory floor included), one action at
+a time. Every request must name this host (no DNS rebinding) and every POST must come from this
+console's own pages (no cross-site requests): the classic page sends its per-start token, the
+built page sends same-origin JSON.
 
 The page: when cli/console-ui/dist exists (`cli/utinix console build`) it is served at / and
 talks to the /api/v2 routes (the contract is cli/console-ui/src/api/types.ts); the older
@@ -41,6 +43,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import console_docs
+import console_gate
 import console_jobs
 import console_layers
 import console_ops
@@ -669,7 +672,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "wrong host"}, 403)
             return
         url = urllib.parse.urlsplit(self.path)
-        if url.path.startswith("/api/"):
+        if url.path == console_gate.GATE_PATH:
+            self._gate()
+        elif url.path.startswith("/api/"):
             try:
                 self._api_get(url.path, urllib.parse.parse_qs(url.query))
             except (OSError, yaml.YAMLError) as exc:
@@ -713,6 +718,23 @@ class Handler(BaseHTTPRequestHandler):
             self._log(parts[2], query, follow=parts[3:] == ["follow"], known=len(parts) == 3)
         else:
             self._json({"error": "not found"}, 404)
+
+    def _gate(self) -> None:
+        """Caddy's forward_auth for the LAN console: 200 lets the request through."""
+        verdict = console_gate.check(
+            self.headers.get("Cookie", ""),
+            self.headers.get("X-Forwarded-Method", "GET"),
+            self.headers.get("X-Forwarded-Uri", "/"),
+        )
+        body = verdict.body.encode()
+        self.send_response(verdict.status)
+        self.send_header("Content-Type", verdict.content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in verdict.headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
 
     def _found(self, data: dict[str, Any] | None, missing: str) -> None:
         if data is None:

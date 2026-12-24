@@ -37,7 +37,10 @@ grounded answers are Weave's job. Hidden thinking (`draft`) is never shown, as i
 Nothing typed is logged: the server writes no access log, and questions are not stored.
 
 The page is bound to 127.0.0.1 on purpose. The question box and the model controls have no
-login, so it is not opened to the office LAN; the office uses Grafana (view only) for status.
+login of their own. The office LAN reaches it only through the LAN proxy at
+`https://<LAN IP>:13443`, which asks `console_gate.py` before every request: a Keystone console
+sign-in (second factor, 30-minute idle sign-out) holding `platform_admin`, or nothing. Everyone
+else uses Grafana (view only) for status.
 Two guards stop other web pages in the same browser from using it: every request must name
 this console's own host (no DNS rebinding), and every POST must carry a token that changes each
 time the console starts and only the console's own page knows.
@@ -111,6 +114,7 @@ a certificate for the Spark's LAN IP from Caddy's own local CA. `lan status` pri
 | `https://<LAN IP>:5444` | admin UI; `/admin/v1`, `/api` and `/auth` go to the API |
 | `https://<LAN IP>:8443` | the API |
 | `https://<LAN IP>:18443` | Keycloak's login page |
+| `https://<LAN IP>:13443` | ops console; `/auth` goes to the API, everything else only after the gate (console sign-in, `platform_admin`) |
 | `http://<LAN IP>:18889/utinix-dev-ca.crt` | the CA certificate to trust |
 
 HTTPS is needed because the session cookies are `Secure`; on plain http to a LAN address a
