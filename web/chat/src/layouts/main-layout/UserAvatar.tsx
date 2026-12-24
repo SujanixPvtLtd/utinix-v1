@@ -12,8 +12,11 @@ const initials = (u: UserRef | null): string => {
     .toUpperCase();
 };
 
-const UserAvatar = ({ user, size = 40 }: { user: UserRef | null; size?: number }): JSX.Element => (
+// The initials repeat the user's name. Give `label` when the avatar is all a button shows: it
+// then names the button (WCAG 2.5.3, label in name). Otherwise assistive tech skips it.
+const UserAvatar = ({ user, size = 40, label }: { user: UserRef | null; size?: number; label?: string }): JSX.Element => (
   <Avatar
+    {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}
     alt={user?.name ?? "User"}
     sx={{
       width: size,

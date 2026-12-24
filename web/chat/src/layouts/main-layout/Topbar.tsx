@@ -3,6 +3,7 @@ import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
+import { mockEnabled } from "config";
 import Breadcrumbs from "./Breadcrumbs";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import NotificationsMenu from "./NotificationsMenu";
@@ -18,7 +19,7 @@ const Topbar = ({
   onSearch: () => void;
   onOpenAccount: (el: HTMLElement) => void;
 }): JSX.Element => {
-  const { user } = useAuth();
+  const { user, workspaces } = useAuth();
   return (
     <Box
       component="header"
@@ -84,21 +85,25 @@ const Topbar = ({
         </Box>
       </Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Box sx={{ display: { xs: "none", sm: "block" } }}>
-          <WorkspaceSwitcher />
-        </Box>
+        {/* GET /me sends no workspaces yet (#165): with none to switch between, no switcher. */}
+        {workspaces.length > 0 && (
+          <Box sx={{ display: { xs: "none", sm: "block" } }}>
+            <WorkspaceSwitcher />
+          </Box>
+        )}
         <ThemeToggler />
-        <NotificationsMenu />
-        <Tooltip title="Account" arrow>
+        {/* No /notifications route in P0; the bell waits for it (DNR-06). */}
+        {mockEnabled && <NotificationsMenu />}
+        {/* describeChild: the avatar names the button, so its visible initials are in the name. */}
+        <Tooltip title="Account" arrow describeChild>
           <IconButton
-            aria-label="Account menu"
             aria-haspopup="menu"
             onClick={(e) => {
               onOpenAccount(e.currentTarget);
             }}
             sx={{ p: 0 }}
           >
-            <UserAvatar user={user} size={40} />
+            <UserAvatar user={user} size={40} label={`Account menu for ${user?.name ?? "you"}`} />
           </IconButton>
         </Tooltip>
       </Box>

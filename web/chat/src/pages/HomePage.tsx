@@ -7,6 +7,7 @@ import SourceDrawer from "components/sections/chat/SourceDrawer";
 import FeedbackModal from "components/sections/chat/FeedbackModal";
 import { useAuth } from "providers/AuthProvider";
 import { useChat } from "providers/ChatProvider";
+import { firstName } from "lib/firstName";
 import { paths } from "routes/paths";
 import type { Banner, Suggestions } from "services/api/types";
 
@@ -52,7 +53,7 @@ const HomePage = (): JSX.Element => {
     if (newChatId) void navigate(paths.chat(newChatId));
   };
 
-  const first = (user?.name ?? "").split(" ")[0] ?? "";
+  const first = firstName(user);
   const callouts = (banners ?? []).filter((b) => b.actionHref !== undefined);
   const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 

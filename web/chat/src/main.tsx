@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { SWRConfig } from "swr";
 import "@utinix/design/tokens.css";
+import "./fonts";
 import "./index.css";
 import { swrConfig } from "services/swr/fetcher";
 import { SettingsProvider } from "providers/SettingsProvider";
