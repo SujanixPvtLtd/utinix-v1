@@ -350,9 +350,16 @@ class PriorTurn:
     ``assistant`` messages, before the sources block and the current
     question. Refused and error-status exchanges do not become ``PriorTurn``
     rows (``utinix.api.chat.prior_turns``).
+
+    An ``upload`` turn marks a file the user attached in an earlier message
+    (ADR 0028). Its ``text`` is ``f"uploaded: {filename}"`` and it is used
+    only by the rewriter to resolve "this doc" / "the file" references —
+    the generator's chat template only accepts ``user`` / ``assistant``,
+    so adapters skip ``upload`` rows when building cortex ``Message``
+    lists.
     """
 
-    role: Literal["user", "assistant"]
+    role: Literal["user", "assistant", "upload"]
     text: str
 
 
