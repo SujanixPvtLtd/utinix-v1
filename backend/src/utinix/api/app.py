@@ -23,6 +23,7 @@ from utinix.api.chat import router as chat_router
 from utinix.api.chats import router as chats_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
+from utinix.api.monitoring import router as monitoring_router
 from utinix.api.problems import problem_response
 from utinix.api.uploads import router as uploads_router
 from utinix.api.wiring import ChatServices, build_ingestion_deps
@@ -170,6 +171,7 @@ def create_app(
     app.include_router(chat_router)
     app.include_router(chats_router)
     app.include_router(uploads_router)
+    app.include_router(monitoring_router)
     app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for))
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone

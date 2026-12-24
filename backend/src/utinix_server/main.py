@@ -51,7 +51,7 @@ from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, ObjectStore
+from utinix.vault.ports import AuditReader, AuditRepository, ObjectStore
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.server")
@@ -139,6 +139,20 @@ def audit_repository_from_env(env: Mapping[str, str]) -> AuditRepository | None:
         )
     audit_engine = vault.create_engine(url)
     return vault.create_audit_repository(audit_engine)
+
+
+def audit_reader_from_env(env: Mapping[str, str]) -> AuditReader | None:
+    """The audit log's reader (Monitoring & audit > Audit log), or ``None``.
+
+    ``UTINIX_AUDIT_READER_DATABASE_URL`` is a login in ``utinix_auditor`` on ``utinix_audit``:
+    read only and separate from the writer, so a bug in the API cannot both write and read the
+    trail with one login. Without it the audit log routes answer 503 and chat is unaffected.
+    """
+    url = env.get("UTINIX_AUDIT_READER_DATABASE_URL", "").strip()
+    if not url:
+        _log.info("server.audit_reader.disabled")
+        return None
+    return vault.create_audit_reader(vault.create_engine(url))
 
 
 class DevLimits:
@@ -309,6 +323,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         messages=vault.create_message_repository(engine),
         shield_engine=_build_shield(cortex, cat),
         objects=object_stores_from_env(engine, env),
+        audit_reader=audit_reader_from_env(env),
+        staff=vault.create_staff_directory(engine),
         answer_format=answer_format_from_env(env),
     )
 

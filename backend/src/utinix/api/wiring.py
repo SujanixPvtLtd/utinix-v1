@@ -60,6 +60,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     AuditEvent,
+    AuditReader,
     AuditRepository,
     ChatRepository,
     MessageEventBuffer,
@@ -69,6 +70,7 @@ from utinix.vault.ports import (
     RetrievalPort,
     RetrievalScope,
     ShareRepository,
+    StaffDirectory,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -1059,6 +1061,11 @@ class ChatServices:
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # The audit log's readers (Monitoring & audit > Audit log). ``audit_reader`` is a login in
+    # ``utinix_auditor`` on ``utinix_audit``: read only, and separate from the ``audit`` writer.
+    # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
+    audit_reader: AuditReader | None = None
+    staff: StaffDirectory | None = None
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1080,9 +1087,14 @@ class ChatServices:
 
     def actor_hmac(self, principal: Principal) -> str:
         """URL-safe base64 of the keyed hash of ``user_id`` — AuditEvent's ``actor_hmac`` (I-1)."""
+        return self.actor_hmac_for(principal.user_id)
+
+    def actor_hmac_for(self, user_id: str) -> str:
+        """The same keyed hash for a staff record's id, to label audit rows on the server."""
         import base64  # noqa: PLC0415
 
-        return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
+        digest = hmac.new(self.hmac_key, user_id.encode(), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
     def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
         caller = self.caller_for(principal)
