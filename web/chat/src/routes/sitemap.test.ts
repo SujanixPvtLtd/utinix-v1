@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { previewed, visibleRail, type SitemapItem } from "./sitemap";
+import {
+  allRailItems,
+  previewed,
+  sectionForPathname,
+  visibleRail,
+  type SitemapItem,
+} from "./sitemap";
 
 const item = (key: SitemapItem["key"]): SitemapItem => ({
   key,
@@ -30,8 +36,18 @@ describe("visibleRail", () => {
 });
 
 describe("previewed", () => {
-  it("never opens a gated page that only shares a P0 section, such as /usecases under chats", () => {
+  it("never opens gated pages for a P0 section key named in the flag", () => {
+    // A future gated page under a P0 section (the chats regex already reserves /usecases)
+    // must not open just because someone writes VITE_FEATURE_SECTIONS=chats.
     expect(previewed("chats", real(["chats"]))).toBe(false);
     expect(previewed("chats", real("all"))).toBe(true);
+  });
+});
+
+// PhaseGate finds a page's section with sectionForPathname: a rail item without a matching
+// pattern would redirect home even with its flag on (review on #548).
+describe("sectionForPathname", () => {
+  it("resolves every rail section's own path to itself", () => {
+    for (const item of allRailItems) expect(sectionForPathname(item.path)).toBe(item.key);
   });
 });

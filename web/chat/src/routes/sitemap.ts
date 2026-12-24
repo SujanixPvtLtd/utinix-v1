@@ -28,7 +28,7 @@ export interface SitemapGroup {
 }
 
 // Left-rail order follows the reference design: daily use first, then occasional tools.
-const allRailItems: SitemapItem[] = [
+export const allRailItems: SitemapItem[] = [
   { key: "new", label: "New chat", icon: "material-symbols:add-rounded", path: "/", group: "pin" },
   { key: "chats", label: "Chats", icon: "material-symbols:chat-bubble-outline-rounded", path: "/chats", group: "pin" },
   { key: "assistants", label: "Assistants", icon: "material-symbols:grid-view-outline-rounded", path: "/assistants", group: "build" },

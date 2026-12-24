@@ -57,8 +57,9 @@ export const mockEnabled = import.meta.env.VITE_FEATURE_MOCK === "1";
 // Out-of-phase sections on the real backend, for local review before their API exists (ADR 0029,
 // DNR-06). VITE_FEATURE_SECTIONS="artifacts,projects" names sections, "all" shows every one. The
 // pages call the real API, never mock data, so a section with no backend shows its empty state.
-// Off by default; a mock build always shows everything.
-const sectionsFlag = (import.meta.env.VITE_FEATURE_SECTIONS as string | undefined) ?? "";
+// Off by default; a mock build always shows everything. Names are the rail's section keys
+// (routes/sitemap.ts SectionKey) and are read case-insensitively, so "Artifacts" and "ALL" work.
+const sectionsFlag = ((import.meta.env.VITE_FEATURE_SECTIONS as string | undefined) ?? "").toLowerCase();
 export const previewSections: "all" | ReadonlySet<string> =
   sectionsFlag.trim() === "all"
     ? "all"
