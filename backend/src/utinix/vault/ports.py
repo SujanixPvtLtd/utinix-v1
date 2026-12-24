@@ -344,6 +344,49 @@ class AuditReader(Protocol):
 
     async def siem_state(self, org_id: UUID) -> SiemState: ...
 
+    async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
+        """Events for one request (or one chat message id), in chain order."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCallRow:
+    """One gateway request-log row, read back for a trace. Numbers, enums and codes only."""
+
+    started_at: datetime
+    alias: str
+    model: str | None
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: int
+    first_token_ms: int | None
+    outcome: str
+
+
+@dataclass(frozen=True, slots=True)
+class ShieldDecisionRow:
+    at: datetime
+    stage: str
+    rule: str
+    action: str
+    mode: str
+
+
+class TraceStore(Protocol):
+    """Reads the request log and Shield's decision log for a trace, as `utinix_api`.
+
+    RLS checks the caller's roles again: the request log is readable by platform admins,
+    budget owners and auditors; Shield decisions by security admins and auditors.
+    """
+
+    async def model_calls(
+        self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
+    ) -> Sequence[ModelCallRow]: ...
+
+    async def shield_decisions(
+        self, org_id: UUID, roles: frozenset[str], request_id: UUID
+    ) -> Sequence[ShieldDecisionRow]: ...
+
 
 @dataclass(frozen=True, slots=True)
 class StaffName:

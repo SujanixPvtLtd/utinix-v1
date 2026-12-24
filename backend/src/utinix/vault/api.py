@@ -17,7 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
-from utinix.vault.internal.audit_reader import PostgresAuditReader, PostgresStaffDirectory
+from utinix.vault.internal.audit_reader import (
+    PostgresAuditReader,
+    PostgresStaffDirectory,
+    PostgresTraceStore,
+)
 from utinix.vault.internal.chunks import PostgresChunkRepository
 from utinix.vault.internal.connections import PostgresConnectionStore
 from utinix.vault.internal.conversations import (
@@ -56,6 +60,7 @@ from utinix.vault.ports import (
     SessionStore,
     StaffDirectory,
     ToolPolicyStore,
+    TraceStore,
     VirusScanner,
     WorkflowStepLog,
 )
@@ -123,6 +128,11 @@ def create_audit_feed(audit_engine: AsyncEngine) -> AuditFeed:
 def create_audit_reader(audit_engine: AsyncEngine) -> AuditReader:
     """The audit log's reader; the user must be in `utinix_auditor` (read only, RLS by org)."""
     return PostgresAuditReader(audit_engine)
+
+
+def create_trace_store(engine: AsyncEngine) -> TraceStore:
+    """Request-log and Shield-decision reads for a trace. The engine's user is in `utinix_api`."""
+    return PostgresTraceStore(engine)
 
 
 def create_staff_directory(engine: AsyncEngine) -> StaffDirectory:
