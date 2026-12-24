@@ -78,28 +78,23 @@ Conduit's controls only mean something if the chat model is reachable only throu
    the LAN.
 2. It **requires a `master_key`** (LiteLLM refuses to start without one). The key is stored like our
    other secrets (a gitignored `.env` locally, a secret in deployment), never in the repo. Cortex
-   sends it as `Authorization: Bearer` and probes `/health/readiness` (#521).
+   sends it as `Authorization: Bearer` to the proxy's origin only (`VLLMCortex(proxy_auth=...)`,
+   PR #522); embed, rerank and guard never see it.
 3. Once the switch is on, vLLM's **chat port accepts connections from the proxy only**
    (Bedrock/Forge, #521). The embed, rerank and guard ports are separate and unaffected.
 4. A smoke test proves a call to the proxy **without the key is refused** (`401`, in PR #522) and,
    on Spark, that a **direct call to vLLM's chat port is refused** (#521).
 
-## Database — a `litellm` schema inside Vault's Postgres
+## Database — none (DB-less)
 
-LiteLLM keeps its own tables (spend rows, Admin UI login). They live in a **`litellm` schema inside
-Vault's `utinix` database**, owned by a restricted `utinix_litellm` role
-(`deploy/litellm/vault-schema.sql`) — **no separate database server**. LiteLLM creates and upgrades
-those tables itself; nothing else writes to them.
+The proxy runs **without a database**. LiteLLM needs one only for its own keys, teams, budgets,
+spend rows and Admin UI, none of which we use: Conduit owns identity, limits, token buckets and the
+I-1 audit row, which already records tokens per call. So there is **one database, Vault**, written
+by Conduit, and no DDL from the LiteLLM supply chain in it. Without a database LiteLLM keeps
+nothing on disk: its settings come from the generated YAML and its concurrency count is in memory.
 
-- **Isolated:** the role is not superuser and cannot create databases or roles; it is refused on
-  Vault's own schemas (verified on the dev Postgres).
-- **Content-free:** `store_prompts_in_spend_logs: false`, `disable_error_logs: true`,
-  `turn_off_message_logging: true`; spend rows expire after 180 days (Conduit's retention). Verified:
-  a request leaves a spend row (tokens, model, cost) and no prompt text anywhere in the schema.
-- **Not the audit record.** The I-1 audit row is still written by Conduit to Vault. LiteLLM's spend
-  rows are a cost view only. LiteLLM's virtual keys, teams and budgets are **not used** — Conduit
-  keeps all limits.
-- **Sign-off:** the schema and role on Spark need Indra's (Vault) agreement (ADR 0013).
+If a LiteLLM cost view is ever wanted, it is a later amendment to this ADR (a restricted `litellm`
+schema in Vault's Postgres, with Indra's sign-off), not part of P0.
 
 ## Sovereign posture and image provenance
 
@@ -108,8 +103,8 @@ Set in `deploy/litellm/` (config + container env) and checked by smoke tests:
 1. `telemetry: false` — no usage beacons.
 2. `LITELLM_LOCAL_MODEL_COST_MAP=True` — no GitHub cost-map fetch at import.
 3. `turn_off_message_logging: true`, empty callbacks — no prompt/response ever stored.
-4. `model_list` is local vLLM only; no provider keys — except the Claude option below, which is a
-   separate config file and off unless chosen.
+4. `model_list` is local vLLM only; no provider keys. Serving an external model (e.g. Claude as an
+   interim) is a separate decision with different risk, for its own ADR (0029), not this one.
 
 Before the switch is turned on (Bedrock/Forge, #521):
 
@@ -122,31 +117,6 @@ Before the switch is turned on (Bedrock/Forge, #521):
 - **Read-only root filesystem and a non-root user**, with writable `tmpfs` only where LiteLLM
   needs it (to be verified against the image).
 
-## Claude option (interim, needs leads' sign-off)
-
-Until our own models are ready, the gateway may be served from **Claude Opus 5.5** through the same
-proxy. It is a second generated config, `deploy/litellm/litellm-config.anthropic.yaml`, which maps
-the same model name `reason` to `anthropic/claude-opus-5-5`; LiteLLM is started with one config or
-the other (`LITELLM_CONFIG_FILE`). Implemented in PR #522.
-
-- **Nothing else changes.** Weave, Conduit and Cortex still ask for `reason`. Conduit still checks
-  identity, input limits, aliases, per-user and per-department tokens and the 32 limit, and writes
-  the I-1 audit row, for every call. Only LiteLLM knows which model answers.
-- **What LiteLLM does for Claude:** drops the vLLM-only fields Cortex sends and `temperature`
-  (Opus 5.5 rejects it), sends `response_format` json_schema as Claude's native structured output,
-  runs adaptive thinking at low effort (to fit Cortex's 5 s / 10 s first-word deadlines), and
-  records each call's cost at Opus 5.5 prices in its spend rows. Verified against a recording
-  Claude stub with the real `VLLMCortex`; one real-key speed test is still to run.
-- **Aliases on Claude:** reason, draft and swift all go to the same Claude model. They still differ
-  in answer length, JSON format and deadlines; draft's longer-thinking setting does not carry over.
-- **Data leaves the box.** Prompts and answers go to Anthropic. That breaks sovereign mode
-  (AD-GW-11 / I-11), so it **needs explicit MD/leads sign-off** before real user data uses it.
-  The API key is a secret (gitignored `.env` or a deployment secret), never in the repo.
-- **Egress:** in Claude mode the container may reach **`api.anthropic.com` only**; with the default
-  config, no egress at all.
-- **Going back** to our own model is restarting LiteLLM with the default config. No code change and
-  no redeploy of the API.
-
 ## Licence (ADR 0002 rule 5)
 
 The image is **MIT**, except its `enterprise/` subtree (commercial). A Python import contract cannot
@@ -156,7 +126,8 @@ police what is inside an image, so we commit to:
   logs, etc. are not used);
 - a **licence scan of the image** on every bump, alongside the vulnerability scan;
 - **never importing `litellm`** in our code — an import-linter `forbidden` contract: no layer
-  imports `litellm`. That takes the suite from 8 to **9**.
+  imports `litellm` (including `utinix_server`). With the composition-root `httpx` contract, the
+  suite goes from 8 to **10**.
 
 ## Plans overridden
 
@@ -174,8 +145,12 @@ Per AGENTS.md a plan change needs an ADR; this overrides:
 
 **Positive.** The banned package **never enters our Python** — it lives only in a sandboxed,
 digest-pinned, egress-blocked container, which is a stronger supply-chain stance than importing it.
-Deploys with the existing container tooling. Adding models or servers becomes a catalogue change
-(the proxy config is generated from it). A cost view per model from LiteLLM's spend rows.
+Deploys with the existing container tooling. Adding models, servers or providers becomes a config
+change (the proxy config is generated from the catalogue).
+
+**Honest trade for our own model.** No code is retired. For local vLLM alone, the gain is that
+provider flexibility, against an extra hop and a banned dependency in a container. That is a fair
+trade only if we actually want other models or providers behind the same endpoint.
 
 **The standing cost.** We run a container built from a dependency banned for two 2026 supply-chain
 compromises. Conditional on: image **mirrored and digest-pinned** (no floating tags), **scanned**
@@ -201,7 +176,7 @@ the proxy against that direct path, not against retired code:
 
 - revisit 0012 if a further LiteLLM supply-chain incident occurs after adoption;
 - revisit if the extra hop misses the latency budget (step 5), or if operating the proxy (image
-  mirror, scans, config upkeep) costs more than the provider flexibility and cost view it gives.
+  mirror, scans, config upkeep) costs more than the provider flexibility it gives.
 
 Reversal is forced immediately if an audit finds request content in a log or any off-prem egress.
 
@@ -210,23 +185,23 @@ Reversal is forced immediately if an audit finds request content in a log or any
 0. This ADR Accepted; `renovate.json` + ADR 0002 + plans updated; image mirrored, digest-pinned and
    scanned.
 1. Stand up the LiteLLM proxy container from `deploy/litellm/` (PR #522) in the testing env, beside
-   the vLLM servers: `--num_workers 1`, master key from a secret, tables in Vault's `litellm`
-   schema. The proxy's `litellm-config.yaml` is **generated from `deploy/cortex/catalogue.yaml`**
+   the vLLM servers: `--num_workers 1`, master key from a secret, no database. The proxy's `litellm-config.yaml` is **generated from `deploy/cortex/catalogue.yaml`**
    (with a drift test) and lists one model, `reason`. Cortex sends the server name `reason` for
    every alias, and the per-alias vLLM fields (`chat_template_kwargs.enable_thinking`,
    `thinking_token_budget`, `response_format`) **pass through the proxy unchanged** (verified).
 2. Point Cortex's chat dispatch at the proxy (`UTINIX_GATEWAY_ENGINE=litellm|vllm`, default `vllm`
    for instant rollback) — for the **chat server only**; embeddings, reranking and guard stay direct
-   to vLLM. Cortex sends the bearer key and probes `/health/readiness` (#521). Conduit unchanged.
-3. Add the `no-litellm-import` import-linter contract (8 → 9) — in PR #522.
+   to vLLM. Cortex sends the bearer key to the proxy only (PR #522). Conduit unchanged.
+3. Add the `no-litellm-import` import-linter contract, also covering `utinix_server`, and a
+   `no-httpx-in-composition-root` contract (8 → 10) — in PR #522.
 4. **Parity gate — two parts.** (a) Conduit's **265** unit tests (fake models) prove admission is
    unaffected and must stay green. (b) Proxy smoke tests prove the proxy path matches `VLLMCortex`:
    - strict `json_schema` `response_format` arrives at vLLM identical — **verified** (stub);
    - `usage` totals via the proxy equal vLLM's — **verified** (stub);
    - per-alias thinking fields reach vLLM — **verified** (stub);
    - a client hang-up aborts the vLLM generation — **verified** (stub);
-   - no prompt text in proxy logs or in the `litellm` schema; a call without the key gets `401` —
-     **verified**;
+   - no prompt text in proxy logs, on the happy path and on an upstream-error path; a call without
+     the key gets `401` — **verified**;
    - a stream cut mid-way surfaces as the same error to Conduit — on Spark (#521);
    - reasoning/thinking tokens pass through (#264) — on real vLLM (#521);
    - TTFT with and without the proxy, against the P0 target of **p50 < 3 s at 10 concurrent** — on
