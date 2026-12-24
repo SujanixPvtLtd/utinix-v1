@@ -45,13 +45,5 @@ def test_sovereign_and_backstop_settings() -> None:
     assert g["background_health_checks"] is True
 
 
-def test_database_keeps_spend_metadata_only() -> None:
-    """In Vault's litellm schema LiteLLM keeps spend rows, never prompt content (I-1)."""
-    g = cast(dict[str, Any], _cfg()["general_settings"])
-    assert g["store_prompts_in_spend_logs"] is False
-    assert g["disable_error_logs"] is True  # error rows can carry request text
-    assert g["maximum_spend_logs_retention_period"] == "180d"  # matches Conduit's RETENTION_DAYS
-
-
 def test_committed_config_matches_generator() -> None:
     assert yaml.safe_load(COMMITTED.read_text(encoding="utf-8")) == _cfg()

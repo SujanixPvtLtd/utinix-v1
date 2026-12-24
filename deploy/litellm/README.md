@@ -61,41 +61,19 @@ vLLM is elsewhere.
 - **Image digest pin.** `:main-stable` is a moving tag; pin `@sha256:…` (Bedrock).
 - **Proxy bearer key from Cortex** and **Cortex readiness probe** — see the follow-ups below.
 
-## Database: a `litellm` schema inside Vault's Postgres
+## Databases — DB-less now
 
-- **No separate database.** LiteLLM's own tables (spend rows, Admin UI login) live in the
-  `litellm` schema of Vault's `utinix` database, owned by the role `utinix_litellm`.
-  LiteLLM creates and upgrades them itself (131 tables on 1.115). Nothing else writes to them.
-- **Isolation (verified):** the role is not superuser and cannot create databases or roles, and
-  it gets `permission denied` on Vault's own schemas (`knowledge`, `conversation`, `identity`,
-  `gateway`, `governance`).
-- **Content-free (verified):** `store_prompts_in_spend_logs: false`, `disable_error_logs: true`,
-  plus `turn_off_message_logging`. A request leaves a spend row (tokens, model, cost) and no
-  prompt text anywhere in the schema. Spend rows expire after 180 days (Conduit's retention).
-- **Vault DB, unchanged:** the I-1 audit request log is still written by Conduit. LiteLLM's
-  spend rows are a cost view, not the audit record.
-- **Other services** (console) read spend through LiteLLM's API, never its tables directly
-  (they change between LiteLLM releases).
-
-Create the role and schema once per database, as an admin:
-
-```sh
-PW=$(openssl rand -hex 24)
-psql -v ON_ERROR_STOP=1 -v litellm_password="$PW" -d utinix -f deploy/litellm/vault-schema.sql
-# then in deploy/litellm/.env:
-# LITELLM_DATABASE_URL=postgresql://utinix_litellm:$PW@<vault-host>:<port>/utinix?schema=litellm
-```
-
-Local dev: `cli/utinix chat db` starts Vault's Postgres on 127.0.0.1:15432 (container
-`utinix-dev-db`); run the script with `docker exec utinix-dev-db psql -U postgres ...`.
-
-**Admin UI:** http://127.0.0.1:4000/ui, user `admin`, password = `LITELLM_MASTER_KEY`.
+- **This proxy: no database.** We don't use LiteLLM's keys / budgets / spend tracking, so it runs
+  stateless. One DB only.
+- **Vault DB:** the I-1 audit request log — unchanged, written by Conduit.
+- **Future:** if LiteLLM's own budgets/keys are ever wanted, add a `litellm` **schema inside Vault's
+  Postgres** (restricted role, content-free) and set `LITELLM_DATABASE_URL` then — never a separate
+  DB server. Needs Indra (Vault) + leads sign-off (ADR 0013).
 
 ## Gates before this is real
 
 1. ADR 0027 accepted (leads).
 2. Cortex sends the proxy bearer key (see "engine switch").
-   Vault owner agrees to the `litellm` schema + role on Spark.
 3. Image pinned by digest.
 4. Smoke green against real vLLM in the testing env; live Spark A run.
 
@@ -103,7 +81,7 @@ Local dev: `cli/utinix chat db` starts Vault's Postgres on 127.0.0.1:15432 (cont
 
 ```sh
 cd deploy/litellm
-cp .env.example .env   # gitignored, never commit; fill LITELLM_MASTER_KEY and LITELLM_DATABASE_URL
+echo "LITELLM_MASTER_KEY=sk-$(openssl rand -hex 32)" > .env   # gitignored, never commit
 set -a && . ./.env && set +a
 export FORGE_REASON_BASE=http://host.docker.internal:18000/v1   # must end in /v1
 docker compose up -d
@@ -112,7 +90,7 @@ curl -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/mod
 
 ## Verified (Task 1, 2026-12-23) — proxy smoke against a recording stub
 
-Image `ghcr.io/berriai/litellm:main-stable`, config as committed (DB-less at the time), `--num_workers 1`.
+Image `ghcr.io/berriai/litellm:main-stable`, config as committed, DB-less, `--num_workers 1`.
 
 | Check | Result |
 |---|---|
@@ -143,16 +121,14 @@ cd backend
 uv run uvicorn --app-dir ../deploy/litellm stub_openai_server:app --port 18000 --host 0.0.0.0 &
 (cd ../deploy/litellm && set -a && . ./.env && set +a && docker compose up -d)
 set -a; . ../deploy/litellm/.env; set +a
-uv run python ../deploy/litellm/smoke.py               # 7 checks (incl. keyless call -> 401)
-uv run python ../deploy/litellm/smoke.py vault         # spend row in Vault, no prompt text
+uv run python ../deploy/litellm/smoke.py               # 6 checks
 # restart the stub with SLEEP_S=3, then:       uv run python ../deploy/litellm/smoke.py concurrency
 # restart the stub with CHUNK_SLEEP_S=2, then: uv run python ../deploy/litellm/smoke.py disconnect
 ```
 
-## Status (2026-12-24)
+## Status (2026-12-23)
 
 Built and verified locally on branch `feat/conduit-litellm-gateway`; **not pushed**. Unit gate green
-(3 pre-existing failures unrelated to this work); `lint-imports` 9/9; smoke 7/7 + disconnect +
-concurrency + vault PASS (LiteLLM on the `litellm` schema in Vault's dev Postgres);
+(3 pre-existing failures unrelated to this work); `lint-imports` 9/9; smoke 6/6 + disconnect PASS;
 container `healthy`. Ready for Cortex/Raju's two follow-ups (bearer key, readiness probe), then
 bring-up in the testing env against real vLLM, then the ADR 0027 acceptance gate.

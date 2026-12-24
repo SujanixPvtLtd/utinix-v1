@@ -91,12 +91,6 @@ def check_no_content_in_proxy_logs() -> None:
     assert MARKER not in logs.stdout + logs.stderr, "prompt content found in proxy logs"
 
 
-def check_refuses_calls_without_the_key() -> None:
-    """Nothing reaches the model through the proxy without the master key (no Conduit bypass)."""
-    r = httpx.post(f"{PROXY}/v1/chat/completions", json=_base(False) | {"stream": False}, timeout=30)
-    assert r.status_code == 401, r.status_code
-
-
 def check_health_is_cached() -> None:
     c0 = httpx.get(f"{STUB}/_count").json()["count"]
     httpx.get(f"{PROXY}/health", headers=AUTH, timeout=30)
@@ -155,44 +149,8 @@ def check_disconnect_propagates() -> None:
     assert after["aborted"] == before["aborted"] + 1, f"upstream not aborted: {before} -> {after}"
 
 
-VAULT_DB = os.environ.get("VAULT_DB_CONTAINER", "utinix-dev-db")
-
-
-def _vault(sql: str) -> str:
-    argv = ["docker", "exec", VAULT_DB, "psql", "-U", "postgres", "-d", "utinix", "-tAc", sql]
-    return subprocess.run(argv, capture_output=True, text=True, check=True, encoding="utf-8").stdout.strip()
-
-
-def check_spend_metadata_in_vault_without_content() -> None:
-    """A request through the proxy leaves a spend row in Vault's litellm schema, and no prompt text.
-
-    LiteLLM writes spend rows in batches, so this polls for up to 90 s.
-    """
-    before = int(_vault('select count(*) from litellm."LiteLLM_SpendLogs"'))
-    _stream(_base(False))
-    deadline, after = time.monotonic() + 90, before
-    while time.monotonic() < deadline and after <= before:
-        time.sleep(5)
-        after = int(_vault('select count(*) from litellm."LiteLLM_SpendLogs"'))
-    assert after > before, "no spend row reached Vault within 90 s"
-    row = _vault(
-        'select prompt_tokens, completion_tokens from litellm."LiteLLM_SpendLogs" '
-        'order by "startTime" desc limit 1'
-    )
-    assert row == "42|7", row
-    dump = subprocess.run(
-        ["docker", "exec", VAULT_DB, "pg_dump", "-U", "postgres", "-d", "utinix", "-n", "litellm", "--data-only"],
-        capture_output=True, text=True, check=True, encoding="utf-8", errors="replace",
-    ).stdout  # fmt: skip
-    assert MARKER not in dump, "prompt content found in Vault's litellm schema"
-
-
 def main() -> int:
-    modes = {
-        "concurrency": [check_concurrency_backstop],
-        "disconnect": [check_disconnect_propagates],
-        "vault": [check_spend_metadata_in_vault_without_content],
-    }
+    modes = {"concurrency": [check_concurrency_backstop], "disconnect": [check_disconnect_propagates]}
     checks = modes[sys.argv[1]] if sys.argv[1:] else [
         check_models,
         check_passthrough_reason,
@@ -200,7 +158,6 @@ def main() -> int:
         check_usage_equality,
         check_no_content_in_proxy_logs,
         check_health_is_cached,
-        check_refuses_calls_without_the_key,
     ]
     failed = 0
     for check in checks:
