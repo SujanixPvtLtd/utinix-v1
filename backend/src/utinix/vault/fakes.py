@@ -30,9 +30,11 @@ from utinix.vault.ports import (
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
+    AuditRecord,
     BlockReason,
     BufferedEvent,
     Caller,
+    ChainPosition,
     ChatSummary,
     CleanBucket,
     CollectionRef,
@@ -254,6 +256,46 @@ class FakeAuditRepository:
         if self.broken:
             raise ConnectionError("audit store down")
         self.tool_calls.append(call)
+
+
+@dataclass
+class FakeAuditFeed:
+    """Implements `AuditFeed` over a list of records; the cursor only moves forward, like the
+    database's trigger. `broken` makes every call raise, as a lost database connection does."""
+
+    records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    sent: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    failures: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
+    broken: bool = False
+
+    def _check(self) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+
+    async def positions(self) -> Sequence[ChainPosition]:
+        self._check()
+        heads: dict[UUID, int] = {}
+        for r in self.records:
+            heads[r.org_id] = max(heads.get(r.org_id, 0), r.seq)
+        for org in heads:
+            self.sent.setdefault(org, 0)
+        return [ChainPosition(o, h, self.sent[o]) for o, h in sorted(heads.items())]
+
+    async def read_after(self, org_id: UUID, seq: int, limit: int) -> Sequence[AuditRecord]:
+        self._check()
+        rows = sorted((r for r in self.records if r.org_id == org_id and r.seq > seq),
+                      key=lambda r: r.seq)  # fmt: skip
+        return rows[:limit]
+
+    async def acknowledge(self, org_id: UUID, seq: int) -> None:
+        self._check()
+        if seq < self.sent.get(org_id, 0):
+            raise ValueError("siem cursor only moves forward")
+        self.sent[org_id] = seq
+
+    async def note_failure(self, org_id: UUID, code: str) -> None:
+        self._check()
+        self.failures.append((org_id, code))
 
 
 @dataclass

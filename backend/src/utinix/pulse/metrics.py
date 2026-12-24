@@ -19,6 +19,7 @@ OUTCOMES = frozenset(
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "refused", "error"})
 CITATION_RESULTS = frozenset({"verified", "failed"})
+SIEM_FAILURES = frozenset({"unreachable", "tls", "store", "error"})
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
 _FIRST_TOKEN = (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 30.0, 120.0)
@@ -91,6 +92,22 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        self.siem_rows_sent = Counter(
+            "utinix_siem_rows_sent", "Audit rows sent to the SIEM", registry=r
+        )
+        self.siem_failures = Counter(
+            "utinix_siem_send_failures", "Failed SIEM sends by reason", ["reason"], registry=r
+        )
+        self.siem_lag_rows = Gauge(
+            "utinix_siem_lag_rows", "Audit rows not yet sent to the SIEM, all orgs", registry=r
+        )
+        self.siem_last_success = Gauge(
+            "utinix_siem_last_success_timestamp_seconds",
+            "When the SIEM last accepted a batch (Unix time)",
+            registry=r,
+        )
+        for reason in SIEM_FAILURES:
+            self.siem_failures.labels(reason)
         # Create every closed-set series at 0 up front. Otherwise an error series is born at 1,
         # rate() never sees that first error, and "no errors" reads as "no data".
         for alias in ALIASES:
@@ -125,6 +142,16 @@ class Metrics:
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()
+
+    def siem_sent(self, rows: int, *, at: float) -> None:
+        self.siem_rows_sent.inc(rows)
+        self.siem_last_success.set(at)
+
+    def siem_lag(self, rows: int) -> None:
+        self.siem_lag_rows.set(rows)
+
+    def siem_failure(self, reason: str) -> None:
+        self.siem_failures.labels(label(reason, SIEM_FAILURES)).inc()
 
 
 METRICS = Metrics()
