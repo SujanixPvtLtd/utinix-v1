@@ -120,19 +120,22 @@ def plain_text(blocks: list[dict[str, object]]) -> str:
 # Shield masks personal details at ingress ("I am Raju" -> "I am [NAME]") and there is no
 # unmask path (I-6). The model then echoes the placeholder ("Hello [NAME]."), which reads as a
 # bug. Weave never shows one: a greeting drops it, anything else names "the person" instead.
-_TITLE = r"(?:(?:mr|mrs|ms|miss|dr|shri|sri|smt|kumari)\.?\s+)?"
+_TITLE = r"(?:\b(?:mr|mrs|ms|miss|dr|shri|sri|smt|kumari)\.?\s+)?"
 _GREETED_PLACEHOLDER = re.compile(
     rf"(?i)\b(hello|hi|hey|dear|namaste|namaskar|welcome|thanks|thank you)\s*,?\s*{_TITLE}"
-    r"\[NAME\]"
+    r"\[NAME(?:_\d+)?\]"
 )
-_TITLED_PLACEHOLDER = re.compile(rf"(?i)\b{_TITLE}\[NAME\]('s)?")
-_OTHER_PLACEHOLDER = {"[ADDRESS]": "the address given", "[EMAIL]": "the email address given"}
+_TITLED_PLACEHOLDER = re.compile(rf"(?i){_TITLE}\[NAME(?:_\d+)?\]('s)?")
+_OTHER_PLACEHOLDER = (
+    (re.compile(r"\[ADDRESS(?:_\d+)?\]"), "the address given"),
+    (re.compile(r"\[EMAIL(?:_\d+)?\]"), "the email address given"),
+)
 
 
 def without_placeholders(text: str) -> str:
     """``text`` with no masked-detail placeholder left in it for the reader to see."""
     text = _GREETED_PLACEHOLDER.sub(r"\1", text)
     text = _TITLED_PLACEHOLDER.sub(lambda m: "the person's" if m.group(1) else "the person", text)
-    for token, words in _OTHER_PLACEHOLDER.items():
-        text = text.replace(token, words)
+    for token, words in _OTHER_PLACEHOLDER:
+        text = token.sub(words, text)
     return re.sub(r"[ \t]+([,.!?])", r"\1", text)

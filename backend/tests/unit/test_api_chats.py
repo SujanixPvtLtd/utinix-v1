@@ -11,12 +11,13 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import yaml
 
 from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
 from utinix.api.app import create_app
 from utinix.api.chat import prior_turns
-from utinix.api.chats import title_from
+from utinix.api.chats import shown_title, title_from
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.conduit.fakes import FakeGateway
@@ -159,6 +160,22 @@ async def test_titles_are_masked_and_short() -> None:
     assert len(title.value) <= 61
     assert title.value.endswith("…")
     assert title_from("   ") is None
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("hi I am [NAME]", "hi"),
+        ("Hey, my name is [NAME_1], what can you do", "Hey, what can you do"),
+        ("Can Mr [NAME] in my team take earned leave", "Can Mr … in my team take earned leave"),
+        ("When is Dr [NAME_2] holiday in 2026?", "When is Dr … holiday in 2026?"),
+        ("I am [NAME]", "New chat"),
+        ("What is the domestic LT tariff?", "What is the domestic LT tariff?"),
+    ],
+)
+def test_a_title_never_shows_a_placeholder(stored: str, shown: str) -> None:
+    """Spark A, 24 Dec: Recents read "hi I am [NAME]" and "Can Mr [NAME] in my team t…"."""
+    assert shown_title(stored) == shown
 
 
 async def test_without_storage_the_chat_routes_answer_503() -> None:

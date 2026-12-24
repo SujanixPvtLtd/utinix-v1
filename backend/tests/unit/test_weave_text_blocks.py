@@ -61,6 +61,7 @@ def test_the_stored_text_has_no_marks() -> None:
             "We will write to the email address given and the address given.",
         ),
         ("Bill for XXXXXX3210 is due.", "Bill for XXXXXX3210 is due."),
+        ("Hello [NAME_1]. Ask [NAME_2]'s manager.", "Hello. Ask the person's manager."),
     ],
 )
 def test_no_placeholder_reaches_the_reader(said: str, shown: str) -> None:
