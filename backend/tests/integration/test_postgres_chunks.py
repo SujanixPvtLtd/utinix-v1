@@ -102,3 +102,30 @@ async def test_worker_cannot_publish_into_another_orgs_document(
         await create_chunk_repository(worker_engine).publish_version(
             uuid.uuid4(), doc, [chunk("x")], JAN
         )
+
+
+async def test_chunks_without_vectors_are_stored_null_and_found_by_keywords(
+    worker_engine: AsyncEngine,
+    api_engine: AsyncEngine,
+    migrated_engine: Engine,
+    document: tuple[uuid.UUID, uuid.UUID],
+) -> None:
+    """Claude-only mode (ADR 0027): nothing is embedded, the lexical leg still finds the chunk,
+    and the permission filter still applies (I-5)."""
+    org, doc = document
+    bare = NewChunk(content="earned leave rules", embedding=(), audience=frozenset({"HR-CO"}))
+    await create_chunk_repository(worker_engine).publish_version(org, doc, [bare], JAN)
+
+    with migrated_engine.connect() as conn:
+        stored = conn.execute(
+            text("SELECT embedding IS NULL FROM knowledge.chunk WHERE org_id = :o"), {"o": org}
+        ).scalar_one()
+    assert stored is True
+
+    port = create_retrieval(api_engine)
+    hr, vig = (RetrievalScope(org, frozenset({g})) for g in ("HR-CO", "VIG"))
+    assert [r.content for r in await port.retrieve(hr, "earned leave", (), NOW)] == [
+        "earned leave rules"
+    ]
+    assert await port.retrieve(hr, "pension", (), NOW) == []
+    assert await port.retrieve(vig, "earned leave", (), NOW) == []

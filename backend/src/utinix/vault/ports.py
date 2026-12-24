@@ -45,6 +45,7 @@ class RetrievalPort(Protocol):
       `scope.org_id`, is `effective`, and its validity contains `as_of`;
     - the filter applies to the lexical and the dense leg **before** fusion;
     - empty groups return `[]`; any storage error returns `[]` (fail closed);
+    - an empty `dense` runs the lexical leg only (no embedding model serving, ADR 0027);
     - a naive `as_of` raises `ValueError` before any query runs.
     """
 
@@ -69,7 +70,7 @@ class NewChunk:
     """One chunk of a version being published. `content` must already be masked (I-6)."""
 
     content: str
-    embedding: Sequence[float]
+    embedding: Sequence[float]  # empty: stored without a vector, found by the lexical leg only
     audience: frozenset[str]
     clause_key: str | None = None
 

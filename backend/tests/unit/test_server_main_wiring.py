@@ -24,6 +24,7 @@ from uuid import UUID
 import pytest
 
 from utinix.cortex.claude import ClaudeChatModel
+from utinix.cortex.claude_retrieval import ClaudeReranker, ClaudeSearchTerms, NoVectors
 from utinix.cortex.client import VLLMCortex
 from utinix.vault.ports import AuditEvent
 from utinix_server import main as server_main
@@ -266,3 +267,15 @@ def test_claude_carries_generation_and_the_guard_rail(
     assert isinstance(cast("SimpleNamespace", services.gateway).model, ClaudeChatModel)
     # The catalogue has no guard alias, but Claude serves one, so the harm rail is wired.
     assert services.shield_engine is not None
+    # Nothing goes to Forge: no vectors, and Claude writes keyword searches and reranks.
+    assert isinstance(services.embedder, NoVectors)
+    assert isinstance(services.reranker, ClaudeReranker)
+    assert isinstance(services.search_terms, ClaudeSearchTerms)
+
+
+def test_forge_mode_keeps_forge_retrieval(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_vault(monkeypatch)
+    services = chat_services_from_env(_dev_env(hmac_file=_hmac_file(tmp_path), audit_url=None))
+    assert services is not None
+    assert services.search_terms is None
+    assert not isinstance(services.embedder, NoVectors)

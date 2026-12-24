@@ -42,8 +42,11 @@ export UTINIX_CHAT_MODEL=claude
 # optional: UTINIX_CLAUDE_MODEL=claude-opus-5-5, UTINIX_CLAUDE_FALLBACKS=off
 ```
 
-Embeddings and reranking stay on Forge. Synthetic and dev-seed data only until ADR 0027 is
-accepted. Switching back is unsetting `UTINIX_CHAT_MODEL`.
+Then nothing calls Forge: there are no vectors (`NoVectors`; chunks are stored with a `NULL`
+embedding), Claude writes keyword searches for Vault's lexical leg (`ClaudeSearchTerms`) and
+reranks (`ClaudeReranker`). The Lens worker and `utinix_synth` read the same variable. Storage
+stays local (Postgres, the object store). Synthetic and dev-seed data only until ADR 0027 is
+accepted. Switching back is unsetting `UTINIX_CHAT_MODEL` and re-ingesting, so chunks get vectors.
 
 ## P0 scope
 

@@ -88,3 +88,11 @@ async def test_lexical_and_dense_hits_are_fused_by_rank() -> None:
     results = await store.retrieve(HR, "leave rules", (1.0, 0.0), NOW, k=2)
     assert [r.content for r in results] == ["leave rules", "pension"]
     assert results[0].score > results[1].score
+
+
+async def test_no_query_vector_runs_the_lexical_leg_only() -> None:
+    """ADR 0027: with no embedding model the query has no vector and chunks may have none."""
+    bare = replace(chunk("earned leave rules", {"HR-CO"}), embedding=())
+    store = FakeRetrieval([bare, chunk("pension rules", {"HR-CO"})])
+    found = await store.retrieve(HR, "earned leave", (), NOW)
+    assert [r.content for r in found] == ["earned leave rules"]

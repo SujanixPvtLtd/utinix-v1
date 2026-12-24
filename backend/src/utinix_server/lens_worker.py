@@ -32,6 +32,7 @@ from uuid import UUID
 from utinix import __version__
 from utinix.api.lens_adapters import build_worker_deps
 from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.claude_retrieval import NoVectors, claude_only
 from utinix.cortex.client import VLLMCortex
 from utinix.lens.api import IngestionDeps, WorkerMustStop, run_pending_job
 from utinix.pulse import PulseSettings, configure
@@ -111,7 +112,8 @@ async def run(env: Mapping[str, str]) -> None:
         intake=vault.create_knowledge_intake(engine, org_id),
         chunks=vault.create_chunk_repository(engine),
         objects=vault.create_object_store_from_env(engine, org_id, env, default_object_root(env)),
-        embedder=cortex,
+        # Claude-only (ADR 0027): chunks are stored without vectors; search runs on keywords.
+        embedder=NoVectors() if claude_only(env) else cortex,
         manifest=Path(sources) if sources else None,
     )
     stop = asyncio.Event()
