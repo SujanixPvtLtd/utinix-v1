@@ -33,3 +33,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0022](0022-standalone-follow-up-questions.md) | Follow-ups are made standalone before routing and retrieval | Accepted | Weave (Madhan) |
 | [0025](0025-connector-token-storage.md) | Connector token storage and revocation | Proposed | Conduit (Dasharatha) |
 | [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM (supersedes 0012 when accepted) | Proposed | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
+| [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |
