@@ -56,6 +56,10 @@ class ScriptedModel:
     calls: list[tuple[ChatAlias, int | None]] = field(
         default_factory=list[tuple[ChatAlias, int | None]]
     )
+    # #510 item 7, Dasharatha review: record every ``sampling`` the gateway forwards, so a
+    # test can prove the kwarg reaches the model unchanged. The gateway could otherwise
+    # drop it silently and every other Conduit test would still pass (the old ``del``).
+    sampling_calls: list[Sampling | None] = field(default_factory=list["Sampling | None"])
     running: int = 0
     closed: int = 0
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
@@ -70,9 +74,10 @@ class ScriptedModel:
         tag: CallTag | None = None,
         sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        del messages, output, sampling
+        del messages, output
         self.calls.append((alias, max_tokens))
         self.tags.append(tag)
+        self.sampling_calls.append(sampling)
         self.running += 1
         if self.running == self.started_target:
             self.started.set()
