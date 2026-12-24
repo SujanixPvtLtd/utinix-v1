@@ -378,13 +378,13 @@ class FakeTraceStore:
                       key=lambda c: c.started_at)[:50]  # fmt: skip
 
     async def shield_decisions(
-        self, org_id: UUID, roles: frozenset[str], request_id: UUID
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
     ) -> Sequence[ShieldDecisionRow]:
         if self.broken:
             raise ConnectionError("database down")
         if not roles & _SHIELD_READERS:
             return []
-        return sorted(self.decisions.get((org_id, request_id), []), key=lambda d: d.at)[:100]
+        return sorted(self.decisions.get((org_id, message_id), []), key=lambda d: d.at)[:100]
 
 
 @dataclass

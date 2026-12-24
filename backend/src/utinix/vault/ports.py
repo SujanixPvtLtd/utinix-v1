@@ -376,7 +376,8 @@ class TraceStore(Protocol):
     """Reads the request log and Shield's decision log for a trace, as `utinix_api`.
 
     RLS checks the caller's roles again: the request log is readable by platform admins,
-    budget owners and auditors; Shield decisions by security admins and auditors.
+    budget owners and auditors; Shield decisions by security admins and auditors. Shield's
+    decisions are keyed by the chat message id (its `request_id` column holds that id).
     """
 
     async def model_calls(
@@ -384,7 +385,7 @@ class TraceStore(Protocol):
     ) -> Sequence[ModelCallRow]: ...
 
     async def shield_decisions(
-        self, org_id: UUID, roles: frozenset[str], request_id: UUID
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
     ) -> Sequence[ShieldDecisionRow]: ...
 
 

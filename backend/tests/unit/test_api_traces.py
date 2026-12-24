@@ -19,7 +19,8 @@ from utinix.vault.fakes import FakeTraceStore
 from utinix.vault.ports import ModelCallRow, ShieldDecisionRow
 
 FIND = "/admin/v1/monitoring/traces/actions/find"
-MESSAGE = UUID(int=7)
+MESSAGE = UUID(int=7)  # the chat message: audit object_id, and Shield's request_id
+REQUEST = UUID(int=8)  # the HTTP request that asked it: audit request_id
 T0 = NOW - timedelta(minutes=5)
 
 
@@ -41,14 +42,14 @@ async def answered(*roles: str, finished: str | None = "chat.answer.answered") -
     w = await world(*roles)
     started = dataclasses.replace(
         record(w.chat, 1, action="chat.answer.started"),
-        at=T0, request_id=MESSAGE, object_id=str(MESSAGE),
+        at=T0, request_id=REQUEST, object_id=str(MESSAGE),
     )  # fmt: skip
     w.reader.records = [started, record(w.chat, 2, action="relay.approve")]  # another request
     if finished:
         end = dataclasses.replace(
             record(w.chat, 3, action=finished,
                    details={"quote_count": 2, "output_tokens": 212, "refusal_type": "no_source"}),
-            at=T0 + timedelta(milliseconds=2400), request_id=MESSAGE, object_id=str(MESSAGE),
+            at=T0 + timedelta(milliseconds=2400), request_id=REQUEST, object_id=str(MESSAGE),
         )  # fmt: skip
         w.reader.records.append(end)
     store = FakeTraceStore()
@@ -102,10 +103,27 @@ async def test_only_the_askers_calls_inside_the_window_are_matched() -> None:
 async def test_a_trace_can_be_found_by_the_chat_message_id() -> None:
     w = await answered()
     w.reader.records = [
-        dataclasses.replace(r, request_id=uuid4()) if r.request_id == MESSAGE else r
+        dataclasses.replace(r, request_id=uuid4()) if r.request_id == REQUEST else r
         for r in w.reader.records
     ]
-    assert (await find(w))["status"] == "answered", "found through object_id"
+    trace = await find(w)
+    assert trace["status"] == "answered", "found through object_id"
+    assert "Shield (ingress)" in labels(trace)
+
+
+async def test_shield_decisions_are_matched_by_the_chat_message_id() -> None:
+    """Shield records the chat message id, not the HTTP request id (#545)."""
+    trace = await find(await answered(), {"requestId": str(REQUEST)})
+    assert labels(trace).count("Shield (ingress)") == 1
+    assert not noted(trace, "No Shield decisions")
+
+
+async def test_a_request_with_no_chat_message_has_no_shield_lookup() -> None:
+    w = await answered()
+    w.reader.records = [dataclasses.replace(r, object_id=None) for r in w.reader.records]
+    trace = await find(w, {"requestId": str(REQUEST)})
+    assert "Shield (ingress)" not in labels(trace)
+    assert noted(trace, "No Shield decisions")
 
 
 async def test_no_question_or_answer_text_is_returned() -> None:

@@ -181,7 +181,7 @@ class PostgresTraceStore:
             ]  # fmt: skip
 
     async def shield_decisions(
-        self, org_id: UUID, roles: frozenset[str], request_id: UUID
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
     ) -> Sequence[ShieldDecisionRow]:
         async with self._engine.begin() as conn:
             await self._context(conn, org_id, roles)
@@ -190,7 +190,7 @@ class PostgresTraceStore:
                     "SELECT at, stage, rule, action, mode FROM governance.shield_decision "
                     "WHERE org_id = :o AND request_id = :r ORDER BY at LIMIT 100"
                 ),
-                {"o": org_id, "r": request_id},
+                {"o": org_id, "r": message_id},
             )
             return [ShieldDecisionRow(r.at, r.stage, r.rule, r.action, r.mode) for r in rows]
 

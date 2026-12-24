@@ -467,6 +467,18 @@ async def _trace_request_id(request: Request) -> UUID:
         raise _BadRequestError("requestId must be a UUID.") from None
 
 
+def _chat_message_id(events: Sequence[AuditRecord]) -> UUID | None:
+    """The chat message the events are about. Shield records it as its request id (#545),
+    so decisions are found by it, not by the HTTP request id the audit rows carry."""
+    for event in events:
+        if event.object_type == "chat.message" and event.object_id:
+            try:
+                return UUID(event.object_id)
+            except ValueError:
+                continue
+    return None
+
+
 async def _related(
     services: ChatServices, who: Principal, events: Sequence[AuditRecord]
 ) -> tuple[list[_Step], list[str], datetime | None]:
@@ -493,9 +505,10 @@ async def _related(
         )
         if not who.roles & {"platform_admin", "budget_owner", "auditor"}:
             notes.append("Your role cannot see Conduit's request log, so model calls are hidden.")
-    decisions = await store.shield_decisions(
-        who.org_id, who.roles, events[0].request_id or UUID(int=0)
-    )
+    message = _chat_message_id(events)
+    decisions: Sequence[ShieldDecisionRow] = []
+    if message is not None:
+        decisions = await store.shield_decisions(who.org_id, who.roles, message)
     steps += [_shield_step(d) for d in decisions]
     if not decisions:
         notes.append("No Shield decisions are recorded for this request.")
