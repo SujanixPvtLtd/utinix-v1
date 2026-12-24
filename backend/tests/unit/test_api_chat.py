@@ -525,7 +525,7 @@ class _BlockingModel(FakeChatModel):
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -872,7 +872,7 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
 class _CountingModel(FakeChatModel):
     """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
 
-    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],

@@ -58,7 +58,7 @@ class ScriptedModel:
     running: int = 0
     closed: int = 0
 
-    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -88,7 +88,7 @@ class ScriptedModel:
         if self.fail is not None and index == self.fail_at:
             raise self.fail
 
-    async def complete(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def complete(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
