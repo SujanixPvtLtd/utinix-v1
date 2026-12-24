@@ -27,9 +27,18 @@ URL or vendor. Swapping what serves an alias is a wiring change.
 2. **Off by default.** `UTINIX_CHAT_MODEL=claude` turns it on in `utinix_server.main`; anything
    else but `forge` (the default) refuses to start. The server logs a warning naming the model
    when it is on.
-3. **Only generation moves.** Embeddings and reranking stay on Forge (`VLLMCortex`): the index
-   holds bge-m3 vectors and Claude has no embeddings endpoint. Document-grounded answers still
-   need Forge's embed and rerank servers, or a later local embedder.
+3. **Nothing calls Forge.** Claude has no embeddings endpoint, so in this mode nothing is
+   embedded:
+   - `NoVectors` returns an empty vector per text. Vault stores such chunks with a `NULL`
+     embedding, and an empty query vector runs `retrieval.search_chunks`' lexical leg alone.
+     The SQL already skips the dense leg on `NULL`, so no migration is needed.
+   - The lexical leg matches every word of its query, so `ClaudeSearchTerms` (`swift`) first
+     turns the question into a few short keyword searches. Each one runs under the caller's
+     scope, so the permission filter applies to every search (I-5), and the hits are merged.
+   - `ClaudeReranker` (`swift`) grades each passage 0-10. The score is grade / 10, the 0-1 scale
+     Weave's sufficiency gate (0.45) reads from Forge's reranker.
+   - The Lens worker and `utinix_synth` read the same switch and store chunks without vectors.
+   Storage does not move: Postgres, the object store and the audit log stay where they are.
 4. **Guard keeps its contract.** On Claude the `guard` alias returns a structured verdict that
    Cortex renders as Qwen3Guard-Gen's `Safety:` / `Categories:` text, with only the category
    labels `shield.internal.india_policy` maps. Shield's parser and rules do not change, and the
@@ -57,6 +66,11 @@ URL or vendor. Swapping what serves an alias is a wiring change.
   (Anthropic commercial terms, retention), and the chat model menu stops saying "data stays in
   your network" while the switch is on (web/chat `Rail.tsx`; tracked as a follow-up).
 - CERT-In logging (I-11) is unchanged: Conduit still writes the gateway request log on Spark A.
+- Retrieval is keyword-based while the switch is on: a question phrased in words the documents
+  do not use can miss, and recall is lower than hybrid search. Claude's keyword searches and
+  reranking narrow the gap.
+- Switching back needs a re-ingest (or a re-embed job), so chunks stored without vectors get
+  them. Until then the dense leg simply skips them.
 - Latency differs from Forge: thinking is always on for current Claude models and counts against
   `max_tokens`, so each alias asks for its visible budget plus a thinking headroom, and the
   first-token deadlines are longer (30-120 s) than Forge's 15 s.
@@ -66,8 +80,8 @@ URL or vendor. Swapping what serves an alias is a wiring change.
 
 ## Switching back
 
-When Forge serves the aliases: unset `UTINIX_CHAT_MODEL` (or set `forge`). Nothing else changes.
-Then remove `cortex/claude.py`, its tests, the `anthropic` dependency and the import contract,
+When Forge serves the aliases: unset `UTINIX_CHAT_MODEL` (or set `forge`) and re-ingest the
+collections, so their chunks get vectors. No caller changes. Then remove `cortex/claude.py`, `cortex/claude_retrieval.py`, their tests, the `anthropic` dependency and the import contract,
 and mark this ADR Superseded.
 
 ## Alternatives considered
