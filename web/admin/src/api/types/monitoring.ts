@@ -1,6 +1,6 @@
 // Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Monitoring & audit endpoints (layer: pulse).
-import type { Stat, Series, BreakdownItem, ListItem, TraceSpan } from "./common";
+import type { Stat, Series, BreakdownItem, ListItem } from "./common";
 
 /** Everything Monitoring & audit › Usage & adoption shows apart from its tables. */
 export interface UsageSummary {
@@ -42,16 +42,6 @@ export interface CostRow {
   budgetUsedPct: number;
 }
 
-/** A row of the "Audit log" table on Monitoring & audit › Audit log. */
-export interface AuditRow {
-  id: string;
-  time: string;
-  actor: string;
-  event: string;
-  target: string;
-  ip: string;
-}
-
 /** Everything Monitoring & audit › Staff feedback shows apart from its tables. */
 export interface FeedbackSummary {
   stats: Stat[];
@@ -66,12 +56,6 @@ export interface FeedbackRow {
   from: string;
   fromPerson: string;
   when: string;
-}
-
-/** Everything Monitoring & audit › Traces shows apart from its tables. */
-export interface TracesSummary {
-  req8f21c0BillExplainer: string;
-  traceSpans: TraceSpan[];
 }
 
 /** Everything Monitoring & audit › Alerts shows apart from its tables. */

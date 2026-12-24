@@ -43,12 +43,17 @@ export function buildPath(path: string, params: Record<string, string> = {}): st
   });
 }
 
-/** `idempotencyKey` lets a form retry one submission without creating a second job. */
-export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
+export interface FetchOptions { query?: QueryParams; body?: unknown; idempotencyKey?: string; accept?: string }
+
+/**
+ * The response itself, for a body that is not JSON (a CSV download). Same headers as apiFetch:
+ * Idempotency-Key and the CSRF echo on every mutating call. Errors still throw ApiError.
+ */
+export async function apiFetchResponse(method: Method, path: string, options: FetchOptions = {}): Promise<Response> {
   const url = new URL(path, window.location.origin);
   for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
 
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: options.accept ?? "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") {
     headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
@@ -69,6 +74,12 @@ export async function apiFetch<T>(method: Method, path: string, options: { query
     const problem = (await res.json().catch(() => ({}))) as Partial<Problem>;
     throw new ApiError(res.status, problem);
   }
+  return res;
+}
+
+/** `idempotencyKey` lets a form retry one submission without creating a second job. */
+export async function apiFetch<T>(method: Method, path: string, options: FetchOptions = {}): Promise<T> {
+  const res = await apiFetchResponse(method, path, options);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

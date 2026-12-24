@@ -1036,10 +1036,13 @@ Body: none.
 | `items` | `AuditRow[]` | yes | 7 items | The rows, in display order. |
 | `items[].id` | `string` | yes | `"11-42-08"` | Stable id. Used in the path of row updates and row actions. |
 | `items[].time` | `string` | yes | `"11:42:08"` |  |
-| `items[].actor` | `string` | yes |  |  |
-| `items[].event` | `string` | yes |  |  |
-| `items[].target` | `string` | yes |  |  |
-| `items[].ip` | `string` | yes |  |  |
+| `items[].run` | `string` | yes | `"R-2289"` |  |
+| `items[].runLink` | `string` | yes | `"/agentrun/R-2289"` |  |
+| `items[].agent` | `string` | yes | `"IT ticket triage"` |  |
+| `items[].step` | `string` | yes | `"Read ticket INC-20498"` |  |
+| `items[].system` | `string` | yes | `"ServiceNow"` |  |
+| `items[].as` | `string` | yes | `"Arjun Kumar"` |  |
+| `items[].result` | `string` | yes | `"Allow"` |  |
 | `total` | `number` | yes | `7` | Total number of items matching, before any page limit. |
 
 Example (first 3 of 7 items):
@@ -1096,14 +1099,17 @@ Errors (`application/problem+json`, see [README](README.md#errors)):
 <details><summary>TypeScript</summary>
 
 ```ts
-/** A row of the "Audit log" table on Monitoring & audit › Audit log. */
+/** A row of the "Agent audit" table on Agents › Agent audit. */
 interface AuditRow {
   id: string;
   time: string;
-  actor: string;
-  event: string;
-  target: string;
-  ip: string;
+  run: string;
+  runLink: string;
+  agent: string;
+  step: string;
+  system: string;
+  as: string;
+  result: string;
 }
 ```
 

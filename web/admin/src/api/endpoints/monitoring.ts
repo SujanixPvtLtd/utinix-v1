@@ -4,14 +4,12 @@ import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
   AlertsSummary,
-  AuditRow,
   ComplianceSummary,
   CostRow,
   CostSummary,
   FeedbackRow,
   FeedbackSummary,
   RulesRow,
-  TracesSummary,
   UsageRow,
   UsageSummary,
   ValueSummary,
@@ -101,42 +99,6 @@ export const exportChargeback = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/monitoring/cost"],
 });
 
-export const listAudit = defineEndpoint<ListResponse<AuditRow>>({
-  id: "monitoring.listAudit",
-  method: "GET",
-  path: "/admin/v1/monitoring/audit",
-  layer: "pulse",
-  kind: "list",
-  summary: 'Rows of the "Audit log" table on Monitoring & audit › Audit log.',
-  response: "ListResponse<AuditRow>",
-  mock: "monitoring/audit.list.json",
-  usedBy: ["/monitoring/audit"],
-});
-
-export const siemStatus = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.siemStatus",
-  method: "POST",
-  path: "/admin/v1/monitoring/audit/actions/siem-status",
-  layer: "pulse",
-  kind: "action",
-  summary: '"SIEM status" on Monitoring & audit › Audit log.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/monitoring/audit"],
-});
-
-export const exportAction = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.exportAction",
-  method: "POST",
-  path: "/admin/v1/monitoring/audit/actions/export",
-  layer: "pulse",
-  kind: "action",
-  summary: '"Export" on Monitoring & audit › Audit log.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/monitoring/audit"],
-});
-
 export const getFeedbackSummary = defineEndpoint<FeedbackSummary>({
   id: "monitoring.getFeedbackSummary",
   method: "GET",
@@ -159,30 +121,6 @@ export const listFeedback = defineEndpoint<ListResponse<FeedbackRow>>({
   response: "ListResponse<FeedbackRow>",
   mock: "monitoring/feedback.list.json",
   usedBy: ["/monitoring/feedback"],
-});
-
-export const getTracesSummary = defineEndpoint<TracesSummary>({
-  id: "monitoring.getTracesSummary",
-  method: "GET",
-  path: "/admin/v1/monitoring/traces/summary",
-  layer: "pulse",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Traces.",
-  response: "TracesSummary",
-  mock: "monitoring/traces.summary.json",
-  usedBy: ["/monitoring/traces"],
-});
-
-export const find = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.find",
-  method: "POST",
-  path: "/admin/v1/monitoring/traces/actions/find",
-  layer: "pulse",
-  kind: "action",
-  summary: '"Find" on Monitoring & audit › Traces.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/monitoring/traces"],
 });
 
 export const getAlertsSummary = defineEndpoint<AlertsSummary>({

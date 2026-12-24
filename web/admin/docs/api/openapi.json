@@ -35760,92 +35760,6 @@
         ]
       }
     },
-    "/admin/v1/monitoring/audit/actions/export": {
-      "post": {
-        "operationId": "monitoring_exportAction",
-        "summary": "\"Export\" on Monitoring & audit › Audit log.",
-        "tags": [
-          "pulse",
-          "monitoring"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActionResult"
-                },
-                "example": {
-                  "ok": true,
-                  "message": "Export: done"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthenticated: No session cookie, or the session expired.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "forbidden: The admin's role does not include this permission.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict: The action cannot run in the object's current state (already done, in progress, awaiting approval).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "idempotency_key_reused: The same `Idempotency-Key` was sent earlier with a different body.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal: Unexpected server error. The response carries a trace id, never content (I-1).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-layer": "pulse",
-        "x-kind": "action",
-        "x-used-by": [
-          "/monitoring/audit"
-        ]
-      }
-    },
     "/admin/v1/monitoring/cost/actions/export-chargeback": {
       "post": {
         "operationId": "monitoring_exportChargeback",
@@ -35929,92 +35843,6 @@
         "x-kind": "action",
         "x-used-by": [
           "/monitoring/cost"
-        ]
-      }
-    },
-    "/admin/v1/monitoring/traces/actions/find": {
-      "post": {
-        "operationId": "monitoring_find",
-        "summary": "\"Find\" on Monitoring & audit › Traces.",
-        "tags": [
-          "pulse",
-          "monitoring"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActionResult"
-                },
-                "example": {
-                  "ok": true,
-                  "message": "Find: done"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthenticated: No session cookie, or the session expired.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "forbidden: The admin's role does not include this permission.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict: The action cannot run in the object's current state (already done, in progress, awaiting approval).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "idempotency_key_reused: The same `Idempotency-Key` was sent earlier with a different body.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal: Unexpected server error. The response carries a trace id, never content (I-1).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-layer": "pulse",
-        "x-kind": "action",
-        "x-used-by": [
-          "/monitoring/traces"
         ]
       }
     },
@@ -36371,112 +36199,6 @@
         "x-mock": "src/mocks/monitoring/feedback.summary.json"
       }
     },
-    "/admin/v1/monitoring/traces/summary": {
-      "get": {
-        "operationId": "monitoring_getTracesSummary",
-        "summary": "Figures, charts, lists and settings shown on Monitoring & audit › Traces.",
-        "tags": [
-          "pulse",
-          "monitoring"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TracesSummary"
-                },
-                "example": {
-                  "req8f21c0BillExplainer": "Pass",
-                  "traceSpans": [
-                    {
-                      "label": "Keystone",
-                      "note": "Signed in · Commercial, Section Office 4",
-                      "duration": "12 ms",
-                      "start": 0,
-                      "width": 0.6
-                    },
-                    {
-                      "label": "Shield (in)",
-                      "note": "Consumer number tokenised · on topic",
-                      "duration": "38 ms",
-                      "start": 0.5,
-                      "width": 1.6
-                    },
-                    {
-                      "label": "Weave",
-                      "note": "Plan: billing history + tariff + supply code",
-                      "duration": "210 ms",
-                      "start": 2.1,
-                      "width": 8.82
-                    },
-                    {
-                      "label": "Relay",
-                      "note": "SAP IS-U: 3 readings (2 estimated)",
-                      "duration": "320 ms",
-                      "start": 10.92,
-                      "width": 13.45
-                    },
-                    {
-                      "label": "Vault",
-                      "note": "2 passages: Tariff 2026 LT-D, Supply Code 6.11",
-                      "duration": "140 ms",
-                      "start": 10.92,
-                      "width": 5.88
-                    },
-                    {
-                      "label": "Conduit",
-                      "note": "Route general → Reason · Commercial budget",
-                      "duration": "4 ms",
-                      "start": 24.37,
-                      "width": 0.6
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthenticated: No session cookie, or the session expired.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "forbidden: The admin's role does not include this permission.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal: Unexpected server error. The response carries a trace id, never content (I-1).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-layer": "pulse",
-        "x-kind": "get",
-        "x-used-by": [
-          "/monitoring/traces"
-        ],
-        "x-mock": "src/mocks/monitoring/traces.summary.json"
-      }
-    },
     "/admin/v1/monitoring/usage/summary": {
       "get": {
         "operationId": "monitoring_getUsageSummary",
@@ -36719,94 +36441,6 @@
           "/monitoring/value"
         ],
         "x-mock": "src/mocks/monitoring/value.summary.json"
-      }
-    },
-    "/admin/v1/monitoring/audit": {
-      "get": {
-        "operationId": "monitoring_listAudit",
-        "summary": "Rows of the \"Audit log\" table on Monitoring & audit › Audit log.",
-        "tags": [
-          "pulse",
-          "monitoring"
-        ],
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuditRowList"
-                },
-                "example": {
-                  "items": [
-                    {
-                      "id": "dec-11-14-31",
-                      "time": "Dec 11 14:31",
-                      "actor": "Rahul Verma",
-                      "event": "guardrail.update",
-                      "target": "Personal data (in) → v4.0",
-                      "ip": "10.20.1.9"
-                    },
-                    {
-                      "id": "dec-11-14-02",
-                      "time": "Dec 11 14:02",
-                      "actor": "Arjun Kumar",
-                      "event": "gateway.key.create",
-                      "target": "Proof test runner",
-                      "ip": "10.20.1.5"
-                    },
-                    {
-                      "id": "dec-11-13-40",
-                      "time": "Dec 11 13:40",
-                      "actor": "System",
-                      "event": "alert.raise",
-                      "target": "Customer Care budget at 91%",
-                      "ip": "—"
-                    }
-                  ],
-                  "total": 14
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthenticated: No session cookie, or the session expired.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "forbidden: The admin's role does not include this permission.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal: Unexpected server error. The response carries a trace id, never content (I-1).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-layer": "pulse",
-        "x-kind": "list",
-        "x-used-by": [
-          "/monitoring/audit"
-        ],
-        "x-mock": "src/mocks/monitoring/audit.list.json"
       }
     },
     "/admin/v1/monitoring/cost": {
@@ -37162,92 +36796,6 @@
           "/monitoring/usage"
         ],
         "x-mock": "src/mocks/monitoring/usage.list.json"
-      }
-    },
-    "/admin/v1/monitoring/audit/actions/siem-status": {
-      "post": {
-        "operationId": "monitoring_siemStatus",
-        "summary": "\"SIEM status\" on Monitoring & audit › Audit log.",
-        "tags": [
-          "pulse",
-          "monitoring"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActionResult"
-                },
-                "example": {
-                  "ok": true,
-                  "message": "SIEM status: done"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "unauthenticated: No session cookie, or the session expired.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "forbidden: The admin's role does not include this permission.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflict: The action cannot run in the object's current state (already done, in progress, awaiting approval).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "idempotency_key_reused: The same `Idempotency-Key` was sent earlier with a different body.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "internal: Unexpected server error. The response carries a trace id, never content (I-1).",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-layer": "pulse",
-        "x-kind": "action",
-        "x-used-by": [
-          "/monitoring/audit"
-        ]
       }
     },
     "/admin/v1/overview/summary": {
@@ -45555,14 +45103,17 @@
       },
       "AuditRow": {
         "type": "object",
-        "description": "A row of the \"Audit log\" table on Monitoring & audit › Audit log.",
+        "description": "A row of the \"Agent audit\" table on Agents › Agent audit.",
         "required": [
           "id",
           "time",
-          "actor",
-          "event",
-          "target",
-          "ip"
+          "run",
+          "runLink",
+          "agent",
+          "step",
+          "system",
+          "as",
+          "result"
         ],
         "properties": {
           "id": {
@@ -45571,16 +45122,25 @@
           "time": {
             "type": "string"
           },
-          "actor": {
+          "run": {
             "type": "string"
           },
-          "event": {
+          "runLink": {
             "type": "string"
           },
-          "target": {
+          "agent": {
             "type": "string"
           },
-          "ip": {
+          "step": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string"
+          },
+          "as": {
+            "type": "string"
+          },
+          "result": {
             "type": "string"
           }
         }
@@ -54075,53 +53635,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ListItem"
-            }
-          }
-        }
-      },
-      "TraceSpan": {
-        "type": "object",
-        "description": "One span of a request trace. `start` and `width` are percentages of the whole trace.",
-        "required": [
-          "label",
-          "note",
-          "duration",
-          "start",
-          "width"
-        ],
-        "properties": {
-          "label": {
-            "type": "string"
-          },
-          "note": {
-            "type": "string"
-          },
-          "duration": {
-            "type": "string"
-          },
-          "start": {
-            "type": "number"
-          },
-          "width": {
-            "type": "number"
-          }
-        }
-      },
-      "TracesSummary": {
-        "type": "object",
-        "description": "Everything Monitoring & audit › Traces shows apart from its tables.",
-        "required": [
-          "req8f21c0BillExplainer",
-          "traceSpans"
-        ],
-        "properties": {
-          "req8f21c0BillExplainer": {
-            "type": "string"
-          },
-          "traceSpans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TraceSpan"
             }
           }
         }
