@@ -37,6 +37,10 @@ _LITELLM_SETTINGS: dict[str, object] = {
 _GENERAL_SETTINGS: dict[str, object] = {
     "background_health_checks": True,  # /health must not call the model on every probe
     "health_check_interval": 300,
+    # The litellm schema in Vault keeps spend metadata (tokens, cost, model), never content (I-1).
+    "store_prompts_in_spend_logs": False,
+    "disable_error_logs": True,  # error rows can carry request text
+    "maximum_spend_logs_retention_period": "180d",  # Conduit's RETENTION_DAYS
 }
 # Backstop concurrency cap per deployment (Conduit's 32-permit stays authoritative and sheds
 # first). Verified on LiteLLM 1.115: the per-deployment `max_parallel_requests` caps in-flight

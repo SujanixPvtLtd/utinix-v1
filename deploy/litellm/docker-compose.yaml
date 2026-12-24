@@ -19,7 +19,10 @@ services:
       LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
       # Must include /v1 (the config's os.environ/ reference cannot concatenate).
       FORGE_REASON_BASE: "${FORGE_REASON_BASE:-http://host.docker.internal:18000/v1}"
-      # No LITELLM_DATABASE_URL: DB-less (we don't use its keys/budgets/spend).
+      # LiteLLM's tables (spend, Admin UI login) live in the `litellm` schema of Vault's Postgres,
+      # behind the `utinix_litellm` role (deploy/litellm/vault-schema.sql). No separate database.
+      # Shape: postgresql://utinix_litellm:<pw>@<vault-host>:<port>/utinix?schema=litellm
+      DATABASE_URL: "${LITELLM_DATABASE_URL:?set LITELLM_DATABASE_URL in deploy/litellm/.env}"
       # REQUIRED: current LiteLLM refuses to start without a master key (verified, Task 1).
       # Supplied from deploy/litellm/.env (gitignored) or a k8s secret — never committed.
       # Consequence: Cortex must send `Authorization: Bearer <key>` to the proxy (follow-up).
