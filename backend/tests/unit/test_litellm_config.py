@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
-import pytest
 import yaml
 
 from utinix.cortex.catalogue import load_catalogue
@@ -56,41 +55,3 @@ def test_database_keeps_spend_metadata_only() -> None:
 
 def test_committed_config_matches_generator() -> None:
     assert yaml.safe_load(COMMITTED.read_text(encoding="utf-8")) == _cfg()
-
-
-# --- upstream = anthropic: the same gateway path, Claude instead of local vLLM ------------------
-
-COMMITTED_ANTHROPIC = REPO / "deploy" / "litellm" / "litellm-config.anthropic.yaml"
-
-
-def _anthropic() -> dict[str, Any]:
-    return render_litellm_config(load_catalogue(CAT), upstream="anthropic")
-
-
-def test_anthropic_keeps_the_reason_name_so_cortex_and_conduit_are_unchanged() -> None:
-    (m,) = cast(list[dict[str, Any]], _anthropic()["model_list"])
-    assert m["model_name"] == "reason"  # Cortex sends model="reason" for reason/draft/swift
-    p = m["litellm_params"]
-    assert p["model"] == "anthropic/claude-opus-5-5"
-    assert p["api_key"] == "os.environ/ANTHROPIC_API_KEY"  # never a literal key
-    assert "api_base" not in p
-    assert p["max_parallel_requests"] == 32
-    # vLLM-only fields Cortex always sends; Claude would reject them with a 400.
-    assert set(p["additional_drop_params"]) == {"chat_template_kwargs", "thinking_token_budget"}
-    # Opus 5.5 always thinks; low effort keeps the first word inside swift's 5 s / reason's 10 s.
-    assert p["reasoning_effort"] == "low"
-
-
-def test_anthropic_keeps_the_privacy_settings() -> None:
-    cfg, vllm = _anthropic(), _cfg()
-    assert cfg["litellm_settings"] == vllm["litellm_settings"]
-    assert cfg["general_settings"] == vllm["general_settings"]
-
-
-def test_unknown_upstream_fails() -> None:
-    with pytest.raises(ValueError, match="upstream"):
-        render_litellm_config(load_catalogue(CAT), upstream="openai")
-
-
-def test_committed_anthropic_config_matches_generator() -> None:
-    assert yaml.safe_load(COMMITTED_ANTHROPIC.read_text(encoding="utf-8")) == _anthropic()

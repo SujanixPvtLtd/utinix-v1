@@ -28,47 +28,17 @@ cd backend && uv run python -m utinix_server.litellm_config > ../deploy/litellm/
 
 `tests/unit/test_litellm_config.py` fails if the committed file drifts.
 
-## Upstream: local vLLM or Claude
-
-The same gateway path can be served by two upstreams. Both configs are generated and committed:
-
-| `LITELLM_CONFIG_FILE` | Serves `reason` from | Data leaves the box? |
-|---|---|---|
-| `./litellm-config.yaml` (default) | local vLLM (Qwen) | no |
-| `./litellm-config.anthropic.yaml` | **Claude Opus 5.5** (`anthropic/claude-opus-5-5`) | **yes** |
-
-```sh
-cd backend && uv run python -m utinix_server.litellm_config --upstream anthropic   > ../deploy/litellm/litellm-config.anthropic.yaml
-```
-
-Claude mode keeps the model name `reason`, so **Cortex and Conduit are unchanged**: Conduit still
-checks identity, input limits, aliases, per-user and per-department tokens and the 32 limit, and
-writes the audit row, for every call. LiteLLM translates the request for Claude:
-
-- drops the vLLM-only fields Cortex always sends (`chat_template_kwargs`, `thinking_token_budget`);
-- drops `temperature` (Opus 5.5 rejects it; `drop_params: true`);
-- sends `response_format` json_schema as Claude's native structured output (`output_format`);
-- `reasoning_effort: low` → Claude's adaptive thinking at low effort, to keep the first word inside
-  Cortex's deadlines (swift 5 s, reason 10 s). Raise it if quality needs it and timing allows;
-- knows Opus 5.5's prices ($4 / $20 per million tokens), so spend rows carry real cost.
-
-Run it: put `ANTHROPIC_API_KEY=...` in `.env` (gitignored), then
-`LITELLM_CONFIG_FILE=./litellm-config.anthropic.yaml docker compose up -d`. The container needs
-outbound access to `api.anthropic.com` (only that host). Using Claude for real user data needs
-MD/leads sign-off (sovereign mode, AD-GW-11 / I-11).
-
 ## The engine switch
 
 `UTINIX_GATEWAY_ENGINE=litellm` (API process env) points the Cortex `reason` server at the proxy
 (`UTINIX_LITELLM_PROXY_URL`, default `http://127.0.0.1:4000`). Default `vllm` = direct, unchanged.
 Rollback = unset the variable. Any other value fails start-up.
 
-**The proxy key.** The proxy refuses calls without its master key. With `litellm`, the API builds
-the HTTP client it hands to `VLLMCortex` (its `http=` hook) and adds
-`Authorization: Bearer <UTINIX_LITELLM_KEY>` to requests for the proxy's origin only; embed, rerank
-and guard never see the key. So no Cortex code change is needed, and `ready()`'s `/health` probe
-works (it carries the key; `/health` answers from the background check, without calling the model).
-`UTINIX_LITELLM_KEY` must equal the proxy's `LITELLM_MASTER_KEY`; start-up fails without it.
+**Follow-ups in Cortex before it works end to end (owner: Cortex/Raju):**
+1. The proxy requires a master key; Cortex does not yet send `Authorization: Bearer <key>`.
+2. `VLLMCortex.ready()` probes `GET {base}/health` with no auth. On the proxy `/health` returns
+   **401** (and means "cached model health", not liveness). Probe `/health/readiness` on the proxy,
+   or send the key. Today only `cortex/bench.py` calls `ready()`.
 
 **Linux hosts:** `host.docker.internal` only exists on Docker Desktop; the compose file maps it with
 `extra_hosts: host-gateway`, so it also resolves on Spark A. Set `FORGE_REASON_BASE` explicitly if
@@ -80,8 +50,7 @@ vLLM is elsewhere.
 - `telemetry: false`, `turn_off_message_logging: true`, empty callbacks — verified: prompt text
   never appears in proxy logs.
 - `LITELLM_LOCAL_MODEL_COST_MAP=True` — no GitHub cost-map fetch at import.
-- Default config: `model_list` is the local vLLM only; no external provider keys. The Claude
-  config is the one deliberate exception (above).
+- `model_list` is the local vLLM only; no external provider keys.
 - Port bound to `127.0.0.1` only; `--num_workers 1` (in-memory limits are per worker).
 - No `litellm` import in our code (import-linter contract `no-litellm-import`).
 
@@ -175,18 +144,7 @@ uv run uvicorn --app-dir ../deploy/litellm stub_openai_server:app --port 18000 -
 (cd ../deploy/litellm && set -a && . ./.env && set +a && docker compose up -d)
 set -a; . ../deploy/litellm/.env; set +a
 uv run python ../deploy/litellm/smoke.py               # 7 checks (incl. keyless call -> 401)
-uv run python ../deploy/litellm/smoke.py vault         # spend row in Vault, no prompt text (*)
-# Claude path (proxy on a copy of litellm-config.anthropic.yaml with
-#   api_base: http://host.docker.internal:18000, ANTHROPIC_API_KEY=any):
-uv run python ../deploy/litellm/smoke_claude_path.py ../deploy/cortex/catalogue.yaml   # 26 checks
-```
-
-(*) Known issue: with the **local-vLLM** config, LiteLLM 1.115 writes a spend row only rarely (1 of
-many requests, also with an explicit price for the local model). With the **Claude** config every
-call writes its row (verified: $0.000308 for 42/7 tokens). Our model's cost is $0 either way, and
-Conduit's audit row remains the per-user record. Under investigation.
-
-```sh
+uv run python ../deploy/litellm/smoke.py vault         # spend row in Vault, no prompt text
 # restart the stub with SLEEP_S=3, then:       uv run python ../deploy/litellm/smoke.py concurrency
 # restart the stub with CHUNK_SLEEP_S=2, then: uv run python ../deploy/litellm/smoke.py disconnect
 ```

@@ -27,13 +27,8 @@ services:
       # Supplied from deploy/litellm/.env (gitignored) or a k8s secret — never committed.
       # Consequence: Cortex must send `Authorization: Bearer <key>` to the proxy (follow-up).
       LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in deploy/litellm/.env}"
-      # Only for the Claude upstream (LITELLM_CONFIG_FILE=./litellm-config.anthropic.yaml). Data
-      # leaves the box in that mode; allow egress to api.anthropic.com only.
-      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
     volumes:
-      # Which upstream: ./litellm-config.yaml (local vLLM, default) or
-      # ./litellm-config.anthropic.yaml (Claude). Both are generated; never hand-edit.
-      - ${LITELLM_CONFIG_FILE:-./litellm-config.yaml}:/etc/litellm/config.yaml:ro
+      - ./litellm-config.yaml:/etc/litellm/config.yaml:ro
     # host.docker.internal exists only on Docker Desktop; this maps it on Linux (Spark A) too.
     extra_hosts:
       - "host.docker.internal:host-gateway"
