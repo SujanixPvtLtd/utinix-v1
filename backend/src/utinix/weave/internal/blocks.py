@@ -15,6 +15,9 @@ _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _BULLET = re.compile(r"^\s*[*\-+•]\s+(.+)$")
 _NUMBERED = re.compile(r"^\s*\d{1,3}[.)]\s+(.+)$")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_CALLOUT = re.compile(r"^\s*>\s*\[!(NOTE|WARNING|TIP)\]\s*(.+)$")
+_TONES = {"NOTE": "info", "WARNING": "warn", "TIP": "success"}
+_MARKS = {tone: mark for mark, tone in _TONES.items()}
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _TAG = re.compile(r"</?[A-Za-z][^>]*>")
@@ -65,6 +68,16 @@ def text_blocks(text: str) -> list[dict[str, object]]:  # noqa: PLR0915 - one sm
         if not line.strip():
             flush()
             continue
+        if callout := _CALLOUT.match(line):
+            flush()
+            blocks.append(
+                {
+                    "type": "callout",
+                    "tone": _TONES[callout.group(1)],
+                    "text": clean_inline(callout.group(2)),
+                }
+            )
+            continue
         if _TABLE_ROW.match(line):
             if paragraph or items:
                 flush()
@@ -99,22 +112,64 @@ def text_blocks(text: str) -> list[dict[str, object]]:  # noqa: PLR0915 - one sm
     return blocks
 
 
-def plain_text(blocks: list[dict[str, object]]) -> str:
-    """The blocks as plain text without marks: what the chat store keeps for a reopened chat."""
+def _cell(text: object) -> str:
+    return str(text).replace("|", "/")
+
+
+def blocks_markdown(blocks: list[dict[str, object]]) -> str:
+    """The blocks as the markdown ``text_blocks`` reads back: what the chat store keeps, so a
+    reopened chat shows the same blocks, the export reads as a document, and the model sees the
+    chat so far. ``[cite ref=n]`` is written ``[n]``."""
     parts: list[str] = []
     for block in blocks:
-        if block["type"] == "list":
+        kind = block["type"]
+        if kind == "followups":
+            continue
+        if kind == "heading":
+            parts.append(("## " if block.get("level") == 2 else "### ") + str(block["text"]))
+        elif kind == "list":
             items = [str(i) for i in block["items"]]  # type: ignore[union-attr] - a list block
             ordered = bool(block.get("ordered"))
             parts.append(
                 "\n".join(f"{n}. {i}" if ordered else f"- {i}" for n, i in enumerate(items, 1))
             )
-        elif block["type"] == "table":
-            rows = [block["head"], *block["rows"]]  # type: ignore[list-item] - a table block
-            parts.append("\n".join(" | ".join(map(str, row)) for row in rows))  # type: ignore[call-overload]
+        elif kind == "table":
+            head = [_cell(c) for c in block["head"]]  # type: ignore[union-attr] - a table block
+            rows = [[_cell(c) for c in row] for row in block["rows"]]  # type: ignore[union-attr]
+            lines = [head, ["---"] * len(head), *rows]
+            parts.append("\n".join("| " + " | ".join(r) + " |" for r in lines))
+        elif kind == "callout":
+            parts.append(f"> [!{_MARKS.get(str(block.get('tone')), 'NOTE')}] {block['text']}")
         else:
             parts.append(str(block["text"]))
-    return "\n\n".join(parts).replace("**", "")
+    return _CITE_TOKEN.sub(r"[\1]", "\n\n".join(parts))
+
+
+_CITE_TOKEN = re.compile(r"\[cite ref=(\d+)\]")
+_PLAIN_REF = re.compile(r"\[(\d+)\]")
+
+
+def stored_blocks(text: str, cites: int) -> list[dict[str, object]]:
+    """A stored answer's blocks for a reopened chat: ``blocks_markdown`` read back, each [n]
+    that has a citation turned into ``[cite ref=n]`` again."""
+
+    def cited(value: str) -> str:
+        return _PLAIN_REF.sub(
+            lambda m: f"[cite ref={m.group(1)}]" if 1 <= int(m.group(1)) <= cites else m.group(0),
+            value,
+        )
+
+    out: list[dict[str, object]] = []
+    for block in text_blocks(text):
+        if block["type"] == "list":
+            block["items"] = [cited(str(i)) for i in block["items"]]  # type: ignore[union-attr]
+        elif block["type"] == "table":
+            block["head"] = [cited(str(c)) for c in block["head"]]  # type: ignore[union-attr]
+            block["rows"] = [[cited(str(c)) for c in r] for r in block["rows"]]  # type: ignore[union-attr]
+        else:
+            block["text"] = cited(str(block["text"]))
+        out.append(block)
+    return out
 
 
 # Shield masks personal details at ingress ("I am Raju" -> "I am [NAME]") and there is no

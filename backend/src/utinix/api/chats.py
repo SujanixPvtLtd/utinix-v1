@@ -40,6 +40,7 @@ from utinix.vault.ports import (
     ShareView,
     StoredMessage,
 )
+from utinix.weave.internal.blocks import stored_blocks
 
 router = APIRouter()
 
@@ -135,7 +136,7 @@ def summary_json(chat: ChatSummary, now: datetime) -> dict[str, Any]:
     }
 
 
-def _message_json(message: StoredMessage) -> dict[str, Any]:
+def _message_json(message: StoredMessage, *, rich: bool = False) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": str(message.ref.id),
         "role": message.role,
@@ -148,11 +149,22 @@ def _message_json(message: StoredMessage) -> dict[str, Any]:
         refusal = _REFUSAL_TYPES.get(message.refusal_reason or "")
         if refusal is not None:
             out["refusalType"] = refusal
+        if rich and message.status == "answered" and message.text is not None:
+            # ADR 0026: the stored text is the answer's blocks as markdown; read back, the
+            # reopened chat shows the blocks the live answer showed (follow-ups are not kept).
+            blocks = stored_blocks(message.text.value, len(message.citations))
+            if blocks:
+                out["blocks"] = blocks
     return out
 
 
 def chat_json(
-    chat: ChatSummary, history: Sequence[StoredMessage], titles: Mapping[UUID, str], now: datetime
+    chat: ChatSummary,
+    history: Sequence[StoredMessage],
+    titles: Mapping[UUID, str],
+    now: datetime,
+    *,
+    rich: bool = False,
 ) -> dict[str, Any]:
     """``#/components/schemas/Chat``: the summary, the messages, and their citations.
 
@@ -177,7 +189,7 @@ def chat_json(
             }
     return {
         **summary_json(chat, now),
-        "messages": [_message_json(m) for m in history],
+        "messages": [_message_json(m, rich=rich) for m in history],
         "citations": citations,
         "sources": sources,
     }
@@ -343,7 +355,9 @@ async def get_chat(chat_id: str, request: Request) -> Response:
     if versions:
         described = await bound.services.sources.describe(versions)
         titles = {version: source.title for version, source in described.items()}
-    return JSONResponse(chat_json(chat, history, titles, bound.services.clock.now()))
+    now = bound.services.clock.now()
+    rich = bound.services.answer_format == "blocks"
+    return JSONResponse(chat_json(chat, history, titles, now, rich=rich))
 
 
 # ---- share-chat tokens (I-10, ADR 0025, #163) ---------------------------------

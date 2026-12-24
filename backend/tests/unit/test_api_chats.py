@@ -92,6 +92,46 @@ async def test_a_chat_is_created_answered_and_reopened_with_its_citations() -> N
     assert (await call(chat, "GET", "/api/v1/chats?tab=archived")).json() == {"items": []}
 
 
+async def test_a_reopened_chat_shows_the_blocks_the_live_answer_sent() -> None:
+    """ADR 0026, Spark A 24 Dec: reopened from Recents, a table came back as 'a | b' text."""
+    reply = json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [
+                    {
+                        "chunk_id": "S1",
+                        "text": "The penalty for meter tampering is three times the assessed "
+                        "energy charge",
+                    }
+                ],
+                "blocks": [
+                    {"type": "paragraph", "text": "It is **three times** the charge [1]."},
+                    {
+                        "type": "table",
+                        "head": ["Offence", "Penalty"],
+                        "rows": [["Meter tampering", "Three times the assessed energy charge [1]"]],
+                    },
+                ],
+                "refs": [1],
+                "followups": ["What counts as tampering?"],
+                "language": "en",
+            }
+        }
+    )
+    chat = dataclasses.replace(await stored("{}", reply), answer_format="blocks")
+    chat_id = await new_chat(chat)
+    streamed = await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    live = [e["block"] for e in events(streamed) if e["type"] == "block"]
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+
+    assert reopened["blocks"] == [b for b in live if b["type"] != "followups"]
+    assert reopened["blocks"][1]["rows"] == [
+        ["Meter tampering", "Three times the assessed energy charge [cite ref=1]"]
+    ]
+
+
 async def test_a_refusal_is_stored_with_its_type() -> None:
     chat = await stored("{}", REFUSAL)
     chat_id = await new_chat(chat)

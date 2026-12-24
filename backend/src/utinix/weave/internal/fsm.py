@@ -41,13 +41,14 @@ from utinix.weave.api import (
     Lane,
     LaneDecision,
     ListBlock,
+    PriorTurn,
     RefusalType,
     Refused,
     TableBlock,
     WeavePorts,
     blocks_text,
 )
-from utinix.weave.internal.blocks import plain_text, text_blocks, without_placeholders
+from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
 from utinix.weave.internal.language import detect_language
@@ -126,9 +127,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         # ADR 0026: the chat renders blocks, so the model's markdown ("*"
                         # bullets, "1." steps) becomes list and paragraph blocks; the stored
                         # text keeps no marks.
-                        yield emitter.text_delta(plain_text(general_blocks))
                         for block in general_blocks:
                             yield emitter.block(block)
+                        yield emitter.text_delta(blocks_markdown(general_blocks))
                     elif said:
                         yield emitter.text_delta(said)
                     await ports.audit.record_answered(
@@ -173,6 +174,14 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
+            if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+                # The question may use other words than the documents ("documents needed" for
+                # "a complete application has"): search once more in their words. The gate and
+                # verify are unchanged; the answer is still to the question as asked.
+                evidence = await _reworded_search(
+                    request=request, ports=ports, query=query, lane=lane, as_of=as_of,
+                    first=evidence,
+                )  # fmt: skip
             if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
                 await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
@@ -239,6 +248,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     regenerate_hint = "language_body_mismatch"
                     continue
 
+                verdict = _without_unbacked_claims(verdict, evidence)
                 resolved = _citations_from(verdict, evidence)
                 if resolved is None:
                     # A body marker with no quote behind it, or duplicate refs: a failed
@@ -305,13 +315,15 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     ):
                         yield emitter.tool_started(call_id=call_id, tool=tool, label=label)
                         yield emitter.tool_finished(call_id=call_id, status="ok")
-                if shown:
-                    # The store keeps this text for a reopened chat, so it carries no marks.
-                    shown = without_placeholders(shown)
-                    yield emitter.text_delta(shown.replace("**", "") if rich else shown)
                 if rich and verdict.blocks is not None:
-                    for block in _shown_blocks(verdict.blocks, remap, citations, ports):
+                    # Blocks first, so the chat never shows the text before them; the text is
+                    # their markdown, which the store keeps and reads back for a reopened chat.
+                    body = _shown_blocks(verdict.blocks, remap, citations, ports)
+                    for block in body:
                         yield emitter.block(block)
+                    yield emitter.text_delta(blocks_markdown(body))
+                elif shown:
+                    yield emitter.text_delta(without_placeholders(shown))
                 for citation, chunk in cited:
                     if chunk is None:  # narrowed above; keeps the type checker honest
                         continue
@@ -474,6 +486,59 @@ async def _resolve_lane(
     return decision.lane, as_of
 
 
+async def _reworded_search(  # noqa: PLR0913 - the retrieve call's own arguments
+    *,
+    request: ChatAnswerRequest,
+    ports: WeavePorts,
+    query: str,
+    lane: Lane,
+    as_of: str | None,
+    first: tuple[EvidenceChunk, ...],
+) -> tuple[EvidenceChunk, ...]:
+    """One more search when the first found nothing relevant; the best evidence wins.
+
+    - The question in the documents' words (the rewriter's ``reword``).
+    - For a follow-up ("Make that a table."), the previous question and answer: the answer
+      holds the facts being asked about again, so the search finds the clauses it cited.
+    """
+    tries: list[str] = []
+    if ports.rewriter is not None:
+        reworded = " ".join((await ports.rewriter.reword(query=query)).split())
+        if reworded and reworded.casefold() != query.casefold():
+            tries.append(reworded)
+    if request.history and refers_back(request.query):
+        tries.append(_previous_exchange(request.history))
+    best = first
+    for attempt in tries:
+        found = tuple(
+            await ports.retriever.retrieve(
+                query=attempt,
+                lane=lane,
+                as_of=as_of,
+                user_hash=request.user_hash,
+                groups=request.groups,
+                collections=request.collections,
+            )
+        )
+        if _top_score(found) > _top_score(best):
+            best = found
+    return best
+
+
+def _top_score(evidence: Sequence[EvidenceChunk]) -> float:
+    return max((chunk.score or 0.0 for chunk in evidence), default=0.0)
+
+
+_PREVIOUS_ANSWER_CHARS = 400
+
+
+def _previous_exchange(history: Sequence[PriorTurn]) -> str:
+    """The last question and the start of its answer, as one search query."""
+    question = next((t.text for t in reversed(history) if t.role == "user"), "")
+    answer = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+    return " ".join(f"{question} {answer[:_PREVIOUS_ANSWER_CHARS]}".split())
+
+
 def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float) -> bool:
     """Fail-closed POL-KN-04 gate.
 
@@ -491,6 +556,97 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
 
 
 _MARKER_RE = re.compile(r"\[(\d+)\]")
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\u0900-\u0DFF])")
+
+
+def _backed_markers(verdict: Answered, evidence: Sequence[EvidenceChunk]) -> set[int]:
+    """The ``[n]`` a quote stands behind: a paired ref, or a source label (``evidence[n-1]``)
+    that one of the quotes was copied from (see ``_citations_from``)."""
+    quoted = {quote.chunk_id for quote in verdict.quotes}
+    backed = set(verdict.refs[: len(verdict.quotes)])
+    backed |= {n for n, chunk in enumerate(evidence, start=1) if chunk.chunk_id in quoted}
+    return backed
+
+
+# Markers side by side at one spot ("[2][6]", "[2], [6]") cite one claim together.
+_MARKER_RUN = re.compile(r"\[\d+\](?:[\s,]*\[\d+\])*")
+
+
+class _CannotPrune(Exception):
+    """A claim only an unquoted source backs sits inside a cited sentence or row."""
+
+
+def _kept_markers(text: str, backed: set[int]) -> str:
+    return _MARKER_RE.sub(lambda m: m.group(0) if int(m.group(1)) in backed else "", text)
+
+
+def _pruned(text: str, backed: set[int]) -> str:
+    """``text`` without the claims no quote backs.
+
+    A sentence that cites only unquoted sources goes. An unquoted marker standing next to a
+    quoted one ("...qualify [2][6].") goes, since the quoted source backs that claim. An
+    unquoted marker on its own spot inside a cited sentence ("maternity [1] and sabbatical
+    [3]") backs a claim nothing else does: ``_CannotPrune``, and the answer regenerates.
+    """
+    kept: list[str] = []
+    for sentence in _SENTENCE_END.split(text):
+        markers = {int(m) for m in _MARKER_RE.findall(sentence)}
+        if markers and not markers & backed:
+            continue
+        for run in _MARKER_RUN.findall(sentence):
+            if not {int(m) for m in _MARKER_RE.findall(run)} & backed:
+                raise _CannotPrune
+        kept.append(_kept_markers(sentence, backed))
+    return " ".join(kept).strip()
+
+
+def _pruned_block(block: AnswerBlock, backed: set[int]) -> AnswerBlock | None:
+    """``block`` with ``_pruned`` applied to each sentence, list item and table row, or
+    ``None`` when nothing is left."""
+    if isinstance(block, ListBlock):
+        items = [kept for item in block.items if (kept := _pruned(item, backed))]
+        return block.model_copy(update={"items": items}) if items else None
+    if isinstance(block, TableBlock):
+        rows: list[list[str]] = []
+        for row in block.rows:
+            markers = {int(m) for cell in row for m in _MARKER_RE.findall(cell)}
+            if markers and not markers & backed:
+                continue  # a row only an unquoted source stands behind
+            if markers - backed:
+                raise _CannotPrune  # a quoted and an unquoted source in one row
+            rows.append(list(row))
+        return block.model_copy(update={"rows": rows}) if rows else None
+    text = _pruned(block.text, backed)
+    return block.model_copy(update={"text": text}) if text else None
+
+
+def _without_unbacked_claims(verdict: Answered, evidence: Sequence[EvidenceChunk]) -> Answered:
+    """The verdict without claims that cite a source the model never quoted.
+
+    On Spark A (24 Dec) the model quoted sources 1, 2, 3 and 5 and then cited [6] as well, for
+    a fact it had not quoted; that footnote has no source, so every attempt regenerated and the
+    question was refused. Here a sentence (list item, table row) that only unquoted sources
+    back is dropped, and an unquoted marker beside a quoted one is dropped. What ships is only
+    what verified quotes stand behind (I-4). When that cannot be done safely, or nothing would
+    be left, the verdict comes back as it was and the usual checks regenerate or refuse.
+    Duplicate refs are left alone: ``_citations_from`` regenerates on those.
+    """
+    if len(set(verdict.refs)) != len(verdict.refs):
+        return verdict
+    backed = _backed_markers(verdict, evidence)
+    if {int(m) for m in _MARKER_RE.findall(verdict.answer)} <= backed:
+        return verdict
+    try:
+        if verdict.blocks is None:
+            pruned = verdict.model_copy(update={"answer": _pruned(verdict.answer, backed)})
+        else:
+            blocks = [kept for b in verdict.blocks if (kept := _pruned_block(b, backed))]
+            pruned = verdict.model_copy(update={"blocks": blocks, "answer": blocks_text(blocks)})
+    except _CannotPrune:
+        return verdict
+    return pruned if _MARKER_RE.search(pruned.answer) else verdict
 
 
 def _citations_from(

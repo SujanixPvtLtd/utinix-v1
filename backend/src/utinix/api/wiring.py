@@ -182,10 +182,14 @@ _LANE_PROMPT = (
     "Classify a question from a staff member of an Indian electricity distribution utility.\n"
     "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says, "
     "or any fact about working at the utility or serving its consumers: leave, holidays, pay, "
-    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT; "
-    "draft = asks for a letter, note, table or message to be written from the utility's own "
-    "documents or records; chit_chat = a greeting, thanks or small talk; out_of_scope = anything "
-    "else, including general-knowledge questions, questions about the assistant itself, and "
+    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT, and "
+    "the date of a holiday or festival; a question that names a person (or shows a hidden "
+    "[NAME]) is still policy when it asks a rule; asking to show an answer as a table or list "
+    "is policy; "
+    "draft = asks for a letter, note or message to be written from the utility's own "
+    "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
+    "the assistant itself: what it can do, how to use it, or an example question to ask; "
+    "out_of_scope = anything else, including general-knowledge questions and "
     "requests to write something that is not based on the utility's documents. When unsure "
     "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
@@ -431,7 +435,9 @@ _ANSWER_PROMPT = (
     "reason. "
     "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
     "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
-    "or 'the employee'.\n"
+    "or 'the employee'. A question about one person (named or hidden) is answered by the "
+    "rule the sources give for people in that position: the sources never name staff, so "
+    "never refuse because a person is not named in them.\n"
     "Reply with JSON only."
 )
 # ADR 0026: the ``blocks`` answer schema. The model writes typed blocks instead of one string;
@@ -441,13 +447,16 @@ _BLOCKS_LINES = (
     "sentence, list item and table row that states a fact ends with the [n] of its quote, "
     "for example 'Casual leave is 12 days a year [2].' Start with a paragraph of one or two "
     "sentences that answers "
-    "directly. Use a list for several items or cases (ordered=true for steps in order); a "
-    "table with head and rows when two or more cases share the same attributes (short cells; "
+    "directly. Then choose the shape: a table with head and rows when three or more items "
+    "each have a value, or two or more cases share the same attributes (leave types and their "
+    "days, tariff slabs and their rates); a list with ordered=true for steps or a procedure; "
+    "a list for three or more separate items; never pack three or more items into one "
+    "sentence; when the user asks for a table or a list, use it. In a table (short cells; "
     "the last cell of every row ends with that row's [n], like '12 days a year [2]'); a "
     "callout with tone=warn for a condition or exception the reader "
     "must not miss; a heading only to split a long answer. Put the key figure or term in "
     "**bold**, sparingly. No other markup: no '#', no links, no HTML, no '*' bullets;\n"
-    "- followups: up to 3 short questions the user may ask next that these sources answer, "
+    "- followups: two or three short questions the user may ask next about the same topic, "
     "with no [n] and no facts;\n"
 )
 _ANSWER_PROMPT_BLOCKS = _ANSWER_PROMPT.replace(
@@ -612,6 +621,7 @@ def _answer_schema(
                 "refs": refs,
                 "followups": {
                     "type": "array",
+                    "minItems": 2,
                     "maxItems": 3,
                     "items": {"type": "string", "minLength": 1, "maxLength": 120},
                 },
@@ -688,12 +698,29 @@ _REWRITE_SCHEMA = OutputSchema(
     },
 )
 _MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
+_REWORD_PROMPT = (
+    "A search of an Indian electricity distribution utility's documents (supply code, tariff "
+    "order, HR leave rules, circulars) found nothing for a staff member's question, because it "
+    "uses everyday words. Rewrite it as one search query in the formal words those documents "
+    "use for the same thing: an application and what it must include or have, the applicant, "
+    "a new LT or HT connection, the consumer, proof, certificate, form, charges, deposit, "
+    "entitlement, admissible, eligible, time limit, procedure. For example 'What documents are "
+    "needed for a new domestic connection?' becomes 'What must a complete application for a "
+    "new LT connection have: proof of ownership, identity, certificate?'. Keep the subject and "
+    "the language; never answer it and never add facts or numbers.\n"
+    "Reply with JSON only, with one key: question."
+)
+
+
 _REWRITE_PROMPT = (
     "You rewrite the last message of a chat between a staff member of an Indian electricity "
     "distribution utility and its assistant, so that it can be understood without the chat.\n"
     "- If it refers to something earlier in the chat (it, that, they, this, the same, and ..., "
     "what about ...), rewrite it as one complete question that names the subject, using only "
     "words from the chat.\n"
+    "- If it asks to show the last answer differently (make that a table, as a list, as "
+    "steps, shorter), rewrite it as the question that answer answered plus the shape asked "
+    "for, e.g. 'Earned leave days for regular and contract staff, as a table'.\n"
     "- If it asks about the chat itself (what was asked or said earlier), or is a greeting or "
     "thanks, or already names its subject, copy it unchanged.\n"
     "- Keep its language and script. Never answer it and never add facts.\n"
@@ -742,6 +769,29 @@ class GatewayQueryRewriter:
             _log.warning("api.rewrite.imported_identifier", extra={"utinix.outcome": "fallback"})
             return query
         return masked
+
+    async def reword(self, *, query: str) -> str:
+        """The question in the documents' own words, for one more search (masked again, I-6);
+        an unreadable reply leaves it as typed."""
+        result = await self.gateway.complete(
+            self.caller,
+            ChatAlias.SWIFT,
+            [Message("system", _REWORD_PROMPT), Message("user", query)],
+            output=_REWRITE_SCHEMA,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
+        )
+        try:
+            reply = _RewriteReply.model_validate_json(result.text)
+        except ValidationError:
+            _log.warning("api.reword.unparsed", extra={"utinix.outcome": "fallback"})
+            return query
+        question = " ".join(reply.question.split())
+        if not any(ch.isalnum() for ch in question):
+            return query
+        masked = shield.mask(question).value
+        return query if self._imports_identity(masked, query) else masked
 
     def _imports_identity(self, rewrite: str, query: str) -> bool:
         """True when the rewrite names a person or carries an identifier the message did not:

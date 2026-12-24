@@ -10,7 +10,12 @@ import pytest
 from tests.unit._asserts import make_ports, make_request
 from utinix.weave.api import Lane, LaneDecision
 from utinix.weave.fakes import FakeGeneralResponder, FakeLaneClassifier
-from utinix.weave.internal.blocks import plain_text, text_blocks, without_placeholders
+from utinix.weave.internal.blocks import (
+    blocks_markdown,
+    stored_blocks,
+    text_blocks,
+    without_placeholders,
+)
 from utinix.weave.internal.events import BlockEvent, TextDelta
 from utinix.weave.internal.fsm import run_chat_answer
 
@@ -39,11 +44,31 @@ def test_markdown_becomes_blocks_with_only_the_allowed_marks() -> None:
     ]
 
 
-def test_the_stored_text_has_no_marks() -> None:
-    text = plain_text(text_blocks(_REPLY))
-    assert "*" not in text
-    assert "<b>" not in text
-    assert "- See the guide now" in text
+def test_a_stored_answer_reads_back_as_the_same_blocks() -> None:
+    """Spark A, 24 Dec: a reopened chat showed tables as 'a | b' lines. The store keeps the
+    blocks as markdown, and a reopened chat reads the same blocks back, cites included."""
+    sent: list[dict[str, object]] = [
+        {"type": "paragraph", "text": "Regular staff get **30 days** [cite ref=1]."},
+        {"type": "heading", "text": "By staff type", "level": 3},
+        {
+            "type": "table",
+            "head": ["Leave", "Days"],
+            "rows": [["EL", "30 [cite ref=1]"], ["CL", "12 [cite ref=2]"]],
+        },
+        {"type": "list", "ordered": True, "items": ["Apply on Form A [cite ref=2]", "Pay the fee"]},
+        {"type": "callout", "tone": "warn", "text": "Not for contract staff [cite ref=1]."},
+        {"type": "followups", "items": ["Can it be encashed?"]},
+    ]
+    text = blocks_markdown(sent)
+    assert "[cite" not in text
+    assert "| EL | 30 [1] |" in text
+    assert stored_blocks(text, cites=2) == sent[:-1]  # follow-ups are not kept
+
+
+def test_a_marker_with_no_citation_stays_text_when_read_back() -> None:
+    assert stored_blocks("See clause [7] of the order [1].", cites=1) == [
+        {"type": "paragraph", "text": "See clause [7] of the order [cite ref=1]."}
+    ]
 
 
 @pytest.mark.parametrize(

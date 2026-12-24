@@ -122,15 +122,15 @@ async def test_blocks_go_out_renumbered_as_cite_tokens_after_verify_and_in_order
         {"type": "followups", "items": ["Can earned leave be encashed?"]},
     ]
     kinds = [type(e).__name__ for e in events]
-    # The steps trace, then the stored text, the blocks, the citations, the chips, completed.
+    # The steps trace, then the blocks, their stored text, the citations, the chips, completed.
     assert kinds[-11:] == [
         "ToolStarted",
         "ToolFinished",
         "ToolStarted",
         "ToolFinished",
+        "BlockEvent",
+        "BlockEvent",
         "TextDelta",
-        "BlockEvent",
-        "BlockEvent",
         "CitationEvent",
         "CitationEvent",
         "BlockEvent",
@@ -143,17 +143,18 @@ async def test_blocks_go_out_renumbered_as_cite_tokens_after_verify_and_in_order
         "Checked 2 quotes",
     ]
     assert all(e.status == "ok" for e in events if isinstance(e, ToolFinished))
-    # The stored fallback text is the joined body: markers as [n], no bold marks.
+    # The stored text is the blocks as markdown, markers as [n]: a reopened chat reads it back.
     text = "".join(e.text for e in events if isinstance(e, TextDelta))
     assert text == (
-        "Regular staff get two paid leaves [1].\n\n"
+        "Regular staff get **two** paid leaves [1].\n\n"
         "- Earned leave: 30 days [1]\n- Casual leave: 12 [2]"
     )
 
 
 @pytest.mark.asyncio
-async def test_a_block_citing_a_ref_with_no_quote_regenerates_like_a_string_answer() -> None:
-    """The check runs on the joined body, so a marker hidden in a list item counts (I-4)."""
+async def test_a_list_item_only_an_unquoted_source_backs_is_dropped_not_shipped() -> None:
+    """The check runs on the joined body, so a marker hidden in a list item counts (I-4): the
+    item [9] stands behind has no quote, so it never reaches the wire; the rest does."""
     out = _blocks_output(
         [
             ParagraphBlock(type="paragraph", text="Two paid leaves [3]."),
@@ -163,9 +164,52 @@ async def test_a_block_citing_a_ref_with_no_quote_regenerates_like_a_string_answ
 
     events, generator = await _run(out, outputs=2)
 
+    assert generator.stream_calls == 1
+    assert _blocks(events) == [{"type": "paragraph", "text": "Two paid leaves [cite ref=1]."}]
+    assert "Half pay" not in "".join(e.text for e in events if isinstance(e, TextDelta))
+
+
+@pytest.mark.asyncio
+async def test_an_unquoted_marker_beside_a_quoted_one_is_dropped() -> None:
+    """Spark A, 24 Dec (M20): '...qualify [2][6].' with no quote from S6 refused every time."""
+    out = _blocks_output([ParagraphBlock(type="paragraph", text="Casual leave is 12 days [5][9].")])
+
+    events, _ = await _run(out)
+
+    assert _blocks(events) == [
+        {"type": "paragraph", "text": "Casual leave is 12 days [cite ref=2]."}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_table_row_only_an_unquoted_source_backs_is_dropped() -> None:
+    out = _blocks_output(
+        [
+            TableBlock(
+                type="table",
+                head=["Leave", "Days a year"],
+                rows=[["Earned", "30 [3]"], ["Half pay", "20 [9]"]],
+            )
+        ]
+    )
+
+    events, _ = await _run(out)
+
+    [table] = _blocks(events)
+    assert table["rows"] == [["Earned", "30 [cite ref=1]"]]
+
+
+@pytest.mark.asyncio
+async def test_an_unquoted_claim_inside_a_cited_sentence_still_regenerates() -> None:
+    """'Earned [3] and sabbatical [9]': [9] backs its own claim, so it cannot just be dropped."""
+    out = _blocks_output(
+        [ParagraphBlock(type="paragraph", text="Earned leave [3] and sabbatical leave [9] apply.")]
+    )
+
+    events, generator = await _run(out, outputs=2)
+
     assert generator.stream_calls == 2
     assert not _blocks(events)
-    assert not [e for e in events if isinstance(e, TextDelta)]
 
 
 @pytest.mark.asyncio
