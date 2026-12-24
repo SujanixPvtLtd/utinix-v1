@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from utinix.weave.api import (
     Answered,
@@ -29,6 +29,7 @@ from utinix.weave.api import (
     VerificationResult,
 )
 from utinix.weave.internal.verification import verify_citations
+from utinix.weave.ports import ArtifactCitationRef
 
 
 def _empty_chunks() -> list[EvidenceChunk]:
@@ -340,8 +341,47 @@ class FakeClock:
         self._current = self._current + delta
 
 
+@dataclass
+class FakeArtifactWriter:
+    """In-memory ArtifactWriter (ADR 0029 step 4). Records every call and returns a fresh UUID.
+
+    Set ``fail`` to raise on the next call, so tests can pin that a store failure never
+    interrupts the answer (the FSM catches, logs, and skips the art block).
+    """
+
+    calls: list[dict[str, object]] = field(default_factory=lambda: [])
+    fail: Exception | None = None
+
+    async def store(  # noqa: PLR0913 - matches ArtifactWriter.store
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        type: Literal["Document", "Code"],
+        title: str,
+        body: str,
+        citations: Sequence[ArtifactCitationRef],
+    ) -> UUID:
+        if self.fail is not None:
+            raise self.fail
+        new_id = uuid4()
+        self.calls.append(
+            {
+                "artifact_id": new_id,
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "type": type,
+                "title": title,
+                "body": body,
+                "citations": tuple(citations),
+            }
+        )
+        return new_id
+
+
 __all__ = [
     "Answered",
+    "FakeArtifactWriter",
     "FakeAuditSink",
     "FakeClock",
     "FakeGenerator",
