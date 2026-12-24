@@ -32,3 +32,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0021](0021-general-chat-without-refusal.md) | General chat is answered, not refused | Accepted | Weave (Madhan) |
 | [0022](0022-standalone-follow-up-questions.md) | Follow-ups are made standalone before routing and retrieval | Accepted | Weave (Madhan) |
 | [0025](0025-connector-token-storage.md) | Connector token storage and revocation | Proposed | Conduit (Dasharatha) |
+| [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |
