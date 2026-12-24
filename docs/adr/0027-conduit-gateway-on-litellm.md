@@ -108,7 +108,8 @@ Set in `deploy/litellm/` (config + container env) and checked by smoke tests:
 1. `telemetry: false` — no usage beacons.
 2. `LITELLM_LOCAL_MODEL_COST_MAP=True` — no GitHub cost-map fetch at import.
 3. `turn_off_message_logging: true`, empty callbacks — no prompt/response ever stored.
-4. `model_list` is local vLLM only; no provider keys.
+4. `model_list` is local vLLM only; no provider keys — except the Claude option below, which is a
+   separate config file and off unless chosen.
 
 Before the switch is turned on (Bedrock/Forge, #521):
 
@@ -120,6 +121,31 @@ Before the switch is turned on (Bedrock/Forge, #521):
   from the container and **expects it to fail**.
 - **Read-only root filesystem and a non-root user**, with writable `tmpfs` only where LiteLLM
   needs it (to be verified against the image).
+
+## Claude option (interim, needs leads' sign-off)
+
+Until our own models are ready, the gateway may be served from **Claude Opus 5.5** through the same
+proxy. It is a second generated config, `deploy/litellm/litellm-config.anthropic.yaml`, which maps
+the same model name `reason` to `anthropic/claude-opus-5-5`; LiteLLM is started with one config or
+the other (`LITELLM_CONFIG_FILE`). Implemented in PR #522.
+
+- **Nothing else changes.** Weave, Conduit and Cortex still ask for `reason`. Conduit still checks
+  identity, input limits, aliases, per-user and per-department tokens and the 32 limit, and writes
+  the I-1 audit row, for every call. Only LiteLLM knows which model answers.
+- **What LiteLLM does for Claude:** drops the vLLM-only fields Cortex sends and `temperature`
+  (Opus 5.5 rejects it), sends `response_format` json_schema as Claude's native structured output,
+  runs adaptive thinking at low effort (to fit Cortex's 5 s / 10 s first-word deadlines), and
+  records each call's cost at Opus 5.5 prices in its spend rows. Verified against a recording
+  Claude stub with the real `VLLMCortex`; one real-key speed test is still to run.
+- **Aliases on Claude:** reason, draft and swift all go to the same Claude model. They still differ
+  in answer length, JSON format and deadlines; draft's longer-thinking setting does not carry over.
+- **Data leaves the box.** Prompts and answers go to Anthropic. That breaks sovereign mode
+  (AD-GW-11 / I-11), so it **needs explicit MD/leads sign-off** before real user data uses it.
+  The API key is a secret (gitignored `.env` or a deployment secret), never in the repo.
+- **Egress:** in Claude mode the container may reach **`api.anthropic.com` only**; with the default
+  config, no egress at all.
+- **Going back** to our own model is restarting LiteLLM with the default config. No code change and
+  no redeploy of the API.
 
 ## Licence (ADR 0002 rule 5)
 
