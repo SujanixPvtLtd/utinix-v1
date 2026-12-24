@@ -1,48 +1,18 @@
-# LiteLLM proxy config — Conduit's gateway engine (ADR 0027).
-#
-# DRAFT for Bedrock/Forge infra review. The proxy does ONLY dispatch + the concurrency cap;
-# Conduit stays the policy brain in front of it (identity, input limits, atomic token buckets,
-# route allow-list, the I-1 audit log). Sovereign: local vLLM only, no telemetry, no content logs.
-#
-# Gate before this is real: ADR 0027 accepted; image digest-pinned; Vault/Indra sign-off on the
-# proxy's own DB vs ADR 0013; I-1 + no-egress re-proven by test.
 version: "1"
-
 model_list:
-  # All three generation aliases are the one reason server (same as deploy/cortex/catalogue.yaml).
-  # `model: openai/<name>` makes LiteLLM speak the OpenAI-compatible protocol to our vLLM; it never
-  # reaches a real vendor. api_base points at the local Forge server only.
   - model_name: reason
     litellm_params:
       model: openai/reason
-      api_base: ${FORGE_REASON_BASE}/v1   # e.g. http://forge-reason.models.svc.cluster.local:8000
-      api_key: sk-no-auth                  # vLLM is unauthenticated on the private LAN; not a secret
-  - model_name: draft
-    litellm_params:
-      model: openai/draft
-      api_base: ${FORGE_REASON_BASE}/v1
+      api_base: os.environ/FORGE_REASON_BASE
       api_key: sk-no-auth
-  - model_name: swift
-    litellm_params:
-      model: openai/swift
-      api_base: ${FORGE_REASON_BASE}/v1
-      api_key: sk-no-auth
-
 litellm_settings:
-  turn_off_message_logging: true   # I-1: never store prompts or responses
-  telemetry: false                 # sovereign: no usage beacons off the box
+  turn_off_message_logging: true
+  telemetry: false
   success_callback: []
   failure_callback: []
   callbacks: []
-  drop_params: false               # send only known params; surface a bad one, never hide it
-  # No fallbacks to any external provider — the only models are the local vLLM entries above.
-
+  drop_params: true
 general_settings:
-  max_parallel_requests: 32        # the concurrency cap, matching vLLM max_num_seqs (ADR 0012 step 6)
-  # DB-LESS by design: we do NOT use LiteLLM's keys / budgets / spend tracking (Conduit does
-  # identity, limits, token buckets and the audit log), so the proxy needs no database. The only
-  # DB is Vault (the I-1 audit log, written by Conduit).
-  # FUTURE: if we ever want LiteLLM's own budgets/keys, add a `litellm` SCHEMA inside Vault's
-  # Postgres (restricted role, content-free) and set LITELLM_DATABASE_URL then — never a separate
-  # DB server. Needs Indra (Vault) + leads sign-off (ADR 0013).
-  # No master-key fetch or admin UI exposure beyond the LAN; set via env in the compose/k8s unit.
+  global_max_parallel_requests: 32
+  background_health_checks: true
+  health_check_interval: 300

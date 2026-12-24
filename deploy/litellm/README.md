@@ -48,3 +48,37 @@ export LITELLM_MASTER_KEY=...                   # local secret, never committed
 docker compose -f deploy/litellm/docker-compose.yaml up
 # then: curl http://127.0.0.1:4000/v1/models   (should list reason/draft/swift)
 ```
+
+## Verified (Task 1, 2026-12-23) — proxy smoke against a recording stub
+
+Image `ghcr.io/berriai/litellm:main-stable`, config as committed, DB-less, `--num_workers 1`.
+
+| Check | Result |
+|---|---|
+| `/v1/models` lists only `reason` | PASS |
+| `chat_template_kwargs.enable_thinking`, `max_tokens` reach vLLM unchanged (reason) | PASS |
+| `enable_thinking: true`, `thinking_token_budget`, `response_format` json_schema reach vLLM (draft) | PASS |
+| streamed `usage` via proxy == vLLM's exact (42, 7); text identical | PASS |
+| prompt content absent from proxy logs (`turn_off_message_logging`) | PASS |
+| `/health` does not call the model (`background_health_checks`) | PASS |
+| concurrency: 40 parallel with `global_max_parallel_requests: 32` | **no 429** — proxy forwards all; not a gate (Conduit's permit sheds first) |
+
+Settings that passed: `litellm_settings: {turn_off_message_logging: true, telemetry: false,
+success_callback: [], failure_callback: [], callbacks: [], drop_params: true}`; `general_settings:
+{global_max_parallel_requests: 32, background_health_checks: true, health_check_interval: 300}`.
+`drop_params: true` did **not** strip the vLLM extensions; no `allowed_openai_params` needed.
+
+**Master key is mandatory.** This LiteLLM version refuses to start without `LITELLM_MASTER_KEY`
+(`UnsafeMasterKeyError`). So keyless-P0 is impossible: the key comes from `.env` (gitignored) /
+a secret, and **Cortex must send `Authorization: Bearer <key>` to the proxy** — a Cortex change
+outside this plan, needed before the engine switch works end to end.
+
+### Run the smoke
+```sh
+cd backend
+uv run uvicorn --app-dir ../deploy/litellm stub_openai_server:app --port 18000 --host 0.0.0.0 &
+(cd ../deploy/litellm && set -a && . ./.env && set +a && docker compose up -d)
+set -a; . ../deploy/litellm/.env; set +a
+uv run python ../deploy/litellm/smoke.py               # 6 checks
+SLEEP_S=3 (restart stub) ; uv run python ../deploy/litellm/smoke.py concurrency
+```
