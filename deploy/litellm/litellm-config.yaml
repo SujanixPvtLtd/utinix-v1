@@ -7,6 +7,7 @@ model_list:
     model: openai/reason
     api_base: os.environ/FORGE_REASON_BASE
     api_key: sk-no-auth
+    max_parallel_requests: 32
 litellm_settings:
   turn_off_message_logging: true
   telemetry: false
@@ -15,6 +16,5 @@ litellm_settings:
   callbacks: []
   drop_params: true
 general_settings:
-  global_max_parallel_requests: 32
   background_health_checks: true
   health_check_interval: 300

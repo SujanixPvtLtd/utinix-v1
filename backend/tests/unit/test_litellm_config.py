@@ -25,6 +25,8 @@ def test_model_list_is_exactly_the_gateway_servers() -> None:
     (m,) = model_list
     assert m["litellm_params"]["model"] == "openai/reason"
     assert m["litellm_params"]["api_base"] == "os.environ/FORGE_REASON_BASE"
+    # The per-deployment cap is the one LiteLLM 1.115 enforces (verified: peak 32 at vLLM).
+    assert m["litellm_params"]["max_parallel_requests"] == 32
 
 
 def test_sovereign_and_backstop_settings() -> None:
@@ -36,7 +38,10 @@ def test_sovereign_and_backstop_settings() -> None:
     assert s["failure_callback"] == []
     assert s["callbacks"] == []
     g = cast(dict[str, Any], cfg["general_settings"])
-    assert g["global_max_parallel_requests"] == 32
+    # global_max_parallel_requests / max_parallel_requests here are IGNORED by LiteLLM 1.115
+    # (verified: all requests reached vLLM at once), so they must not be relied on.
+    assert "global_max_parallel_requests" not in g
+    assert "max_parallel_requests" not in g
     assert g["background_health_checks"] is True
 
 

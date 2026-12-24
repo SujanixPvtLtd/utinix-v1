@@ -19,6 +19,7 @@ app = FastAPI()
 LAST: dict[str, Any] = {}
 COUNT: list[int] = []
 STREAMS: dict[str, int] = {"finished": 0, "aborted": 0}
+INFLIGHT: list[int] = [0, 0]  # [now, peak] requests the "model" is serving at the same moment
 
 _USAGE = {"prompt_tokens": 42, "completion_tokens": 7}
 _CHUNKS: list[dict[str, Any]] = [
@@ -35,7 +36,12 @@ async def chat(request: Request) -> Any:
     LAST.clear()
     LAST.update(body)
     COUNT.append(1)
-    await asyncio.sleep(float(os.environ.get("SLEEP_S", "0")))
+    INFLIGHT[0] += 1
+    INFLIGHT[1] = max(INFLIGHT[1], INFLIGHT[0])
+    try:
+        await asyncio.sleep(float(os.environ.get("SLEEP_S", "0")))
+    finally:
+        INFLIGHT[0] -= 1
     if body.get("stream"):
 
         chunk_sleep = float(os.environ.get("CHUNK_SLEEP_S", "0"))
@@ -84,6 +90,18 @@ async def last_request() -> dict[str, Any]:
 @app.get("/_count")
 async def count() -> dict[str, int]:
     return {"count": len(COUNT)}
+
+
+@app.get("/_peak")
+async def peak() -> dict[str, int]:
+    """Highest number of requests in flight at once since the last reset."""
+    return {"now": INFLIGHT[0], "peak": INFLIGHT[1]}
+
+
+@app.post("/_peak/reset")
+async def peak_reset() -> dict[str, int]:
+    INFLIGHT[1] = INFLIGHT[0]
+    return {"peak": INFLIGHT[1]}
 
 
 @app.get("/_streams")

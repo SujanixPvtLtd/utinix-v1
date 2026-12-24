@@ -9,8 +9,8 @@ drafted here by Conduit (Dasharatha) alongside the ADR.
 A LiteLLM **proxy** container (official image, never imported into our Python) that **dispatches**
 to the local vLLM. Everything else — identity, input limits, atomic token buckets, the
 **authoritative 32-concurrency permit**, route allow-list, the I-1 content-free audit log — **stays
-in Conduit**, which sits in front of this. The proxy's `global_max_parallel_requests: 32` is a
-backstop only (and was verified *not* to shed in DB-less mode — see below).
+in Conduit**, which sits in front of this. The proxy's per-deployment `max_parallel_requests: 32` is a
+backstop: verified to cap vLLM at 32 in flight (it queues ~4 s for a free slot, then 429).
 
 ```text
 Weave → Conduit (policy) → Cortex client → [this proxy] → vLLM (Qwen)      (reason server only)
@@ -102,11 +102,12 @@ Image `ghcr.io/berriai/litellm:main-stable`, config as committed, DB-less, `--nu
 | `/health` does not call the model (`background_health_checks`) | PASS |
 | client hangs up mid-stream → proxy aborts the upstream vLLM generation (control: direct, then via proxy) | PASS |
 | container healthcheck (python urllib → `/health/readiness`) → `healthy` | PASS |
-| concurrency: 40 parallel with `global_max_parallel_requests: 32` | **no 429** — proxy forwards all; not a gate (Conduit's permit sheds first) |
+| concurrency: 40 at once → peak in flight **at vLLM = 32** (per-deployment `max_parallel_requests: 32`) | PASS — extras queue ~4 s, then 429 with no `Retry-After` |
+| `general_settings.global_max_parallel_requests` / `max_parallel_requests` | **ignored** by LiteLLM 1.115 (8 of 8 reached vLLM with a limit of 2) — do not use |
 
 Settings that passed: `litellm_settings: {turn_off_message_logging: true, telemetry: false,
-success_callback: [], failure_callback: [], callbacks: [], drop_params: true}`; `general_settings:
-{global_max_parallel_requests: 32, background_health_checks: true, health_check_interval: 300}`.
+success_callback: [], failure_callback: [], callbacks: [], drop_params: true}`; `general_settings: {background_health_checks: true, health_check_interval: 300}`; concurrency cap set
+per deployment in `model_list[].litellm_params.max_parallel_requests: 32`. LiteLLM version 1.115.0.
 `drop_params: true` did **not** strip the vLLM extensions; no `allowed_openai_params` needed.
 
 **Master key is mandatory.** This LiteLLM version refuses to start without `LITELLM_MASTER_KEY`

@@ -34,12 +34,15 @@ _LITELLM_SETTINGS: dict[str, object] = {
     "callbacks": [],
     "drop_params": True,  # verified not to strip the vLLM extensions
 }
-# Backstop only: Conduit's 32-permit is authoritative. Needs --num_workers 1 to be global.
 _GENERAL_SETTINGS: dict[str, object] = {
-    "global_max_parallel_requests": 32,
     "background_health_checks": True,  # /health must not call the model on every probe
     "health_check_interval": 300,
 }
+# Backstop concurrency cap per deployment (Conduit's 32-permit stays authoritative and sheds
+# first). Verified on LiteLLM 1.115: the per-deployment `max_parallel_requests` caps in-flight
+# requests at vLLM (queues briefly, then 429); `general_settings.global_max_parallel_requests` and
+# `general_settings.max_parallel_requests` are ignored. In-memory, so --num_workers 1.
+_MAX_PARALLEL_PER_DEPLOYMENT = 32
 
 
 def render_litellm_config(cat: Catalogue) -> dict[str, object]:
@@ -52,6 +55,7 @@ def render_litellm_config(cat: Catalogue) -> dict[str, object]:
                 "model": f"openai/{name}",
                 "api_base": f"os.environ/FORGE_{name.upper().replace('-', '_')}_BASE",
                 "api_key": "sk-no-auth",  # vLLM is unauthenticated on the private LAN
+                "max_parallel_requests": _MAX_PARALLEL_PER_DEPLOYMENT,
             },
         }
         for name in servers

@@ -103,20 +103,27 @@ async def _one(client: httpx.AsyncClient) -> httpx.Response:
 
 
 def check_concurrency_backstop() -> None:
+    """40 at once: vLLM must never serve more than 32 at the same moment.
+
+    Measured at the stub (its peak in-flight count), not by counting 429s: LiteLLM queues briefly
+    for a free slot before rejecting, so 429s alone understate the cap. Needs the stub started
+    with SLEEP_S=2 so the requests overlap.
+    """
+    httpx.post(f"{STUB}/_peak/reset")
+
     async def run() -> list[httpx.Response]:
-        async with httpx.AsyncClient(timeout=60) as c:
+        async with httpx.AsyncClient(timeout=120) as c:
             return list(await asyncio.gather(*(_one(c) for _ in range(40))))
 
     responses = asyncio.run(run())
     codes = [r.status_code for r in responses]
+    peak = httpx.get(f"{STUB}/_peak").json()["peak"]
     shed = [r for r in responses if r.status_code == 429]
-    print(f"   status codes: { {c: codes.count(c) for c in set(codes)} }")
+    print(f"   status codes: { {c: codes.count(c) for c in set(codes)} }, peak at vLLM: {peak}")
     if shed:
         print(f"   Retry-After on 429: {shed[0].headers.get('retry-after')!r}")
-    # Informational only (Task 1 finding): in DB-less mode the proxy did NOT shed 40 concurrent
-    # requests with global_max_parallel_requests: 32. Conduit's 32-permit is authoritative and
-    # sheds before the proxy, so the proxy never sees >32; this is not a gate.
-    print(f"   shed by proxy: {len(shed)} (informational)")
+    assert peak <= 32, f"vLLM saw {peak} requests at once (cap is 32)"
+    assert peak > 1, "requests did not overlap; start the stub with SLEEP_S=2"
 
 
 def check_disconnect_propagates() -> None:
