@@ -59,6 +59,7 @@ from utinix.lens.fakes import (
 from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
+    ArtifactRepository,
     AuditEvent,
     AuditRepository,
     ChatRepository,
@@ -1066,6 +1067,9 @@ class ChatServices:
     # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
+    # Document and Code artifacts (ADR 0029). ``None`` means the artifacts capability is off;
+    # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
+    artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
 
     def caller_for(self, principal: Principal) -> Caller:
