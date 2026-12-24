@@ -1,4 +1,4 @@
-"""ClaudeChatModel against a scripted stream opener: no network, no credentials (ADR 0027)."""
+"""ClaudeChatModel against a scripted stream opener: no network, no credentials (ADR 0030)."""
 
 from __future__ import annotations
 
