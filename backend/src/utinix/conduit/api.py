@@ -212,7 +212,7 @@ class Gateway:
         if self._pending:
             await asyncio.gather(*self._pending, return_exceptions=True)
 
-    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def stream(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -281,7 +281,7 @@ class Gateway:
                 await _close_quietly(cast("AsyncGenerator[ChatEvent]", upstream))
             await asyncio.shield(persist)
 
-    async def complete(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def complete(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,

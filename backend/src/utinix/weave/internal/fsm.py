@@ -66,7 +66,12 @@ OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CH
 _MAX_ATTEMPTS = 2
 # #510 item 7: on a regenerate attempt only, bump temperature and pin a deterministic
 # seed from (message_id, attempt). Non-zero temperature lets the model explore an
-# alternative; the deterministic seed keeps eval runs reproducible.
+# alternative; the deterministic seed makes a single-request eval rerun repeatable.
+#
+# This value assumes the generator alias is ``reason`` (temperature 0.1 in the catalogue),
+# so the retry is a measurable step up without going wild. If the generator ever moves
+# to ``draft`` (0.5), 0.4 would be a *decrease* and would need to be re-tuned, so update
+# this constant alongside the alias.
 _RETRY_TEMPERATURE = 0.4
 
 
@@ -75,8 +80,9 @@ def _retry_sampling(message_id: UUID, attempt: int) -> Sampling:
 
     blake2b -> 4 bytes -> big-endian int fits vLLM's ``seed`` (uint32 in practice).
     Same (message_id, attempt) always yields the same seed; different message_ids on
-    the same attempt yield different seeds (eval reruns are reproducible, live chats
-    do not collide).
+    the same attempt yield different seeds. vLLM's batching and prefix caching can still
+    nudge logits across concurrent requests, so this is "more repeatable", not strictly
+    reproducible — exact under single-request eval reruns.
     """
     digest = hashlib.blake2b(
         message_id.bytes + str(attempt).encode("ascii"), digest_size=4

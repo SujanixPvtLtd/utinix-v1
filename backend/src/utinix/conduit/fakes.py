@@ -139,7 +139,7 @@ class FakeGateway:
     deny: GatewayError | None = None
     calls: list[tuple[str, ChatAlias]] = field(default_factory=list[tuple[str, ChatAlias]])
 
-    async def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def stream(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -159,7 +159,7 @@ class FakeGateway:
         ):
             yield event
 
-    async def complete(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def complete(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,

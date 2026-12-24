@@ -138,7 +138,7 @@ class VLLMCortex:
         return out
 
     # ------------------------------------------------------------------ chat
-    def _chat_body(  # noqa: PLR0913, PLR0917 - sampling kwarg added for #510 item 7
+    def _chat_body(  # noqa: PLR0913, PLR0917 - mirrors the full vLLM request body
         self,
         name: str,
         cfg: Alias,

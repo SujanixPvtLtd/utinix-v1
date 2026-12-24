@@ -143,7 +143,7 @@ class GatewayPort(Protocol):
     one mid-stream. The stream yields Cortex's events unchanged: text, then one ``Finished``.
     """
 
-    def stream(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    def stream(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -154,7 +154,7 @@ class GatewayPort(Protocol):
         sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]: ...
 
-    async def complete(  # noqa: PLR0913 - sampling kwarg added for #510 item 7
+    async def complete(  # noqa: PLR0913 - matches the ChatModelPort / GatewayPort surface
         self,
         caller: Caller,
         alias: ChatAlias,

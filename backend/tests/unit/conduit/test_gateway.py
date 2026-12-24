@@ -43,6 +43,7 @@ from utinix.cortex.ports import (
     Finished,
     Message,
     OutputSchema,
+    Sampling,
     TextDelta,
     Usage,
 )
@@ -115,6 +116,38 @@ async def test_max_tokens_is_passed_to_cortex_and_reserved(
 
     assert model.calls == [(ChatAlias.REASON, 100)]
     assert sink.records[0].reserved_tokens == PROMPT_ESTIMATE + 100
+
+
+async def test_sampling_is_passed_through_to_cortex_unchanged(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    """#510 item 7, Dasharatha review: a ``Sampling`` the caller gives the gateway must
+    reach the model unchanged. Default (no kwarg) is ``None``. Checks every pair the
+    weave retry loop actually uses, so a silent-drop in ``Gateway.stream`` would fail
+    here rather than only in the (now blocked) Cortex unit test."""
+    await drain(make_gateway())
+    await drain(make_gateway(), sampling=Sampling(temperature=0.4, seed=123))
+    await drain(make_gateway(), sampling=Sampling(seed=456))
+    await drain(make_gateway(), sampling=None)
+
+    assert model.sampling_calls == [
+        None,
+        Sampling(temperature=0.4, seed=123),
+        Sampling(seed=456),
+        None,
+    ]
+
+
+async def test_complete_passes_sampling_through_to_cortex_unchanged(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    """``complete`` goes through ``stream`` under the hood, so the kwarg must reach the
+    model there too. One call is enough to catch a silent drop between the two paths."""
+    await make_gateway().complete(
+        USER, ChatAlias.SWIFT, MSGS, sampling=Sampling(temperature=0.4, seed=789)
+    )
+
+    assert model.sampling_calls == [Sampling(temperature=0.4, seed=789)]
 
 
 async def test_complete_aggregates_the_stream(
