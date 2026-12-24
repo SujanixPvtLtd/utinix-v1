@@ -15,7 +15,7 @@ services:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"   # do NOT fetch the cost map from GitHub at import
       LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
       FORGE_REASON_BASE: "${FORGE_REASON_BASE:-http://host.docker.internal:18000}"
-      LITELLM_DATABASE_URL: "${LITELLM_DATABASE_URL}"   # local Postgres, own schema (Indra sign-off)
+      # No LITELLM_DATABASE_URL: the proxy runs DB-less (we don't use its keys/budgets/spend).
       LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY}"        # set via env/secret, never committed
     volumes:
       - ./litellm-config.yaml:/etc/litellm/config.yaml:ro

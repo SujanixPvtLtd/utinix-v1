@@ -10,7 +10,7 @@ A LiteLLM **proxy** container that does two jobs only: **dispatch** to the local
 **32-concurrency cap**. Everything else — identity, input limits, atomic token buckets, route
 allow-list, the I-1 content-free audit log — **stays in Conduit**, which sits in front of this.
 
-```
+```text
 Weave → Conduit (policy) → Cortex client → [this proxy] → vLLM (Qwen)
                                    Conduit writes the audit row → Vault (I-1)
 ```
@@ -22,12 +22,15 @@ Weave → Conduit (policy) → Cortex client → [this proxy] → vLLM (Qwen)
 - `model_list` is local vLLM only; no external provider keys; egress blocked at the network.
 - Bind to the LAN/localhost only; image digest-pinned; no `litellm.enterprise`.
 
-## The two databases
+## Databases — DB-less now
 
-- **This proxy's DB** (`LITELLM_DATABASE_URL`): LiteLLM's own schema (keys, limits, usage).
-  Operational, content-free, on-prem. **Needs Vault/Indra sign-off vs ADR 0013** (Vault owns DBs).
-- **Vault DB:** the I-1 audit request log — unchanged, the compliance source of truth. This proxy
-  does **not** write our audit log.
+- **This proxy: no database.** We don't use LiteLLM's keys / budgets / spend tracking (Conduit does
+  identity, limits, token buckets and the audit log), so the proxy runs stateless. One DB only.
+- **Vault DB:** the I-1 audit request log — unchanged, the single compliance source of truth,
+  written by Conduit.
+- **Future:** if we ever want LiteLLM's own budgets/keys, add a `litellm` **schema inside Vault's
+  Postgres** (restricted role, content-free), set `LITELLM_DATABASE_URL` then — never a separate DB
+  server. Needs Indra (Vault) + leads sign-off (ADR 0013).
 
 ## Gates before this is real
 

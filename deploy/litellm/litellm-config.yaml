@@ -39,7 +39,10 @@ litellm_settings:
 
 general_settings:
   max_parallel_requests: 32        # the concurrency cap, matching vLLM max_num_seqs (ADR 0012 step 6)
-  # The proxy's own operational DB (keys, limits, usage). Content-free. On-prem, own schema —
-  # subject to Vault/Indra sign-off vs ADR 0013. NOT our audit log (that stays in Vault).
-  database_url: os.environ/LITELLM_DATABASE_URL
+  # DB-LESS by design: we do NOT use LiteLLM's keys / budgets / spend tracking (Conduit does
+  # identity, limits, token buckets and the audit log), so the proxy needs no database. The only
+  # DB is Vault (the I-1 audit log, written by Conduit).
+  # FUTURE: if we ever want LiteLLM's own budgets/keys, add a `litellm` SCHEMA inside Vault's
+  # Postgres (restricted role, content-free) and set LITELLM_DATABASE_URL then — never a separate
+  # DB server. Needs Indra (Vault) + leads sign-off (ADR 0013).
   # No master-key fetch or admin UI exposure beyond the LAN; set via env in the compose/k8s unit.

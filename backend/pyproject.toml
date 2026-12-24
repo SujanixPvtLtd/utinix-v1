@@ -8,10 +8,6 @@ license = { text = "Proprietary" }
 dependencies = [
     "fastapi>=0.115",
     "httpx>=0.28",    # BSD-3-Clause. Only utinix.cortex and utinix.relay may import it.
-    # MIT. Only utinix.cortex may import it. Conduit's gateway engine (ADR 0026, supersedes 0012).
-    # Pinned exactly; vendoring + hash-pin and the renovate.json/ADR-0002 exception land on ADR
-    # acceptance. Configured sovereign (local vLLM only, telemetry + content logging off).
-    "litellm==1.65.0",
     "opentelemetry-api>=1.30",                      # Apache-2.0. Only utinix.pulse imports these.
     "opentelemetry-exporter-otlp-proto-http>=1.30",
     "opentelemetry-sdk>=1.30",
