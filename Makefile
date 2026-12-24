@@ -10,6 +10,18 @@ WEB     := web
 UV      := uv --directory $(BACKEND)
 PNPM    := pnpm --dir $(WEB)
 
+# pnpm not on PATH (CI has it there): use the newest pnpm corepack has unpacked, the same lookup
+# as `cli/utinix`, or UTINIX_PNPM=/path/to/pnpm/<version>/bin/pnpm.mjs. Its folder goes first on
+# PATH, so the `pnpm -r` in web/package.json finds it too, with Node 22 from ~/.local/node22 when
+# that exists. Neither found: run `corepack prepare pnpm@12.29.0` (or `corepack enable`).
+ifeq ($(shell command -v pnpm),)
+UTINIX_PNPM ?= $(shell ls -d $(HOME)/.cache/node/corepack/v1/pnpm/*/bin/pnpm.mjs 2>/dev/null \
+                 | sort -V | tail -1)
+ifneq ($(UTINIX_PNPM),)
+export PATH := $(abspath $(dir $(UTINIX_PNPM))..):$(if $(wildcard $(HOME)/.local/node22/bin/node),$(HOME)/.local/node22/bin:)$(PATH)
+endif
+endif
+
 .PHONY: help
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*##/ {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -51,10 +63,15 @@ leak: ## Cross-group permission leak suite (gate: zero leaks)
 	$(UV) run pytest -m leak
 
 .PHONY: web-ci
-web-ci: ## Web typecheck, lint and build
+web-ci: ## Web typecheck, lint, unit tests and build
 	$(PNPM) typecheck
 	$(PNPM) lint
+	$(PNPM) test
 	$(PNPM) build
+
+.PHONY: web-e2e
+web-e2e: ## Chat app in a browser, mock mode: I-3 storage check and axe (needs Playwright's Chromium)
+	$(PNPM) e2e
 
 # ------------------------------------------------------------------ forge (model servers)
 CATALOGUE := deploy/cortex/catalogue.yaml
