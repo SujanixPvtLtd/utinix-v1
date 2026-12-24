@@ -492,6 +492,11 @@ _HINTS = {
         "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
         "refuse only if none does."
     ),
+    "refused_relevant_sources": (
+        "You refused, but the search found sources about this question. Read each source "
+        "again. If any states what was asked, or the rule that applies to such a case, reply "
+        "kind=answered with that quote; refuse only if none does."
+    ),
     "refs_quotes_mismatch": (
         "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
     ),
