@@ -81,7 +81,8 @@ URL or vendor. Swapping what serves an alias is a wiring change.
 ## Switching back
 
 When Forge serves the aliases: unset `UTINIX_CHAT_MODEL` (or set `forge`) and re-ingest the
-collections, so their chunks get vectors. No caller changes. Then remove `cortex/claude.py`, `cortex/claude_retrieval.py`, their tests, the `anthropic` dependency and the import contract,
+collections, so their chunks get vectors. No caller changes. Then remove `cortex/claude.py`,
+`cortex/claude_retrieval.py`, their tests, the `anthropic` dependency and the import contract,
 and mark this ADR Superseded.
 
 ## Alternatives considered
