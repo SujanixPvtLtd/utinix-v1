@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
 from utinix.conduit.ports import Caller, GatewayPort
+from utinix.contracts.text import MaskedText
 from utinix.cortex import (
     ChatAlias,
     CortexError,
@@ -91,6 +92,7 @@ from utinix.weave import (
     detect_language,
     verify_citations,
 )
+from utinix.weave.ports import ArtifactCitationRef
 
 _log = logging.getLogger("utinix.api")
 
@@ -1024,6 +1026,55 @@ class VaultAuditSink:
             _log.exception("audit_record_failed", extra={"utinix.audit.action": action})
 
 
+@dataclass
+class VaultArtifactWriter:
+    """Weave ``ArtifactWriter`` -> Vault ``ArtifactRepository`` (ADR 0029 step 4).
+
+    One call per emitted ``art`` block. The adapter parses the ids Weave carries as strings
+    into Vault's ``UUID`` shape, wraps masked strings in ``MaskedText``, and delegates to
+    ``ArtifactRepository.create``. The port contract: errors raise so the FSM can decide
+    (ADR 0029 decision 4: never leave a partially-visible artifact); the FSM catches, logs
+    and skips the art block rather than interrupting the answer.
+    """
+
+    repo: ArtifactRepository
+    requester: Requester
+
+    async def store(  # noqa: PLR0913 - all fields of the NewArtifact, keyword-only
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        type: Literal["Document", "Code"],
+        title: str,
+        body: str,
+        citations: Sequence[ArtifactCitationRef],
+    ) -> UUID:
+        from utinix.vault.ports import (  # noqa: PLC0415 - breaks a circular with api.chat
+            ArtifactCitation as VaultCitation,
+        )
+        from utinix.vault.ports import NewArtifact  # noqa: PLC0415
+
+        new = NewArtifact(
+            chat_id=chat_id,
+            message_id=message_id,
+            type=type,
+            title=MaskedText(title),
+            body=MaskedText(body),
+            citations=tuple(
+                VaultCitation(
+                    chunk_id=UUID(c.chunk_id),
+                    document_version_id=UUID(c.document_version_id),
+                    title=c.title,
+                    quote=MaskedText(c.quote),
+                )
+                for c in citations
+            ),
+        )
+        stored = await self.repo.create(self.requester, new)
+        return stored.id
+
+
 # ---------------------------------------------------------------------------- per-request bundle
 
 
@@ -1135,6 +1186,11 @@ class ChatServices:
             safety=safety,
             usage=usage,
             rich_answers=self.answer_format == "blocks",
+            artifact_writer=(
+                VaultArtifactWriter(repo=self.artifacts, requester=self.requester_for(principal))
+                if self.artifacts is not None
+                else None
+            ),
         )
 
 

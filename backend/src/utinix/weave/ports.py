@@ -9,6 +9,7 @@ directly (determinism for WK4 replay).
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
@@ -203,6 +204,50 @@ class SafetyGate(Protocol):
         """A citation quote masked as answers are, so a number masked in the answer cannot
         reach the user through its quote."""
         ...
+
+
+@runtime_checkable
+class ArtifactWriter(Protocol):
+    """Where the FSM saves a Document or Code body it has just checked (ADR 0029).
+
+    One call per emitted ``art`` block. The adapter in ``api.wiring`` wraps Vault's
+    ``ArtifactRepository`` so Weave never names the Vault surface directly. ``title``, ``body``
+    and each citation's ``quote`` are already masked (I-6); the adapter stores them verbatim.
+
+    Returns the artifact id; the FSM puts it into the ``block {type:"art", artifactId}`` event
+    that goes out right before ``message.completed`` (ADR 0029 decision 4: nothing reaches the
+    wire before it is stored and checked).
+
+    None of the error cases interrupt the answer: a store failure is logged and the art block
+    is skipped, so the user still sees their reply.
+    """
+
+    async def store(  # noqa: PLR0913 - all fields of a NewArtifact, keyword-only
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        type: Literal["Document", "Code"],
+        title: str,
+        body: str,
+        citations: Sequence[ArtifactCitationRef],
+    ) -> UUID: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactCitationRef:
+    """One citation to store with an artifact version (ADR 0029).
+
+    Mirrors ``NewCitation`` on a chat reply: the artifact's body references these quotes the
+    same way a chat answer does. The ``quote`` arrives already Shield-masked (I-6). The id
+    fields are the same string shapes as ``EvidenceChunk``: the adapter in ``api.wiring``
+    parses them into Vault's ``UUID`` on the way out.
+    """
+
+    chunk_id: str
+    document_version_id: str
+    title: str
+    quote: str
 
 
 @runtime_checkable
