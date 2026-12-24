@@ -151,6 +151,18 @@ class GatewayRequestRepository(Protocol):
     async def write(self, record: GatewayRequestRow) -> None: ...
 
 
+class PolicyValueReader(Protocol):
+    """Reads `governance.policy_value` for one org (migration 0009). Read only, by design.
+
+    Only `governance.apply_change_request()` writes a policy value, after four-eyes approval
+    (I-9), so this port has no write method. `read` returns the stored JSON value, or None when
+    no ChangeRequest has set this key for this scope (a stored JSON `null` reads the same).
+    Storage failures raise (`ConnectionError` for an outage); the caller denies.
+    """
+
+    async def read(self, key: str, scope: str) -> object | None: ...
+
+
 AuditOutcome = Literal["success", "denied", "failure"]
 ActorKind = Literal["user", "service", "system"]
 DetailValue = str | int | bool | None
