@@ -1,4 +1,4 @@
-# ADR 0027 — Chat-scoped uploads: audience string, ingest lifecycle, prompt-injection hardening
+# ADR 0028 — Chat-scoped uploads: audience string, ingest lifecycle, prompt-injection hardening
 
 Status: Proposed
 Date: 2026-12-24
