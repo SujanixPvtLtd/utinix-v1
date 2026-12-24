@@ -44,6 +44,21 @@ class OutputSchema:
 
 
 @dataclass(frozen=True, slots=True)
+class Sampling:
+    """Per-call sampling overrides for ``ChatModelPort.stream`` / ``complete``.
+
+    ``None`` on a field means "use the alias default from the catalogue". Weave builds one
+    only for retry attempts (#510 item 7): the first attempt uses the alias defaults, a
+    retry bumps temperature and pins a deterministic seed derived from ``message_id`` and
+    the attempt index, so the model explores an alternative while eval runs stay
+    reproducible.
+    """
+
+    temperature: float | None = None
+    seed: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -107,8 +122,13 @@ class ChatModelPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        """Yield visible text as it is generated, then exactly one ``Finished``."""
+        """Yield visible text as it is generated, then exactly one ``Finished``.
+
+        ``sampling`` overrides the alias defaults for one call; ``None`` keeps them
+        (#510 item 7, Weave's retry pass is the only producer today).
+        """
         ...
 
     async def complete(
@@ -118,6 +138,7 @@ class ChatModelPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult: ...
 
 
