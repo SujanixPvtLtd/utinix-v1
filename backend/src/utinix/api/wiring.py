@@ -46,7 +46,7 @@ from utinix.cortex import (
     OutputSchema,
     TextDelta,
 )
-from utinix.cortex.ports import ChatModelPort, EmbedderPort, RerankerPort
+from utinix.cortex.ports import ChatModelPort, EmbedderPort, RerankerPort, RerankHit
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
     FakeAudit,
@@ -95,6 +95,10 @@ _log = logging.getLogger("utinix.api")
 
 RETRIEVE_K = 20  # fused candidates from Vault
 EVIDENCE_N = 6  # passages the model sees after rerank
+# At most this many of the EVIDENCE_N from one document version, while others are ranked: on
+# Spark A (24 Dec) six passages of the outage-notice policy pushed out the complaint matrix that
+# answers "how is an outage reported", and the Odia copy of the 11 kV SOP took four of six.
+EVIDENCE_PER_DOCUMENT = 3
 QUOTE_MAX = 600
 ANSWER_MAX = 2000
 _REWRITE_MAX = 500  # characters in a rewritten follow-up; a question, not an answer
@@ -189,7 +193,8 @@ _LANE_PROMPT = (
     "draft = asks for a letter, note or message to be written from the utility's own "
     "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
     "the assistant itself: what it can do, how to use it, or an example question to ask; "
-    "out_of_scope = anything else, including general-knowledge questions and "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
     "requests to write something that is not based on the utility's documents. When unsure "
     "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
@@ -331,6 +336,28 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
+def _spread(
+    ranked: Sequence[RerankHit], documents: Sequence[UUID], n: int = EVIDENCE_N
+) -> list[RerankHit]:
+    """The best ``n`` hits, at most ``EVIDENCE_PER_DOCUMENT`` from one document while hits
+    from other documents remain; then the next best, so ``n`` are kept when there are ``n``.
+
+    ``ranked`` is the reranker's order, best first; ``documents[i]`` is hit ``i``'s version.
+    The order of the kept hits stays the reranker's, so the sufficiency gate and the source
+    numbers the model sees are unchanged in meaning.
+    """
+    per_document: dict[UUID, int] = {}
+    kept: list[RerankHit] = []
+    for hit in ranked:
+        document = documents[hit.index]
+        if per_document.get(document, 0) < EVIDENCE_PER_DOCUMENT:
+            per_document[document] = per_document.get(document, 0) + 1
+            kept.append(hit)
+    held = [hit for hit in ranked if hit not in kept]
+    chosen = (kept + held)[:n]
+    return sorted(chosen, key=ranked.index)
+
+
 @dataclass
 class VaultRetriever:
     """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank."""
@@ -376,7 +403,10 @@ class VaultRetriever:
             )
             if not hits:
                 return []
-            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+            ranked = _spread(
+                await self.reranker.rerank(query, [h.content for h in hits], top_n=len(hits)),
+                [h.document_version_id for h in hits],
+            )
         except CortexError as exc:
             # The embedder and reranker speak Cortex, so their failures are typed as
             # ``CortexError``. Weave does not import Cortex; rethrow the typed failure as
@@ -422,6 +452,8 @@ _ANSWER_PROMPT = (
     "that IS an answer: reply kind=answered and give each case with its own quote. If any "
     "source states the answer, you MUST reply kind=answered; refusing when the answer is in "
     "the sources is an error. Refuse only when no source addresses the question at all.\n"
+    "When the sources answer only part of the question, that is still kind=answered: give the "
+    "part they cover with its quotes, then one sentence on what they do not cover.\n"
     "If the sources answer the question, reply kind=answered with:\n"
     "- quotes: the exact text that supports the answer, copied character for character from "
     "one source each with that source's label as chunk_id. Keep its words, numbers, "
@@ -438,6 +470,8 @@ _ANSWER_PROMPT = (
     "or 'the employee'. A question about one person (named or hidden) is answered by the "
     "rule the sources give for people in that position: the sources never name staff, so "
     "never refuse because a person is not named in them.\n"
+    "A question asking how something is done is answered by the steps, owners, channels and "
+    "time limits the sources give for it, even when no source is titled as that procedure.\n"
     "Reply with JSON only."
 )
 # ADR 0026: the ``blocks`` answer schema. The model writes typed blocks instead of one string;
@@ -488,8 +522,10 @@ _HINTS = {
     "refused_strong_sources": (
         "You refused, but the sources were ranked as closely matching the question. Read each "
         "source again. If any states the fact asked for, in any wording (a rule that something "
-        "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
-        "refuse only if none does."
+        "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote. "
+        "If they cover only part (who handles it, the channel, the time limit, the rule for "
+        "such a case), answer that part and say in one sentence what is not covered; refuse "
+        "only if no source says anything the person could act on."
     ),
     "refs_quotes_mismatch": (
         "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
