@@ -11,7 +11,7 @@ import pytest
 
 from tests.unit._asserts import (
     assert_answered,
-    assert_refused,
+    assert_partial,
     good_chunk,
     good_output,
     make_ports,
@@ -67,21 +67,25 @@ async def test_a_weak_first_search_is_tried_again_in_the_documents_words() -> No
 
 
 @pytest.mark.asyncio
-async def test_a_rewording_that_finds_nothing_better_still_refuses() -> None:
+async def test_a_rewording_that_finds_nothing_better_falls_back_to_partial() -> None:
+    """When the reworded search still finds only scored-but-below-threshold evidence, the
+    helpful partial-with-closest-clause path (#510 item 5) takes over from a bare refusal."""
     rewriter = FakeQueryRewriter(rewordings={ASKED: "Something else entirely?"})
 
     events = await _run(rewriter, _ByQuery())
 
-    assert_refused(events, "not_found")
+    assert_partial(events)
 
 
 @pytest.mark.asyncio
-async def test_without_a_rewriter_the_gate_refuses_as_before() -> None:
+async def test_without_a_rewriter_the_gate_falls_back_to_partial() -> None:
+    """With no rewriter and only weak-but-scored evidence, partial-with-closest-clause takes
+    over (#510 item 5) and the user still gets the nearest clause."""
     retriever = _ByQuery()
 
     events = await _run(None, retriever)
 
-    assert_refused(events, "not_found")
+    assert_partial(events)
     assert retriever.queries == [ASKED]
 
 
