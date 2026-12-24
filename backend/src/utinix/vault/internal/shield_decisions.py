@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from utinix.vault.ports import ShieldDecisionRow, check_decision_rows
+from utinix.vault.ports import ShieldLogRow, check_decision_rows
 
 _INSERT = text(
     "INSERT INTO governance.shield_decision (org_id, at, request_id, stage, rule, action, mode, "
@@ -29,7 +29,7 @@ class PostgresShieldDecisionRepository:
         self._engine = engine
         self._org_id = org_id
 
-    async def write(self, rows: Sequence[ShieldDecisionRow]) -> None:
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
         request_ids = check_decision_rows(rows)
         if not rows:
             return

@@ -23,7 +23,7 @@ from utinix.shield.ports import (
     Stage,
 )
 from utinix.vault.fakes import FakeShieldDecisionRepository
-from utinix.vault.ports import ShieldDecisionRow
+from utinix.vault.ports import ShieldLogRow
 
 AT = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
 MESSAGE = str(uuid.uuid4())
@@ -63,7 +63,7 @@ async def test_nothing_is_written_for_no_decisions() -> None:
     class Counting(FakeShieldDecisionRepository):
         calls: int = 0
 
-        async def write(self, rows: Sequence[ShieldDecisionRow]) -> None:
+        async def write(self, rows: Sequence[ShieldLogRow]) -> None:
             self.calls += 1
             await super().write(rows)
 
@@ -96,7 +96,7 @@ async def test_a_storage_failure_is_logged_not_raised(caplog: pytest.LogCaptureF
 
 async def test_a_slow_store_times_out(caplog: pytest.LogCaptureFixture) -> None:
     class Slow(FakeShieldDecisionRepository):
-        async def write(self, rows: Sequence[ShieldDecisionRow]) -> None:
+        async def write(self, rows: Sequence[ShieldLogRow]) -> None:
             await asyncio.sleep(1)
 
     with caplog.at_level(logging.ERROR):
@@ -125,5 +125,5 @@ async def test_shields_own_checks_land_in_the_log() -> None:
     assert ("injection", "block") in {(r.rule, r.action) for r in repo.rows}
 
 
-def _row(**changes: object) -> ShieldDecisionRow:
+def _row(**changes: object) -> ShieldLogRow:
     return replace(to_log_row(RECORD), **changes)

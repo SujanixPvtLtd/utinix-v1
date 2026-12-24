@@ -151,7 +151,7 @@ class GatewayRequestRepository(Protocol):
     async def write(self, record: GatewayRequestRow) -> None: ...
 
 
-class ShieldDecisionRow(Protocol):
+class ShieldLogRow(Protocol):
     """What Vault stores per guardrail decision (AD-SF-11): codes, a score and ids; no content.
 
     Structural, so `shield.api.DecisionLogRow` fits without Vault importing Shield (Vault sits
@@ -184,10 +184,10 @@ class ShieldDecisionRepository(Protocol):
     before any query; storage errors raise, and the caller decides what to do.
     """
 
-    async def write(self, rows: Sequence[ShieldDecisionRow]) -> None: ...
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None: ...
 
 
-def check_decision_rows(rows: Sequence[ShieldDecisionRow]) -> list[UUID]:
+def check_decision_rows(rows: Sequence[ShieldLogRow]) -> list[UUID]:
     """The request ids as uuids, after the checks both the adapter and the fake run."""
     ids: list[UUID] = []
     for row in rows:

@@ -61,7 +61,7 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     ShareView,
-    ShieldDecisionRow,
+    ShieldLogRow,
     SignIn,
     StoredAttachment,
     StoredMessage,
@@ -245,10 +245,10 @@ class FakeShieldDecisionRepository:
     Rejects what the adapter rejects before a query (naive time, non-uuid request id) and keeps
     a call's rows together, like the adapter's one transaction."""
 
-    rows: list[ShieldDecisionRow] = field(default_factory=list[ShieldDecisionRow])
+    rows: list[ShieldLogRow] = field(default_factory=list[ShieldLogRow])
     broken: bool = False
 
-    async def write(self, rows: Sequence[ShieldDecisionRow]) -> None:
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
         check_decision_rows(rows)
         if self.broken:
             raise ConnectionError("decision log store down")
