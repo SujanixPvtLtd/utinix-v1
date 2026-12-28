@@ -40,3 +40,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0030](0030-claude-interim-via-litellm.md) | Claude as an interim chat model, through the LiteLLM proxy | Proposed | Cortex/Forge (Lourdu Raju) + Conduit (Dasharatha) |
 | [0031](0031-docling-parser-licences.md) | Docling parser stack: licences, pinned weights, one importer | Proposed (counsel review pending) | Lens (Narasimha) |
 | [0032](0032-held-ingestions.md) | Held ingestions: a draft version an owner accepts or rejects | Proposed | Lens (Narasimha) + Vault (Indra) |
+| [0034](0034-indian-languages-in-every-layer.md) | The 22 scheduled languages and English in every layer | Proposed | Shield + Proof (Kartick) |
