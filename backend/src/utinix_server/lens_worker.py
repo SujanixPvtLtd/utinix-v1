@@ -127,7 +127,7 @@ async def work(
                     await reap_chat_files(chat_files)
                 last_reap = time.monotonic()
             if chat_files is not None:
-                read = await read_next_chat_file(chat_files)
+                read = await _chat_step(chat_files)
             job = await run_pending_job(deps)
         except (WorkerMustStop, DatabaseConfigError) as error:
             # No retry fixes a refused login, and a document must not pay for it (#442): stop
@@ -141,13 +141,26 @@ async def work(
             _log.error("lens.worker.error", extra={"error.type": type(error).__name__})
             await _pause(stop, ERROR_BACKOFF_SECONDS)
             continue
-        if job is None and read is None:
+        if job is None and read in {None, "released"}:
+            # Nothing done, or a chat file waits on a service that is down: do not spin.
             await _pause(stop, IDLE_SECONDS)
         elif job is not None:
             _log.info(
                 "lens.worker.job",
                 extra={"utinix.outcome": job.state.value, "utinix.items": job.chunk_count},
             )
+
+
+async def _chat_step(chat_files: ChatFileReader) -> str | None:
+    """One chat file, never in the way of the knowledge job after it (Lens review of #575):
+    an error here is logged by type and the loop goes on to the job."""
+    try:
+        return await read_next_chat_file(chat_files)
+    except (WorkerMustStop, DatabaseConfigError):
+        raise
+    except Exception as error:  # noqa: BLE001 - logged; the knowledge job still runs
+        _log.error("lens.worker.chat_file_error", extra={"error.type": type(error).__name__})
+        return "released"
 
 
 async def run(env: Mapping[str, str]) -> None:
