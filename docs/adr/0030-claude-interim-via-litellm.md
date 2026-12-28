@@ -30,8 +30,11 @@ can serve more than one model behind the same address, so Claude can sit beside 
    runs nowhere on the box) and an alias `claude` on it. Callers name the alias, as for every
    other model; the flow is unchanged: Weave → Conduit → Cortex → LiteLLM proxy → model.
 2. **The user picks it.** `GET /api/v1/models` lists Claude only while it is switched on. The chat
-   sends the picked model as `modelId`. `claude` writes that question's answer (grounded or
-   general) with Claude; any other value uses our `reason`. Picking Claude while it is off is
+   sends the picked model as `modelId`. Any value that starts with `claude` writes that
+   question's answer (grounded or general) with the `claude` alias; any other value uses our
+   `reason`. **The alias is Claude Haiku only** (lead, 28 Dec 2026): a screen may list other
+   Claude models, but whichever one a user picks, Haiku answers. The catalogue refuses any other
+   Claude model at load, so a larger one is a code change with an ADR, never a config edit. Picking Claude while it is off is
    refused (400 `model_unavailable`), never answered quietly by another model.
 3. **Only the answer leaves.** The lane and rewrite steps (`swift`), the safety check (`guard`),
    embeddings, reranking and retrieval stay on our hardware for every question. The catalogue

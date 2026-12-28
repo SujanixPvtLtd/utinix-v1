@@ -154,7 +154,7 @@ servers:
 external:
   claude:
     provider: anthropic
-    model: claude-opus-5-5
+    model: claude-haiku-5-5   # Haiku only: the catalogue refuses any other Claude model (ADR 0030)
     max_model_len: 200000
 
 aliases:

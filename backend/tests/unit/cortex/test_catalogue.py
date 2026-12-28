@@ -261,3 +261,15 @@ def test_an_unknown_provider_is_refused(tmp_path: Path, catalogue_raw: dict[str,
     data["external"]["claude"]["provider"] = "openai"
     with pytest.raises(CatalogueError):
         load_catalogue(_write(tmp_path, data))
+
+
+def test_the_only_outside_model_is_claude_haiku(
+    tmp_path: Path, catalogue: Catalogue, catalogue_raw: dict[str, Any]
+) -> None:
+    """Lead's rule: whatever a user picks, we call Haiku. A larger model cannot be configured."""
+    assert catalogue.external["claude"].model.startswith("claude-haiku-")
+    for bigger in ("claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"):
+        data = copy.deepcopy(catalogue_raw)
+        data["external"]["claude"]["model"] = bigger
+        with pytest.raises(CatalogueError, match="only claude-haiku-"):
+            load_catalogue(_write(tmp_path, data))

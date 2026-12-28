@@ -1216,3 +1216,16 @@ async def test_any_other_model_id_answers_with_our_model() -> None:
     got = events(await post(chat, {"text": QUESTION, "modelId": "vision"}))
     assert got[0]["model_alias"] == "reason"
     assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.REASON
+
+
+@pytest.mark.parametrize(
+    "picked", ["claude-haiku", "claude-fable", "claude-opus-5-5", "Claude-Sonnet"]
+)
+async def test_every_claude_pick_is_the_one_claude_alias(picked: str) -> None:
+    """A screen may list several Claude models; all of them are the Haiku-pinned alias."""
+    chat = await services(LANE, answer())
+    assert chat.answer_alias(picked) is None  # off: refused, whichever Claude was picked
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": picked}))
+    assert got[0]["model_alias"] == "claude"
+    assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.CLAUDE

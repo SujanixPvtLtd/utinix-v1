@@ -1074,10 +1074,12 @@ class ChatServices:
     def answer_alias(self, model_id: str | None) -> ChatAlias | None:
         """The alias that writes the answer for the model the user picked.
 
-        ``claude`` when it is switched on, ``None`` (refuse) when it is not: never a silent swap
-        to another model. Anything else, or nothing, is our own ``reason``.
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
         """
-        if model_id == ChatAlias.CLAUDE.value:
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
             return ChatAlias.CLAUDE if self.claude_enabled else None
         return ChatAlias.REASON
 

@@ -82,7 +82,7 @@ def test_the_claude_config_adds_claude_and_keeps_our_model_identical() -> None:
     assert model_list[: len(local)] == local  # reason still goes to our vLLM, unchanged
     (claude,) = [m for m in model_list if m["model_name"] == "claude"]
     params = claude["litellm_params"]
-    assert params["model"] == "anthropic/claude-opus-5-5"
+    assert params["model"] == "anthropic/claude-haiku-5-5"
     # Key and address come from the compose override's environment, never this file.
     assert params["api_key"] == "os.environ/ANTHROPIC_API_KEY"
     assert params["api_base"] == "os.environ/ANTHROPIC_API_BASE"

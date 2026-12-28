@@ -365,7 +365,7 @@ _OUR_MODEL: dict[str, object] = {
 }
 _CLAUDE_MODEL: dict[str, object] = {
     "id": "claude",
-    "name": "Claude (Anthropic)",
+    "name": "Claude Haiku (Anthropic)",
     "desc": "Interim: the question and passages are sent to Anthropic",
     "contextLen": 32_768,
     "enabled": True,

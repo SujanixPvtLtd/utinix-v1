@@ -4,7 +4,7 @@ import { currentModel, modelCaption, offeredModels, ownModel } from "./modelChoi
 
 const claude: Model = {
   id: "claude",
-  name: "Claude (Anthropic)",
+  name: "Claude Haiku (Anthropic)",
   desc: "Interim",
   contextLen: 32_768,
   enabled: true,

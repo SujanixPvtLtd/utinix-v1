@@ -1194,8 +1194,9 @@ components:
           type: string
           maxLength: 64
           description: >
-            The model the SPA shows as selected, from listModels. `claude` writes the answer
-            with Claude (Anthropic) when the server has it switched on, and is refused with
+            The model the SPA shows as selected, from listModels. Any value that starts with
+            `claude` writes the answer with Claude Haiku (Anthropic), whichever Claude model
+            was named, when the server has it switched on, and is refused with
             400 `model_unavailable` when it does not; any other value, or none, answers with
             our own `reason`. The lane and rewrite steps and the safety check always run on our
             own models. Recorded on the answer run as `model_alias`.

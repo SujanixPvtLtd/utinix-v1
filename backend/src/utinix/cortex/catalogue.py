@@ -99,6 +99,9 @@ class Server(_Strict):
         return v
 
 
+_ALLOWED_EXTERNAL: dict[Provider, str] = {Provider.ANTHROPIC: "claude-haiku-"}
+
+
 class External(_Strict):
     """A chat model served by an outside provider through the LiteLLM proxy (ADR 0030).
 
@@ -109,8 +112,17 @@ class External(_Strict):
 
     kind: Literal[ServerKind.CHAT] = ServerKind.CHAT
     provider: Provider
-    model: str = Field(min_length=1)  # the provider's own id, e.g. claude-opus-5-5
+    model: str = Field(min_length=1)  # the provider's own id, e.g. claude-haiku-5-5
     max_model_len: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _only_the_allowed_tier(self) -> External:
+        # Lead's rule (28 Dec 2026): whatever a user picks, the only outside model we call is
+        # Claude Haiku. A larger model is a code change with an ADR, never a config edit.
+        prefix = _ALLOWED_EXTERNAL[self.provider]
+        if not self.model.startswith(prefix):
+            raise ValueError(f"external model {self.model!r} is not allowed: only {prefix}* is")
+        return self
 
 
 class Alias(_Strict):

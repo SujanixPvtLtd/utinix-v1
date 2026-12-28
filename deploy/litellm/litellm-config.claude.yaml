@@ -10,7 +10,7 @@ model_list:
     max_parallel_requests: 32
 - model_name: claude
   litellm_params:
-    model: anthropic/claude-opus-5-5
+    model: anthropic/claude-haiku-5-5
     api_key: os.environ/ANTHROPIC_API_KEY
     api_base: os.environ/ANTHROPIC_API_BASE
     max_parallel_requests: 8
