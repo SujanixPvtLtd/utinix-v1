@@ -119,14 +119,33 @@ def test_a_span_repr_shows_no_digits() -> None:
     assert "0124" not in repr(span)
 
 
+def _consumer_export(rows: int) -> str:
+    return "\n".join(f"Consumer {i}, mobile 98{i:08d}, account No 1{i:011d}" for i in range(rows))
+
+
+def _mask_seconds(text: str) -> float:
+    started = time.perf_counter()
+    identifier_spans(text)
+    mask_with_report(text)
+    return time.perf_counter() - started
+
+
 def test_masking_is_linear_on_a_2_mib_consumer_export() -> None:
-    rows = [f"Consumer {i}, mobile 98{i:08d}, account No 1{i:011d}" for i in range(40_000)]
-    text = "\n".join(rows)
+    """Four times the text takes about four times as long; a quadratic scan takes sixteen.
+
+    The test compares two sizes in the same run instead of a fixed time limit, so a slow or
+    busy CI runner moves both timings together (#597). The smaller size takes the best of two
+    runs, so one stall cannot shrink the ratio's denominator."""
+    quarter = _consumer_export(10_000)
+    small = min(_mask_seconds(quarter), _mask_seconds(quarter))
+
+    text = _consumer_export(40_000)
     assert len(text) > 2_000_000
     started = time.perf_counter()
     spans = identifier_spans(text)
     report = mask_with_report(text)
-    elapsed = time.perf_counter() - started
+    large = time.perf_counter() - started
     assert len(spans) == report.total == 80_000
     assert "9800012345" not in report.text.value
-    assert elapsed < 8.0, f"masking took {elapsed:.1f}s; a quadratic scan takes minutes"
+    assert large < 8 * small, f"4x the text took {large / small:.1f}x as long; linear is ~4x"
+    assert large < 60.0, f"masking 2 MiB took {large:.1f}s"
