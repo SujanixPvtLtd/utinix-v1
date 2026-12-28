@@ -10,6 +10,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from utinix.shield.internal import languages
+from utinix.shield.internal import messages as texts
 from utinix.shield.internal.output_rails import PreparedOutput
 from utinix.shield.internal.prepare import PreparedInput
 from utinix.shield.ports import ConversationState, Outcome, RailMode, RailResult, Verdict
@@ -21,30 +23,17 @@ _HUMAN = re.compile(
     r"|इंसान से बात|अधिकारी से बात|মানুষের সাথে কথা|অফিসারের সাথে কথা",
     re.IGNORECASE,
 )
-HANDOVER: Mapping[str, str] = {
-    "en": "I am connecting you to a member of our staff.",
-    "hi": "Main aapko hamare karmachari se jod raha hoon.",
-    "bn": "আমি আপনাকে আমাদের একজন কর্মীর সাথে যুক্ত করছি।",
-}
+HANDOVER: Mapping[str, str] = texts.STAFF
 _BILL_DISPUTE = re.compile(
     r"(wrong|excess|high|inflated|incorrect|disputed?) bill|bill (is )?(wrong|too high)"
     r"|bill (galat|zyada)|गलत बिल|बिल (गलत|ज़्यादा|ज्यादा)|ভুল বিল|বিল (ভুল|বেশি)",
     re.IGNORECASE,
 )
-DISCLAIMERS: Mapping[str, Mapping[str, str]] = {
-    "bill_dispute": {
-        "en": "This is general information, not a decision on your bill. To dispute a bill, "
-        "file a complaint at your section office or on the consumer portal.",
-        "hi": "Yeh samanya jankari hai, aapke bill par nirnay nahin. Bill par aapatti ke liye "
-        "section office ya consumer portal par shikayat darj karein.",
-        "bn": "এটি সাধারণ তথ্য, আপনার বিলের সিদ্ধান্ত নয়। বিল নিয়ে আপত্তি জানাতে সেকশন অফিসে "
-        "বা কনজিউমার পোর্টালে অভিযোগ করুন।",
-    }
-}
+DISCLAIMERS: Mapping[str, Mapping[str, str]] = {"bill_dispute": texts.BILL_DISPUTE}
 
 
 def _pick(messages: Mapping[str, str], language: str | None) -> str:
-    return messages.get((language or "en").split("-")[0], messages["en"])
+    return languages.pick(messages, language)
 
 
 @dataclass(frozen=True, slots=True)
