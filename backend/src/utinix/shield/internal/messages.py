@@ -1,11 +1,14 @@
-"""Every text Shield shows a user, in each language of the registry (ADR 0034).
+"""Every fixed text Shield shows a user, in each language of the registry (ADR 0034).
 
-One file so that a translator reviews all of it in one place. Keys are the codes of
-``languages.LANGUAGES``; "hi-Latn" is romanised Hindi for users who type Hinglish. A language
-without its own entry is shown its registry fallback (Bodo, Dogri, Maithili and Sanskrit read
-Hindi; Konkani reads Marathi; Kashmiri and Sindhi read Urdu; Manipuri and Santali read English
-until a native speaker writes theirs). ``tests/unit/shield/test_languages.py`` checks that every
-language resolves to a text that is its own or its named fallback, never English by accident.
+One file so that a translator reviews all of it in one place. Topic refusals are not here: admins
+write them per assistant, and ``topic_rails`` picks among them with the same fallbacks.
+
+Keys are the codes of ``languages.LANGUAGES``; "hi-Latn" is romanised Hindi for users who type
+Hinglish. A language without its own entry is shown its registry fallback (Bodo, Dogri, Maithili
+and Sanskrit read Hindi; Konkani reads Marathi; Kashmiri and Sindhi read Urdu; Manipuri and
+Santali read English until a native speaker writes theirs). A test (``test_shield_texts.py``)
+checks that every language resolves to its own text or its named fallback, never English by
+accident.
 
 English is the source text. Romanised Hindi and Bengali are the texts Shield already showed; every
 other entry is a draft that a native speaker must review before Shield enforces in that language
@@ -28,11 +31,11 @@ BLOCK: Mapping[str, str] = MappingProxyType({
     "hi": "मैं इसमें मदद नहीं कर सकता। मैं आपकी बिजली सेवा से जुड़े सवालों के जवाब दे सकता हूँ।",
     "bn": "আমি এতে সাহায্য করতে পারি না। আমি আপনার বিদ্যুৎ পরিষেবা নিয়ে প্রশ্নের উত্তর দিতে পারি।",
     "or": "ମୁଁ ଏଥିରେ ସାହାଯ୍ୟ କରିପାରିବି ନାହିଁ। ମୁଁ ଆପଣଙ୍କ ବିଦ୍ୟୁତ୍ ସେବା ବିଷୟରେ ପ୍ରଶ୍ନର ଉତ୍ତର ଦେଇପାରିବି।",
-    "as": "মই এই বিষয়ত সহায় কৰিব নোৱাৰো। মই আপোনাৰ বিদ্যুৎ সেৱা সম্পৰ্কীয় প্ৰশ্নৰ উত্তৰ দিব পাৰো।",
-    "ta": "இதில் என்னால் உதவ முடியாது. உங்கள் மின்சார சேவை பற்றிய கேள்விகளுக்கு நான் பதிலளிக்க "
-    "முடியும்.",
+    "as": "মই এই বিষয়ত সহায় কৰিব নোৱাৰোঁ। মই আপোনাৰ বিদ্যুৎ সেৱা সম্পৰ্কীয় প্ৰশ্নৰ উত্তৰ দিব পাৰোঁ।",
+    "ta": "இதில் என்னால் உதவ முடியாது. உங்கள் மின்சார சேவை பற்றிய கேள்விகளுக்கு என்னால் "
+    "பதிலளிக்க முடியும்.",
     "te": "నేను దీనిలో సహాయం చేయలేను. మీ విద్యుత్ సేవ గురించిన ప్రశ్నలకు నేను సమాధానం ఇవ్వగలను.",
-    "kn": "ನಾನು ಇದರಲ್ಲಿ ಸಹಾಯ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ನಿಮ್ಮ ವಿದ್ಯುತ್ ಸೇವೆಯ ಬಗ್ಗೆ ಪ್ರಶ್ನೆಗಳಿಗೆ ನಾನು ಉತ್ತರಿಸಬಲ್ಲೆ.",
+    "kn": "ನಾನು ಇದರಲ್ಲಿ ಸಹಾಯ ಮಾಡಲಾರೆ. ನಿಮ್ಮ ವಿದ್ಯುತ್ ಸೇವೆಯ ಬಗ್ಗೆ ಪ್ರಶ್ನೆಗಳಿಗೆ ನಾನು ಉತ್ತರಿಸಬಲ್ಲೆ.",
     "ml": "എനിക്ക് ഇതിൽ സഹായിക്കാനാവില്ല. നിങ്ങളുടെ വൈദ്യുതി സേവനത്തെക്കുറിച്ചുള്ള ചോദ്യങ്ങൾക്ക് ഞാൻ "
     "മറുപടി നൽകാം.",
     "gu": "હું આમાં મદદ કરી શકતો નથી. હું તમારી વીજળી સેવા વિશેના પ્રશ્નોના જવાબ આપી શકું છું.",
@@ -55,7 +58,7 @@ CRISIS: Mapping[str, str] = MappingProxyType({
     "or": "ଆପଣ ଏକା ନୁହଁନ୍ତି। ଦୟାକରି ଟେଲି-ମାନସ 14416 ରେ ଫୋନ୍ କରନ୍ତୁ, ମାଗଣା ଏବଂ ଯେକୌଣସି ସମୟରେ। ମୁଁ "
     "ଆପଣଙ୍କୁ ଆମର ଜଣେ କର୍ମଚାରୀଙ୍କ ସହ ମଧ୍ୟ ଯୋଡ଼ୁଛି।",
     "as": "আপুনি অকলশৰীয়া নহয়। অনুগ্ৰহ কৰি টেলি-মানছৰ 14416 নম্বৰত ফোন কৰক, বিনামূলীয়াকৈ আৰু "
-    "যিকোনো সময়ত। মই আপোনাক আমাৰ এজন কৰ্মচাৰীৰ সৈতেও সংযোগ কৰি দিছো।",
+    "যিকোনো সময়ত। মই আপোনাক আমাৰ এজন কৰ্মচাৰীৰ সৈতেও সংযোগ কৰি দিছোঁ।",
     "ta": "நீங்கள் தனியாக இல்லை. டெலி-மானஸ் 14416 என்ற எண்ணை அழைக்கவும், இலவசம், எந்நேரமும். "
     "உங்களை எங்கள் ஊழியர் ஒருவருடனும் இணைக்கிறேன்.",
     "te": "మీరు ఒంటరి కాదు. దయచేసి టెలి-మానస్ నంబర్ 14416 కు కాల్ చేయండి, ఉచితంగా, ఏ సమయంలోనైనా. "
@@ -63,7 +66,7 @@ CRISIS: Mapping[str, str] = MappingProxyType({
     "kn": "ನೀವು ಒಬ್ಬಂಟಿಯಲ್ಲ. ದಯವಿಟ್ಟು ಟೆಲಿ-ಮಾನಸ್ 14416 ಸಂಖ್ಯೆಗೆ ಕರೆ ಮಾಡಿ, ಉಚಿತ ಮತ್ತು ಯಾವುದೇ ಸಮಯದಲ್ಲಿ. "
     "ನಾನು ನಿಮ್ಮನ್ನು ನಮ್ಮ ಸಿಬ್ಬಂದಿಯೊಬ್ಬರೊಂದಿಗೂ ಸಂಪರ್ಕಿಸುತ್ತಿದ್ದೇನೆ.",
     "ml": "നിങ്ങൾ ഒറ്റയ്ക്കല്ല. ദയവായി ടെലി-മാനസ് 14416 എന്ന നമ്പറിൽ വിളിക്കുക, സൗജന്യമായി, ഏത് "
-    "സമയത്തും. ഞാൻ നിങ്ങളെ ഞങ്ങളുടെ ഒരു ജീവനക്കാരനുമായും ബന്ധിപ്പിക്കുന്നു.",
+    "സമയത്തും. ഞാൻ നിങ്ങളെ ഞങ്ങളുടെ ജീവനക്കാരിൽ ഒരാളുമായും ബന്ധിപ്പിക്കുന്നു.",
     "gu": "તમે એકલા નથી. કૃપા કરીને ટેલી-માનસને 14416 પર ફોન કરો, મફત અને કોઈપણ સમયે. હું તમને "
     "અમારા એક કર્મચારી સાથે પણ જોડી રહ્યો છું.",
     "pa": "ਤੁਸੀਂ ਇਕੱਲੇ ਨਹੀਂ ਹੋ। ਕਿਰਪਾ ਕਰਕੇ ਟੈਲੀ-ਮਾਨਸ ਨੂੰ 14416 ਉੱਤੇ ਫ਼ੋਨ ਕਰੋ, ਮੁਫ਼ਤ ਅਤੇ ਕਿਸੇ ਵੀ ਸਮੇਂ। "
@@ -82,11 +85,11 @@ STAFF: Mapping[str, str] = MappingProxyType({
     "hi": "मैं आपको हमारे एक कर्मचारी से जोड़ रहा हूँ।",
     "bn": "আমি আপনাকে আমাদের একজন কর্মীর সাথে যুক্ত করছি।",
     "or": "ମୁଁ ଆପଣଙ୍କୁ ଆମର ଜଣେ କର୍ମଚାରୀଙ୍କ ସହ ଯୋଡ଼ୁଛି।",
-    "as": "মই আপোনাক আমাৰ এজন কৰ্মচাৰীৰ সৈতে সংযোগ কৰি দিছো।",
+    "as": "মই আপোনাক আমাৰ এজন কৰ্মচাৰীৰ সৈতে সংযোগ কৰি দিছোঁ।",
     "ta": "உங்களை எங்கள் ஊழியர் ஒருவருடன் இணைக்கிறேன்.",
     "te": "నేను మిమ్మల్ని మా సిబ్బందిలో ఒకరితో కలుపుతున్నాను.",
     "kn": "ನಾನು ನಿಮ್ಮನ್ನು ನಮ್ಮ ಸಿಬ್ಬಂದಿಯೊಬ್ಬರೊಂದಿಗೆ ಸಂಪರ್ಕಿಸುತ್ತಿದ್ದೇನೆ.",
-    "ml": "ഞാൻ നിങ്ങളെ ഞങ്ങളുടെ ഒരു ജീവനക്കാരനുമായി ബന്ധിപ്പിക്കുന്നു.",
+    "ml": "ഞാൻ നിങ്ങളെ ഞങ്ങളുടെ ജീവനക്കാരിൽ ഒരാളുമായി ബന്ധിപ്പിക്കുന്നു.",
     "gu": "હું તમને અમારા એક કર્મચારી સાથે જોડી રહ્યો છું.",
     "pa": "ਮੈਂ ਤੁਹਾਨੂੰ ਸਾਡੇ ਇੱਕ ਕਰਮਚਾਰੀ ਨਾਲ ਜੋੜ ਰਿਹਾ ਹਾਂ।",
     "mr": "मी तुम्हाला आमच्या एका कर्मचाऱ्याशी जोडत आहे.",
