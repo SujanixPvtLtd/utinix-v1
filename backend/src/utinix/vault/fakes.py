@@ -125,6 +125,8 @@ class FakeChunk:
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
     bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
+    document_id: UUID | None = None  # with `title`, what search_chunks returns since 0026
+    title: str | None = None
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -189,6 +191,8 @@ class FakeRetrieval:
                 page_start=by_id[chunk_id].page_start,
                 page_end=by_id[chunk_id].page_end,
                 breadcrumb=by_id[chunk_id].breadcrumb,
+                document_id=by_id[chunk_id].document_id,
+                title=by_id[chunk_id].title,
             )
             for chunk_id, score in top
         ]
@@ -291,6 +295,7 @@ class FakeChunkRepository:
                 chunk_id=uuid.uuid4(),
                 org_id=org_id,
                 document_version_id=version,
+                document_id=document_id,
                 content=c.content,
                 embedding=tuple(c.embedding),
                 audience=c.audience,
