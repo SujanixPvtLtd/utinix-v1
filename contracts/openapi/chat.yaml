@@ -1155,7 +1155,7 @@ paths:
         "404": { description: "No such file or chat for this caller (file_not_found, chat_not_found)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         "409": { description: "This server keeps files but does not read them (file_reading_off)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         "413": { description: "Over 20 MB, or the chat's 50 MB (file_too_large, chat_files_full)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        "415": { description: "Only PDF, Word, text and JSON are read (unsupported_type)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "415": { description: "Only PDF, Word and text are read (unsupported_type)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         "422": { description: "The virus scan refused the file (file_blocked)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         "503": { description: "Chat files are not set up (chat_files_unavailable)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     get:
@@ -2126,7 +2126,7 @@ components:
         id: { type: string, format: uuid }
         fileId: { type: string, format: uuid }
         name: { type: string, description: masked at upload (I-6) }
-        kind: { type: string, enum: [pdf, docx, txt, json] }
+        kind: { type: string, enum: [pdf, docx, txt] }
         size: { type: integer }
         status: { type: string, enum: [pending, ingesting, ready, failed, quarantined] }
         chunks: { type: [integer, "null"], description: set when ready }

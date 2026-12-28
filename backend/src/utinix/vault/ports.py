@@ -1229,10 +1229,13 @@ class ChatFileStore(Protocol):
         ...
 
 
+MAX_CHAT_FILE_CHUNKS = 2000  # per chat file; a longer file is refused as too_large
+
+
 def check_chat_file_chunks(chunks: Sequence[ChatFileChunk]) -> None:
     """Shared by the Postgres store and its fake, so both refuse the same input."""
-    if len(chunks) > 2000:
-        raise ValueError("a chat file has at most 2000 chunks")
+    if len(chunks) > MAX_CHAT_FILE_CHUNKS:
+        raise ValueError(f"a chat file has at most {MAX_CHAT_FILE_CHUNKS} chunks")
     for chunk in chunks:
         if chunk.ordinal < 0 or not chunk.content or len(chunk.content) > 20000:
             raise ValueError("chunk ordinal or content out of range")
