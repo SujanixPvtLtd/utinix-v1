@@ -20,11 +20,13 @@ Owner: Weave (Madhan); the ingestion-deps section is owned by Lens (Narashimha).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
 import os
 import re
+import time as clock_time
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -56,11 +58,15 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.pulse import METRICS
 from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
+    AttachmentRepository,
     AuditEvent,
     AuditRepository,
+    ChatFileHit,
+    ChatFileStore,
     ChatRepository,
     MessageEventBuffer,
     MessageRepository,
@@ -68,6 +74,7 @@ from utinix.vault.ports import (
     Requester,
     RetrievalPort,
     RetrievalScope,
+    RetrievedChunk,
     ShareRepository,
 )
 from utinix.weave import (
@@ -95,6 +102,11 @@ _log = logging.getLogger("utinix.api")
 
 RETRIEVE_K = 20  # fused candidates from Vault
 EVIDENCE_N = 6  # passages the model sees after rerank
+CHAT_FILE_K = 10  # candidates from the chat's own files (the Lens file flow)
+# The title an answer's source carries when it comes from the user's own chat file, so the
+# model and the reader can tell it from the utility's documents (#466).
+UPLOAD_TITLE: Final = "Your uploaded file: "
+FileFlow = Literal["lens", "normal"]
 QUOTE_MAX = 600
 ANSWER_MAX = 2000
 _REWRITE_MAX = 500  # characters in a rewritten follow-up; a question, not an answer
@@ -334,7 +346,14 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
 
 @dataclass
 class VaultRetriever:
-    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank."""
+    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank.
+
+    With ``chat_files``, ``chat_id`` and ``requester`` set (the Lens file flow), the chat's own
+    ready files are searched too, as their owner (row-level security, I-5), and both sets are
+    reranked together. A passage from a chat file is titled ``UPLOAD_TITLE`` + its file name,
+    so it never passes for one of the utility's documents. Each stage is timed in Pulse
+    (``utinix_search_seconds``).
+    """
 
     retrieval: RetrievalPort
     embedder: EmbedderPort
@@ -342,6 +361,36 @@ class VaultRetriever:
     sources: SourceLookup
     org_id: UUID
     clock: Clock = field(default_factory=UtcClock)
+    chat_files: ChatFileStore | None = None
+    chat_id: UUID | None = None
+    requester: Requester | None = None
+
+    async def _knowledge(
+        self, groups: frozenset[str], query: str, vector: Sequence[float], moment: datetime,
+        limit: int,
+    ) -> Sequence[RetrievedChunk]:  # fmt: skip
+        if not groups:
+            return []
+        started = clock_time.perf_counter()
+        hits = await self.retrieval.retrieve(
+            RetrievalScope(org_id=self.org_id, groups=groups),
+            query,
+            vector,
+            moment,
+            k=min(limit, RETRIEVE_K),
+        )
+        METRICS.search_stage("knowledge", clock_time.perf_counter() - started)
+        return hits
+
+    async def _chat_files(self, query: str, vector: Sequence[float]) -> list[ChatFileHit]:
+        if self.chat_files is None or self.chat_id is None or self.requester is None:
+            return []
+        started = clock_time.perf_counter()
+        hits = await self.chat_files.search(
+            self.requester, self.chat_id, query, vector, k=CHAT_FILE_K
+        )
+        METRICS.search_stage("chat_files", clock_time.perf_counter() - started)
+        return hits
 
     async def retrieve(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -355,7 +404,7 @@ class VaultRetriever:
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
         del lane, user_hash, collections  # Vault filters by org and groups; collections: P1
-        if not groups:
+        if not groups and self.chat_files is None:
             return []
         try:
             moment = as_of_time(as_of, self.clock)
@@ -366,18 +415,21 @@ class VaultRetriever:
                 code="as_of_invalid",
                 refusal_type=RefusalType.NOT_FOUND,
             ) from exc
+        started = clock_time.perf_counter()
         try:
             [vector] = await self.embedder.embed([query], kind="query")
-            hits = await self.retrieval.retrieve(
-                RetrievalScope(org_id=self.org_id, groups=groups),
-                query,
-                vector,
-                moment,
-                k=min(limit, RETRIEVE_K),
+            METRICS.search_stage("embed", clock_time.perf_counter() - started)
+            hits, files = await asyncio.gather(
+                self._knowledge(groups, query, vector, moment, limit),
+                self._chat_files(query, vector),
             )
-            if not hits:
+            if not hits and not files:
+                METRICS.search_stage("total", clock_time.perf_counter() - started)
                 return []
-            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+            reranking = clock_time.perf_counter()
+            texts = [h.content for h in hits] + [f.content for f in files]
+            ranked = await self.reranker.rerank(query, texts, top_n=EVIDENCE_N)
+            METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
         except CortexError as exc:
             # The embedder and reranker speak Cortex, so their failures are typed as
             # ``CortexError``. Weave does not import Cortex; rethrow the typed failure as
@@ -392,6 +444,9 @@ class VaultRetriever:
         sources = await self.sources.describe({h.document_version_id for h in hits})
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
+            if rank.index >= len(hits):
+                evidence.append(_file_evidence(files[rank.index - len(hits)], rank.score))
+                continue
             hit = hits[rank.index]
             source = sources.get(hit.document_version_id)
             if source is None:
@@ -408,13 +463,31 @@ class VaultRetriever:
                     score=rank.score,
                 )
             )
+        METRICS.search_stage("total", clock_time.perf_counter() - started)
         return evidence
+
+
+def _file_evidence(hit: ChatFileHit, score: float) -> EvidenceChunk:
+    """A passage of the user's own chat file: titled so it never reads as policy (#466)."""
+    return EvidenceChunk(
+        chunk_id=str(hit.chunk_id),
+        text=hit.content,
+        document_version_id=str(hit.attachment_id),
+        clause_id=str(hit.chunk_id),
+        title=UPLOAD_TITLE + hit.filename.value,
+        doc_id=str(hit.attachment_id),
+        page=hit.page,
+        score=score,
+    )
 
 
 _ANSWER_PROMPT = (
     "You answer questions from staff of an Indian electricity distribution utility.\n"
     "The numbered sources below are the utility's own documents and are authoritative. "
     "Use ONLY them; never use outside knowledge.\n"
+    f"A source titled '{UPLOAD_TITLE}...' is a file the user attached to this chat, not one of "
+    "the utility's documents: quote it only to answer about that file, and say in the answer "
+    "that it comes from their file.\n"
     "The question may be in Hindi or another Indian language while the sources are in English: "
     "match them by meaning.\n"
     "A source addresses the question when it states the fact asked for, even inside a table, "
@@ -1067,6 +1140,12 @@ class ChatServices:
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
+    # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
+    object_store: Literal["seaweedfs", "local"] = "local"
+    file_flow: FileFlow = "normal"
+    attachments: AttachmentRepository | None = None  # chat files; the routes 503 without
+    chat_files: ChatFileStore | None = None  # what Lens read from them (``lens`` only)
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1092,8 +1171,13 @@ class ChatServices:
 
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self, principal: Principal, *, request_id: UUID, chat_id: UUID | None = None
+    ) -> WeavePorts:
+        """The answer's ports. With the Lens file flow and a chat, the retriever also searches
+        that chat's own files, as the caller."""
         caller = self.caller_for(principal)
+        reads_files = self.file_flow == "lens" and chat_id is not None
         audit_sink: AuditSink
         if self.audit is not None:
             audit_sink = VaultAuditSink(
@@ -1117,6 +1201,9 @@ class ChatServices:
                 self.sources,
                 org_id=principal.org_id,
                 clock=self.clock,
+                chat_files=self.chat_files if reads_files else None,
+                chat_id=chat_id if reads_files else None,
+                requester=self.requester_for(principal) if reads_files else None,
             ),
             generator=GatewayGenerator(
                 self.gateway, caller, usage=usage, answer_format=self.answer_format

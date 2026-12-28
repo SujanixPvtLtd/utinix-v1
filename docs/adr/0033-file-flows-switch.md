@@ -1,0 +1,60 @@
+# 0033. Two file flows behind one switch: `normal` (kept) and `lens` (read into the chat)
+
+- Status: Proposed
+- Date: 2026-12-28
+- Owner: Vault (Indra)
+- Reviewers: Weave (Madhan), Lens (Narasimha), Shield (Kartick), Bedrock (Lourdu Raju)
+
+## Context
+
+Chat attachments (CH-03/04/08) are P1 in plan 03 but were built in P0 without a flag (#455).
+On `main`, an upload is stored and virus-scanned (ADR 0014), and the Lens Chat lane can read a
+file (`lens.api.read_attachment`), but nothing connects the two: no worker reads chat files,
+and chunks have nowhere durable to go. The 23 Dec review found the earlier attempt kept chunks
+in memory (#464), ran worker SQL as the API login (#463), stored unmasked headings (#465) and let
+a user's file pass for policy (#466). MD's review (28 Dec) asked that both ways be ready, with
+the response and search speed measured, and that the `.env` say which way a server runs.
+
+## Decision
+
+One setting picks the flow and one picks the store, both in `.env`, both checked at start-up
+and shown in Pulse (`utinix_file_flow_info`):
+
+- `UTINIX_OBJECT_STORE=seaweedfs|local` (unset: the old rule, SeaweedFS when
+  `UTINIX_S3_ENDPOINT` is set).
+- `UTINIX_FILE_FLOW=normal|lens`, default `normal`, which is option B of #455 (flag off).
+  `normal`: files are stored and scanned only. `lens`: the Lens worker also reads each attached
+  file, ahead of each knowledge job, into `conversation.attachment_chunk` (migration 0024), and
+  the answer's retriever searches the chat's own files beside the collections.
+
+Isolation is in SQL (I-5): the API searches through a SECURITY INVOKER function under the
+caller's row-level security; the worker writes only through SECURITY DEFINER functions that
+check its claim, and never sees a filename or user. Lens masks text and headings (I-6). A
+passage from a chat file is titled "Your uploaded file: <name>", and the answer prompt says it
+is not one of the utility's documents (#466). Every stage is timed: answer first text and
+total, search by stage, store put/get by store, chat file read and attach-to-usable
+(Grafana "Utinix / Speed", alerts `SearchSlow` and `ChatFilesNotRead`).
+
+## Alternatives considered
+
+| Option | Why not |
+|---|---|
+| Chunks in memory (#302) | Lost on restart, not shared between processes, no SQL owner check (#464) |
+| Read inline in the upload request | Worker-only SQL as the API login (#463); a 60 s read holds the request |
+| A separate chat-file worker service | A second set of parser sandboxes and OCR on one Spark; the Lens worker already has them |
+| Mix chat files into `knowledge.chunk` | That table is per-audience policy content; a user's file would need a fake audience |
+| Always on (re-phase to P0, #455 option A) | Needs the lead's ruling; the switch lets either ruling ship |
+
+## Switch trigger
+
+Turn `lens` on for a deployment once #455 is ruled for it (the leak probe
+`tests/leak/test_chat_file_leaks.py` covers chat files).
+Revisit the shared worker when chat files wait more than 60 s at p95
+(`utinix_chat_file_ready_seconds`) or knowledge jobs are delayed by them.
+
+## Consequences
+
+- Easier: one place says how a server handles files; speed is visible per stage and per store.
+- Harder: three processes must agree on two values (each logs them; the dashboard shows them).
+- To verify: the golden set is re-run because the answer
+  prompt gained one sentence about uploaded files.

@@ -19,6 +19,7 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    CHAT_FILE_SEARCH_MAX,
     CONNECTOR_SLUG,
     DECIDERS,
     HELD_READERS,
@@ -36,7 +37,10 @@ from utinix.vault.ports import (
     BlockReason,
     BufferedEvent,
     Caller,
+    ChatFileChunk,
+    ChatFileHit,
     ChatSummary,
+    ClaimedChatFile,
     ClaimLostError,
     CleanBucket,
     CollectionRef,
@@ -75,8 +79,10 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    UploadedFile,
     WorkflowStep,
     WorkflowStepType,
+    check_chat_file_chunks,
     check_event,
     check_held_findings,
     check_new_attachment,
@@ -793,6 +799,129 @@ class FakeAttachmentRepository:
         if to_status in {"ready", "failed", "quarantined"}:
             a.locked_by = None
         return True
+
+
+@dataclass
+class FakeChatFileStore:
+    """`ChatFileStore` in memory, over a `FakeAttachmentRepository`, with migration 0024's
+    rules: owner-only search of ready, live files (I-5); a claim only for files whose scan has
+    a verdict (`verdicts`, default clean); store, release and reap check the claim.
+
+    Search ranks by keyword overlap and then by vector closeness, a stand-in for the SQL's
+    reciprocal-rank fusion: tests pin who may see what, not the exact order."""
+
+    attachments: FakeAttachmentRepository
+    uploads: dict[UUID, tuple[Requester, UploadedFile]] = field(
+        default_factory=dict[UUID, "tuple[Requester, UploadedFile]"]
+    )
+    verdicts: dict[UUID, Literal["pending", "clean", "blocked"]] = field(
+        default_factory=dict[UUID, "Literal['pending', 'clean', 'blocked']"]
+    )
+    chunks: dict[UUID, list[ChatFileChunk]] = field(
+        default_factory=dict[UUID, "list[ChatFileChunk]"]
+    )
+    locked_at: dict[UUID, datetime] = field(default_factory=dict[UUID, datetime])
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+    def add_upload(self, who: Requester, upload: UploadedFile) -> None:
+        self.uploads[upload.object_id] = (who, upload)
+
+    async def uploaded_file(self, who: Requester, object_id: UUID) -> UploadedFile | None:
+        found = self.uploads.get(object_id)
+        return found[1] if found is not None and found[0] == who else None
+
+    async def search(
+        self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
+    ) -> list[ChatFileHit]:
+        if not 1 <= k <= CHAT_FILE_SEARCH_MAX:
+            return []
+        words = set(query.lower().split())
+        hits: list[tuple[float, ChatFileHit]] = []
+        for a in self.attachments.attachments.values():
+            if a.owner != who or a.deleted or a.row.chat_id != chat_id or a.row.status != "ready":
+                continue
+            for chunk in self.chunks.get(a.row.id, []):
+                overlap = len(words & set(chunk.content.lower().split()))
+                close = sum(x * y for x, y in zip(dense, chunk.embedding, strict=False))
+                score = overlap + close / (1 + abs(close))
+                if overlap == 0 and not dense:
+                    continue
+                hits.append(
+                    (
+                        score,
+                        ChatFileHit(
+                            chunk_id=uuid.uuid5(a.row.id, str(chunk.ordinal)),
+                            attachment_id=a.row.id,
+                            filename=a.row.filename,
+                            content=chunk.content,
+                            page=chunk.page,
+                            breadcrumb=chunk.breadcrumb,
+                            score=score,
+                        ),
+                    )
+                )
+        hits.sort(key=lambda h: (-h[0], h[1].chunk_id))
+        return [h for _, h in hits[:k]]
+
+    async def claim_next(self, worker: str) -> ClaimedChatFile | None:
+        waiting = sorted(
+            (
+                a
+                for a in self.attachments.attachments.values()
+                if a.row.status == "pending"
+                and not a.deleted
+                and self.verdicts.get(a.row.object_id, "clean") != "pending"
+            ),
+            key=lambda a: (a.row.created_at, a.row.id),
+        )
+        for a in waiting:
+            if await self.attachments.mark_ingesting(worker, a.row.id):
+                self.locked_at[a.row.id] = self.clock()
+                return ClaimedChatFile(
+                    attachment_id=a.row.id,
+                    object_id=a.row.object_id,
+                    kind=a.row.kind,
+                    mime=a.row.mime,
+                    created_at=a.row.created_at,
+                )
+        return None
+
+    def _held(self, worker: str, attachment_id: UUID) -> _FakeAttachment | None:
+        a = self.attachments.attachments.get(attachment_id)
+        if a is None or a.deleted or a.row.status != "ingesting" or a.locked_by != worker:
+            return None
+        return a
+
+    async def store_chunks(
+        self, worker: str, attachment_id: UUID, chunks: Sequence[ChatFileChunk]
+    ) -> bool:
+        check_chat_file_chunks(chunks)
+        if self._held(worker, attachment_id) is None:
+            return False
+        self.chunks[attachment_id] = list(chunks)
+        return True
+
+    async def release(self, worker: str, attachment_id: UUID) -> bool:
+        a = self._held(worker, attachment_id)
+        if a is None:
+            return False
+        a.locked_by = None
+        a.row = replace(a.row, status="pending", updated_at=datetime.now(UTC))
+        self.chunks.pop(attachment_id, None)
+        return True
+
+    async def reap(self, older_than: timedelta) -> int:
+        if older_than < timedelta(minutes=1):
+            return 0
+        cutoff, reaped = self.clock() - older_than, 0
+        for a in self.attachments.attachments.values():
+            since = self.locked_at.get(a.row.id)
+            if a.row.status == "ingesting" and since is not None and since < cutoff:
+                a.locked_by = None
+                a.row = replace(a.row, status="pending")
+                self.chunks.pop(a.row.id, None)
+                reaped += 1
+        return reaped
 
 
 @dataclass
