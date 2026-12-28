@@ -6,6 +6,7 @@ version, and ``check_new_artifact`` refusing the same bad input the Postgres CHE
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from uuid import UUID
 
 import pytest
@@ -218,3 +219,11 @@ async def test_code_artifact_round_trips_without_citations() -> None:
     assert v.citations == ()
     assert v.body is not None
     assert v.body.value == "print('hello')\n"
+
+
+def test_check_new_artifact_refuses_nul_which_postgres_text_cannot_hold() -> None:
+    chat = uuid.uuid4()
+    with pytest.raises(ValueError, match="NUL"):
+        check_new_artifact(_code(chat, body="a\x00b"))
+    with pytest.raises(ValueError, match="NUL"):
+        check_new_artifact(replace(_code(chat), title=MaskedText("x\x00.py")))

@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -228,13 +228,10 @@ def create_attachment_repository(engine: AsyncEngine) -> AttachmentRepository:
     return PostgresAttachmentRepository(engine)
 
 
-def create_artifact_repository(
-    engine: AsyncEngine, object_store_for: Callable[[uuid.UUID], ObjectStore]
-) -> ArtifactRepository:
-    """Document and Code artifacts (ADR 0029). `utinix_api` engine; the factory returns the
-    per-org ObjectStore for the ``ut-artifacts`` bucket. The adapter satisfies the port
-    structurally and matches ``FakeArtifactRepository`` behaviour-for-behaviour."""
-    return PostgresArtifactRepository(engine, object_store_for)
+def create_artifact_repository(engine: AsyncEngine) -> ArtifactRepository:
+    """Document and Code artifacts (ADR 0029). `utinix_api` engine; bodies are stored in
+    Postgres with their version row. Matches ``FakeArtifactRepository`` behaviour-for-behaviour."""
+    return PostgresArtifactRepository(engine)
 
 
 def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:
