@@ -30,7 +30,8 @@ The product's languages are the 22 languages of the Eighth Schedule plus English
 own script and romanised: as, bn, brx, doi, gu, hi, kn, ks, kok, mai, ml, mni, mr, ne, or, pa,
 sa, sat, sd, ta, te, ur and en (ISO 639-1 where one exists, else ISO 639-3). Every layer
 recognises all 23 codes and does something defined for each: its own behaviour, or a named
-fallback language its readers know, never English by accident.
+fallback language its readers know, never English by accident. A romanised message is answered in
+its language's own script unless a romanised text exists (only Hindi has one today).
 
 The fallbacks, until a native speaker writes the language's own texts:
 
@@ -47,9 +48,11 @@ layer keeps its own table and a unit test that checks it has all 23 codes.
 
 What each layer owes:
 
-- **Shield** (this ADR's PRs): the registry; a script guess that tells the Devanagari, Bengali and
-  Arabic-script languages apart by common words and letters; every user-facing text in each
-  language or its fallback; injection and personal-data cues for all 22.
+- **Shield** (#617, #618, #619): the registry; a script guess that tells the Devanagari, Bengali
+  and Arabic-script languages apart by common words and letters; every fixed user-facing text in
+  each language or its fallback; "my name is" cues in 21 of the 22 languages and injection cues in
+  13. Still to come, each from a native speaker: injection cues for Bodo, Dogri, Konkani,
+  Maithili, Sanskrit, Kashmiri, Sindhi, Santali and Manipuri, and a name cue for Bodo.
 - **Weave**: detect all 23 (its `Lang` has 10); answer in the user's language and script; name
   the language to the model.
 - **Lens**: OCR hints for every script, including Ol Chiki and Meetei Mayek; a plan for the
@@ -66,6 +69,10 @@ What each layer owes:
 Shield's translations other than English, romanised Hindi and Bengali are drafts. A native
 speaker reviews each language's texts before Shield enforces in that language; the reviewer
 and date go in the PR that changes `messages.py`.
+
+The texts use a masculine first person where the grammar needs one (Hindi, Gujarati, Punjabi,
+Marathi, Urdu), as the romanised Hindi on `main` already did. Whether the assistant speaks in a
+neutral voice instead is a product decision for the leads.
 
 ## Alternatives considered
 
