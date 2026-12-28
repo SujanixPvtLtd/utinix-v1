@@ -1,11 +1,13 @@
 """Public figures whose names appear in holidays and observances (#152, #260).
 
 "Is Dr B R Ambedkar Jayanti a holiday?" names a public figure, not a user's personal data, and
-masking it made retrieval miss the holiday list. A titled name is kept in a question only when
-the whole name, minus an occasion word such as "Jayanti", is on this list; any other titled name
-is still masked (I-6). The list is reviewed code: adding a name masks less, so it needs a Shield
-code owner's review. Bare first names (Mahavir, Jagannath) are left off because they are also
-common personal names.
+masking it made retrieval miss the holiday list. A titled name is kept only when the whole name is
+on this list and an occasion word ("Jayanti", "Diwas", "birthday", ...) ends it or follows it;
+any other titled name is still masked (I-6). Without the occasion word, "Shri Rajendra Prasad,
+AE Cuttack, is hereby transferred" would keep a private person's name. The list is reviewed
+code: adding a name masks less, so it needs a Shield code owner's review. Names that are also
+common personal names are left off: bare first names (Mahavir, Jagannath, Aurobindo), a bare
+surname (Ambedkar) and full names many people carry (Rajendra Prasad, Madhusudan Das).
 
 Owner: Shield + Proof (Kartick).
 """
@@ -17,7 +19,6 @@ import re
 # Casefolded, dots removed, single spaces.
 PUBLIC_NAMES = frozenset(
     {
-        "ambedkar",
         "b r ambedkar",
         "bhimrao ambedkar",
         "bhimrao ramji ambedkar",
@@ -25,7 +26,6 @@ PUBLIC_NAMES = frozenset(
         "mahatma gandhi",
         "m k gandhi",
         "mohandas karamchand gandhi",
-        "rajendra prasad",
         "sarvepalli radhakrishnan",
         "s radhakrishnan",
         "a p j abdul kalam",
@@ -38,7 +38,6 @@ PUBLIC_NAMES = frozenset(
         "sardar vallabhbhai patel",
         "jawaharlal nehru",
         "swami vivekananda",
-        "aurobindo",
         "guru nanak",
         "guru nanak dev",
         "guru gobind singh",
@@ -46,12 +45,14 @@ PUBLIC_NAMES = frozenset(
         "birsa munda",
         # Odisha observances (the dev corpus is an Odisha utility's)
         "biju patnaik",
-        "madhusudan das",
         "gopabandhu das",
         "fakir mohan senapati",
     }
 )
-_OCCASION = re.compile(r"\s+(?:jayanti|jayanthi|punyatithi|diwas|divas)$")
+_OCCASION_NEXT = re.compile(
+    r"(?i)\s+(?:jayanti|jayanthi|punyatithi|diwas|divas|birthday|(?:birth|death) anniversary)\b"
+)
+_POSSESSIVE = re.compile(r"['\u2019]s$")
 
 
 def normalise_name(name: str) -> str:
@@ -59,6 +60,9 @@ def normalise_name(name: str) -> str:
     return " ".join(name.casefold().replace(".", " ").split())
 
 
-def is_public_name(name: str) -> bool:
-    """True when ``name`` is a listed public figure, with or without a trailing occasion word."""
-    return _OCCASION.sub("", normalise_name(name)) in PUBLIC_NAMES
+def is_public_occasion(name: str, after: str) -> bool:
+    """True when ``name`` ("B R Ambedkar", "Guru Nanak Dev's") is a listed public figure and
+    ``after``, the text that follows it, starts with an occasion word (" Jayanti",
+    " birthday"). Shield's name rule never takes the occasion word into the name."""
+    key = _POSSESSIVE.sub("", normalise_name(name))
+    return key in PUBLIC_NAMES and _OCCASION_NEXT.match(after) is not None

@@ -33,6 +33,13 @@ def test_numbering_starts_again_in_every_text() -> None:
     assert mask("Smt Sunita Devi and Shri Ravi Das").value == "Smt [NAME_1] and Shri [NAME_2]"
 
 
+def test_numbering_carries_on_after_tokens_already_in_the_text() -> None:
+    """The answer path masks model output that echoes the prompt's tokens; a new name must not
+    reuse a number that is already there (#492 review)."""
+    assert mask("Ask [NAME_1] or Shri Ravi Das").value == "Ask [NAME_1] or Shri [NAME_2]"
+    assert mask("[NAME_3] and Smt Sunita Devi").value == "[NAME_3] and Smt [NAME_4]"
+
+
 def test_the_callers_kept_own_name_takes_no_number() -> None:
     out = mask("My name is Ajith. Shri Ravi Das is my AE", own_name="Ajith").value
     assert out == "My name is Ajith. Shri [NAME_1] is my AE"
@@ -43,9 +50,10 @@ def test_the_callers_kept_own_name_takes_no_number() -> None:
     [
         "Is Dr B R Ambedkar Jayanti a holiday?",
         "Is Dr. B. R. Ambedkar Jayanti a holiday in 2026?",
-        "Dr Ambedkar birthday circular",
+        "Is Dr B R Ambedkar jayanti a holiday?",
+        "Dr B R Ambedkar birthday circular",
         "Is Shri Biju Patnaik Jayanti a holiday?",
-        "Leave on Dr Rajendra Prasad Jayanti",
+        "Is Sri Guru Nanak Dev's birthday a holiday?",
     ],
 )
 def test_public_figures_named_for_holidays_are_not_masked(text: str) -> None:
@@ -60,11 +68,23 @@ def test_public_figures_named_for_holidays_are_not_masked(text: str) -> None:
         ("Smt Jayanti is on leave", "Smt [NAME_1] is on leave"),
         ("Dr Ambedkar Mohanty, AE", "Dr [NAME_1], AE"),
         ("Shri Biju Patnaik Das, lineman", "Shri [NAME_1], lineman"),
+        # A listed name with no occasion word is a person, not an observance (#492 review).
+        ("Shri Biju Patnaik is posted to Cuttack", "Shri [NAME_1] is posted to Cuttack"),
+        ("Dr B R Ambedkar, JE, has joined", "Dr [NAME_1], JE, has joined"),
+        # Names that are also common personal names are not on the list at all.
+        (
+            "Shri Rajendra Prasad, AE Cuttack, is hereby transferred",
+            "Shri [NAME_1], AE Cuttack, is hereby transferred",
+        ),
+        ("Leave on Dr Rajendra Prasad Jayanti", "Leave on Dr [NAME_1] Jayanti"),
+        ("Shri Madhusudan Das Jayanti", "Shri [NAME_1] Jayanti"),
+        ("Dr Ambedkar birthday circular", "Dr [NAME_1] birthday circular"),
     ],
 )
 def test_private_names_that_look_like_public_ones_are_still_masked(text: str, masked: str) -> None:
-    """Only a whole listed name is kept: a first name that is also a holiday word, or a public
-    surname inside a longer private name, is masked as before (I-6)."""
+    """Only a whole listed name followed by an occasion word is kept: a first name that is also a
+    holiday word, a public surname inside a longer private name, or a listed name with no
+    occasion is masked as before (I-6)."""
     assert mask(text).value == masked
 
 

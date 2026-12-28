@@ -16,11 +16,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
-from utinix.shield.internal.public_names import is_public_name, normalise_name
+from utinix.shield.internal.public_names import is_public_occasion, normalise_name
 from utinix.shield.ports import IdentifierKind
 
 Hit = Callable[[IdentifierKind, str, str], str]  # kind, mask, original
 NAME_MASK = "[NAME]"  # what ``hit`` is asked for; the text gets a numbered ``name_token``
+NAME_TOKEN = re.compile(r"\[NAME_(\d+)\]")
 
 EMAIL = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])"
@@ -45,10 +46,11 @@ _CAP = r"(?:[A-Z][a-z'\-]+|[A-Z]\.?)"
 # The word after a titled name that names an occasion, not the person ("Dr B R Ambedkar
 # Jayanti", "Shri Jagannath Rath Yatra"): it stays, so a holiday question keeps its subject.
 _OCCASION = r"(?:Jayanti|Jayanthi|Diwas|Divas|Day|Puja|Utsav|Mela|Yatra|Sankranti|Parba|Smriti)\b"
+# Only a word after the first can be an occasion: "Smt Jayanti" is a person, and is masked.
 _TITLED_CAP = rf"(?!{_OCCASION}){_CAP}"
 _NAME_TITLED = re.compile(
     r"(?i:\b(?:mr|mrs|ms|dr|smt|shri|sri|kumari|[sdwc]/o)\.?\s+)"
-    rf"(?P<name>{_TITLED_CAP}(?:\s*{_TITLED_CAP}){{0,3}})(?![a-z])"
+    rf"(?P<name>{_CAP}(?:\s*{_TITLED_CAP}){{0,3}})(?![a-z])"
 )
 # "My name is" in Hindi, Bengali, Odia, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi,
 # Marathi and Assamese; the stops are "is", "am" and "and" in those languages.
@@ -158,13 +160,16 @@ def name_token(number: int) -> str:
 def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -> str:
     # Distinct names numbered in order of first appearance, for this call only (#260): the dict
     # dies with the call, so there is no key, no hash and nothing kept between texts (ADR 0007).
+    # Numbers carry on after any ``[NAME_n]`` already in the text: the answer path masks model
+    # output that echoes the prompt's tokens, and two people must never share one.
     numbers: dict[str, int] = {}
+    first = max((int(n) for n in NAME_TOKEN.findall(text)), default=0) + 1
 
     def masked_name(original: str) -> str:
         value = hit(IdentifierKind.NAME, NAME_MASK, original)
         if value != NAME_MASK:  # the view keeps names (a document)
             return value
-        return name_token(numbers.setdefault(normalise_name(original), len(numbers) + 1))
+        return name_token(numbers.setdefault(normalise_name(original), first + len(numbers)))
 
     def group(name: str, mask: Callable[[str], str]) -> Callable[[re.Match[str]], str]:
         def sub(m: re.Match[str]) -> str:
@@ -179,8 +184,8 @@ def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -
 
     def titled_name(m: re.Match[str]) -> str:
         # A titled name is a third party and masked, unless it is a listed public figure named
-        # for a holiday ("Dr B R Ambedkar Jayanti", #152).
-        return m[0] if is_public_name(m["name"]) else name(m)
+        # for an occasion ("Dr B R Ambedkar Jayanti", #152).
+        return m[0] if is_public_occasion(m["name"], m.string[m.end() :]) else name(m)
 
     def self_name(m: re.Match[str]) -> str:
         # The caller's own name, after a self-introduction cue, is left as typed (#CH-33): only

@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
-from utinix.shield.internal.personal import name_token
+from utinix.shield.internal.personal import NAME_TOKEN, name_token
 from utinix.shield.internal.public_names import normalise_name
 from utinix.shield.ports import EntitySpan, IdentifierKind, MaskReport
 
@@ -24,7 +24,6 @@ _MASKS = {
     IdentifierKind.ADDRESS: "[ADDRESS]",
     IdentifierKind.EMAIL: "[EMAIL]",
 }
-_NAME_NUMBER = re.compile(r"\[NAME_(\d+)\]")
 _EXISTING = re.compile(r"\[[A-Z_ ]+[^\]]*\]|X{4,}[ X]*[0-9A-Z]{0,4}")
 
 
@@ -54,7 +53,7 @@ def apply_spans(report: MaskReport, spans: Sequence[EntitySpan], threshold: floa
 def _numbered_names(text: str, spans: Sequence[EntitySpan]) -> dict[EntitySpan, str]:
     """Name tokens for the detector's spans, carrying on after the rules' highest ``[NAME_n]``;
     the same name twice gets the same number. Local to this call, like the rules' (#260)."""
-    used = [int(n) for n in _NAME_NUMBER.findall(text)]
+    used = [int(n) for n in NAME_TOKEN.findall(text)]
     numbers: dict[str, int] = {}
     masks: dict[EntitySpan, str] = {}
     for span in sorted((s for s in spans if s.kind is IdentifierKind.NAME), key=lambda s: s.start):
