@@ -23,6 +23,7 @@ from pathlib import Path
 from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
+from utinix.api.files import FileServices
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
 from utinix.api.wiring import (
     ChatServices,
@@ -51,8 +52,8 @@ from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
-from utinix_server.flows import announce
+from utinix.vault.ports import AuditRepository, FileSpace, HeldReview, ObjectStore
+from utinix_server.flows import announce, file_flow
 from utinix_server.gateway_engine import apply_gateway_engine, proxy_auth
 from utinix_server.lens_worker import default_object_root
 
@@ -403,6 +404,26 @@ def knowledge_stores_from_env(
     return for_caller
 
 
+def files_from_env(env: Mapping[str, str]) -> FileServices | None:
+    """Each person's file space (Utinix Files, web/files), when ``UTINIX_FILES=1`` and a
+    database is set.
+
+    Bytes go where ``UTINIX_OBJECT_STORE`` says (SeaweedFS, or the local object folder).
+    Uploads wait in quarantine until ``utinix-scan-worker`` scans them.
+    """
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if env.get("UTINIX_FILES") != "1" or not database_url:
+        return None
+    engine = vault.create_engine(database_url)
+    root = default_object_root(env)
+
+    def space_for(org_id: uuid.UUID) -> FileSpace:
+        objects = vault.create_object_store_from_env(engine, org_id, env, root)
+        return vault.create_file_space(engine, org_id, objects)
+
+    return FileServices(space_for, vault.object_store_kind(env), file_flow(env))
+
+
 class _NoSink:
     """No principal means no request can pass the gateway, so there is nothing to log."""
 
@@ -422,6 +443,7 @@ def main() -> None:
         jobs_for=jobs_for,
         stores_for=knowledge_stores_from_env(os.environ),
         held_review=held_review_from_env(os.environ),
+        files=files_from_env(os.environ),
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
