@@ -1,0 +1,180 @@
+"""Keycloak's people and groups, for Keystone's directory sync (its `Directory` port, #83).
+
+Reads the Admin REST API as a service account that may only view users: the `view-users` role of
+the realm's `realm-management` client, and `kc-admin-api` as a default client scope, without which
+Keycloak 26.8.2 and later answer 401. It never writes. Nothing here logs who was looked up, a token
+or a response body (I-1).
+
+`ConnectionError` means "could not find out", so the sync changes nothing. `None` means Keycloak
+answered that the person is disabled or not there, and the sync then ends their sessions; so
+every answer that is not clearly one or the other is an error. `LookupError` is the one doubt
+about a single person, two users with the same subject: the sync passes over them and goes on.
+
+Owner: Relay (Joel), for Keystone (Rajesh).
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Mapping
+from typing import Final, cast
+from urllib.parse import quote, urlsplit
+
+import httpx
+
+_log = logging.getLogger("utinix.relay.directory")
+_TIMEOUT: Final = httpx.Timeout(10.0, connect=5.0)
+_PAGE: Final = 100
+_UNAUTHORIZED: Final = 401
+_NOT_FOUND: Final = 404
+_EARLY: Final = 30.0  # seconds before its expiry that a token is replaced
+
+
+class KeycloakDirectory:
+    """`Directory` over one Keycloak realm.
+
+    `subject_attribute` is the user attribute Keystone takes as the subject (`employee_id`);
+    None when the subject is Keycloak's own user id (the `sub` claim).
+    """
+
+    def __init__(  # noqa: PLR0913 - keyword-only past the credentials
+        self,
+        issuer: str,
+        client_id: str,
+        client_secret: str,
+        *,
+        subject_attribute: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        issuer = issuer.rstrip("/")
+        base, found, realm = issuer.rpartition("/realms/")
+        if not found or not realm or not urlsplit(base).netloc:
+            raise ValueError("a Keycloak issuer ends in /realms/<realm>")
+        self._token_url = f"{issuer}/protocol/openid-connect/token"
+        self._users = f"{base}/admin/realms/{realm}/users"
+        self._auth = httpx.BasicAuth(client_id, client_secret)
+        self._attribute = subject_attribute
+        self._http = httpx.AsyncClient(timeout=_TIMEOUT, transport=transport)
+        self._clock = clock
+        self._token: tuple[str, float] | None = None  # the token, and when to replace it
+
+    async def groups_of(self, subject: str) -> frozenset[str] | None:
+        user = await (self._by_attribute(subject) if self._attribute else self._by_id(subject))
+        if user is None:
+            return None
+        key, enabled = user.get("id"), user.get("enabled")
+        if not isinstance(key, str) or not isinstance(enabled, bool):
+            raise self._odd("user")
+        return await self._groups(key) if enabled else None
+
+    async def _by_id(self, subject: str) -> Mapping[str, object] | None:
+        response = await self._get(f"{self._users}/{quote(subject, safe='')}")
+        return None if response.status_code == _NOT_FOUND else self._object(response)
+
+    async def _by_attribute(self, subject: str) -> Mapping[str, object] | None:
+        params = {"q": f'{self._attribute}:"{subject}"', "max": _PAGE, "exact": "true"}
+        users = self._list(await self._get(self._users, params))
+        # Keycloak's match is by its own rules (case, quoting); only an equal value is this person.
+        same = [u for u in users if self._attribute_of(u) == [subject]]
+        if len(same) > 1:
+            _log.warning("relay.directory.failed", extra={"error.type": "duplicate_subject"})
+            raise LookupError("the directory has more than one user for this subject")
+        if not same and not await self._sees_anyone():
+            raise self._odd("no_users_visible")
+        return same[0] if same else None
+
+    def _attribute_of(self, user: Mapping[str, object]) -> object:
+        attributes = user.get("attributes")
+        if not isinstance(attributes, dict):
+            return None
+        return cast("dict[str, object]", attributes).get(self._attribute or "")
+
+    async def _sees_anyone(self) -> bool:
+        """Whether this account can see users at all. Without the right role Keycloak may answer
+        with an empty list, which must not read as "everyone has left"."""
+        return bool(self._list(await self._get(self._users, {"max": 1})))
+
+    async def _groups(self, key: str) -> frozenset[str]:
+        paths: list[str] = []
+        while True:
+            params = {"first": len(paths), "max": _PAGE}
+            page = self._list(await self._get(f"{self._users}/{key}/groups", params))
+            for group in page:
+                path = group.get("path")
+                if not isinstance(path, str):
+                    raise self._odd("group")
+                paths.append(path)
+            if len(page) < _PAGE:
+                return frozenset(paths)
+
+    async def _get(self, url: str, params: Mapping[str, str | int] | None = None) -> httpx.Response:
+        """A GET as the service account; a rejected token is replaced once. 404 is returned."""
+        for fresh in (False, True):
+            token = await self._access_token(fresh=fresh)
+            response = await self._send(
+                self._http.build_request(
+                    "GET", url, params=params, headers={"Authorization": f"Bearer {token}"}
+                )
+            )
+            if response.status_code != _UNAUTHORIZED:
+                break
+        if not response.is_success and response.status_code != _NOT_FOUND:
+            raise self._odd("status", response.status_code)
+        return response
+
+    async def _access_token(self, *, fresh: bool) -> str:
+        if self._token is not None and not fresh and self._clock() < self._token[1]:
+            return self._token[0]
+        asked = self._clock()
+        response = await self._send(
+            self._http.build_request(
+                "POST", self._token_url, data={"grant_type": "client_credentials"}
+            ),
+            self._auth,
+        )
+        if not response.is_success:
+            raise self._odd("token_refused", response.status_code)
+        body = self._object(response)
+        token, seconds = body.get("access_token"), body.get("expires_in")
+        if not isinstance(token, str) or not isinstance(seconds, int):
+            raise self._odd("token")
+        self._token = (token, asked + max(0.0, seconds - _EARLY))
+        return token
+
+    async def _send(
+        self, request: httpx.Request, auth: httpx.BasicAuth | None = None
+    ) -> httpx.Response:
+        try:
+            return await self._http.send(request, auth=auth)
+        except httpx.HTTPError as failure:
+            raise self._odd(type(failure).__name__) from failure
+
+    def _json(self, response: httpx.Response) -> object:
+        try:
+            return response.json()
+        except ValueError as failure:
+            raise self._odd("not_json") from failure
+
+    def _object(self, response: httpx.Response) -> Mapping[str, object]:
+        body = self._json(response)
+        if not response.is_success or not isinstance(body, dict):
+            raise self._odd("shape", response.status_code)
+        return cast("dict[str, object]", body)
+
+    def _list(self, response: httpx.Response) -> list[Mapping[str, object]]:
+        body = self._json(response)
+        if not response.is_success or not isinstance(body, list):
+            raise self._odd("shape", response.status_code)
+        items = cast("list[object]", body)
+        if not all(isinstance(i, dict) for i in items):
+            raise self._odd("shape")
+        return cast("list[Mapping[str, object]]", items)
+
+    def _odd(self, kind: str, status: int | None = None) -> ConnectionError:
+        _log.warning("relay.directory.failed", extra={"error.type": kind, "utinix.outcome": status})
+        return ConnectionError("the directory could not be read")
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
