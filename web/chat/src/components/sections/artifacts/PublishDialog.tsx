@@ -12,6 +12,7 @@ import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
+import { copyText } from "lib/clipboard";
 
 export type PublishScope = "private" | "workspace" | "org";
 
@@ -39,7 +40,7 @@ const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.El
 
   const copy = async (): Promise<void> => {
     if (result === null) return;
-    await navigator.clipboard.writeText(result);
+    await copyText(result);
   };
 
   return (

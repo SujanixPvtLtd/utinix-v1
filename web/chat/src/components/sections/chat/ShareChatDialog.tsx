@@ -2,6 +2,7 @@ import { Icon } from "@iconify/react";
 import { Button, FormControlLabel, Radio, RadioGroup, Stack, TextField, Typography } from "@mui/material";
 import { useState } from "react";
 import Dialog from "components/common/Dialog";
+import { copyText } from "lib/clipboard";
 
 interface Props {
   open: boolean;
@@ -74,7 +75,7 @@ const ShareChatDialog = ({ open, onClose, onShare }: Props): JSX.Element => {
             <Button
               size="small"
               startIcon={<Icon icon="material-symbols:content-copy-outline-rounded" width={16} />}
-              onClick={() => void navigator.clipboard.writeText(url)}
+              onClick={() => void copyText(url)}
             >
               Copy
             </Button>

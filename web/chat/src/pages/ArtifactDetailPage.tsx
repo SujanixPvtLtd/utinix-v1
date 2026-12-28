@@ -35,6 +35,7 @@ import {
   type ArtifactDetail,
 } from "services/api/artifacts";
 import type { Comment, Page, ArtifactVersion, UserRef } from "services/api/types";
+import { copyText } from "lib/clipboard";
 
 type ViewTab = "preview" | "source";
 
@@ -240,7 +241,7 @@ const ArtifactDetailPage = (): JSX.Element => {
                   size="small"
                   startIcon={<Icon icon="material-symbols:content-copy-outline-rounded" width={14} />}
                   onClick={() => {
-                    void navigator.clipboard.writeText(data?.code ?? "").then(() => enqueueSnackbar("Copied", { variant: "success" }));
+                    void copyText(data?.code ?? "").then((ok) => { if (ok) enqueueSnackbar("Copied", { variant: "success" }); });
                   }}
                 >
                   Copy

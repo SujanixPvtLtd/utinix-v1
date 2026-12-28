@@ -2,6 +2,7 @@ import { Icon } from "@iconify/react";
 import { Box, Button } from "@mui/material";
 import Inline from "./Inline";
 import type { BlockCtx, TableBlockData } from "./types";
+import { copyText } from "lib/clipboard";
 
 const plain = (s: string): string => s.replace(/\*\*/g, "").replace(/\[cite ref=\d+\]/g, "");
 
@@ -40,7 +41,7 @@ const TableBlock = ({ block, ctx }: { block: TableBlockData; ctx?: BlockCtx }): 
         size="small"
         startIcon={<Icon icon="material-symbols:content-copy-outline-rounded" width={14} />}
         onClick={() => {
-          void navigator.clipboard.writeText([block.head, ...block.rows, ...(block.foot ? [block.foot] : [])].map((r) => r.map(plain).join("\t")).join("\n")).catch(() => undefined);
+          void copyText([block.head, ...block.rows, ...(block.foot ? [block.foot] : [])].map((r) => r.map(plain).join("\t")).join("\n"));
         }}
         sx={{ height: 32, color: "var(--color-text)", fontSize: 13, fontWeight: 500 }}
       >
