@@ -78,23 +78,27 @@ _DEVANAGARI_WORDS: Mapping[str, frozenset[str]] = MappingProxyType({
     "doi": frozenset({"तुसें", "असें", "ऐ", "नेईं", "तुंदा", "तुंदी"}),
     "brx": frozenset({"आं", "नोंथां", "नोंथांनि", "जोंनि", "नङा"}),
 })  # fmt: skip
+# Romanised cue words. Words that are also English words or common names ("ache", "mane", "tame",
+# "mala", "kashi", "naan", "ide", "ami") are left out, and a guess needs more cue words than
+# English function words, so "The tame horse had a long mane" stays English.
 _LATIN_WORDS: Mapping[str, frozenset[str]] = MappingProxyType({
     "hi-Latn": frozenset({"hai", "hain", "nahi", "kya", "mera", "meri", "mujhe", "kyun", "karo",
                           "kaise", "batao", "aur"}),
-    "bn-Latn": frozenset({"ami", "amar", "amake", "apnar", "kemon", "korbo", "ache", "keno",
-                          "bolun", "hobe"}),
-    "or-Latn": frozenset({"mora", "mote", "apana", "apananka", "kemiti", "achhi", "kahinki",
-                          "karibi", "heba"}),
-    "ta-Latn": frozenset({"naan", "enna", "ennoda", "ungal", "eppadi", "irukku", "illai",
-                          "venum", "sollunga"}),
-    "te-Latn": frozenset({"nenu", "meeru", "naaku", "enti", "ela", "undi", "ledu", "kavali",
+    "bn-Latn": frozenset({"amar", "amake", "apnar", "kemon", "korbo", "keno", "bolun", "hobe"}),
+    "or-Latn": frozenset({"mora", "apana", "apananka", "kemiti", "achhi", "kahinki", "karibi"}),
+    "ta-Latn": frozenset({"enna", "ennoda", "ungal", "eppadi", "irukku", "illai", "venum",
+                          "sollunga"}),
+    "te-Latn": frozenset({"nenu", "meeru", "naaku", "enti", "undi", "ledu", "kavali",
                           "cheppandi"}),
-    "mr-Latn": frozenset({"mala", "aahe", "aahet", "majha", "majhi", "tumhi", "kasa", "kashi"}),
-    "gu-Latn": frozenset({"mane", "tame", "tamaru", "chhe", "nathi", "karvu", "kem"}),
+    "mr-Latn": frozenset({"aahe", "aahet", "majha", "majhi", "mazha", "mazhi", "tumhi"}),
+    "gu-Latn": frozenset({"tamaru", "tamari", "chhe", "nathi", "karvu", "maru", "hatu"}),
     "pa-Latn": frozenset({"mainu", "tusi", "tuhada", "kiven", "kidda", "sanu"}),
-    "kn-Latn": frozenset({"nanu", "nimma", "nanage", "enu", "hege", "ide", "beku"}),
-    "ml-Latn": frozenset({"njan", "ente", "ningal", "enthu", "engane", "venam"}),
+    "kn-Latn": frozenset({"nanu", "nimma", "nanage", "hege", "beku", "yaake"}),
+    "ml-Latn": frozenset({"njan", "ningal", "ningalude", "enikku", "enthu", "engane", "venam"}),
 })  # fmt: skip
+_ENGLISH = frozenset({"the", "and", "is", "are", "was", "were", "my", "your", "it", "this", "that",
+                      "of", "for", "with", "have", "has", "had", "does", "did", "what", "why",
+                      "how", "when", "where", "please", "can", "will"})  # fmt: skip
 _ASSAMESE_LETTERS = frozenset("\u09f0\u09f1")  # ৰ ৱ: Assamese, not Bengali
 _SINDHI_LETTERS = frozenset("\u067b\u0680\u067d\u067f\u0684\u0683\u0687\u068a\u068c\u068d"
                             "\u068f\u0699\u06a6\u06aa\u06b3\u06b1")  # fmt: skip
@@ -112,10 +116,17 @@ def _best(words: set[str], table: Mapping[str, frozenset[str]]) -> str | None:
     return code if count >= 2 else None
 
 
+def _romanised(words: set[str]) -> str:
+    code = _best(words, _LATIN_WORDS)
+    if code is None or len(words & _LATIN_WORDS[code]) <= len(words & _ENGLISH):
+        return "en"
+    return code
+
+
 def guess(script: str, text: str) -> str:
     """The language a ``script``-dominated text is most likely in (see the module docstring)."""
     if script == "Latn":
-        return _best(_words(text), _LATIN_WORDS) or "en"
+        return _romanised(_words(text))
     if script == "Deva":
         return _best(_words(text), _DEVANAGARI_WORDS) or "hi"
     if script == "Beng" and _ASSAMESE_LETTERS & set(text):
@@ -143,4 +154,7 @@ def candidates(code: str | None) -> list[str]:
 
 def pick(messages: Mapping[str, str], code: str | None) -> str:
     """The text in ``messages`` for ``code``; ``messages`` must have "en"."""
-    return next(messages[k] for k in candidates(code) if k in messages)
+    for key in candidates(code):
+        if key in messages:
+            return messages[key]
+    raise KeyError("en")

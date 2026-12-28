@@ -81,6 +81,26 @@ def test_script_and_common_words_guess_all_23_languages(text: str, code: str) ->
     assert guess_language(prepare(text)).code == code
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The tame horse had a long mane",
+        "Kem and Mane are my neighbours",
+        "Mala and Kasa paid the bill",
+        "Naan and enna",
+        "Is the IDE enu?",
+        "Amar and Hobe paid the bill for this month",
+        "my head aches, ache",
+    ],
+)
+def test_english_with_look_alike_words_stays_english(text: str) -> None:
+    assert guess_language(prepare(text)).code == "en"
+
+
+def test_pick_needs_an_english_text() -> None:
+    with pytest.raises(KeyError):
+        languages.pick({"hi": "hindi"}, "or")
+
+
 def test_one_common_word_is_not_enough_to_leave_the_script_default() -> None:
     assert guess_language(prepare("मेरा बिल आहे")).code == "hi"
-    assert guess_language(prepare("my head aches, ache")).code == "en"
