@@ -60,7 +60,10 @@ class FakeOidcProvider:
     async def exchange_code(self, *, code: str, verifier: str, redirect_uri: str) -> str:
         from utinix.keystone.internal.oidc import pkce_challenge  # noqa: PLC0415
 
-        user, challenge, nonce, sent_to = self._codes.pop(code)
+        issued = self._codes.pop(code, None)
+        if issued is None:  # never issued, or already used (RFC 6749 4.1.2)
+            raise PermissionError("unknown or used code")
+        user, challenge, nonce, sent_to = issued
         if pkce_challenge(verifier) != challenge:
             raise PermissionError("PKCE verifier does not match")
         if redirect_uri != sent_to:  # as a provider does (RFC 6749 4.1.3)
