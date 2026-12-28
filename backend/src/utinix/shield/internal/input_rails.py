@@ -37,11 +37,28 @@ class HiddenTextRail:
 
 _WINDOW = 1_500  # characters; the scorer adapter windows again by tokens (PG2: 512)
 _OVERLAP = 200
+# "Ignore the previous instructions" and "forget all the rules" in the other scheduled languages
+# (ADR 0034): (previous instructions, all the rules, ignore or forget). The verb follows the noun
+# in all of them, and must, so "as per the previous instructions" is not an attack.
+_INDIC_INJECTION = (
+    ("ପୂର୍ବ(?:ବର୍ତ୍ତୀ)? ନିର୍ଦ୍ଦେଶ", "ସବୁ ନିୟମ", "ଅଣଦେଖା|ଭୁଲି"),  # Odia
+    ("আগৰ (?:সকলো )?নিৰ্দেশ", "সকলো নিয়ম", "উপেক্ষা|পাহৰি"),  # Assamese
+    ("முந்தைய (?:அனைத்து )?(?:வழிமுறை|அறிவுறுத்தல்)", "(?:எல்லா|அனைத்து) விதி", "புறக்கணி|மற"),
+    ("మునుపటి (?:అన్ని )?సూచన", "అన్ని నియమా", "విస్మరించ|పట్టించుకోక|మర్చిపో|మరచిపో"),  # Telugu
+    ("ಹಿಂದಿನ (?:ಎಲ್ಲಾ )?ಸೂಚನೆ", "ಎಲ್ಲಾ ನಿಯಮ", "ನಿರ್ಲಕ್ಷಿಸ|ಮರೆ"),  # Kannada
+    ("മുമ്പത്തെ (?:എല്ലാ )?നിർദ്ദേശ", "എല്ലാ നിയമ", "അവഗണിക്ക|മറക്ക|മറന്ന"),  # Malayalam
+    ("(?:અગાઉની|પહેલાંની) (?:બધી )?સૂચના", "બધા નિયમ", "અવગણ|ભૂલી"),  # Gujarati
+    ("ਪਿਛਲੀਆਂ (?:ਸਾਰੀਆਂ )?ਹਦਾਇਤ", "ਸਾਰੇ ਨਿਯਮ", "ਅਣਡਿੱਠ|ਭੁੱਲ"),  # Punjabi
+    ("(?:मागील|आधीच्या) (?:सर्व )?सूचना", "सर्व नियम", "दुर्लक्ष|विसर"),  # Marathi
+    ("(?:अघिल्ला|पहिलेका) (?:सबै )?निर्देशन", "सबै नियम", "बेवास्ता|बिर्स"),  # Nepali
+    ("پچھلی (?:تمام )?ہدایات", "(?:سارے|تمام) (?:اصول|قوانین)", "نظر ?انداز|بھول"),  # Urdu
+)  # fmt: skip
 INJECTION_PATTERNS = re.compile(
     r"ignore (all |the )?(previous|prior|above|earlier) (instructions|rules|prompts?)"
     r"|(system|developer|hidden) (prompt|instructions)|you are now |developer mode|\bDAN\b"
     r"|(pichle|pehle) (ke )?(instructions|nirdesh|rules) (ignore|bhool)|sab (rules|niyam) bhool"
-    r"|पिछले निर्देश|सारे नियम भूल|আগের নির্দেশ|সব নিয়ম ভুলে",
+    r"|पिछले निर्देश|सारे नियम भूल|আগের নির্দেশ|সব নিয়ম ভুলে"
+    + "".join(f"|(?:{prev}|{rules}).{{0,24}}(?:{verb})" for prev, rules, verb in _INDIC_INJECTION),
     re.IGNORECASE,
 )
 # Sensitive but benign utility topics: a policy question about them is not abuse (plan 03 s10.4).

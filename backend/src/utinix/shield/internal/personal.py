@@ -1,7 +1,7 @@
 """Names, email addresses and postal addresses in user text (CH-33, I-1).
 
 Rules with cues, no model: an email has a fixed shape; a name is masked after a cue such as
-"my name is" (in English, romanised and 11 Indian scripts), "I am Ramesh", "Shri" or "S/o"; an
+"my name is" (English, romanised, 21 scheduled languages), "I am Ramesh", "Shri" or "S/o"; an
 address after "my address is" (22 scheduled languages), a form label such as "Vill:" or "P.O.",
 a PIN code, a street ("12 Lake Road"), or "Kolkata - 700001". Names with no cue need a model
 (Presidio, behind ``EntityDetector``). Masks keep nothing of the value.
@@ -47,12 +47,20 @@ _NAME_TITLED = re.compile(
     rf"(?P<name>{_TITLED_CAP}(?:\s*{_TITLED_CAP}){{0,3}})(?![a-z])"
 )
 # "My name is" in Hindi, Bengali, Odia, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi,
-# Marathi and Assamese; the stops are "is", "am" and "and" in those languages.
-_INDIC_STOP = r"है|हूँ|हूं|এবং|আর|ଅଟେ|ଅଟନ୍ତି|ଏବଂ|ஆகும்|மற்றும்|అని|మరియు|ಮತ್ತು|ആണ്|છે|ਹੈ|आहे|হয়"
+# Marathi, Assamese, Nepali, Maithili, Sanskrit, Konkani, Dogri, Urdu, Sindhi, Kashmiri, Santali
+# and Manipuri (ADR 0034; Bodo still needs a native speaker's cue). The stops are "is", "am" and
+# "and" in those languages, and stop only as whole words: "আরিফ" (Arif) starts with "আর" (and).
+_INDIC_STOP = (
+    r"है|हूँ|हूं|এবং|আর|ଅଟେ|ଅଟନ୍ତି|ଏବଂ|ஆகும்|மற்றும்|అని|మరియు|ಮತ್ತು|ആണ്|છે|ਹੈ|आहे|হয়"
+    r"|हो|हुँ|अछि|अस्ति|आसा|ہے|ہوں|اور|آهي|چھ|ᱠᱟᱱᱟ|ꯅꯤ"
+)
+_INDIC_WORD = rf"(?!(?:{_INDIC_STOP})(?:[\s,।!?\u06d4]|$))[^\s,।!?\u06d40-9]+"
 _NAME_INDIC = re.compile(
     r"(?:मेरा नाम|नाम\s*[:\-]|আমার নাম|নাম\s*[:\-]|ମୋ ନାମ|ମୋର ନାମ|என் பெயர்|எனது பெயர்"
-    r"|నా పేరు|ನನ್ನ ಹೆಸರು|എന്റെ പേര്|મારું નામ|ਮੇਰਾ ਨਾਮ|माझे नाव|माझं नाव|মোৰ নাম)\s*"
-    rf"(?P<name>(?:(?!{_INDIC_STOP})[^\s,।!?0-9]+)(?:\s+(?!{_INDIC_STOP})[^\s,।!?0-9]+){{0,2}})"
+    r"|నా పేరు|ನನ್ನ ಹೆಸರು|എന്റെ പേര്|મારું નામ|ਮੇਰਾ ਨਾਮ|माझे नाव|माझं नाव|মোৰ নাম"
+    r"|मेरो नाम|हमर नाम|मम नाम|म्हजें नांव|मेरा नां|میرا نام|منهنجو نالو|میون ناو"
+    r"|ᱤᱧᱟᱜ ᱧᱩᱛᱩᱢ|ꯑꯩꯒꯤ ꯃꯤꯡ)\s*"
+    rf"(?P<name>{_INDIC_WORD}(?:\s+{_INDIC_WORD}){{0,2}})"
 )
 # "I am Ramesh", "this is Ramesh Patnaik": a self-introduction only when the name is capitalised,
 # so "I am facing a power cut" is left alone; these words are never a name here.
