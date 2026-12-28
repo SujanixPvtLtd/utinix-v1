@@ -24,7 +24,7 @@ import type {
   SignInConditionsView,
 } from "../../api/types/access";
 import type { ActionResult, ListResponse } from "../../api/types/common";
-import { K } from "../model/consts";
+import { CONNS } from "../model/connectors";
 import { D, audOf, db, personName, type Person } from "../model/db";
 import { Problem, bodyOf, slug, type Computed } from "./types";
 
@@ -277,7 +277,6 @@ const svcById = (id: string) => {
   return r;
 };
 
-interface LibTool { name: string; sys: string; kind: string }
 const listServiceAccounts: Computed = (): ServiceAccountsView => {
   const items = table<SvcTuple>("svc").map(svc);
   return {
@@ -285,7 +284,7 @@ const listServiceAccounts: Computed = (): ServiceAccountsView => {
     total: items.length,
     owners: directory().map(choice),
     credentials: ["Certificate", "Key in vault", "Workload identity (no secret)"],
-    tools: (K.TOOL_LIB as LibTool[]).map((t) => ({ name: t.name, system: t.sys, kind: t.kind })),
+    tools: CONNS.flatMap((c) => c.tools.filter((t) => t.on).map((t) => ({ name: t.name, system: c.name, kind: t.kind === "read" ? "Read" : t.kind === "write" ? "Write" : "Risky" }))),
   };
 };
 

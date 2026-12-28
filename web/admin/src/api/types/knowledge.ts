@@ -63,7 +63,7 @@ export interface SensitiveRow {
 // ---- Collections, end to end (prototype p7): the list, the new-collection wizard, and one
 // collection with its documents, sources, reading quality, syncs, access and settings.
 
-export type SourceKind = "upload" | "sharepoint" | "gdrive" | "share" | "eoffice" | "web" | "other";
+export type SourceKind = "upload" | "sharepoint" | "gdrive" | "share" | "eoffice" | "web" | "dms" | "snow" | "other";
 
 export interface CollectionRow {
   id: string;
@@ -218,7 +218,8 @@ export interface CollectionDetail {
   sources: CollectionSource[];
   documents: CollectionDoc[];
   syncs: { when: string; source: string; added: number; changed: number; removed: number; failed: number; took: string }[];
-  usedBy: string[];
+  /** Assistants that search this collection. */
+  usedBy: { id: string; name: string }[];
   quality: {
     stats: Stat[];
     bars: { label: string; value: string; pct: number }[];
@@ -263,4 +264,45 @@ export interface CollectionUpdate {
   profile?: string;
   refresh?: string;
   ownerUploads?: boolean;
+}
+
+// ---------- knowledge sources (Knowledge › Sources) ----------
+
+/** A system collections copy documents from, connected once with a read-only account. */
+export type KnowledgeSourceKind = "sharepoint" | "gdrive" | "share" | "eoffice" | "dms" | "snow" | "web";
+
+export interface KnowledgeSource {
+  kind: KnowledgeSourceKind | "upload";
+  name: string;
+  about: string;
+  connected: boolean;
+  /** The read-only account, e.g. "DSPDCL\svc-utinix-read"; empty when not connected. */
+  readsWith: string;
+  /** What the account is, e.g. "Active Directory account". */
+  account: string;
+  /** What it may read. */
+  scope: string;
+  /** Whether each file's permissions are read too, so people only find what they could open. */
+  readsPermissions: boolean;
+  /** Where the credentials live and when they rotate. The secret itself is never returned. */
+  credentials: string;
+  lastTest: string;
+  collections: { id: string; name: string; documents: number }[];
+}
+
+export interface KnowledgeSourcesView {
+  items: KnowledgeSource[];
+  /** Systems that can still be connected. */
+  available: { kind: KnowledgeSourceKind; name: string; about: string }[];
+}
+
+/**
+ * Body of POST .../knowledge/sources/{kind}/actions/test and PUT .../knowledge/sources/{kind}.
+ * `secret` (password, client secret or key) is write-only: it goes straight to the secrets vault.
+ */
+export interface KnowledgeSourceConnect {
+  address: string;
+  account: string;
+  secret?: string;
+  readPermissions: boolean;
 }

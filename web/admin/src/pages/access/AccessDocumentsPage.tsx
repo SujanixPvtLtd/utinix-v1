@@ -5,9 +5,6 @@
 // Data: access.getDocumentPermissions, access.updateCollectionAccess, access.syncPermissions.
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Checkbox from "@mui/material/Checkbox";
-import Chip from "@mui/material/Chip";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -18,11 +15,8 @@ import type { CollectionAccess, DocumentPermissionsView } from "../../api/types/
 import type { Column } from "../../components";
 import {
   Callout,
-  CheckRow,
-  FilterField,
   Icon,
   IconBox,
-  Label,
   Loadable,
   PageHeader,
   RowTable,
@@ -33,6 +27,7 @@ import {
   StatusChip,
   Text,
 } from "../../components";
+import { CollectionAccessEditor } from "./CollectionAccessEditor";
 import { GroupPanel } from "./GroupPanel";
 
 const ALL = "All departments";
@@ -53,74 +48,9 @@ function Who({ c }: { c: CollectionAccess }) {
 }
 
 function CollectionPanel({ c, view, onClose }: { c: CollectionAccess; view: DocumentPermissionsView; onClose: () => void }) {
-  const [tpl, setTpl] = useState(c.template);
-  const [all, setAll] = useState(c.allStaff);
-  const [groups, setGroups] = useState(() => new Set(c.groups));
-  const [named, setNamed] = useState(c.named);
-  const [pick, setPick] = useState(view.people[0]?.id ?? "");
-  const [filter, setFilter] = useState("");
-  const save = useApiSend(api.updateCollectionAccess);
-  const conf = tpl === CONF;
-  const f = filter.trim().toLowerCase();
-  const byDept = new Map<string, GroupRow[]>();
-  for (const g of view.groups) byDept.set(g.department, [...(byDept.get(g.department) ?? []), g]);
-  const name = (id: string) => view.people.find((p) => p.id === id)?.name ?? id;
-
-  const submit = () => {
-    const gs = [...groups];
-    const keepNamed = conf ? named : [];
-    const allStaff = !conf && all;
-    const summary = allStaff ? "all staff" : `${String(gs.length)} group${gs.length === 1 ? "" : "s"}${keepNamed.length ? ` + ${String(keepNamed.length)} named` : ""}`;
-    save.send({ template: tpl, allStaff, groups: gs, named: keepNamed }, { params: { collectionId: c.id }, done: () => `${c.name}: ${summary} · recorded in audit log`, then: onClose });
-  };
-
   return (
-    <SidePanel
-      open
-      onClose={onClose}
-      title={c.name}
-      sub={`${n(c.documents)} documents · owner ${c.owner} · rules also from ${c.rulesFrom}`}
-      icon={<IconBox icon="lock" />}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" loading={save.pending} onClick={submit}>Save</Button></>}
-    >
-      <TextField select label="Access template" value={tpl} onChange={(e) => { setTpl(e.target.value); if (e.target.value === CONF) setAll(false); }}>
-        {view.templates.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
-      </TextField>
-      <FormControlLabel control={<Checkbox size="small" checked={all} disabled={conf} onChange={(e) => { setAll(e.target.checked); }} />} label="All staff can search this collection" sx={{ "& .MuiFormControlLabel-label": { fontSize: 13 } }} />
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-        <Label>Groups that can search it</Label>
-        <FilterField value={filter} onChange={setFilter} placeholder="Filter groups or departments" />
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          {[...byDept].map(([d, gs]) => {
-            const shown = gs.filter((g) => !f || `${g.name} ${d}`.toLowerCase().includes(f));
-            return shown.length ? (
-              <Box key={d}>
-                <Label>{d}</Label>
-                {shown.map((g) => (
-                  <CheckRow key={g.id} checked={groups.has(g.name)} onChange={(on) => { setGroups((cur) => { const s = new Set(cur); if (on) s.add(g.name); else s.delete(g.name); return s; }); }}>
-                    {g.name} <Box component="span" sx={{ color: "text.disabled" }}>({n(g.members)})</Box>
-                  </CheckRow>
-                ))}
-              </Box>
-            ) : null;
-          })}
-        </Box>
-      </Box>
-      {conf ? (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-          <Label>Named people</Label>
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-            {named.length ? named.map((id) => <Chip key={id} size="small" label={name(id)} onDelete={() => { setNamed((cur) => cur.filter((x) => x !== id)); }} aria-label={`${name(id)}, press Delete to remove`} />) : <Text muted>Nobody named.</Text>}
-          </Box>
-          <Box sx={{ display: "flex", gap: 1 }}>
-            <TextField select size="small" value={pick} onChange={(e) => { setPick(e.target.value); }} slotProps={{ htmlInput: { "aria-label": "Person to add" } }} sx={{ flex: 1 }}>
-              {view.people.map((p) => <MenuItem key={p.id} value={p.id}>{p.name} · {p.department}</MenuItem>)}
-            </TextField>
-            <Button size="small" onClick={() => { setNamed((cur) => (cur.includes(pick) ? cur : [...cur, pick])); }}>Add</Button>
-          </Box>
-          <Text muted>Confidential collections: only these people and the groups above, never all staff.</Text>
-        </Box>
-      ) : null}
+    <SidePanel open onClose={onClose} title={c.name} sub={`${n(c.documents)} documents · owner ${c.owner} · ${c.rulesFrom}`} icon={<IconBox icon="lock" />} footer={<Button onClick={onClose}>Close</Button>}>
+      <CollectionAccessEditor c={c} view={view} onSaved={onClose} />
     </SidePanel>
   );
 }

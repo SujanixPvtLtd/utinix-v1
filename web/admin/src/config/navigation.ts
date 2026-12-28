@@ -70,6 +70,11 @@ export const navSections: NavSection[] = [
         label: "Collections",
       },
       {
+        key: "sources",
+        icon: "plug",
+        label: "Sources",
+      },
+      {
         key: "gaps",
         icon: "search",
         label: "Content gaps",
@@ -170,7 +175,7 @@ export const navSections: NavSection[] = [
       {
         key: "tools",
         icon: "plug",
-        label: "Tool permissions",
+        label: "Connectors",
       },
       {
         key: "audit",
@@ -401,13 +406,13 @@ export const navSections: NavSection[] = [
     pages: [
       {
         key: "installed",
-        icon: "check",
-        label: "Installed",
+        icon: "plug",
+        label: "Connectors",
       },
       {
         key: "tools",
         icon: "sliders",
-        label: "Tool library",
+        label: "All tools",
       },
       {
         key: "catalog",

@@ -5,7 +5,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import * as api from "../../api/endpoints/monitoring";
 import { useApiQuery, useApiSend } from "../../api/hooks";
-import { Loadable, PageHeader, PersonAvatar, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
+import { Loadable, NavButton, PageHeader, PersonAvatar, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
 
 export default function MonitoringFeedbackPage() {
   const q = useApiQuery(api.getFeedback);
@@ -30,7 +30,7 @@ export default function MonitoringFeedbackPage() {
                   render: (f) => (f.status === "Open" ? (
                     <Box sx={{ display: "flex", gap: 0.5, justifyContent: "flex-end" }}>
                       <Button size="small" onClick={() => { send.send({ action: "close" }, { params: { feedbackId: f.id }, done: (r) => r.message }); }}>Close</Button>
-                      <Button size="small" variant="outlined" onClick={() => { send.send({ action: "add-test" }, { params: { feedbackId: f.id }, done: (r) => r.message }); }}>Add to tests</Button>
+                      <NavButton to="/quality/testsets" label="Add to tests" />
                     </Box>
                   ) : <StatusChip label={f.status} tone="ok" />),
                 },

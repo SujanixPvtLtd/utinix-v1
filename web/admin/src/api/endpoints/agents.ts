@@ -14,7 +14,6 @@ import type {
   AgentsView,
   StopAll,
   StopDepartment,
-  ToolPermissionsView,
 } from "../types/agents";
 
 export const getAgentsOverview = defineEndpoint<AgentsOverview>({
@@ -85,17 +84,6 @@ export const updateAgentPolicy = defineEndpoint<ActionResult, AgentPolicyUpdate>
   response: "ActionResult",
   request: "AgentPolicyUpdate",
   usedBy: ["/agents/policy"],
-});
-
-export const getToolPermissions = defineEndpoint<ToolPermissionsView>({
-  id: "agents.getToolPermissions",
-  method: "GET",
-  path: "/admin/v1/agents/tool-permissions",
-  layer: "weave",
-  kind: "get",
-  summary: "What an agent may do in each connected system at each autonomy level.",
-  response: "ToolPermissionsView",
-  usedBy: ["/agents/tools"],
 });
 
 export const listAgentRuns = defineEndpoint<AgentRunsView>({
@@ -204,4 +192,3 @@ export const exportAgentAudit = defineEndpoint<ActionResult, ActionRequest>({
   request: "ActionRequest",
   usedBy: ["/agents/audit"],
 });
-

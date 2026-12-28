@@ -17,6 +17,7 @@ import { monitoringHandlers } from "./monitoring";
 import { deploymentHandlers } from "./deployment";
 import { settingsHandlers } from "./settings";
 import { integrationHandlers } from "./integrations";
+import { connectorHandlers } from "./connectors";
 
-export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers, ...workflowHandlers, ...knowledgeHandlers, ...guardrailHandlers, ...gatewayHandlers, ...modelHandlers, ...monitoringHandlers, ...deploymentHandlers, ...settingsHandlers, ...integrationHandlers };
+export const computed: Record<string, Computed> = { ...access, ...accessPerms, ...accessPeople, ...users, ...external, ...assistants, ...quality, ...agentHandlers, ...workflowHandlers, ...knowledgeHandlers, ...guardrailHandlers, ...gatewayHandlers, ...modelHandlers, ...monitoringHandlers, ...deploymentHandlers, ...settingsHandlers, ...integrationHandlers, ...connectorHandlers };
 export { Problem, type Ctx } from "./types";

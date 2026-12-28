@@ -1,7 +1,7 @@
 // Request and response shapes for the Integrations endpoints (layer: relay).
 // Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
 // The tool library shapes live in ./assistants.
-import type { KeyValue, Stat } from "./common";
+import type { KeyValue } from "./common";
 
 export type ConnectorKind = "Sign-in" | "Search" | "Lookup" | "Actions" | "Channel" | "Notify" | "Export";
 
@@ -17,10 +17,6 @@ export interface InstalledRow {
   writes: string;
 }
 
-export interface InstalledView {
-  stats: Stat[];
-  items: InstalledRow[];
-}
 
 export interface ConnectorDetail {
   row: InstalledRow;
@@ -130,6 +126,8 @@ export interface McpServerRow {
   health: string;
   review: string;
   availableTo: string;
+  /** The connector page, once the server is connected. */
+  connectorId: string | null;
 }
 
 export interface McpServerDetail {
@@ -137,11 +135,6 @@ export interface McpServerDetail {
   tools: { name: string; kind: ConnectorKind; permission: string }[];
 }
 
-export interface McpServerCreate {
-  name: string;
-  address: string;
-  auth: string;
-}
 
 export interface McpReview {
   decision: "approve" | "reject" | "rescan";

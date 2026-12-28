@@ -2,7 +2,7 @@
 // Nothing here reaches OT/SCADA (I-7); air-gap changes wait for a second security admin.
 import { defineEndpoint } from "../endpoint";
 import type { ActionRequest, ActionResult, ListResponse } from "../types/common";
-import type { AirGapRequest, BackupsView, BundleUpload, EnvironmentView, NetworkView, ProvenanceRow, SecretsView, UpdateRow } from "../types/deployment";
+import type { BackupsView, EnvironmentView, NetworkView, ProvenanceRow, SecretsView, UpdateRow } from "../types/deployment";
 
 export const getEnvironment = defineEndpoint<EnvironmentView>({
   id: "deployment.getEnvironment",
@@ -26,18 +26,6 @@ export const getNetwork = defineEndpoint<NetworkView>({
   usedBy: ["/deployment/network"],
 });
 
-export const requestAirGap = defineEndpoint<ActionResult, AirGapRequest>({
-  id: "deployment.requestAirGap",
-  method: "POST",
-  path: "/admin/v1/deployment/network/actions/air-gap",
-  layer: "bedrock",
-  kind: "action",
-  summary: "Ask to turn air-gap mode on or off. Takes effect only after a second security admin approves.",
-  response: "ActionResult",
-  request: "AirGapRequest",
-  usedBy: ["/deployment/network"],
-});
-
 export const listUpdates = defineEndpoint<ListResponse<UpdateRow>>({
   id: "deployment.listUpdates",
   method: "GET",
@@ -49,31 +37,6 @@ export const listUpdates = defineEndpoint<ListResponse<UpdateRow>>({
   usedBy: ["/deployment/updates"],
 });
 
-export const promoteUpdate = defineEndpoint<ActionResult, ActionRequest, { bundleId: string }>({
-  id: "deployment.promoteUpdate",
-  method: "POST",
-  path: "/admin/v1/deployment/updates/{bundleId}/actions/promote",
-  layer: "bedrock",
-  kind: "action",
-  summary: "Promote a bundle that passed Proof in staging to production, rolling node by node.",
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["bundleId"],
-  usedBy: ["/deployment/updates"],
-});
-
-export const uploadBundle = defineEndpoint<ActionResult, BundleUpload>({
-  id: "deployment.uploadBundle",
-  method: "POST",
-  path: "/admin/v1/deployment/updates",
-  layer: "bedrock",
-  kind: "action",
-  summary: "Upload a signed offline bundle (.utxb). Its signature is checked before it goes to staging.",
-  response: "ActionResult",
-  request: "BundleUpload",
-  usedBy: ["/deployment/updates"],
-});
-
 export const listSecrets = defineEndpoint<SecretsView>({
   id: "deployment.listSecrets",
   method: "GET",
@@ -82,31 +45,6 @@ export const listSecrets = defineEndpoint<SecretsView>({
   kind: "list",
   summary: "Encryption keys and connector credentials held in your own vault, and the rotation policy.",
   response: "SecretsView",
-  usedBy: ["/deployment/keys"],
-});
-
-export const rotateSecret = defineEndpoint<ActionResult, ActionRequest, { secretId: string }>({
-  id: "deployment.rotateSecret",
-  method: "POST",
-  path: "/admin/v1/deployment/secrets/{secretId}/actions/rotate",
-  layer: "bedrock",
-  kind: "action",
-  summary: "Rotate a key or credential in the vault.",
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["secretId"],
-  usedBy: ["/deployment/keys"],
-});
-
-export const updateSecretPolicy = defineEndpoint<SecretsView, Partial<SecretsView>>({
-  id: "deployment.updateSecretPolicy",
-  method: "PATCH",
-  path: "/admin/v1/deployment/secrets/policy",
-  layer: "bedrock",
-  kind: "update",
-  summary: "Turn automatic 90-day rotation on or off.",
-  response: "SecretsView",
-  request: "Partial<SecretsView>",
   usedBy: ["/deployment/keys"],
 });
 
@@ -143,16 +81,3 @@ export const getBackups = defineEndpoint<BackupsView>({
   response: "BackupsView",
   usedBy: ["/deployment/backup"],
 });
-
-export const scheduleDrill = defineEndpoint<ActionResult, ActionRequest>({
-  id: "deployment.scheduleDrill",
-  method: "POST",
-  path: "/admin/v1/deployment/backups/actions/drill",
-  layer: "bedrock",
-  kind: "action",
-  summary: "Schedule a failover drill to the standby site.",
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/deployment/backup"],
-});
-

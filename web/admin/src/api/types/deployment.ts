@@ -15,10 +15,6 @@ export interface NetworkView {
   flows: { id: string; from: string; to: string; ports: string; rule: string }[];
 }
 
-export interface AirGapRequest {
-  on: boolean;
-  reason: string;
-}
 
 export interface UpdateRow {
   id: string;
@@ -29,9 +25,6 @@ export interface UpdateRow {
   status: string;
 }
 
-export interface BundleUpload {
-  fileName: string;
-}
 
 export interface SecretRow {
   id: string;

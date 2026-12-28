@@ -1,6 +1,7 @@
-// Integrations › Catalog (/integrations/catalog): 149 connectors in 17 categories. Choosing one that
-// is not installed opens the add form; an installed one goes to Installed.
-// Data: integrations.getCatalog, integrations.installConnector.
+// Integrations › Catalog (/integrations/catalog): 149 connectors in 17 categories. Choosing a system
+// that can search, look up, act or notify connects it and finds its tools; one that only signs in or
+// exports opens the add form; an installed one goes to Connectors.
+// Data: integrations.getCatalog, integrations.installConnector, connectors.connect, connectors.setToolsOn.
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -14,7 +15,11 @@ import * as api from "../../api/endpoints/integrations";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { CatalogCategory, CatalogItem } from "../../api/types/integrations";
 import { FilterField, Heading, Loadable, Modal, NavButton, PageHeader, Section, StatusChip, Text } from "../../components";
+import { ConnectDialog } from "./connectorParts";
 import { ALL_KINDS, Initials, Kinds } from "./integrationParts";
+
+/** Systems that can search, look up, act or notify get tools; the rest only sign in or export. */
+const makesTools = (x: CatalogItem) => x.kinds.some((k) => k === "Search" || k === "Lookup" || k === "Actions" || k === "Notify");
 
 function AddConnector({ item, category, onClose }: { item: CatalogItem; category: CatalogCategory; onClose: () => void }) {
   const send = useApiSend(api.installConnector);
@@ -72,7 +77,8 @@ export default function IntegrationsCatalogPage() {
           </>
         ) : <Text muted>No connectors match.</Text>)}
       </Loadable>
-      {adding ? <AddConnector item={adding.item} category={adding.category} onClose={() => { setAdding(null); }} /> : null}
+      {adding && makesTools(adding.item) ? <ConnectDialog name={adding.item.name} category={adding.category.name} onClose={() => { setAdding(null); }} /> : null}
+      {adding && !makesTools(adding.item) ? <AddConnector item={adding.item} category={adding.category} onClose={() => { setAdding(null); }} /> : null}
     </Section>
   );
 }

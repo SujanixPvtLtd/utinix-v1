@@ -930,19 +930,6 @@ export const closeExternalFlag = defineEndpoint<ActionResult, ActionRequest, { f
   usedBy: ["/access/external"],
 });
 
-export const blockExternalSource = defineEndpoint<ActionResult, ActionRequest, { flagId: string }>({
-  id: "access.blockExternalSource",
-  method: "POST",
-  path: "/admin/v1/external/flags/{flagId}/actions/block",
-  layer: "keystone",
-  kind: "action",
-  summary: "Block the number or account behind a flagged event for 24 hours.",
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["flagId"],
-  usedBy: ["/access/external"],
-});
-
 export const reportExternalFlag = defineEndpoint<ActionResult, ActionRequest, { flagId: string }>({
   id: "access.reportExternalFlag",
   method: "POST",

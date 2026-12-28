@@ -8,7 +8,9 @@ export const CROSS = "Cross-department";
 /** [name, per-column flags] as in the prototype's feature and model tables. */
 type FlagRow = [string, number[]];
 export interface Perm { f: boolean[]; m: boolean[] }
-export interface ColAccess { all: boolean; groups: string[]; tpl: string; named: string[] }
+/** Who can find a collection: mirror the source's permissions, plus all staff, groups or named people,
+ *  and whether people can search it in their own chats (prototype p19). */
+export interface ColAccess { all: boolean; groups: string[]; tpl: string; named: string[]; mirror?: boolean; own?: boolean }
 
 export const features = (): FlagRow[] => D.features as FlagRow[];
 export const modelAccess = (): FlagRow[] => D.modelAccess as FlagRow[];

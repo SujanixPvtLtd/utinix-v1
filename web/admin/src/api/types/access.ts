@@ -169,6 +169,12 @@ export interface CollectionAccess {
   /** Source whose own file permissions also apply (SharePoint, file share, e-Office). */
   rulesFrom: string;
   lastSync: string;
+  /** People find a passage only if they could open the file at the source, as well as being allowed here. */
+  mirror: boolean;
+  /** False for uploads and websites, which have no permissions to copy. */
+  canMirror: boolean;
+  /** People can search it in their own chats, not only through assistants. Never for confidential ones. */
+  ownChats: boolean;
 }
 
 /** Users & access › Document permissions. */
@@ -188,6 +194,8 @@ export interface CollectionAccessUpdate {
   groups: string[];
   /** Only kept for a confidential template. */
   named: string[];
+  mirror?: boolean;
+  ownChats?: boolean;
 }
 
 /** An admin role and the permissions it carries. */

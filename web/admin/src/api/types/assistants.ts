@@ -1,5 +1,5 @@
-// Request and response shapes for the Assistants endpoints (layer: weave), and the tool library
-// that assistant tools are picked from (layer: relay). Modelled on the utinix-admin mockup.
+// Request and response shapes for the Assistants endpoints (layer: weave). Connectors given to an
+// assistant are in ./connectors. Modelled on the utinix-admin mockup.
 import type { KeyValue, ListResponse, Stat } from "./common";
 
 export type AssistantStage = "Live" | "Pilot" | "In testing" | "Not started";
@@ -78,48 +78,9 @@ export interface AssistantCollection {
   owner: string;
   ownerId: string;
   verified: number;
+  /** Who can find it, e.g. "All staff" or "Confidential · 1 group + 2 named". */
+  who: string;
   used: boolean;
-}
-
-/** Limits on one tool: what the library allows, and what this assistant narrowed them to. */
-export interface ToolLimits {
-  scope: string;
-  approval: string;
-  limit: number;
-  masked: string[];
-}
-
-/** A tool attached to an assistant, with the limits an owner may choose from. */
-export interface AssistantTool {
-  id: string;
-  name: string;
-  system: string;
-  kind: "Read" | "Write";
-  does: string;
-  sees: string;
-  /** “Reads as the person asking · own office · no approval needed · up to 20 per chat”. */
-  sentence: string;
-  calls: number;
-  on: boolean;
-  limits: ToolLimits;
-  /** Choices no wider than the library allows. */
-  scopes: string[];
-  approvals: string[];
-  maxLimit: number;
-  /** Fields IT always hides. */
-  lockedMasks: string[];
-  /** What a test call would return for the person chosen in “Test tools”. */
-  preview: string;
-}
-
-/** A library tool an owner could add, by system. */
-export interface ToolChoice {
-  id: string;
-  name: string;
-  system: string;
-  kind: "Read" | "Write";
-  does: string;
-  status: "Allowed" | "On request" | "Blocked";
 }
 
 export interface OwnerChange {
@@ -147,10 +108,6 @@ export interface AssistantDetail extends AssistantRow {
   /** The draft's added instruction, shown as a diff against production. */
   promptDiff: { from: string; to: string; lines: { text: string; added: boolean }[] };
   collections: AssistantCollection[];
-  tools: AssistantTool[];
-  toolChoices: ToolChoice[];
-  toolRequests: { tool: string; by: string; when: string; why: string }[];
-  testPeople: string[];
   checks: { name: string; mode: string }[];
   topics: { allowed: string; refuse: string };
   scorecard: Scorecard | null;
@@ -175,16 +132,6 @@ export interface InstructionsDraft {
 /** Body of PUT /admin/v1/assistants/{assistantId}/collections/{index}. */
 export interface CollectionUse {
   used: boolean;
-}
-
-/** Body of PATCH /admin/v1/assistants/{assistantId}/tools/{toolId}. */
-export interface AssistantToolUpdate extends Partial<ToolLimits> {
-  on?: boolean;
-}
-
-/** Body of POST /admin/v1/assistants/{assistantId}/tools and .../tool-requests. */
-export interface ToolPick {
-  toolId: string;
 }
 
 /** Body of POST /admin/v1/assistants/{assistantId}/audience. */
@@ -238,55 +185,4 @@ export interface OwnerChangeDecline {
 export interface OwnerRuleUpdate {
   owner?: boolean;
   withoutIt?: boolean;
-}
-
-// ---------- tool library (Integrations) ----------
-
-/** One operation in one connected system that assistants may use. */
-export interface LibraryTool extends ToolLimits {
-  id: string;
-  name: string;
-  system: string;
-  kind: "Read" | "Write";
-  does: string;
-  sees: string;
-  status: "Allowed" | "On request" | "Blocked";
-  usedBy: string[];
-}
-
-export interface ToolRequest {
-  index: number;
-  tool: string;
-  system: string;
-  assistant: string;
-  by: string;
-  when: string;
-  why: string;
-}
-
-export interface ToolLibraryView extends ListResponse<LibraryTool> {
-  stats: Stat[];
-  requests: ToolRequest[];
-  systems: string[];
-  scopes: string[];
-  approvals: string[];
-  masks: string[];
-  connectors: string[];
-}
-
-/** Body of PATCH /admin/v1/tools/{toolId}. */
-export interface LibraryToolUpdate extends Partial<ToolLimits> {
-  status?: LibraryTool["status"];
-}
-
-/** Body of POST /admin/v1/tools. */
-export interface LibraryToolCreate {
-  connector: string;
-  name: string;
-  kind: "Read" | "Write";
-}
-
-/** Body of POST /admin/v1/tool-requests/{index}/decision. */
-export interface ToolRequestDecision {
-  approve: boolean;
 }

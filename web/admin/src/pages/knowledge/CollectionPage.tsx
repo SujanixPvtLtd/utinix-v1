@@ -7,15 +7,15 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import CircularProgress from "@mui/material/CircularProgress";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import LinearProgress from "@mui/material/LinearProgress";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import Radio from "@mui/material/Radio";
 import TextField from "@mui/material/TextField";
 import { useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
+import * as accessApi from "../../api/endpoints/access";
+import * as aapi from "../../api/endpoints/assistants";
 import * as api from "../../api/endpoints/knowledge";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { CollectionDetail, CollectionDoc, CollectionSource, SourceKind } from "../../api/types/knowledge";
@@ -23,6 +23,7 @@ import {
   Breakdown, Callout, Columns, ConfirmDialog, Crumbs, Heading, Icon, KeyValues, Loadable, Modal, NavButton, NavLink, PageHeader, PageTabs, Panel,
   RowTable, SegmentFilter, Section, SettingRow, SettingSelect, SettingSwitch, SidePanel, Split, StatGrid, StatusChip, Text,
 } from "../../components";
+import { CollectionAccessEditor } from "../access/CollectionAccessEditor";
 import { ConnectDrive, FileTag, SourceIcon, UploadFiles, docStatus } from "./collectionParts";
 
 const TYPES: [SourceKind, string, string][] = [
@@ -173,10 +174,7 @@ function Overview({ c, onUpload }: { c: CollectionDetail; onUpload: () => void }
           <Panel title="About">
             <KeyValues items={[{ label: "Owner", value: c.owner }, { label: "Department", value: c.department }, { label: "Sensitivity", value: c.sensitivity }, { label: "Access", value: c.access === "Mirror source" ? "Mirrors source permissions" : c.access }, { label: "Reading", value: c.profile }, { label: "Refresh", value: c.refresh }]} />
           </Panel>
-          <Panel title="Used by">
-            {c.usedBy.length ? c.usedBy.map((u) => <Box key={u} sx={{ display: "flex", gap: 1, fontSize: 13 }}><Icon name="sparkle" fontSize="small" />{u}</Box>) : <Text muted>Not used by an assistant yet.</Text>}
-            <NavLink to="/assistants/library">Add to an assistant</NavLink>
-          </Panel>
+          <UsedBy c={c} />
           <Panel title="Try it">
             <Text muted>See what a person would get from this collection.</Text>
             <Box><NavButton to="/access/tester" label="Test as a user" icon="search" /></Box>
@@ -308,18 +306,47 @@ function Quality({ c }: { c: CollectionDetail }) {
   );
 }
 
+/** Assistants that search this collection: the same list as each assistant's Knowledge tab, from this side. */
+function UsedBy({ c }: { c: CollectionDetail }) {
+  const set = useApiSend(aapi.setAssistantCollection);
+  const all = useApiQuery(aapi.listAssistants);
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState("");
+  const free = (all.data?.items ?? []).filter((a) => !c.usedBy.some((u) => u.id === a.id));
+  const use = (assistantId: string, used: boolean, then?: () => void) => { set.send({ used }, { params: { assistantId, index: c.id }, done: () => `${c.name} ${used ? "added to" : "removed from"} ${all.data?.items.find((a) => a.id === assistantId)?.name ?? "the assistant"} · recorded in audit log`, ...(then ? { then } : {}) }); };
+  return (
+    <Panel title="Used by">
+      {c.usedBy.length ? c.usedBy.map((u) => (
+        <Box key={u.id} sx={{ display: "flex", gap: 1, alignItems: "center", fontSize: 13 }}>
+          <Icon name="sparkle" fontSize="small" /><Box sx={{ flex: 1 }}><NavLink to={`/assistant/${u.id}/knowledge`}>{u.name}</NavLink></Box>
+          <IconButton size="small" aria-label={`Stop ${u.name} searching ${c.name}`} onClick={() => { use(u.id, false); }}><Icon name="x" fontSize="small" /></IconButton>
+        </Box>
+      )) : <Text muted>Not used by an assistant yet.</Text>}
+      <Box><Button size="small" startIcon={<Icon name="plus" fontSize="small" />} disabled={!free.length} onClick={() => { setPick(free[0]?.id ?? ""); setAdding(true); }}>Use in an assistant</Button></Box>
+      <Modal open={adding} onClose={() => { setAdding(false); }} title={`Use ${c.name} in an assistant`} footer={<><Button onClick={() => { setAdding(false); }}>Cancel</Button><Button variant="contained" loading={set.pending} disabled={!pick} onClick={() => { use(pick, true, () => { setAdding(false); }); }}>Add</Button></>}>
+        <TextField select label="Assistant" value={pick} onChange={(e) => { setPick(e.target.value); }}>
+          {free.map((a) => <MenuItem key={a.id} value={a.id}>{a.name} · {a.status}</MenuItem>)}
+        </TextField>
+        <Text muted>People still only find passages they are allowed to see.</Text>
+      </Modal>
+    </Panel>
+  );
+}
+
+/** The same "who can find it" setting as Users & access › Document permissions: changing it here changes it there. */
 function Access({ c }: { c: CollectionDetail }) {
   const p = { ep: api.updateCollection, params: { collectionId: c.id } };
-  const send = useApiSend(api.updateCollection);
+  const perms = useApiQuery(accessApi.getDocumentPermissions);
   return (
     <>
+      <Text muted>The same setting as Users &amp; access › <NavLink to="/access/documents">Document permissions</NavLink>. Changing it here changes it there.</Text>
       <Panel title="Who can find these documents" outlined>
-        {([["Mirror source", "Mirror each source’s permissions", "Checked again when an answer is written, so removing someone in SharePoint or Drive takes effect at once."], ["Groups", "Everyone in chosen groups", "Used for uploads and web pages."], ["Named people", "Only named people", "For restricted material."]] as const).map(([k, l, d]) => (
-          <FormControlLabel key={k} sx={{ alignItems: "flex-start", m: 0 }} control={<Radio size="small" checked={c.access === k} onChange={() => { send.send({ access: k }, { params: { collectionId: c.id }, done: (r) => r.message }); }} />} label={<Box><b style={{ fontSize: 13 }}>{l}</b><Box sx={{ fontSize: 12, color: "text.secondary" }}>{d}</Box></Box>} />
-        ))}
-      </Panel>
-      <Panel title="Groups" outlined>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, alignItems: "center" }}>{c.groups.map((g) => <StatusChip key={g} label={g} tone="mut" />)}<NavLink to="/access/documents">Change groups in Document permissions</NavLink></Box>
+        <Loadable query={perms}>
+          {(v) => {
+            const a = v.collections.find((x) => x.name === c.name);
+            return a ? <CollectionAccessEditor key={`${a.id}-${a.template}-${String(a.groups.length)}`} c={a} view={v} /> : <Text muted>No access setting yet.</Text>;
+          }}
+        </Loadable>
       </Panel>
       <Panel title="Personal data and sensitivity" outlined>
         <SettingRow label="Sensitivity" note="Shown on every passage from this collection"><StatusChip label={c.sensitivity} tone={c.sensitivity === "Internal" ? "mut" : "err"} /></SettingRow>

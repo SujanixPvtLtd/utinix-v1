@@ -13,6 +13,8 @@ import type {
   DocumentsUpload,
   DriveConnect,
   GapsRow,
+  KnowledgeSourceConnect,
+  KnowledgeSourcesView,
   QualityAction,
   RetrievalSettings,
   RetrievalSummary,
@@ -358,3 +360,54 @@ export const qualityAction = defineEndpoint<ActionResult, QualityAction, { colle
   usedBy: ["/collection/:id/quality"],
 });
 
+
+// ---------- knowledge sources ----------
+
+export const listKnowledgeSources = defineEndpoint<KnowledgeSourcesView>({
+  id: "knowledge.listKnowledgeSources",
+  method: "GET",
+  path: "/admin/v1/knowledge/sources",
+  layer: "vault",
+  kind: "list",
+  summary: "The systems collections copy documents from, the read-only account each is read with, and the collections using it.",
+  response: "KnowledgeSourcesView",
+  usedBy: ["/knowledge/sources", "/knowledge/new"],
+});
+
+export const testKnowledgeSource = defineEndpoint<SourceTestResult, KnowledgeSourceConnect, { kind: string }>({
+  id: "knowledge.testKnowledgeSource",
+  method: "POST",
+  path: "/admin/v1/knowledge/sources/{kind}/actions/test",
+  layer: "vault",
+  kind: "action",
+  summary: "Test read-only access with the given account, or with the saved one. Nothing is saved.",
+  response: "SourceTestResult",
+  request: "KnowledgeSourceConnect",
+  pathParams: ["kind"],
+  usedBy: ["/knowledge/sources"],
+});
+
+export const connectKnowledgeSource = defineEndpoint<ActionResult, KnowledgeSourceConnect, { kind: string }>({
+  id: "knowledge.connectKnowledgeSource",
+  method: "PUT",
+  path: "/admin/v1/knowledge/sources/{kind}",
+  layer: "vault",
+  kind: "update",
+  summary: "Connect a source system, or change its sign-in, after a successful test. The secret goes to the secrets vault.",
+  response: "ActionResult",
+  request: "KnowledgeSourceConnect",
+  pathParams: ["kind"],
+  usedBy: ["/knowledge/sources"],
+});
+
+export const disconnectKnowledgeSource = defineEndpoint<ActionResult, undefined, { kind: string }>({
+  id: "knowledge.disconnectKnowledgeSource",
+  method: "DELETE",
+  path: "/admin/v1/knowledge/sources/{kind}",
+  layer: "vault",
+  kind: "action",
+  summary: "Disconnect a source system. Its collections stop syncing; documents already copied stay searchable.",
+  response: "ActionResult",
+  pathParams: ["kind"],
+  usedBy: ["/knowledge/sources"],
+});

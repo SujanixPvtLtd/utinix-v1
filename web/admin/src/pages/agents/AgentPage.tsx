@@ -1,5 +1,5 @@
 // Agents › one agent (/agent/:id).
-// Its level and status, why it is blocked if it is, tools, release check, recent runs, the
+// Its level and status, why it is blocked if it is, its connectors, release check, recent runs, the
 // autonomy its department allows, and the owner actions (approve, send back, pause, stop runs).
 // Data: agents.getAgent, agents.agentAction.
 import Box from "@mui/material/Box";
@@ -12,6 +12,7 @@ import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { AgentAction, AgentDetail } from "../../api/types/agents";
 import { Breakdown, Callout, Crumbs, Heading, Icon, KeyValues, Loadable, NavLink, PageHeader, Panel, RowTable, Section, Split, StatusChip, Text } from "../../components";
 import { levelChip } from "./agentParts";
+import { AgentConnectors } from "./AgentConnectors";
 
 function Agent({ a }: { a: AgentDetail }) {
   const send = useApiSend(api.agentAction);
@@ -34,7 +35,7 @@ function Agent({ a }: { a: AgentDetail }) {
       {a.blockedReason ? <Callout severity="error"><b>Blocked by policy.</b> {a.blockedReason}</Callout> : null}
       <Split>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <Panel title="Tools" outlined><Text>{a.tools}</Text></Panel>
+          <AgentConnectors id={a.id} name={a.name} />
           <Panel title="Release check" outlined>
             <Breakdown items={a.checks.map((c) => ({ label: c.label, value: `${String(c.pct)}%`, pct: c.pct }))} />
             <Box component="span" sx={{ fontSize: 12, color: "text.disabled" }}>Proof runs these on every change to the agent.</Box>

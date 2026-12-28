@@ -155,3 +155,72 @@ pages, problem+json). Two console fields were renamed so no schema carries an id
 property (the backend's I-2 contract test): `AuditRow.actor` is now `actorName` and
 `WfTask.user` is now `userName`. Layer owners review their tag and change the contract first;
 the console follows.
+
+
+## Mockup of 22 Dec 2026 and the "Utinix Admin" menu sheet (branch `feat/AD-SH-03-mockup-dec22`)
+
+The 22 Dec mockup reworks three areas; the menu sheet ("information vs development") marks which
+pages are view only. This branch brings the console in line with both. The comparison report is
+the "Sir's admin mockup: 22 Dec changes vs our console" artifact.
+
+### View only, as the sheet marks them
+
+- **Deployment** (environment, network, updates, keys, backups): a lock line says changes are made
+  by IT infrastructure under the change process. Removed: air-gap request, bundle upload and
+  promote, key rotation and secret policy, failover drill (six endpoints). Keys show "Next
+  rotation" (Overdue or by vault policy) instead of a Rotate button.
+- **Models & GPUs**: register, origin policy, serving, capacity and adapters show what is there
+  and how it got there (review steps or the approval record, routes, benchmarks; adapters with
+  their data source, cleaning, split, run, results and where used). Removed: model actions and
+  submissions, origin-policy edits, pool actions, new adapter jobs, health checks and sizing
+  notes (seven endpoints). The capacity planner stays as a what-if.
+- **External activity**: no "Block for 24 hours". **Staff feedback**: "Add to tests" opens Test sets.
+
+### Connectors replace the tool library
+
+One model for every place a system's tools are used (prototype `conn.js`, `p18.js`):
+
+1. Connect a system once (catalogue or custom MCP). Utinix finds its tools and sorts them: read
+   tools on, writes ask the person first, risky tools off. Custom MCP tools all start off.
+2. Give the connector to an assistant, an agent, all staff, a group or a person, with all tools
+   (including ones IT turns on later) or selected tools. One dialog does this everywhere.
+3. People just ask. Every call runs as the person asking (I-2); writes still need their
+   confirmation and approval (I-8).
+
+Pages: Integrations › Connectors (list), a connector page with Tools, Who has it and Settings
+(account it uses, what happens to tools found later, Disconnect), All tools, the Connectors tab on
+an assistant, Agents › Connectors plus a card on each agent, connectors on the group panel, and
+"Connectors and tools" on a person's Access tab. A tool switched off on its connector stops
+everywhere at once; risky tools always ask and never run unattended; only writes can be allowed
+for level 3–4 agents. A shared (service-level) account given with all tools to more than 500
+people shows a warning.
+
+API (layer relay): `connectors.*`, 15 operations under `/admin/v1/connectors`,
+`/connector-tools`, `/connector-grants`, `/agent-connectors` and `/users/{id}/connectors`.
+Removed: the tool library (`integrations.getToolLibrary`, create, update, decide request),
+assistant tools (add, update, remove, request) and `agents.getToolPermissions`.
+`integrations.getConnector` is now `integrations.getInstalledSystem`: it only serves systems that
+make no tools (sign-in, knowledge source, log export).
+
+### Knowledge: copy and index only
+
+- **Knowledge › Sources**: each source system (SharePoint, Google Drive, file share, e-Office,
+  Documentum, ServiceNow knowledge, websites) is connected once with a read-only account; test
+  access, change the sign-in, disconnect. The secret goes to the secrets vault and is never
+  returned (`KnowledgeSourceConnect.secret` is write-only). API: `knowledge.listKnowledgeSources`,
+  `testKnowledgeSource`, `connectKnowledgeSource`, `disconnectKnowledgeSource`.
+- **Who can find a collection** is one setting, shown both in Document permissions and on the
+  collection's Access tab: mirror the source's permissions (checked every 15 minutes), all staff,
+  groups or named people, and whether people can search it in their own chats (never for
+  confidential ones). `CollectionAccess` gains `mirror`, `canMirror`, `ownChats`.
+- **Assistants and collections**, one list both ways: an assistant's Knowledge tab shows "Who can
+  find it"; a collection's overview lists the assistants using it, with "Use in an assistant".
+- Two collections from the chat app are added (Billing exception codes, Meter reading SOPs) and
+  source names follow the mockup.
+- The feature "Add personal connectors" is now "Add their own connectors to assistants they build".
+
+### Open flows, with the suggestion this branch follows
+
+1. Who reviews new tools: the Integrations admin; risky tools need a second admin.
+2. Who may remove a connector given to a person: admins only, recorded in the audit log.
+3. Per-assistant tool limits are dropped; one daily limit per tool stays, set on the connector.

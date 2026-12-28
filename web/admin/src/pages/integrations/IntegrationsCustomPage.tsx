@@ -1,15 +1,17 @@
 // Integrations › Custom MCP servers (/integrations/custom): an MCP server on your vendor’s API, or
 // theirs plugged in. Every tool is reviewed before staff can use it.
-// Data: integrations.listMcpServers, integrations.getMcpServer, integrations.registerMcpServer,
-// integrations.reviewMcpServer.
+// Registering one connects it and finds its tools, all off until reviewed; a connected server opens
+// its connector page. Data: integrations.listMcpServers, integrations.getMcpServer,
+// integrations.reviewMcpServer, connectors.connect, connectors.setToolsOn.
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import * as api from "../../api/endpoints/integrations";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import { Callout, Heading, Icon, Loadable, Modal, PageHeader, RowTable, Section, SidePanel, StatusChip, Text } from "../../components";
+import { ConnectDialog } from "./connectorParts";
 import { Kinds } from "./integrationParts";
 
 function ServerPanel({ id, onClose }: { id: string; onClose: () => void }) {
@@ -39,17 +41,18 @@ function ServerPanel({ id, onClose }: { id: string; onClose: () => void }) {
   );
 }
 
+/** Name and address first; then Utinix connects, finds the tools and every one starts off until reviewed. */
 function Register({ onClose }: { onClose: () => void }) {
-  const send = useApiSend(api.registerMcpServer);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("https://");
-  const [auth, setAuth] = useState("Sign in as each user (OAuth)");
+  const [next, setNext] = useState(false);
+  const valid = name.trim() && /^https:\/\/.+/.test(address.trim());
+  if (next) return <ConnectDialog name={name.trim()} category="Custom MCP" custom address={address.trim()} onClose={onClose} />;
   return (
-    <Modal open onClose={onClose} title="Register an MCP server" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" disabled={!name.trim() || address.length < 10} loading={send.pending} onClick={() => { send.send({ name, address, auth }, { done: (r) => r.message, then: onClose }); }}>Register</Button></>}>
+    <Modal open onClose={onClose} title="Register an MCP server" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" disabled={!valid} onClick={() => { setNext(true); }}>Next</Button></>}>
       <TextField label="Name" placeholder="e.g. Land records system" value={name} onChange={(e) => { setName(e.target.value); }} />
       <TextField label="Address (inside your network)" placeholder="https://mcp.internal/land" value={address} onChange={(e) => { setAddress(e.target.value); }} />
-      <TextField select label="Authentication" value={auth} onChange={(e) => { setAuth(e.target.value); }}>{["Sign in as each user (OAuth)", "Service account from secrets vault"].map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}</TextField>
-      <Text muted>Tools are discovered and sent for review. None are available to staff until approved.</Text>
+      <Text muted>Tools are discovered next. Every tool of a custom server starts off until you review it.</Text>
     </Modal>
   );
 }
@@ -58,6 +61,7 @@ export default function IntegrationsCustomPage() {
   const q = useApiQuery(api.listMcpServers);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const nav = useNavigate();
   return (
     <Section>
       <PageHeader title="Custom MCP servers" subtitle="An MCP server on your vendor’s API, or theirs plugged in. Every tool is reviewed before staff can use it." actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Register MCP server</Button>} />
@@ -65,7 +69,7 @@ export default function IntegrationsCustomPage() {
         {(d) => (
           <RowTable
             rows={d.items}
-            onRowClick={(m) => { setOpen(m.id); }}
+            onRowClick={(m) => { if (m.connectorId) void nav(`/integrations/c/${m.connectorId}`); else setOpen(m.id); }}
             rowLabel={(m) => `Open ${m.name}`}
             columns={[
               { label: "Server", width: "24%", render: (m) => <b style={{ fontSize: 13 }}>{m.name}</b> },

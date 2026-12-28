@@ -86,7 +86,7 @@ export interface FeedbackView {
 }
 
 export interface FeedbackAction {
-  action: "close" | "add-test";
+  action: "close";
 }
 
 export interface ComplianceView {

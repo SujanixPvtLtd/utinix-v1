@@ -1,6 +1,6 @@
 // Users & access › External activity (/access/external).
 // Today's vendor and consumer figures, flagged events (view the masked conversation in a side
-// panel; block, report or close), vendor activity and what consumers ask about.
+// panel; report or close), vendor activity and what consumers ask about.
 // Data: access.getExternalActivity and the flag actions.
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -19,7 +19,6 @@ const H3 = ({ children }: { children: ReactNode }) => <Typography component="h3"
 
 function FlagPanel({ f, onClose }: { f: ExternalFlag; onClose: () => void }) {
   const close = useApiSend(api.closeExternalFlag);
-  const block = useApiSend(api.blockExternalSource);
   const report = useApiSend(api.reportExternalFlag);
   const p = { params: { flagId: f.id } };
   return (
@@ -31,7 +30,6 @@ function FlagPanel({ f, onClose }: { f: ExternalFlag; onClose: () => void }) {
       icon={<IconBox icon="alert" tone="warn" />}
       footer={
         <>
-          <Button onClick={() => { block.send({}, { ...p, done: (r) => r.message }); }}>Block for 24 hours</Button>
           <Button onClick={() => { report.send({}, { ...p, done: (r) => r.message }); }}>Report</Button>
           <Box sx={{ flex: 1 }} />
           <Button variant="contained" loading={close.pending} onClick={() => { close.send({}, { ...p, done: (r) => r.message, then: onClose }); }}>Close</Button>

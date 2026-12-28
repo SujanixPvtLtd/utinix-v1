@@ -1,12 +1,12 @@
 // Models & GPUs › Capacity planner (/models/capacity): move the sliders to see the profile and GPUs
-// a load needs, against what is serving now, and the forecast peak.
-// Data: models.planCapacity, models.sendSizingNote.
+// a load needs, against what is serving now, and the forecast peak. A what-if view only: nothing
+// changes on the servers. Data: models.planCapacity.
 import Box from "@mui/material/Box";
 import Slider from "@mui/material/Slider";
 import { useState } from "react";
 import * as api from "../../api/endpoints/models";
 import { useApiQuery } from "../../api/hooks";
-import { ActionButton, BarChart, Field, Loadable, PageHeader, Panel, Section, Split, Text } from "../../components";
+import { BarChart, Field, Loadable, PageHeader, Panel, Section, Split, Text } from "../../components";
 
 const Big = ({ label, value }: { label: string; value: string }) => (
   <Box><Box sx={{ fontSize: 12, color: "text.secondary" }}>{label}</Box><Box sx={{ fontSize: 28, fontWeight: 700 }}>{value}</Box></Box>
@@ -36,7 +36,7 @@ export default function ModelsCapacityPage() {
                 <Big label="48 GB GPUs (Swift, search, voice)" value={String(p.gpus48)} />
               </Box>
               <Text muted>You have {p.have80} × 80 GB and {p.have48} × 48 GB serving now. {p.enough ? "Current pools cover this load with headroom." : <Box component="b" sx={{ color: "error.main" }}>Add capacity before this load.</Box>}</Text>
-              <Box><ActionButton ep={api.sendSizingNote} label="Send to infrastructure" body={{ users, reasonShare: reason, voice }} /></Box>
+              <Text muted>A what-if view only. Nothing changes on the servers.</Text>
             </Panel>
           )}
         </Loadable>

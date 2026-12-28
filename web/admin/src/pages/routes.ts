@@ -26,6 +26,7 @@ export const pageRoutes: PageRoute[] = [
     section: "knowledge",
     Component: lazy(() => import("./knowledge/KnowledgeCollectionsPage")),
   },
+  { path: "/knowledge/sources", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeSourcesPage")) },
   { path: "/knowledge/gaps", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeGapsPage")) },
   {
     path: "/knowledge/retrieval",
@@ -163,6 +164,10 @@ export const pageRoutes: PageRoute[] = [
     section: "integrations",
     Component: lazy(() => import("./integrations/IntegrationsInstalledPage")),
   },
+  { path: "/integrations/c/:id", section: "integrations", Component: lazy(() => import("./integrations/ConnectorPage")) },
+  { path: "/integrations/c/:id/tools", section: "integrations", Component: lazy(() => import("./integrations/ConnectorPage")) },
+  { path: "/integrations/c/:id/access", section: "integrations", Component: lazy(() => import("./integrations/ConnectorPage")) },
+  { path: "/integrations/c/:id/settings", section: "integrations", Component: lazy(() => import("./integrations/ConnectorPage")) },
   {
     path: "/integrations/catalog",
     section: "integrations",

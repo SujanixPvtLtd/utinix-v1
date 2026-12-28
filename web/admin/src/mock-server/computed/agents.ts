@@ -173,7 +173,6 @@ export const agentHandlers: Record<string, Computed> = {
     const one = Object.entries(b.departments ?? {})[0];
     return ok(one && Object.keys(b.departments ?? {}).length === 1 ? `${one[0]}: up to level ${String(one[1])}` : "Policy saved · recorded in the audit log");
   },
-  "agents.getToolPermissions": () => ({ levels: ["Level 1", "Level 2", "Level 3", "Level 4"], rows: (D.agentTools as string[][]).map(([system = "", ...levels]) => ({ system, levels })) }),
   "agents.listAgentRuns": () => ({ items: runsA().map(runRow), total: runsA().length, departments: policy().depts }),
   "agents.getAgentRun": getRun,
   "agents.stopAgentRun": (ctx) => {

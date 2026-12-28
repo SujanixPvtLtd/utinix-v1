@@ -9,7 +9,6 @@ import type {
   ComplianceView,
   CostView,
   EvidenceDownload,
-  FeedbackAction,
   FeedbackView,
   TraceView,
   UsageView,
@@ -189,11 +188,6 @@ const getFeedback: Computed = (): FeedbackView => {
 const feedbackAction: Computed = (ctx): ActionResult => {
   const f = (D.feedback as FeedbackTuple[]).find((x) => fbId(x) === ctx.params.feedbackId);
   if (!f) throw new Problem(404, "not_found", "No such rating.");
-  const { action } = bodyOf<FeedbackAction>(ctx);
-  if (action === "add-test") {
-    closedFeedback.set(fbId(f), "Added to tests");
-    return ok(`Added to the ${f[0]} test set · runs before every change`);
-  }
   closedFeedback.set(fbId(f), "Closed");
   return ok("Closed · the person who rated it is told");
 };

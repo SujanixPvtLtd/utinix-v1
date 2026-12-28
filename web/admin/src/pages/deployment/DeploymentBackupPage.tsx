@@ -1,21 +1,18 @@
 // Deployment › Backup and disaster recovery (/deployment/backup): tested restores and a warm standby.
-// Data: deployment.getBackups, deployment.scheduleDrill.
-import Button from "@mui/material/Button";
-import { useState } from "react";
+// View only: the infrastructure team runs restores and failover drills. Data: deployment.getBackups.
 import * as api from "../../api/endpoints/deployment";
-import { useApiQuery, useApiSend } from "../../api/hooks";
-import { Callout, ConfirmDialog, Icon, Loadable, PageHeader, RowTable, Section, StatGrid, StatusChip } from "../../components";
+import { useApiQuery } from "../../api/hooks";
+import { Callout, DeploymentViewOnly, Loadable, PageHeader, RowTable, Section, StatGrid, StatusChip } from "../../components";
 
 export default function DeploymentBackupPage() {
   const q = useApiQuery(api.getBackups);
-  const send = useApiSend(api.scheduleDrill);
-  const [asking, setAsking] = useState(false);
   return (
     <Section>
-      <PageHeader title="Backup and disaster recovery" subtitle="Tested restores and a warm standby site." actions={<Button variant="contained" startIcon={<Icon name="play" fontSize="small" />} disabled={Boolean(q.data?.drill)} onClick={() => { setAsking(true); }}>Run failover drill</Button>} />
+      <PageHeader title="Backup and disaster recovery" subtitle="Tested restores and a warm standby site." />
       <Loadable query={q}>
         {(d) => (
           <>
+            <DeploymentViewOnly />
             {d.drill ? <Callout>{d.drill}</Callout> : null}
             <StatGrid stats={d.stats} />
             <RowTable
@@ -31,7 +28,6 @@ export default function DeploymentBackupPage() {
           </>
         )}
       </Loadable>
-      <ConfirmDialog open={asking} danger={false} title="Run failover drill?" text="Traffic moves to the standby site for 15 minutes, then back. Users may see one slow answer." confirm="Start drill" pending={send.pending} onClose={() => { setAsking(false); }} onConfirm={() => { send.send({}, { done: (r) => r.message, then: () => { setAsking(false); } }); }} />
     </Section>
   );
 }

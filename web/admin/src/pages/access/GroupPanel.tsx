@@ -26,6 +26,7 @@ import {
   StatusChip,
   Text,
 } from "../../components";
+import { GroupConnectors } from "./PeopleConnectors";
 
 const n = (v: number) => v.toLocaleString("en-IN");
 
@@ -174,13 +175,7 @@ function GroupForm({ g, onClose }: { g: GroupDetail; onClose: () => void }) {
       <TextField select label="Access template" value={template} onChange={(e) => { setTemplate(e.target.value); }} helperText="How far up and across the organisation members can see.">
         {g.templates.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
       </TextField>
-      <Box>
-        <Label>Tools</Label>
-        <Text muted>
-          Tools come with each assistant and run with each person’s own permissions. See an assistant’s Tools tab or the{" "}
-          <Link component={RouterLink} to="/integrations/tools">tool library</Link>.
-        </Text>
-      </Box>
+      <GroupConnectors group={g.group} />
       {editing ? <MembersEditor g={g} onClose={() => { setEditing(false); onClose(); }} /> : null}
       <ConfirmDialog
         open={deleting}

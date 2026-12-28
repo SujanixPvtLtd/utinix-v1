@@ -1,5 +1,6 @@
-// Assistants: the library, one assistant's tabs, staff-built assistants, owner changes and the
-// tool library (prototype p2, p4, p5, p14, p15, toollib), answered from the shared demo model.
+// Assistants: the library, one assistant's tabs, staff-built assistants and owner changes
+// (prototype p2, p4, p5, p14, p15), answered from the shared demo model. Connectors given to an
+// assistant live in ./connectors.
 import type {
   AssistantCollection,
   AssistantCreate,
@@ -7,15 +8,10 @@ import type {
   AssistantRow,
   AssistantStage,
   AssistantsView,
-  AssistantTool,
-  AssistantToolUpdate,
   AssistantUpdate,
   AudienceAdd,
   CollectionUse,
   InstructionsDraft,
-  LibraryTool,
-  LibraryToolCreate,
-  LibraryToolUpdate,
   OwnerChange,
   OwnerChangeDecline,
   OwnerChangesView,
@@ -24,12 +20,9 @@ import type {
   Scorecard,
   StaffAssistantsView,
   StaffDecision,
-  ToolLibraryView,
-  ToolLimits,
-  ToolPick,
-  ToolRequestDecision,
 } from "../../api/types/assistants";
 import type { ActionResult } from "../../api/types/common";
+import { colAcc } from "../model/access";
 import { K } from "../model/consts";
 import { D, audOf, db, deptOfGroup, grpMembers, personName, type Assistant } from "../model/db";
 import { Problem, bodyOf, type Computed } from "./types";
@@ -39,9 +32,6 @@ import { Problem, bodyOf, type Computed } from "./types";
 /** assistant, version, date, hit, faithfulness, correctness, refusals, leaks, safety, p95 s */
 export type RunTuple = [string, string, string, number, number, number, number, number, number, number, ...unknown[]];
 export interface Gate { hit: number; faith: number; correct: number; refusal: number; safety: number; p95: number }
-interface AttachedTool { id: string; on: boolean; calls: number; scope?: string; approval?: string; limit?: number; masked?: string[] }
-interface LibTool { id: string; sys: string; name: string; kind: "Read" | "Write"; does: string; sees: string; masked: string[]; scope: string; approval: string; limit: number; status: LibraryTool["status"]; why?: string }
-interface ToolReq { asst: string; tool: string; by: string; when: string; why: string; status: string }
 /** assistant id, owner id, when, change, kind, status, check */
 type OwnerChangeTuple = [string, string, string, string, string, string, string];
 /** change, owner may make it, goes live without IT */
@@ -56,9 +46,6 @@ type CheckTuple = [string, string, string, string, string, ...unknown[]];
 export const STAGES: AssistantStage[] = ["Not started", "In testing", "Pilot", "Live"];
 export const runs = () => D.runs as RunTuple[];
 export const gate = () => D.gate as Gate;
-const lib = () => K.TOOL_LIB as LibTool[];
-const asstTools = () => D.asstTools as Record<string, AttachedTool[]>;
-const toolReqs = () => D.toolReqs as ToolReq[];
 const ownerChanges = () => D.ownerChanges as OwnerChangeTuple[];
 const ownerRules = () => D.ownerRules as OwnerRuleTuple[];
 const staff = () => D.staffAsst as StaffTuple[];
@@ -71,11 +58,6 @@ function assistant(id: string): Assistant {
 }
 const param = (ctx: Parameters<Computed>[0], k = "assistantId") => ctx.params[k] ?? "";
 export const nameOf = (id: string) => D.assistants.find((a) => a.id === id)?.name ?? id;
-function libTool(id: string): LibTool {
-  const t = lib().find((x) => x.id === id);
-  if (!t) throw new Problem(404, "not_found", `No tool ${id}.`);
-  return t;
-}
 
 const row = (a: Assistant): AssistantRow => ({
   id: a.id, name: a.name, description: a.desc, department: a.dept, ownerId: a.owner, owner: personName(a.owner),
@@ -153,42 +135,18 @@ function promptVersions(a: Assistant): PromptVersion[] {
   return v;
 }
 
-/** Which collections an assistant searches, by collection index (prototype collUsed). */
+/** Which collections an assistant searches, by collection index (prototype KNOW_USE, D.asstColl). */
 function usedCollections(a: Assistant): Set<number> {
   const all = (D.asstColl ??= {}) as Record<string, number[]>;
-  const own = D.collections.some((c) => c[1] === a.dept);
-  all[a.id] ??= D.collections.map((c, i) => (c[1] === a.dept || (!own && i === 0) ? i : -1)).filter((i) => i >= 0);
-  return new Set(all[a.id]);
+  return new Set((all[a.id] ??= []));
 }
 
-const scopeIdx = (s: string) => K.TOOL_SCOPES.indexOf(s);
-const apprIdx = (s: string) => K.TOOL_APPROVALS.indexOf(s);
-function effective(t: LibTool, att: Partial<ToolLimits>): ToolLimits {
-  return {
-    scope: K.TOOL_SCOPES[Math.min(scopeIdx(att.scope ?? t.scope), scopeIdx(t.scope))] ?? t.scope,
-    approval: K.TOOL_APPROVALS[Math.max(apprIdx(att.approval ?? t.approval), apprIdx(t.approval))] ?? t.approval,
-    limit: Math.min(att.limit ?? t.limit, t.limit),
-    masked: [...new Set([...t.masked, ...(att.masked ?? [])])],
-  };
-}
-const sentence = (t: LibTool, e: ToolLimits) =>
-  `${t.kind === "Read" ? "Reads" : "Writes"} as the person asking · ${e.scope.toLowerCase()} · ${e.approval === "None" ? "no approval needed" : `approval: ${e.approval.toLowerCase()}`} · up to ${String(e.limit)} per chat${e.masked.length ? ` · hides ${e.masked.join(", ")}` : ""}`;
-
-function tools(a: Assistant): AssistantTool[] {
-  const list = (asstTools()[a.id] ??= [{ id: "docs.search", on: true, calls: 0 }]);
-  return list.map((x, i) => {
-    const t = libTool(x.id);
-    const e = effective(t, x);
-    return {
-      id: t.id, name: t.name, system: t.sys, kind: t.kind, does: t.does, sees: t.sees, sentence: sentence(t, e), calls: x.calls, on: x.on, limits: e,
-      scopes: K.TOOL_SCOPES.slice(0, scopeIdx(t.scope) + 1),
-      approvals: K.TOOL_APPROVALS.slice(apprIdx(t.approval)).filter((p) => t.kind === "Read" || p !== "None"),
-      maxLimit: t.limit, lockedMasks: t.masked,
-      preview: i === 1 && e.scope === "Own office" ? "Allowed for consumers in Division 4 only. A consumer from Division 2 returns “not in your area”."
-        : t.kind === "Write" ? `Would ask the person to approve before ${t.name.toLowerCase()}.`
-        : `Returns ${t.sees.toLowerCase()}${e.masked.length ? `; ${e.masked.join(", ")} hidden` : ""}.`,
-    };
-  });
+/** Who can find a collection, in a few words. */
+function colWho(name: string): string {
+  const x = colAcc(name);
+  if (x.all) return "All staff";
+  const g = `${String(x.groups.length)} group${x.groups.length === 1 ? "" : "s"}`;
+  return x.tpl === "Confidential files" ? `Confidential · ${g}${x.named.length ? ` + ${String(x.named.length)} named` : ""}` : g;
 }
 
 const ownerChange = (c: OwnerChangeTuple, index: number): OwnerChange => ({
@@ -198,7 +156,6 @@ const ownerChange = (c: OwnerChangeTuple, index: number): OwnerChange => ({
 function detail(a: Assistant): AssistantDetail {
   const used = usedCollections(a);
   const users = a.users;
-  const have = new Set(tools(a).map((t) => t.id));
   const aud = audOf(a.id);
   const testSet = (D.tsets as { id: string; asst: string }[]).find((t) => t.asst === a.id);
   const ags = (D.agentsA as AgentTuple[]).filter((g) => g[2] === a.dept || (a.dept === "Commercial" && g[2] === "Revenue"));
@@ -239,12 +196,8 @@ function detail(a: Assistant): AssistantDetail {
       return { from: v[1]?.version ?? "", to: v[0]?.version ?? "", lines: [{ text: `You are the ${a.name}. Answer only from the passages provided.`, added: false }, { text: `${chg}.`, added: true }, { text: "Cite the clause and page for every fact.", added: false }] };
     })(),
     collections: D.collections
-      .map((c, index): AssistantCollection => ({ index, name: c[0], documents: c[3], ownerId: c[2], owner: personName(c[2]), verified: c[7], used: used.has(index) }))
+      .map((c, index): AssistantCollection => ({ index, name: c[0], documents: c[3], ownerId: c[2], owner: personName(c[2]), verified: c[7], who: colWho(c[0]), used: used.has(index) }))
       .sort((x, y) => Number(y.used) - Number(x.used)),
-    tools: tools(a),
-    toolChoices: lib().filter((t) => !have.has(t.id)).map((t) => ({ id: t.id, name: t.name, system: t.sys, kind: t.kind, does: `${t.does}${t.why ? ` ${t.why}` : ""}`, status: t.status })),
-    toolRequests: toolReqs().filter((r) => r.asst === a.id && r.status === "Waiting").map((r) => ({ tool: libTool(r.tool).name, by: r.by, when: r.when, why: r.why })),
-    testPeople: Object.values(D.people).slice(0, 8).map((p) => `${p.name} · ${p.dept}${p.office ? `, ${p.office}` : ""}`),
     checks: (D.checks as CheckTuple[]).map((c) => ({ name: c[1], mode: c[4] })),
     topics: { allowed: a.desc, refuse: `legal advice, named individuals’ records, anything outside ${a.dept}` },
     scorecard: scorecard(a),
@@ -318,57 +271,6 @@ const setAssistantCollection: Computed = (ctx) => {
   return ok(`${c[0]} ${used.has(i) ? "on" : "off"} for ${a.name}`);
 };
 
-function attached(ctx: Parameters<Computed>[0]): [Assistant, AttachedTool[], AttachedTool] {
-  const a = assistant(param(ctx));
-  const list = (asstTools()[a.id] ??= []);
-  const x = list.find((t) => t.id === ctx.params.toolId);
-  if (!x) throw new Problem(404, "not_found", "That tool isn’t on this assistant.");
-  return [a, list, x];
-}
-
-const addAssistantTool: Computed = (ctx) => {
-  const a = assistant(param(ctx));
-  const t = libTool(bodyOf<ToolPick>(ctx).toolId ?? "");
-  if (t.status !== "Allowed") throw new Problem(409, "not_allowed", t.status === "Blocked" ? "Blocked tools can’t be added." : "Request this tool first.");
-  const list = (asstTools()[a.id] ??= []);
-  if (list.some((x) => x.id === t.id)) throw new Problem(409, "already_added", "Already added.");
-  list.push({ id: t.id, on: true, calls: 0 });
-  return ok(`${t.name} added with IT’s default limits · adjust with the sliders icon`);
-};
-
-const updateAssistantTool: Computed = (ctx) => {
-  const [, , x] = attached(ctx);
-  const t = libTool(x.id);
-  const b = bodyOf<AssistantToolUpdate>(ctx);
-  if (b.on !== undefined) {
-    x.on = b.on;
-    return ok(`${t.name} turned ${x.on ? "on" : "off"} · recorded in audit log`);
-  }
-  if (b.scope !== undefined && scopeIdx(b.scope) > scopeIdx(t.scope)) throw new Problem(422, "too_wide", `Can’t be wider than IT allows (${t.scope.toLowerCase()}).`);
-  if (b.approval !== undefined && apprIdx(b.approval) < apprIdx(t.approval)) throw new Problem(422, "too_loose", "Approval can’t be looser than IT requires.");
-  Object.assign(x, {
-    ...(b.scope !== undefined ? { scope: b.scope } : {}),
-    ...(b.approval !== undefined ? { approval: b.approval } : {}),
-    ...(b.limit !== undefined ? { limit: Math.max(1, Math.min(b.limit, t.limit)) } : {}),
-    ...(b.masked !== undefined ? { masked: b.masked } : {}),
-  });
-  return ok("Limits saved · applied from the next message");
-};
-
-const removeAssistantTool: Computed = (ctx) => {
-  const [, list, x] = attached(ctx);
-  list.splice(list.indexOf(x), 1);
-  return ok("Tool removed");
-};
-
-const requestAssistantTool: Computed = (ctx) => {
-  const a = assistant(param(ctx));
-  const t = libTool(bodyOf<ToolPick>(ctx).toolId ?? "");
-  if (t.status !== "On request") throw new Problem(409, "not_on_request", t.status === "Blocked" ? "Blocked tools can’t be requested." : "This tool can be added directly.");
-  toolReqs().push({ asst: a.id, tool: t.id, by: "You", why: "Requested from the assistant’s Tools tab", when: "Just now", status: "Waiting" });
-  return ok("Request sent to the security admin");
-};
-
 const addAudience: Computed = (ctx) => {
   const a = assistant(param(ctx));
   const have = new Set(audOf(a.id));
@@ -434,60 +336,6 @@ function change(ctx: Parameters<Computed>[0]): OwnerChangeTuple {
   return c;
 }
 
-// ---------- tool library ----------
-
-const MASKS = ["Phone", "Email", "Aadhaar", "PAN", "Bank account", "UPI ID", "Address"];
-const usedBy = (id: string) => Object.entries(asstTools()).filter(([, v]) => v.some((x) => x.id === id)).map(([k]) => nameOf(k));
-
-const getToolLibrary: Computed = (): ToolLibraryView => {
-  const items: LibraryTool[] = lib().map((t) => ({ id: t.id, name: t.name, system: t.sys, kind: t.kind, does: t.does, sees: t.sees, status: t.status, scope: t.scope, approval: t.approval, limit: t.limit, masked: t.masked, usedBy: usedBy(t.id) }));
-  const waiting = toolReqs().map((r, index) => ({ r, index })).filter(({ r }) => r.status === "Waiting");
-  return {
-    items,
-    total: items.length,
-    stats: [
-      { label: "Tools defined", value: String(items.length), tone: "pri", icon: "sliders" },
-      { label: "Allowed for assistants", value: String(items.filter((t) => t.status === "Allowed").length), tone: "ok", icon: "check" },
-      { label: "Requests waiting", value: String(waiting.length), tone: "warn", icon: "clock" },
-      { label: "Blocked", value: String(items.filter((t) => t.status === "Blocked").length), tone: "err", icon: "lock" },
-    ],
-    requests: waiting.map(({ r, index }) => ({ index, tool: libTool(r.tool).name, system: libTool(r.tool).sys, assistant: nameOf(r.asst), by: r.by, when: r.when, why: r.why })),
-    systems: [...new Set(items.map((t) => t.system))],
-    scopes: K.TOOL_SCOPES,
-    approvals: K.TOOL_APPROVALS,
-    masks: MASKS,
-    connectors: (D.installed as [string, ...unknown[]][]).map((c) => c[0]),
-  };
-};
-
-const updateLibraryTool: Computed = (ctx) => {
-  const t = libTool(ctx.params.toolId ?? "");
-  const b = bodyOf<LibraryToolUpdate>(ctx);
-  if (b.status !== undefined) t.status = b.status;
-  if (b.scope !== undefined) t.scope = b.scope;
-  if (b.approval !== undefined) t.approval = t.kind === "Write" && b.approval === "None" ? "Person asking" : b.approval;
-  if (b.limit !== undefined) t.limit = Math.max(1, b.limit);
-  if (b.masked !== undefined) t.masked = b.masked;
-  const n = usedBy(t.id).length;
-  return ok(`${t.name} saved · ${String(n)} assistant${n === 1 ? "" : "s"} pick this up at once · second approval requested`);
-};
-
-const createLibraryTool: Computed = (ctx) => {
-  const b = bodyOf<LibraryToolCreate>(ctx);
-  const kind = b.kind === "Write" ? "Write" : "Read";
-  lib().push({ id: `custom.${String(lib().length)}`, sys: b.connector ?? "", name: (b.name ?? "").trim() || "New operation", kind, does: "Defined by an admin.", sees: "—", masked: [], scope: "Own records", approval: kind === "Write" ? "Person asking" : "None", limit: 5, status: "On request" });
-  return ok("Tool added as “On request”");
-};
-
-const decideToolRequest: Computed = (ctx) => {
-  const r = toolReqs()[Number(ctx.params.index)];
-  if (r?.status !== "Waiting") throw new Problem(404, "not_found", "Nothing waiting with that reference.");
-  const approve = Boolean(bodyOf<ToolRequestDecision>(ctx).approve);
-  r.status = approve ? "Approved" : "Declined";
-  if (approve) (asstTools()[r.asst] ??= []).push({ id: r.tool, on: true, calls: 0 });
-  return ok(approve ? `${libTool(r.tool).name} added to ${nameOf(r.asst)} with IT’s limits` : "Request declined · owner notified");
-};
-
 export const assistants: Record<string, Computed> = {
   "assistants.listAssistants": listAssistants,
   "assistants.createAssistant": createAssistant,
@@ -498,10 +346,6 @@ export const assistants: Record<string, Computed> = {
   "assistants.promotePromptVersion": promotePrompt,
   "assistants.rollbackPromptVersion": rollbackPrompt,
   "assistants.setAssistantCollection": setAssistantCollection,
-  "assistants.addAssistantTool": addAssistantTool,
-  "assistants.updateAssistantTool": updateAssistantTool,
-  "assistants.removeAssistantTool": removeAssistantTool,
-  "assistants.requestAssistantTool": requestAssistantTool,
   "assistants.addAudience": addAudience,
   "assistants.removeAudience": removeAudience,
   "assistants.listStaffAssistants": listStaffAssistants,
@@ -527,8 +371,4 @@ export const assistants: Record<string, Computed> = {
     if (b.withoutIt !== undefined) { if (!r[1]) throw new Problem(409, "it_only", "IT only."); r[2] = b.withoutIt ? 1 : 0; }
     return ok(`${r[0]} · saved`);
   },
-  "integrations.getToolLibrary": getToolLibrary,
-  "integrations.createLibraryTool": createLibraryTool,
-  "integrations.updateLibraryTool": updateLibraryTool,
-  "integrations.decideToolRequest": decideToolRequest,
 };

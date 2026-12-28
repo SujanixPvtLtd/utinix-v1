@@ -77,11 +77,6 @@ export interface AgentPolicyUpdate {
   limits?: Partial<AgentPolicyView["limits"]>;
 }
 
-export interface ToolPermissionsView {
-  levels: string[];
-  rows: { system: string; levels: string[] }[];
-}
-
 export interface AgentRunsView extends ListResponse<AgentRunRow> {
   departments: string[];
 }

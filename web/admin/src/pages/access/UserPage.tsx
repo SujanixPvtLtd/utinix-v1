@@ -18,6 +18,7 @@ import type { Column } from "../../components";
 import { Callout, ConfirmDialog, Crumbs, Icon, KeyValues, Loadable, Modal, PageHeader, PageTabs, PersonAvatar, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
 import { sourceChip } from "./AccessUsersPage";
 import { GroupPanel } from "./GroupPanel";
+import { PersonConnectorsSection } from "./PeopleConnectors";
 import { ActivationSent } from "./userDialogs";
 
 type Tab = "overview" | "access" | "signin" | "activity" | "history";
@@ -105,6 +106,7 @@ function AccessTab({ u, onGroup }: { u: UserDetail; onGroup: (id: string) => voi
             { label: "Admin roles", value: String(e.roles.length), tone: "warn", icon: "key" },
           ]} />
           <RowTable rows={lines(e)} columns={columns} />
+          <PersonConnectorsSection userId={u.id} name={u.name} />
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
             <Button size="small" startIcon={<Icon name="search" fontSize="small" />} onClick={() => { void navigate(`/access/tester?user=${u.id}`); }}>Open in permission tester</Button>
             <Button size="small" startIcon={<Icon name="sliders" fontSize="small" />} component={RouterLink} to="/access/features">Feature permissions</Button>

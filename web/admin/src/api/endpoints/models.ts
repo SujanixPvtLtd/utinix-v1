@@ -1,19 +1,8 @@
 // Models & GPUs endpoints (layer: cortex). Modelled on the utinix-admin mockup; owned by hand.
+// View only: models, GPUs and training jobs change through the change process, not the console.
 import { defineEndpoint } from "../endpoint";
 import type { ActionRequest, ActionResult } from "../types/common";
-import type {
-  AdapterJob,
-  AdaptersView,
-  CapacityPlan,
-  ModelAction,
-  ModelDetail,
-  ModelsView,
-  ModelSubmit,
-  OriginPolicy,
-  PoolAction,
-  PoolDetail,
-  ServingView,
-} from "../types/models";
+import type { AdaptersView, CapacityPlan, ModelDetail, ModelsView, OriginPolicy, PoolDetail, ServingView } from "../types/models";
 
 export const listModels = defineEndpoint<ModelsView>({
   id: "models.listModels",
@@ -21,7 +10,7 @@ export const listModels = defineEndpoint<ModelsView>({
   path: "/admin/v1/models",
   layer: "cortex",
   kind: "list",
-  summary: "Every approved model with licence, version, checksum and approval, and the choices for adding one for review.",
+  summary: "Every model with licence, version, checksum and approval record, and counts for the header.",
   response: "ModelsView",
   usedBy: ["/models/catalog"],
 });
@@ -32,34 +21,9 @@ export const getModel = defineEndpoint<ModelDetail, undefined, { modelId: string
   path: "/admin/v1/models/{modelId}",
   layer: "cortex",
   kind: "get",
-  summary: "One model: package, checksum, where it is served, who approved it and its benchmarks on utility tasks.",
+  summary: "One model: package, checksum, where it runs, its review steps or approval record, the routes that use it and its benchmarks.",
   response: "ModelDetail",
   pathParams: ["modelId"],
-  usedBy: ["/models/catalog"],
-});
-
-export const modelAction = defineEndpoint<ActionResult, ModelAction, { modelId: string }>({
-  id: "models.modelAction",
-  method: "POST",
-  path: "/admin/v1/models/{modelId}/actions",
-  layer: "cortex",
-  kind: "action",
-  summary: "Approve or send back a model in review, or retire an approved one once routes move.",
-  response: "ActionResult",
-  request: "ModelAction",
-  pathParams: ["modelId"],
-  usedBy: ["/models/catalog"],
-});
-
-export const submitModel = defineEndpoint<ActionResult, ModelSubmit>({
-  id: "models.submitModel",
-  method: "POST",
-  path: "/admin/v1/models",
-  layer: "cortex",
-  kind: "action",
-  summary: "Add a model from the internal mirror for review. It goes to staging and runs the Proof suite first.",
-  response: "ActionResult",
-  request: "ModelSubmit",
   usedBy: ["/models/catalog"],
 });
 
@@ -86,18 +50,6 @@ export const getOriginPolicy = defineEndpoint<OriginPolicy>({
   usedBy: ["/models/origin"],
 });
 
-export const updateOriginPolicy = defineEndpoint<OriginPolicy, Partial<OriginPolicy>>({
-  id: "models.updateOriginPolicy",
-  method: "PATCH",
-  path: "/admin/v1/models/origin-policy",
-  layer: "cortex",
-  kind: "update",
-  summary: "Turn the approved-origins rule on or off.",
-  response: "OriginPolicy",
-  request: "Partial<OriginPolicy>",
-  usedBy: ["/models/origin"],
-});
-
 export const getServing = defineEndpoint<ServingView>({
   id: "models.getServing",
   method: "GET",
@@ -115,34 +67,9 @@ export const getPool = defineEndpoint<PoolDetail, undefined, { poolId: string }>
   path: "/admin/v1/models/pools/{poolId}",
   layer: "cortex",
   kind: "get",
-  summary: "One GPU pool and the use of each GPU.",
+  summary: "One GPU pool, the use of each GPU and its busiest hours over the last 7 days.",
   response: "PoolDetail",
   pathParams: ["poolId"],
-  usedBy: ["/models/serving"],
-});
-
-export const poolAction = defineEndpoint<ActionResult, PoolAction, { poolId: string }>({
-  id: "models.poolAction",
-  method: "POST",
-  path: "/admin/v1/models/pools/{poolId}/actions",
-  layer: "cortex",
-  kind: "action",
-  summary: "Drain a pool to standby, schedule a restart, or ask for another GPU.",
-  response: "ActionResult",
-  request: "PoolAction",
-  pathParams: ["poolId"],
-  usedBy: ["/models/serving"],
-});
-
-export const runHealthCheck = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.runHealthCheck",
-  method: "POST",
-  path: "/admin/v1/models/serving/actions/health-check",
-  layer: "cortex",
-  kind: "action",
-  summary: "Run a health check on every pool.",
-  response: "ActionResult",
-  request: "ActionRequest",
   usedBy: ["/models/serving"],
 });
 
@@ -157,38 +84,13 @@ export const planCapacity = defineEndpoint<CapacityPlan>({
   usedBy: ["/models/capacity"],
 });
 
-export const sendSizingNote = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.sendSizingNote",
-  method: "POST",
-  path: "/admin/v1/models/capacity/actions/send",
-  layer: "cortex",
-  kind: "action",
-  summary: "Send the sizing note to the infrastructure team.",
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/models/capacity"],
-});
-
 export const listAdapters = defineEndpoint<AdaptersView>({
   id: "models.listAdapters",
   method: "GET",
   path: "/admin/v1/models/adapters",
   layer: "cortex",
   kind: "list",
-  summary: "Adapters trained on your examples, their base model, data, test result and status.",
+  summary: "Adapters with where their training data came from, how it was cleaned, results on held-back examples and where each is used; training jobs; and the training data sources.",
   response: "AdaptersView",
   usedBy: ["/models/adapters"],
 });
-
-export const createAdapterJob = defineEndpoint<ActionResult, AdapterJob>({
-  id: "models.createAdapterJob",
-  method: "POST",
-  path: "/admin/v1/models/adapters",
-  layer: "cortex",
-  kind: "action",
-  summary: "Queue a training job on one GPU inside your boundary.",
-  response: "ActionResult",
-  request: "AdapterJob",
-  usedBy: ["/models/adapters"],
-});
-

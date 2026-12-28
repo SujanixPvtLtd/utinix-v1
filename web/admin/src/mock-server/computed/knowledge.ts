@@ -14,6 +14,9 @@ import type {
   DocumentAction,
   DocumentsUpload,
   DriveConnect,
+  KnowledgeSource,
+  KnowledgeSourceConnect,
+  KnowledgeSourcesView,
   QualityAction,
   SourceAdd,
   SourceKind,
@@ -21,7 +24,9 @@ import type {
   SourceTestResult,
   SourceUpdate,
 } from "../../api/types/knowledge";
+import { colAcc } from "../model/access";
 import { D, db, personName, type CollectionTuple } from "../model/db";
+import { KS_ABOUT, KS_KINDS, KS_NAMES, KS_TEST, canMirror, collUsers, isKs, kindOfText, ksColls, ksOn, ksrc, type KSrc, type KsKind } from "../model/knowSources";
 import { Problem, bodyOf, type Computed } from "./types";
 
 const LABEL: Record<SourceKind, [string, string]> = {
@@ -31,6 +36,8 @@ const LABEL: Record<SourceKind, [string, string]> = {
   share: ["Windows file share", "A path on a file server, read with a service account."],
   eoffice: ["NIC e-Office", "File categories from e-Office, as each user."],
   web: ["Web pages", "Approved sites, re-checked on a schedule."],
+  dms: ["Documentum", "Cabinets and folders, read with a read-only service user."],
+  snow: ["ServiceNow knowledge", "Knowledge-base articles, read with an integration user."],
   other: ["Other connector", ""],
 };
 const KINDS: SourceKind[] = ["upload", "sharepoint", "gdrive", "share", "eoffice", "web"];
@@ -40,11 +47,16 @@ const FOUND: Partial<Record<SourceKind, [number, string]>> = {
   share: [2311, "Path reachable · 2,311 files · NTFS groups readable"],
   eoffice: [740, "Connected · 740 files in 2 categories"],
   web: [64, "2 sites reachable · 64 pages found"],
+  dms: [230, "Read-only access confirmed · 230 files in Contracts · permissions readable"],
+  snow: [640, "Connected · 640 articles in the IT knowledge base · roles readable"],
 };
-const kindOf = (s: string): SourceKind => (/SharePoint/.test(s) ? "sharepoint" : /Google/.test(s) ? "gdrive" : /File share|share/.test(s) ? "share" : /e-Office/.test(s) ? "eoffice" : /Upload/.test(s) ? "upload" : /Web/.test(s) ? "web" : "other");
-type Installed = [string, ...unknown[]];
-const driveOn = () => (D.installed as Installed[]).some((x) => x[0] === "Google Drive");
+const kindOf = kindOfText;
+const driveOn = () => ksOn("gdrive");
 const ok = (message: string): ActionResult => ({ ok: true, message });
+function ksKind(k: string | undefined): KsKind {
+  if (!k || !isKs(k)) throw new Problem(404, "not_found", "No such source system.");
+  return k;
+}
 
 interface Src { k: SourceKind; name: string; path: string; sched: string; last: string; st: string; files: number; perms: string }
 interface Doc { n: string; t: string; path: string; ver: string; st: string; eff: string; pages: number; qual: number; tbls: number; by: string; note: string }
@@ -96,7 +108,7 @@ function meta(c: CollectionTuple, i: number): Meta {
       by: j === 5 ? "u1" : "", note: st[j] === "Held" ? "14 phone numbers, 6 Aadhaar numbers" : st[j] === "Failed" ? "Password-protected PDF" : st[j] === "Needs review" ? "Added by an assistant owner" : "",
     })),
     syncs: [[c[6], c[8].split(" ·")[0] ?? c[8], 3, 5, 0, 1, "4 min"], ["Yesterday", c[8].split(" ·")[0] ?? c[8], 0, 2, 1, 0, "3 min"], ["2 days ago", c[8].split(" ·")[0] ?? c[8], 7, 1, 0, 0, "6 min"]],
-    used: D.assistants.filter((_, j) => (j + i) % 4 === 0).slice(0, 3).map((a) => a.name),
+    used: [],
     q: {
       clean: [97.8, 99.1, 95.4, 98.6, 99.4, 96.2, 93.8, 97.0][i] ?? 97, tables: [94, 98, 90, 96, 100, 92, 88, 95][i] ?? 94, labelled: [99, 100, 97, 99, 100, 98, 96, 98][i] ?? 98,
       scripts: i === 0 ? ["English", "Bengali", "Handwritten notes"] : i === 3 ? ["English", "Hindi"] : ["English", "Bengali"], pages: c[3] * 18,
@@ -153,19 +165,25 @@ function row(c: CollectionTuple, i: number): CollectionRow {
   };
 }
 
-const signsIn: Record<SourceKind, string> = { sharepoint: "Utinix app (certificate) · Sites.Selected, read-only", gdrive: "Service account · drive.readonly", share: "svc-utinix-read (secret vault)", eoffice: "Each user (SSO)", upload: "—", web: "Connector account", other: "Connector account" };
+/** The read-only account a source is read with, set once in Knowledge › Sources. */
+const signsIn = (k: SourceKind): string => (k === "upload" ? "Nothing to sign in to · stored in Utinix" : ksrc()[k]?.on ? (ksrc()[k]?.acct ?? "") : "Not connected");
+/** The collection's access in one phrase, from the one setting Document permissions also shows. */
+const accessLabel = (c: CollectionTuple): string => { const a = colAcc(c[0]); return canMirror(c) && a.mirror !== false ? "Mirror source" : a.tpl === "Confidential files" ? "Named people" : "Groups"; };
+/** What decides who finds a source's documents. */
+const permsOf = (c: CollectionTuple, k: SourceKind): string =>
+  k === "upload" || k === "web" ? "Collection’s groups" : (canMirror(c) && colAcc(c[0]).mirror !== false) ? "Copied from source · checked every 15 min" : "Collection’s groups only";
 
 function detail(c: CollectionTuple, i: number): CollectionDetail {
   const m = meta(c, i);
   const fr = firstRead(c, m);
   const waiting = m.docs.filter((d) => d.st === "Needs review" || d.st === "Held").length;
   const sources: CollectionSource[] = m.sources.map((s, index) => ({
-    index, kind: s.k, label: LABEL[s.k][0] === "Other connector" ? s.name : LABEL[s.k][0], path: s.path, schedule: s.sched, last: s.last, status: s.st, files: s.files, permissions: s.perms,
-    signsInAs: signsIn[s.k], changeDetection: s.k === "sharepoint" || s.k === "gdrive" ? "Change notifications, plus a nightly full check" : "Compares file dates and checksums",
+    index, kind: s.k, label: LABEL[s.k][0] === "Other connector" ? s.name : LABEL[s.k][0], path: s.path, schedule: s.sched, last: s.last, status: s.st, files: s.files, permissions: permsOf(c, s.k),
+    signsInAs: signsIn(s.k), changeDetection: s.k === "sharepoint" || s.k === "gdrive" ? "Change notifications, plus a nightly full check" : "Compares file dates and checksums",
   }));
   const documents: CollectionDoc[] = m.docs.map((d, index) => ({ index, name: d.n, type: d.t, path: d.path, version: d.ver, status: d.st, effective: d.eff, pages: d.pages, quality: d.qual, tables: d.tbls, note: d.note, addedBy: d.by ? personName(d.by) : "" }));
   return {
-    id: String(i), name: c[0], department: c[1], ownerId: c[2], owner: personName(c[2]), description: m.desc, sensitivity: m.sens, access: m.perm, groups: m.groups,
+    id: String(i), name: c[0], department: c[1], ownerId: c[2], owner: personName(c[2]), description: m.desc, sensitivity: m.sens, access: accessLabel(c), groups: colAcc(c[0]).all ? ["All staff"] : [...colAcc(c[0]).groups],
     pii: m.pii, ownerUploads: m.ownerUploads, profile: m.profile, versions: m.version, refresh: c[5],
     stats: [
       { label: "Documents", value: c[3].toLocaleString("en-IN"), tone: "pri", icon: "file" },
@@ -175,7 +193,7 @@ function detail(c: CollectionTuple, i: number): CollectionDetail {
     ],
     firstRead: fr, sources, documents,
     syncs: m.syncs.map(([when, source, added, changed, removed, failed, took]) => ({ when, source, added, changed, removed, failed, took })),
-    usedBy: m.used,
+    usedBy: collUsers(i).map((id) => ({ id, name: D.assistants.find((a) => a.id === id)?.name ?? id })),
     quality: {
       stats: [
         { label: "Pages read", value: m.q.pages.toLocaleString("en-IN"), tone: "pri", icon: "file" },
@@ -191,7 +209,7 @@ function detail(c: CollectionTuple, i: number): CollectionDetail {
   };
 }
 
-const PATHS: Record<SourceKind, string> = { sharepoint: "Regulatory cell › Documents", gdrive: "Regional Offices › Circle 2", share: "\\\\fs01\\regulatory\\orders", eoffice: "Office orders", web: "commission.example.gov.in/orders", upload: "Uploaded files", other: "" };
+const PATHS: Record<SourceKind, string> = { sharepoint: "Regulatory cell › Documents", gdrive: "Regional Offices › Circle 2", share: "\\\\fs01\\regulatory\\orders", eoffice: "Office orders", web: "commission.example.gov.in/orders", upload: "Uploaded files", dms: "Contracts › EPC", snow: "HR service desk", other: "" };
 
 function src(m: Meta, idx: string | undefined): Src {
   const s = m.sources[Number(idx)];
@@ -219,7 +237,7 @@ export const knowledgeHandlers: Record<string, Computed> = {
     };
   },
   "knowledge.getCollectionWizard": (): CollectionWizard => ({
-    sourceTypes: KINDS.map((kind) => ({ kind, label: LABEL[kind][0], description: LABEL[kind][1], connector: kind === "upload" || kind === "web" ? "" : kind === "gdrive" && !driveOn() ? "Not connected" : "Connector ready" })),
+    sourceTypes: KINDS.map((kind) => ({ kind, label: LABEL[kind][0], description: LABEL[kind][1], connector: kind === "upload" ? "" : ksOn(kind) ? "Connected" : "Not connected" })),
     departments: db.DEPTS,
     owners: D.U.map((u) => ({ id: u.id, name: u.name, department: u.dept })),
     groups: D.groups.slice(0, 10).map((g) => ({ name: g[0], members: g[2] })),
@@ -238,7 +256,7 @@ export const knowledgeHandlers: Record<string, Computed> = {
   "knowledge.testCollectionSource": (ctx): SourceTestResult => {
     const b = bodyOf<SourceTest>(ctx);
     const kind = b.kind ?? "other";
-    if (kind === "gdrive" && !driveOn()) return { ok: false, message: "Google Drive isn’t connected yet.", files: 0 };
+    if (kind !== "upload" && kind !== "other" && !ksOn(kind)) return { ok: false, message: `${LABEL[kind][0]} isn’t connected yet. Connect it once in Knowledge › Sources.`, files: 0 };
     if (!(b.path ?? "").trim()) throw new Problem(422, "path_required", "Say where the documents are.");
     const f = FOUND[kind];
     if (!f) throw new Problem(422, "not_testable", "Uploads need no test.");
@@ -247,8 +265,58 @@ export const knowledgeHandlers: Record<string, Computed> = {
   "knowledge.connectGoogleDrive": (ctx) => {
     const b = bodyOf<DriveConnect>(ctx);
     if (!(b.domain ?? "").trim() || !(b.adminEmail ?? "").trim()) throw new Problem(422, "fields_required", "Give the Workspace domain and the admin to act as.");
-    if (!driveOn()) (D.installed as unknown[][]).push(["Google Drive", "Files and storage", ["Search", "Lookup"], "Healthy", "Live", "Service account (read)", "—"]);
+    const g = ksrc().gdrive;
+    if (g && !g.on) Object.assign(g, { on: true, acct: `Service account · ${b.adminEmail ?? ""}`, idn: `Workspace ${b.domain ?? ""}`, scope: "drive.readonly", rot: "Stored in the secrets vault · changed today", test: `Just now · ${KS_TEST.gdrive}` });
     return ok("Google Drive connected for the organisation");
+  },
+  "knowledge.listKnowledgeSources": (): KnowledgeSourcesView => {
+    const colls = (k: string) => ksColls(k).map(([c, i]) => ({ id: String(i), name: c[0], documents: c[3] }));
+    const shown = KS_KINDS.filter((k) => ksrc()[k]?.on || ksColls(k).length);
+    const items: KnowledgeSource[] = shown.map((k) => {
+      const s = ksrc()[k] as KSrc;
+      return { kind: k, name: KS_NAMES[k], about: KS_ABOUT[k], connected: s.on, readsWith: s.on ? s.acct : "", account: s.idn, scope: s.scope, readsPermissions: s.on && s.perms, credentials: s.rot ? `In the secrets vault · ${s.rot}` : "—", lastTest: s.test || "—", collections: colls(k) };
+    });
+    items.push({ kind: "upload", name: KS_NAMES.upload, about: "Files people upload, stored in Utinix in your data centre.", connected: true, readsWith: "Built in · no sign-in", account: "", scope: "", readsPermissions: false, credentials: "Stored in Utinix, in your data centre", lastTest: "—", collections: colls("upload") });
+    return { items, available: KS_KINDS.filter((k) => !ksrc()[k]?.on).map((k) => ({ kind: k, name: KS_NAMES[k], about: KS_ABOUT[k] })) };
+  },
+  "knowledge.testKnowledgeSource": (ctx): SourceTestResult => {
+    const k = ksKind(ctx.params.kind);
+    const b = bodyOf<Partial<KnowledgeSourceConnect>>(ctx);
+    const saved = ksrc()[k]?.on;
+    if (!saved && k !== "web" && !(b.account ?? "").trim()) throw new Problem(422, "account_required", "Fill in the account details first.");
+    const needsUrl = k === "eoffice" || k === "dms" || k === "snow" || k === "web";
+    if (needsUrl && b.address !== undefined && !/^https:\/\//.test(b.address.trim())) throw new Problem(422, "address", "Give an https address inside your network.");
+    const msg = `${KS_TEST[k]}${k !== "web" && b.readPermissions === false ? " · permissions will not be read" : ""}`;
+    if (saved && ksrc()[k]) (ksrc()[k] as KSrc).test = `Just now · ${KS_TEST[k]}`;
+    return { ok: true, message: msg, files: 0 };
+  },
+  "knowledge.connectKnowledgeSource": (ctx) => {
+    const k = ksKind(ctx.params.kind);
+    const b = bodyOf<Partial<KnowledgeSourceConnect>>(ctx);
+    const s = (ksrc()[k] ??= { on: false, acct: "", idn: "", scope: "", perms: true, rot: "", test: "" });
+    const again = s.on;
+    const account = (b.account ?? "").trim();
+    if (k !== "web" && !account) throw new Problem(422, "account_required", "Fill in the account details first.");
+    // The secret is handed to the secrets vault; the mock keeps nothing of it.
+    Object.assign(s, {
+      on: true,
+      acct: k === "web" && !account ? "No sign-in (public pages)" : account,
+      idn: s.idn || `${KS_NAMES[k]} account`,
+      scope: s.scope || (k === "web" ? (b.address ?? "").replace(/^https?:\/\//, "").split("/")[0] ?? "" : "Read only"),
+      perms: k === "web" ? false : b.readPermissions !== false,
+      rot: "Stored in the secrets vault · changed today",
+      test: `Just now · ${KS_TEST[k]}`,
+    });
+    return ok(`${KS_NAMES[k]} ${again ? "sign-in changed" : "connected"} · credentials stored in the secrets vault`);
+  },
+  "knowledge.disconnectKnowledgeSource": (ctx) => {
+    const k = ksKind(ctx.params.kind);
+    const s = ksrc()[k];
+    if (!s?.on) throw new Problem(409, "not_connected", `${KS_NAMES[k]} isn’t connected.`);
+    s.on = false;
+    const L = ksColls(k);
+    for (const [c, i] of L) for (const x of meta(c, i).sources) if (x.k === k) x.st = "Paused";
+    return ok(`${KS_NAMES[k]} disconnected · ${String(L.length)} collection${L.length === 1 ? "" : "s"} paused syncing`);
   },
   "knowledge.createCollection": (ctx) => {
     const b = bodyOf<CollectionCreate>(ctx);

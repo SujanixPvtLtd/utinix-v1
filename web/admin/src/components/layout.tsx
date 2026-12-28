@@ -105,6 +105,23 @@ export function Callout({ children, severity = "info" }: { children: ReactNode; 
   return <Alert severity={severity} icon={<Icon name={severity === "error" ? "alert" : "info"} fontSize="small" />}>{children}</Alert>;
 }
 
+/** A page shown for information only: who makes the changes, and that the console cannot. */
+export function ViewOnly({ children }: { children: ReactNode }) {
+  return (
+    <Card variant="outlined">
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: "center", px: 2, py: 1.25 }}>
+        <Icon name="lock" fontSize="small" sx={{ color: "text.secondary" }} />
+        <Typography variant="body2" sx={{ flex: 1 }}>{children}</Typography>
+      </Stack>
+    </Card>
+  );
+}
+
+/** The Deployment pages share one note: the infrastructure team changes the environment, not the console. */
+export function DeploymentViewOnly() {
+  return <ViewOnly>View only. Changes to the environment are made by your IT infrastructure team on the servers, under your change process, and every change is recorded in the audit log.</ViewOnly>;
+}
+
 export function Loading() {
   return <Box sx={{ display: "grid", placeItems: "center", py: 6 }}><CircularProgress aria-label="Loading" /></Box>;
 }

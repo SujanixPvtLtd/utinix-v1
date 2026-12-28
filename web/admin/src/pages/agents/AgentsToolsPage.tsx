@@ -1,29 +1,44 @@
-// Agents › Tool permissions (/agents/tools).
-// What an agent may do in each connected system, at each autonomy level.
-// Data: agents.getToolPermissions.
-import * as api from "../../api/endpoints/agents";
-import { useApiQuery } from "../../api/hooks";
-import { Callout, Loadable, NavLink, PageHeader, RowTable, Section, StatusChip } from "../../components";
-
-const cell = (v: string) => <StatusChip label={v} tone={/Blocked|No route/.test(v) ? "err" : /Approve|approval|Draft/.test(v) ? "warn" : v === "—" ? "mut" : "ok"} />;
+// Agents › Connectors (/agents/tools): which connectors each agent may use, and which writes level
+// 3–4 agents may run without asking their owner. Agents only get tools that are on for everyone;
+// risky tools always ask. Data: connectors.getAgentConnectors, connectors.updateTool.
+import Switch from "@mui/material/Switch";
+import * as api from "../../api/endpoints/connectors";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import { Callout, Heading, Loadable, NavLink, PageHeader, RowTable, Section, StatusChip, Text } from "../../components";
 
 export default function AgentsToolsPage() {
-  const q = useApiQuery(api.getToolPermissions);
+  const q = useApiQuery(api.getAgentConnectors);
+  const send = useApiSend(api.updateTool);
   return (
     <Section>
-      <PageHeader title="Tool permissions" subtitle="What an agent may do in each connected system, at each autonomy level. The tighter of this table and the person’s own access always applies." />
+      <PageHeader title="Connectors" subtitle="What each agent may use. Agents get connectors the same way assistants do; every call runs as the agent’s owner and is recorded." />
       <Loadable query={q}>
         {(v) => (
-          <RowTable
-            rows={v.rows.map((r) => ({ ...r, id: r.system }))}
-            columns={[
-              { label: "System", width: "22%", render: (r) => <b>{r.system}</b> },
-              ...v.levels.map((label, i) => ({ label, width: i === 2 ? "22%" : i === 1 ? "19%" : i === 3 ? "20%" : "17%", render: (r: { levels: string[] }) => cell(r.levels[i] ?? "—") })),
-            ]}
-          />
+          <>
+            <RowTable
+              rows={v.agents}
+              columns={[
+                { label: "Agent", width: "28%", render: (a) => <NavLink to={`/agent/${a.id}`}>{a.name}</NavLink> },
+                { label: "Level", width: "12%", render: (a) => <StatusChip label={`L${String(a.level)}`} tone={a.level >= 3 ? "sec" : "pri"} /> },
+                { label: "Owner", width: "18%", render: (a) => a.owner },
+                { label: "Connectors", width: "42%", render: (a) => <Text muted={a.connectors === "—"}>{a.connectors}</Text> },
+              ]}
+            />
+            <Heading>Writes agents may run unattended</Heading>
+            <Text muted>Level 3–4 agents may run these without asking their owner, within the daily limit. Everything else asks first. Risky tools never run unattended.</Text>
+            <RowTable
+              rows={v.writes}
+              columns={[
+                { label: "Tool", width: "34%", render: (t) => <b style={{ fontSize: 13 }}>{t.name}</b> },
+                { label: "Connector", width: "30%", render: (t) => <NavLink to={`/integrations/c/${t.connectorId}`}>{t.connector}</NavLink> },
+                { label: "Daily limit", width: "16%", align: "right", render: (t) => t.limit },
+                { label: "Unattended", width: "20%", align: "right", render: (t) => <Switch size="small" checked={t.unattended} onChange={() => { send.send({ unattended: !t.unattended }, { params: { connectorId: t.connectorId, toolId: t.id }, done: (r) => r.message }); }} slotProps={{ input: { "aria-label": `Unattended ${t.name}` } }} /> },
+              ]}
+            />
+          </>
         )}
       </Loadable>
-      <Callout>Tools come from <NavLink to="/integrations/installed">installed connectors</NavLink>. A new connector is blocked for agents until a security admin sets its row here.</Callout>
+      <Callout>The tighter of this and the agent’s autonomy level always applies. Tools themselves are switched on and off on each <NavLink to="/integrations/installed">connector’s page</NavLink>.</Callout>
     </Section>
   );
 }

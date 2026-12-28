@@ -9,7 +9,7 @@ info:
     errors as application/problem+json with a stable `code`. Identity comes from the
     session cookie only; no request carries a user id.
 
-    Status: DRAFT. Beyond the four ingestion paths already built, this file adds the 328
+    Status: DRAFT. Beyond the four ingestion paths already built, this file adds the 322
     operations the admin console calls (web/admin/src/api/endpoints), one tag per owning layer.
     Request and response schemas come from the console's types (web/admin/src/api/types) and
     keep its camelCase field names. Each layer owner reviews its tag before building: rename
@@ -28,27 +28,27 @@ servers:
   - url: /
 tags:
   - name: keystone
-    description: Identity, sign-in, users, groups, roles, delegations, access reviews, vendors (83 operations).
+    description: Identity, sign-in, users, groups, roles, delegations, access reviews, vendors (82 operations).
   - name: shield
     description: Guardrails, personal-data masking, topic rails, decision log, red-team (21 operations).
   - name: conduit
     description: "AI gateway: routes, app keys, budgets, request log, gateway policies (22 operations)."
   - name: cortex
-    description: Model register, origin policy, GPU serving, capacity, adapters (15 operations).
+    description: Model register, origin policy, GPU serving, capacity, adapters (8 operations).
   - name: weave
-    description: Assistants, agents and workflows (60 operations).
+    description: Assistants, agents and workflows (55 operations).
   - name: vault
-    description: Collections, sources, documents, document permissions, sensitive content (23 operations).
+    description: Collections, knowledge sources, documents, document permissions, sensitive content (27 operations).
   - name: lens
     description: Ingestion jobs (built), retrieval settings and content gaps (7 operations).
   - name: relay
-    description: Connectors, tool library, approvals, channels, portal automation, MCP servers (20 operations).
+    description: Connectors and their tools, who has them, approvals, channels, portal automation, MCP servers (29 operations).
   - name: proof
     description: Test sets, evaluation runs, release gates, review queue, playground (29 operations).
   - name: pulse
     description: Overview, usage, value, cost, traces, audit, alerts, feedback, compliance (18 operations).
   - name: bedrock
-    description: Environment, network and air gap, updates, secrets, provenance, backups (13 operations).
+    description: Environment, network and air gap, updates, secrets, provenance, backups (7 operations).
   - name: converse-admin
     description: Organisation settings, edition, branding, data and privacy, notifications, admin API (17 operations).
   - { name: health, description: Liveness (built). }
@@ -2016,38 +2016,6 @@ paths:
       security:
         - session: []
           csrf: []
-  "/admin/v1/external/flags/{flagId}/actions/block":
-    post:
-      tags: [ keystone ]
-      operationId: blockExternalSource
-      summary: Block the number or account behind a flagged event for 24 hours.
-      x-console-routes: [ /access/external ]
-      parameters:
-        - name: flagId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ActionRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   "/admin/v1/external/flags/{flagId}/actions/report":
     post:
       tags: [ keystone ]
@@ -2542,22 +2510,6 @@ paths:
       security:
         - session: []
           csrf: []
-  /admin/v1/agents/tool-permissions:
-    get:
-      tags: [ weave ]
-      operationId: getToolPermissions
-      summary: What an agent may do in each connected system at each autonomy level.
-      x-console-routes: [ /agents/tools ]
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ToolPermissionsView" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/v1/agent-runs:
     get:
       tags: [ weave ]
@@ -3055,138 +3007,6 @@ paths:
       security:
         - session: []
           csrf: []
-  "/admin/v1/assistants/{assistantId}/tools":
-    post:
-      tags: [ weave ]
-      operationId: addAssistantTool
-      summary: Add an allowed library tool to an assistant with IT's default limits.
-      x-console-routes: [ /assistant/:id/tools ]
-      parameters:
-        - name: assistantId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ToolPick" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
-  "/admin/v1/assistants/{assistantId}/tools/{toolId}":
-    patch:
-      tags: [ weave ]
-      operationId: updateAssistantTool
-      summary: Turn a tool on or off, or narrow its limits. Limits can never be wider than the tool library allows.
-      x-console-routes: [ /assistant/:id/tools ]
-      parameters:
-        - name: assistantId
-          in: path
-          required: true
-          schema: { type: string }
-        - name: toolId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IfMatch" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/AssistantToolUpdate" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
-        "422": { $ref: "#/components/responses/Invalid" }
-        "428": { $ref: "#/components/responses/PreconditionRequired" }
-      security:
-        - session: []
-          csrf: []
-    delete:
-      tags: [ weave ]
-      operationId: removeAssistantTool
-      summary: Remove a tool from an assistant.
-      x-console-routes: [ /assistant/:id/tools ]
-      parameters:
-        - name: assistantId
-          in: path
-          required: true
-          schema: { type: string }
-        - name: toolId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IfMatch" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
-        "422": { $ref: "#/components/responses/Invalid" }
-        "428": { $ref: "#/components/responses/PreconditionRequired" }
-      security:
-        - session: []
-          csrf: []
-  "/admin/v1/assistants/{assistantId}/tool-requests":
-    post:
-      tags: [ weave ]
-      operationId: requestAssistantTool
-      summary: Ask the security admin for an On-request tool.
-      x-console-routes: [ /assistant/:id/tools ]
-      parameters:
-        - name: assistantId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ToolPick" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   "/admin/v1/assistants/{assistantId}/audience":
     post:
       tags: [ weave ]
@@ -3412,6 +3232,425 @@ paths:
       security:
         - session: []
           csrf: []
+  /admin/v1/connectors:
+    get:
+      tags: [ relay ]
+      operationId: listConnectors
+      summary: Connected systems with their tools on, the account they run as, who has them and health, plus systems that make no tools (sign-in, knowledge sources, log export).
+      x-console-routes: [ /integrations/installed ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectorsView" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [ relay ]
+      operationId: connect
+      summary: Connect a system from the catalogue or a custom MCP server, and discover its tools. Read tools start on, writes ask the person first, risky tools and every tool of a custom server start off.
+      x-console-routes: [ /integrations/catalog, /integrations/custom ]
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectRequest" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+      security:
+        - session: []
+          csrf: []
+  "/admin/v1/connectors/{connectorId}":
+    get:
+      tags: [ relay ]
+      operationId: getConnector
+      summary: "One connector: its tools and their rules, who has it (assistants, people, agents) and its account and new-tools settings."
+      x-console-routes: [ /integrations/c/:id ]
+      parameters:
+        - name: connectorId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectorView" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [ relay ]
+      operationId: updateConnector
+      summary: Change the account a connector runs as (each person's own sign-in, or a service account limited to their office and department) or what happens to tools found later. Custom servers always review new tools.
+      x-console-routes: [ /integrations/c/:id ]
+      parameters:
+        - name: connectorId
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectorUpdate" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+      security:
+        - session: []
+          csrf: []
+    delete:
+      tags: [ relay ]
+      operationId: disconnect
+      summary: Disconnect a system. Every assistant, person and agent loses its tools at once.
+      x-console-routes: [ /integrations/c/:id ]
+      parameters:
+        - name: connectorId
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+      security:
+        - session: []
+          csrf: []
+  "/admin/v1/connectors/{connectorId}/actions/discover":
+    post:
+      tags: [ relay ]
+      operationId: discoverTools
+      summary: Check the system for new operations now instead of waiting for the nightly check. New tools follow the connector's new-tools rule.
+      x-console-routes: [ /integrations/c/:id ]
+      parameters:
+        - name: connectorId
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+      security:
+        - session: []
+          csrf: []
+  "/admin/v1/connectors/{connectorId}/actions/set-tools":
+    post:
+      tags: [ relay ]
+      operationId: setToolsOn
+      summary: "Finish connecting: switch on the discovered tools that were ticked and leave the rest off."
+      x-console-routes: [ /integrations/catalog, /integrations/custom ]
+      parameters:
+        - name: connectorId
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolsOn" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+      security:
+        - session: []
+          csrf: []
+  "/admin/v1/connectors/{connectorId}/tools/{toolId}":
+    patch:
+      tags: [ relay ]
+      operationId: updateTool
+      summary: Switch a tool on or off everywhere at once, or change whether the person confirms first, whether level 3–4 agents may run it unattended, its daily limit and the fields always hidden. Risky tools always ask and never run unattended.
+      x-console-routes: [ /integrations/c/:id, /integrations/tools, /agents/tools ]
+      parameters:
+        - name: connectorId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: toolId
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolUpdate" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+      security:
+        - session: []
+          csrf: []
+  /admin/v1/connector-tools:
+    get:
+      tags: [ relay ]
+      operationId: listTools
+      summary: Every tool from every connector, filtered by ?kind= (Read, Write, Risky, New), ?connector= and ?q=.
+      x-console-routes: [ /integrations/tools ]
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: All, Read, Write, Risky or New.
+          schema: { type: string }
+        - name: connector
+          in: query
+          required: false
+          description: One connector's name, or All connectors.
+          schema: { type: string }
+        - name: q
+          in: query
+          required: false
+          description: Text to match in a tool or connector name.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ToolsView" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/connector-grants:
+    get:
+      tags: [ relay ]
+      operationId: listGrants
+      summary: "Connectors given to one ?to= target: an assistant or agent, or a group or person for their own chats."
+      x-console-routes: [ /assistant/:id/tools, /agent/:id, /access/groups ]
+      parameters:
+        - name: to
+          in: query
+          required: false
+          description: "Who: assistant:<id>, agent:<id>, all, group:<name> or user:<id>."
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrantsView" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    put:
+      tags: [ relay ]
+      operationId: setGrant
+      summary: Give a connector to an assistant, an agent, all staff, a group or a person, with all tools or selected tools. Replaces an existing grant.
+      x-console-routes:
+        - /integrations/c/:id
+        - /assistant/:id/tools
+        - /agent/:id
+        - /access/groups
+        - /user/:id/access
+      parameters:
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GrantSet" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+      security:
+        - session: []
+          csrf: []
+  /admin/v1/connector-grants/actions/remove:
+    post:
+      tags: [ relay ]
+      operationId: removeGrant
+      summary: Take a connector away from a target at once.
+      x-console-routes:
+        - /integrations/c/:id
+        - /assistant/:id/tools
+        - /agent/:id
+        - /access/groups
+        - /user/:id/access
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GrantRemove" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+      security:
+        - session: []
+          csrf: []
+  /admin/v1/connector-grants/options:
+    get:
+      tags: [ relay ]
+      operationId: getGiveOptions
+      summary: "Choices for the Give a connector dialog: connectors, assistants, groups and people, and the tools of ?connectorId= with what ?to= already has and any warning."
+      x-console-routes:
+        - /integrations/c/:id
+        - /assistant/:id/tools
+        - /agent/:id
+        - /access/groups
+        - /user/:id/access
+      parameters:
+        - name: connectorId
+          in: query
+          required: false
+          description: The connector being given.
+          schema: { type: string }
+        - name: to
+          in: query
+          required: false
+          description: Who it is being given to, as in listGrants.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GiveOptions" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/agent-connectors:
+    get:
+      tags: [ relay ]
+      operationId: getAgentConnectors
+      summary: Connectors each agent has, and the writes agents may run unattended with their daily limits.
+      x-console-routes: [ /agents/tools ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentConnectorsView" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  "/admin/v1/users/{userId}/connectors":
+    get:
+      tags: [ relay ]
+      operationId: getPersonConnectors
+      summary: Connectors a person has in their own chats and why, inside the assistants they use, and given to them directly.
+      x-console-routes: [ /user/:id/access ]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonConnectors" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/v1/deployment/environment:
     get:
       tags: [ bedrock ]
@@ -3444,33 +3683,6 @@ paths:
             ETag: { $ref: "#/components/headers/ETag" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-  /admin/v1/deployment/network/actions/air-gap:
-    post:
-      tags: [ bedrock ]
-      operationId: requestAirGap
-      summary: Ask to turn air-gap mode on or off. Takes effect only after a second security admin approves.
-      x-console-routes: [ /deployment/network ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/AirGapRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/deployment/updates:
     get:
       tags: [ bedrock ]
@@ -3488,71 +3700,6 @@ paths:
               schema: { $ref: "#/components/schemas/UpdateRowList" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [ bedrock ]
-      operationId: uploadBundle
-      summary: Upload a signed offline bundle (.utxb). Its signature is checked before it goes to staging.
-      x-console-routes: [ /deployment/updates ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [ file ]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                  description: The signed offline bundle, named utinix-YYYY.M.N.utxb.
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
-  "/admin/v1/deployment/updates/{bundleId}/actions/promote":
-    post:
-      tags: [ bedrock ]
-      operationId: promoteUpdate
-      summary: Promote a bundle that passed Proof in staging to production, rolling node by node.
-      x-console-routes: [ /deployment/updates ]
-      parameters:
-        - name: bundleId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ActionRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/deployment/secrets:
     get:
       tags: [ bedrock ]
@@ -3569,67 +3716,6 @@ paths:
             ETag: { $ref: "#/components/headers/ETag" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-  "/admin/v1/deployment/secrets/{secretId}/actions/rotate":
-    post:
-      tags: [ bedrock ]
-      operationId: rotateSecret
-      summary: Rotate a key or credential in the vault.
-      x-console-routes: [ /deployment/keys ]
-      parameters:
-        - name: secretId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ActionRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
-  /admin/v1/deployment/secrets/policy:
-    patch:
-      tags: [ bedrock ]
-      operationId: updateSecretPolicy
-      summary: Turn automatic 90-day rotation on or off.
-      x-console-routes: [ /deployment/keys ]
-      parameters:
-        - { $ref: "#/components/parameters/IfMatch" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/SecretsViewPatch" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SecretsView" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
-        "422": { $ref: "#/components/responses/Invalid" }
-        "428": { $ref: "#/components/responses/PreconditionRequired" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/deployment/provenance:
     get:
       tags: [ bedrock ]
@@ -3690,33 +3776,6 @@ paths:
             ETag: { $ref: "#/components/headers/ETag" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-  /admin/v1/deployment/backups/actions/drill:
-    post:
-      tags: [ bedrock ]
-      operationId: scheduleDrill
-      summary: Schedule a failover drill to the standby site.
-      x-console-routes: [ /deployment/backup ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ActionRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/gateway/overview:
     get:
       tags: [ conduit ]
@@ -4767,161 +4826,11 @@ paths:
       security:
         - session: []
           csrf: []
-  /admin/v1/tools:
-    get:
-      tags: [ relay ]
-      operationId: getToolLibrary
-      summary: Operations assistants may use in each connected system, their limits, and owners' requests.
-      x-console-routes: [ /integrations/tools ]
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ToolLibraryView" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [ relay ]
-      operationId: createLibraryTool
-      summary: Define a new operation on an installed connector. It starts On request with the narrowest limits.
-      x-console-routes: [ /integrations/tools ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/LibraryToolCreate" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
-  "/admin/v1/tools/{toolId}":
-    patch:
-      tags: [ relay ]
-      operationId: updateLibraryTool
-      summary: Change a tool's status or its widest limits. Assistants using it pick this up at once; a second approval is requested.
-      x-console-routes: [ /integrations/tools ]
-      parameters:
-        - name: toolId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IfMatch" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/LibraryToolUpdate" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
-        "422": { $ref: "#/components/responses/Invalid" }
-        "428": { $ref: "#/components/responses/PreconditionRequired" }
-      security:
-        - session: []
-          csrf: []
-  "/admin/v1/tool-requests/{index}/decision":
-    post:
-      tags: [ relay ]
-      operationId: decideToolRequest
-      summary: Approve or decline an owner's request for a tool.
-      x-console-routes: [ /integrations/tools ]
-      parameters:
-        - name: index
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ToolRequestDecision" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
-  /admin/v1/integrations/connectors:
-    get:
-      tags: [ relay ]
-      operationId: listInstalled
-      summary: Installed connectors with their health, sync, identity and whether writes wait for approval.
-      x-console-routes: [ /integrations/installed ]
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/InstalledView" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [ relay ]
-      operationId: installConnector
-      summary: Add a connector from the catalogue. It starts with admins only; writes always wait for approval.
-      x-console-routes: [ /integrations/catalog ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ConnectorInstall" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   "/admin/v1/integrations/connectors/{connectorId}":
     get:
       tags: [ relay ]
-      operationId: getConnector
-      summary: "One connector: any problem, how it runs, its credentials and who can use it."
+      operationId: getInstalledSystem
+      summary: "One installed system that makes no tools (sign-in, knowledge source, log export): any problem, how it runs, its credentials."
       x-console-routes: [ /integrations/installed ]
       parameters:
         - name: connectorId
@@ -4999,6 +4908,33 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/Invalid" }
+  /admin/v1/integrations/connectors:
+    post:
+      tags: [ relay ]
+      operationId: installConnector
+      summary: Add a connector from the catalogue. It starts with admins only; writes always wait for approval.
+      x-console-routes: [ /integrations/catalog ]
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectorInstall" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+      security:
+        - session: []
+          csrf: []
   /admin/v1/integrations/approvals:
     get:
       tags: [ relay ]
@@ -5186,32 +5122,6 @@ paths:
               schema: { $ref: "#/components/schemas/McpServerRowList" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [ relay ]
-      operationId: registerMcpServer
-      summary: Register an MCP server. Its tools are discovered and sent for review before anyone can use them.
-      x-console-routes: [ /integrations/custom ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/McpServerCreate" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   "/admin/v1/integrations/mcp-servers/{serverId}":
     get:
       tags: [ relay ]
@@ -6003,11 +5913,119 @@ paths:
       security:
         - session: []
           csrf: []
+  /admin/v1/knowledge/sources:
+    get:
+      tags: [ vault ]
+      operationId: listKnowledgeSources
+      summary: The systems collections copy documents from, the read-only account each is read with, and the collections using it.
+      x-console-routes: [ /knowledge/sources, /knowledge/new ]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeSourcesView" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  "/admin/v1/knowledge/sources/{kind}/actions/test":
+    post:
+      tags: [ vault ]
+      operationId: testKnowledgeSource
+      summary: Test read-only access with the given account, or with the saved one. Nothing is saved.
+      x-console-routes: [ /knowledge/sources ]
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeSourceConnect" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceTestResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+      security:
+        - session: []
+          csrf: []
+  "/admin/v1/knowledge/sources/{kind}":
+    put:
+      tags: [ vault ]
+      operationId: connectKnowledgeSource
+      summary: Connect a source system, or change its sign-in, after a successful test. The secret goes to the secrets vault.
+      x-console-routes: [ /knowledge/sources ]
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KnowledgeSourceConnect" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+      security:
+        - session: []
+          csrf: []
+    delete:
+      tags: [ vault ]
+      operationId: disconnectKnowledgeSource
+      summary: Disconnect a source system. Its collections stop syncing; documents already copied stay searchable.
+      x-console-routes: [ /knowledge/sources ]
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "200":
+          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+      security:
+        - session: []
+          csrf: []
   /admin/v1/models:
     get:
       tags: [ cortex ]
       operationId: listModels
-      summary: Every approved model with licence, version, checksum and approval, and the choices for adding one for review.
+      summary: Every model with licence, version, checksum and approval record, and counts for the header.
       x-console-routes: [ /models/catalog ]
       responses:
         "200":
@@ -6019,37 +6037,11 @@ paths:
             ETag: { $ref: "#/components/headers/ETag" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [ cortex ]
-      operationId: submitModel
-      summary: Add a model from the internal mirror for review. It goes to staging and runs the Proof suite first.
-      x-console-routes: [ /models/catalog ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ModelSubmit" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   "/admin/v1/models/{modelId}":
     get:
       tags: [ cortex ]
       operationId: getModel
-      summary: "One model: package, checksum, where it is served, who approved it and its benchmarks on utility tasks."
+      summary: "One model: package, checksum, where it runs, its review steps or approval record, the routes that use it and its benchmarks."
       x-console-routes: [ /models/catalog ]
       parameters:
         - name: modelId
@@ -6067,38 +6059,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  "/admin/v1/models/{modelId}/actions":
-    post:
-      tags: [ cortex ]
-      operationId: modelAction
-      summary: Approve or send back a model in review, or retire an approved one once routes move.
-      x-console-routes: [ /models/catalog ]
-      parameters:
-        - name: modelId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ModelAction" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/models/actions/export:
     post:
       tags: [ cortex ]
@@ -6142,34 +6102,6 @@ paths:
             ETag: { $ref: "#/components/headers/ETag" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    patch:
-      tags: [ cortex ]
-      operationId: updateOriginPolicy
-      summary: Turn the approved-origins rule on or off.
-      x-console-routes: [ /models/origin ]
-      parameters:
-        - { $ref: "#/components/parameters/IfMatch" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/OriginPolicyPatch" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/OriginPolicy" }
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
-        "422": { $ref: "#/components/responses/Invalid" }
-        "428": { $ref: "#/components/responses/PreconditionRequired" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/models/serving:
     get:
       tags: [ cortex ]
@@ -6190,7 +6122,7 @@ paths:
     get:
       tags: [ cortex ]
       operationId: getPool
-      summary: One GPU pool and the use of each GPU.
+      summary: One GPU pool, the use of each GPU and its busiest hours over the last 7 days.
       x-console-routes: [ /models/serving ]
       parameters:
         - name: poolId
@@ -6208,65 +6140,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  "/admin/v1/models/pools/{poolId}/actions":
-    post:
-      tags: [ cortex ]
-      operationId: poolAction
-      summary: Drain a pool to standby, schedule a restart, or ask for another GPU.
-      x-console-routes: [ /models/serving ]
-      parameters:
-        - name: poolId
-          in: path
-          required: true
-          schema: { type: string }
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/PoolAction" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
-  /admin/v1/models/serving/actions/health-check:
-    post:
-      tags: [ cortex ]
-      operationId: runHealthCheck
-      summary: Run a health check on every pool.
-      x-console-routes: [ /models/serving ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ActionRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/models/capacity:
     get:
       tags: [ cortex ]
@@ -6300,38 +6173,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/Invalid" }
-  /admin/v1/models/capacity/actions/send:
-    post:
-      tags: [ cortex ]
-      operationId: sendSizingNote
-      summary: Send the sizing note to the infrastructure team.
-      x-console-routes: [ /models/capacity ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ActionRequest" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/models/adapters:
     get:
       tags: [ cortex ]
       operationId: listAdapters
-      summary: Adapters trained on your examples, their base model, data, test result and status.
+      summary: Adapters with where their training data came from, how it was cleaned, results on held-back examples and where each is used; training jobs; and the training data sources.
       x-console-routes: [ /models/adapters ]
       responses:
         "200":
@@ -6343,32 +6189,6 @@ paths:
             ETag: { $ref: "#/components/headers/ETag" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [ cortex ]
-      operationId: createAdapterJob
-      summary: Queue a training job on one GPU inside your boundary.
-      x-console-routes: [ /models/adapters ]
-      parameters:
-        - { $ref: "#/components/parameters/IdempotencyKey" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/AdapterJob" }
-      responses:
-        "200":
-          description: Done, or accepted and waiting on what `message` says (a second approver, a job).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ActionResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/Invalid" }
-      security:
-        - session: []
-          csrf: []
   /admin/v1/monitoring/usage:
     get:
       tags: [ pulse ]
@@ -8932,40 +8752,151 @@ components:
         sentTo: { type: string }
       required: [ userId, name, link, code, sentTo ]
       additionalProperties: false
-    AdapterJob:
-      type: object
-      properties:
-        name: { type: string }
-        base: { type: string }
-        data: { type: string }
-      required: [ name, base, data ]
-      additionalProperties: false
-    AdapterRow:
+    AdapterJobRow:
       type: object
       properties:
         id: { type: string }
         name: { type: string }
         base: { type: string }
+        source:
+          type: string
+          enum: [ test, coll, chat, lens, file ]
         data: { type: string }
-        result: { type: string }
         status: { type: string }
-        trained: { type: string }
+        progress: { type: number }
+        when: { type: string }
         owner: { type: string }
-      required: [ id, name, base, data, result, status, trained, owner ]
+      required: [ id, name, base, source, data, status, progress, when, owner ]
       additionalProperties: false
-    AdaptersView:
+    AdapterRow:
+      description: One adapter, with its full record from the gap a test found to where it is used.
       type: object
       properties:
+        id: { type: string }
+        name: { type: string }
+        task:
+          type: string
+          enum: [ Recognition, Format, Style ]
+        base: { type: string }
+        status: { type: string }
+        date: { type: string }
+        owner: { type: string }
+        gap:
+          type: object
+          properties:
+            assistant: { type: string }
+            finding: { type: string }
+          required: [ assistant, finding ]
+          additionalProperties: false
+        source:
+          type: string
+          enum: [ test, coll, chat, lens, file ]
+        where: { type: string }
+        found: { type: number }
+        kept: { type: number }
+        masked: { type: string }
+        removed: { type: string }
+        split:
+          type: object
+          properties:
+            train: { type: number }
+            tune: { type: number }
+            heldBack: { type: number }
+          required: [ train, tune, heldBack ]
+          additionalProperties: false
+        dataApproved: { type: string }
+        run:
+          type: object
+          properties:
+            where: { type: string }
+            started: { type: string }
+            took: { type: string }
+            when: { type: string }
+          required: [ where, started, took, when ]
+          additionalProperties: false
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              before: { type: number }
+              after: { type: number }
+            required: [ label, before, after ]
+            additionalProperties: false
+        usedBy:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              how: { type: string }
+            required: [ name, how ]
+            additionalProperties: false
+        usedNext:
+          type: [ string, "null" ]
+        rejectedWhy:
+          type: [ string, "null" ]
+        approvers:
+          type: array
+          items: { type: string }
+        checksum:
+          type: [ string, "null" ]
+      required:
+        - id
+        - name
+        - task
+        - base
+        - status
+        - date
+        - owner
+        - gap
+        - source
+        - where
+        - found
+        - kept
+        - masked
+        - removed
+        - split
+        - dataApproved
+        - run
+        - results
+        - usedBy
+        - usedNext
+        - rejectedWhy
+        - approvers
+        - checksum
+      additionalProperties: false
+    AdapterSource:
+      description: Where an adapter's training data can come from.
+      type: object
+      properties:
+        id:
+          type: string
+          enum: [ test, coll, chat, lens, file ]
+        icon: { type: string }
+        name: { type: string }
+        what: { type: string }
+        goodFor: { type: string }
+      required: [ id, icon, name, what, goodFor ]
+      additionalProperties: false
+    AdaptersView:
+      description: "View only: the ML team prepares and runs training jobs."
+      type: object
+      properties:
+        stats:
+          type: array
+          items: { $ref: "#/components/schemas/Stat" }
         items:
           type: array
           items: { $ref: "#/components/schemas/AdapterRow" }
-        bases:
+        jobs:
           type: array
-          items: { type: string }
+          items: { $ref: "#/components/schemas/AdapterJobRow" }
         sources:
           type: array
-          items: { type: string }
-      required: [ items, bases, sources ]
+          items: { $ref: "#/components/schemas/AdapterSource" }
+      required: [ stats, items, jobs, sources ]
       additionalProperties: false
     AdminRole:
       description: An admin role and the permissions it carries.
@@ -9040,6 +8971,36 @@ components:
         nextCursor:
           type: string
           description: Pass as ?cursor= for the next page. Absent on the last page.
+    AgentConnectorsView:
+      type: object
+      properties:
+        agents:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              level: { type: number }
+              owner: { type: string }
+              connectors: { type: string }
+            required: [ id, name, level, owner, connectors ]
+            additionalProperties: false
+        writes:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              connectorId: { type: string }
+              name: { type: string }
+              connector: { type: string }
+              limit: { type: number }
+              unattended: { type: boolean }
+            required: [ id, connectorId, name, connector, limit, unattended ]
+            additionalProperties: false
+      required: [ agents, writes ]
+      additionalProperties: false
     AgentDetail:
       type: object
       properties:
@@ -9302,13 +9263,6 @@ components:
           description: Total number of items matching, before any page limit.
       required: [ statuses, items, total ]
       additionalProperties: false
-    AirGapRequest:
-      type: object
-      properties:
-        "on": { type: boolean }
-        reason: { type: string }
-      required: [ "on", reason ]
-      additionalProperties: false
     AlertRow:
       type: object
       properties:
@@ -9442,8 +9396,11 @@ components:
         owner: { type: string }
         ownerId: { type: string }
         verified: { type: number }
+        who:
+          type: string
+          description: Who can find it, e.g. "All staff" or "Confidential · 1 group + 2 named".
         used: { type: boolean }
-      required: [ index, name, documents, owner, ownerId, verified, used ]
+      required: [ index, name, documents, owner, ownerId, verified, who, used ]
       additionalProperties: false
     AssistantCreate:
       description: Body of POST /admin/v1/assistants. from is a template name, or empty for a blank assistant.
@@ -9505,26 +9462,6 @@ components:
         collections:
           type: array
           items: { $ref: "#/components/schemas/AssistantCollection" }
-        tools:
-          type: array
-          items: { $ref: "#/components/schemas/AssistantTool" }
-        toolChoices:
-          type: array
-          items: { $ref: "#/components/schemas/ToolChoice" }
-        toolRequests:
-          type: array
-          items:
-            type: object
-            properties:
-              tool: { type: string }
-              by: { type: string }
-              when: { type: string }
-              why: { type: string }
-            required: [ tool, by, when, why ]
-            additionalProperties: false
-        testPeople:
-          type: array
-          items: { type: string }
         checks:
           type: array
           items:
@@ -9606,10 +9543,6 @@ components:
         - prompts
         - promptDiff
         - collections
-        - tools
-        - toolChoices
-        - toolRequests
-        - testPeople
         - checks
         - topics
         - scorecard
@@ -9700,68 +9633,6 @@ components:
     AssistantStage:
       type: string
       enum: [ Live, Pilot, In testing, Not started ]
-    AssistantTool:
-      description: A tool attached to an assistant, with the limits an owner may choose from.
-      type: object
-      properties:
-        id: { type: string }
-        name: { type: string }
-        system: { type: string }
-        kind:
-          type: string
-          enum: [ Read, Write ]
-        does: { type: string }
-        sees: { type: string }
-        sentence:
-          type: string
-          description: “Reads as the person asking · own office · no approval needed · up to 20 per chat”.
-        calls: { type: number }
-        "on": { type: boolean }
-        limits: { $ref: "#/components/schemas/ToolLimits" }
-        scopes:
-          type: array
-          items: { type: string }
-          description: Choices no wider than the library allows.
-        approvals:
-          type: array
-          items: { type: string }
-        maxLimit: { type: number }
-        lockedMasks:
-          type: array
-          items: { type: string }
-          description: Fields IT always hides.
-        preview:
-          type: string
-          description: What a test call would return for the person chosen in “Test tools”.
-      required:
-        - id
-        - name
-        - system
-        - kind
-        - does
-        - sees
-        - sentence
-        - calls
-        - "on"
-        - limits
-        - scopes
-        - approvals
-        - maxLimit
-        - lockedMasks
-        - preview
-      additionalProperties: false
-    AssistantToolUpdate:
-      description: Body of PATCH /admin/v1/assistants/{assistantId}/tools/{toolId}.
-      type: object
-      properties:
-        "on": { type: boolean }
-        scope: { type: string }
-        approval: { type: string }
-        limit: { type: number }
-        masked:
-          type: array
-          items: { type: string }
-      additionalProperties: false
     AssistantUpdate:
       description: Body of PATCH /admin/v1/assistants/{assistantId}.
       type: object
@@ -10225,6 +10096,15 @@ components:
           type: string
           description: Source whose own file permissions also apply (SharePoint, file share, e-Office).
         lastSync: { type: string }
+        mirror:
+          type: boolean
+          description: People find a passage only if they could open the file at the source, as well as being allowed here.
+        canMirror:
+          type: boolean
+          description: False for uploads and websites, which have no permissions to copy.
+        ownChats:
+          type: boolean
+          description: People can search it in their own chats, not only through assistants. Never for confidential ones.
       required:
         - id
         - name
@@ -10239,6 +10119,9 @@ components:
         - confidential
         - rulesFrom
         - lastSync
+        - mirror
+        - canMirror
+        - ownChats
       additionalProperties: false
     CollectionAccessUpdate:
       description: Body of PATCH /admin/v1/access/collections/{collectionId}/access.
@@ -10253,6 +10136,8 @@ components:
           type: array
           items: { type: string }
           description: Only kept for a confidential template.
+        mirror: { type: boolean }
+        ownChats: { type: boolean }
       required: [ template, allStaff, groups, named ]
       additionalProperties: false
     CollectionCreate:
@@ -10351,7 +10236,14 @@ components:
             additionalProperties: false
         usedBy:
           type: array
-          items: { type: string }
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+            required: [ id, name ]
+            additionalProperties: false
+          description: Assistants that search this collection.
         quality:
           type: object
           properties:
@@ -10642,6 +10534,29 @@ components:
             additionalProperties: false
       required: [ frameworks ]
       additionalProperties: false
+    ConnectRequest:
+      type: object
+      properties:
+        name: { type: string }
+        category: { type: string }
+        address: { type: string, description: https address inside the network. }
+        identity: { $ref: "#/components/schemas/ConnectorIdentity" }
+        newTools: { $ref: "#/components/schemas/NewToolsRule" }
+        custom:
+          type: boolean
+          description: "A custom MCP server: every tool starts off until reviewed."
+      required: [ name, category, address, identity, newTools, custom ]
+      additionalProperties: false
+    ConnectResult:
+      type: object
+      properties:
+        connectorId: { type: string }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/Tool" }
+        message: { type: string }
+      required: [ connectorId, tools, message ]
+      additionalProperties: false
     ConnectorAction:
       type: object
       properties:
@@ -10664,6 +10579,10 @@ components:
           items: { type: string }
       required: [ row, problem, details, availableTo ]
       additionalProperties: false
+    ConnectorIdentity:
+      description: "user: each person's own sign-in is passed through. service: one vault account, limited to the person's office and department."
+      type: string
+      enum: [ user, service ]
     ConnectorInstall:
       description: Writes always wait for approval; that cannot be turned off here.
       type: object
@@ -10678,6 +10597,115 @@ components:
     ConnectorKind:
       type: string
       enum: [ Sign-in, Search, Lookup, Actions, Channel, Notify, Export ]
+    ConnectorListRow:
+      description: A row on Integrations › Connectors. Systems that make no tools (sign-in, knowledge sources, log export) are listed too.
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        short: { type: string }
+        connectorId:
+          type: [ string, "null" ]
+          description: The connector page to open; null for systems that make no tools.
+        installedId:
+          type: [ string, "null" ]
+          description: "Set for systems that make no tools: the old installed-connector panel opens instead."
+        mcp: { type: boolean }
+        tools: { type: string }
+        hasNewTools: { type: boolean }
+        runsAs: { type: string }
+        givenTo: { type: string }
+        health: { type: string }
+      required:
+        - id
+        - name
+        - short
+        - connectorId
+        - installedId
+        - mcp
+        - tools
+        - hasNewTools
+        - runsAs
+        - givenTo
+        - health
+      additionalProperties: false
+    ConnectorSummary:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        short: { type: string }
+        category: { type: string }
+        identity: { $ref: "#/components/schemas/ConnectorIdentity" }
+        identityLabel: { type: string }
+        custom: { type: boolean }
+        pending:
+          type: boolean
+          description: "A custom server submitted but not yet reviewed: it cannot be given to anyone."
+        health: { type: string }
+      required:
+        - id
+        - name
+        - short
+        - category
+        - identity
+        - identityLabel
+        - custom
+        - pending
+        - health
+      additionalProperties: false
+    ConnectorUpdate:
+      type: object
+      properties:
+        identity:
+          type: string
+          enum: [ user, service ]
+        newTools:
+          type: string
+          enum: [ review, auto-read ]
+      additionalProperties: false
+    ConnectorView:
+      type: object
+      properties:
+        connector: {}
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/Tool" }
+        assistants:
+          type: array
+          items: { $ref: "#/components/schemas/GrantRow" }
+        people:
+          type: array
+          items: { $ref: "#/components/schemas/GrantRow" }
+        agents:
+          type: array
+          items: { $ref: "#/components/schemas/GrantRow" }
+        sharedRisk:
+          type: [ string, "null" ]
+          description: A shared account given with all tools to a large group.
+      required: [ connector, tools, assistants, people, agents, sharedRisk ]
+      additionalProperties: false
+    ConnectorsView:
+      type: object
+      properties:
+        stats:
+          type: array
+          items: { $ref: "#/components/schemas/Stat" }
+        newTools:
+          type: object
+          properties:
+            count: { type: number }
+            connectors:
+              type: array
+              items: { type: string }
+          required: [ count, connectors ]
+          additionalProperties: false
+          description: Tools found since the last review, still off.
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ConnectorListRow" }
+      required: [ stats, newTools, items ]
+      additionalProperties: false
     ConsumerChannel:
       description: A public channel consumers reach the Consumer Help Assistant through.
       type: object
@@ -11448,9 +11476,7 @@ components:
     FeedbackAction:
       type: object
       properties:
-        action:
-          type: string
-          enum: [ close, add-test ]
+        action: { type: string, const: close }
       required: [ action ]
       additionalProperties: false
     FeedbackView:
@@ -11624,6 +11650,125 @@ components:
         defaultProfile: { type: string }
       additionalProperties: false
       description: "Any subset of GatewayPolicies: send only the fields that change."
+    GiveChoice:
+      type: object
+      properties:
+        to: { type: string }
+        label: { type: string }
+      required: [ to, label ]
+      additionalProperties: false
+    GiveOptions:
+      description: Everything the "Give a connector" dialog needs, for ?connectorId= and ?to= as chosen so far.
+      type: object
+      properties:
+        connectors:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+            required: [ id, name ]
+            additionalProperties: false
+        assistants:
+          type: array
+          items: { $ref: "#/components/schemas/GiveChoice" }
+        people:
+          type: array
+          items:
+            type: object
+            properties:
+              group: { type: string }
+              options:
+                type: array
+                items: { $ref: "#/components/schemas/GiveChoice" }
+            required: [ group, options ]
+            additionalProperties: false
+        tools:
+          type: array
+          items: {}
+          description: Tools of the chosen connector, and which the current grant (if any) includes.
+        existing:
+          type: [ object, "null" ]
+          properties:
+            all: { type: boolean }
+            count: { type: number }
+          required: [ all, count ]
+          additionalProperties: false
+        warning:
+          type: [ string, "null" ]
+        note:
+          type: [ string, "null" ]
+      required: [ connectors, assistants, people, tools, existing, warning, note ]
+      additionalProperties: false
+    GrantRemove:
+      type: object
+      properties:
+        to: { type: string }
+        connectorId: { type: string }
+      required: [ to, connectorId ]
+      additionalProperties: false
+    GrantRow:
+      description: One connector given to one target.
+      type: object
+      properties:
+        to: { type: string }
+        label:
+          type: string
+          description: The assistant, agent, group or person, or "All staff".
+        note:
+          type: string
+          description: Department of a group; status of an assistant; level of an agent.
+        people: { type: number }
+        connector: { $ref: "#/components/schemas/ConnectorSummary" }
+        all: { type: boolean }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/GrantedTool" }
+        offCount: { type: number, description: Selected tools IT has since switched off. }
+      required: [ to, label, note, people, connector, all, tools, offCount ]
+      additionalProperties: false
+    GrantSet:
+      type: object
+      properties:
+        to: { type: string }
+        connectorId: { type: string }
+        tools:
+          anyOf:
+            - type: string
+              enum: [ all ]
+            - type: array
+              items: { type: string }
+          description: '"all" includes tools IT turns on later.'
+      required: [ to, connectorId, tools ]
+      additionalProperties: false
+    GrantedTool:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/ToolKind" }
+        "on": { type: boolean }
+        rule:
+          type: string
+          description: What happens when this target calls it, e.g. "Asks Priya first" for an agent.
+      required: [ id, name, kind, "on", rule ]
+      additionalProperties: false
+    GrantsView:
+      description: "Grants for one target: an assistant's or agent's connectors, or what a group or person has in their own chats."
+      type: object
+      properties:
+        to: { type: string }
+        label: { type: string }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GrantRow" }
+        fromAllStaff:
+          type: array
+          items: { type: string }
+          description: "For a group: connectors every member also has from All staff."
+      required: [ to, label, items, fromAllStaff ]
+      additionalProperties: false
     GroupColumn:
       description: A directory group as a column of the permission matrix.
       type: object
@@ -11891,17 +12036,6 @@ components:
           description: '"Approval" when writes wait for a person; otherwise read-only.'
       required: [ id, name, category, kinds, health, sync, runsAs, writes ]
       additionalProperties: false
-    InstalledView:
-      type: object
-      properties:
-        stats:
-          type: array
-          items: { $ref: "#/components/schemas/Stat" }
-        items:
-          type: array
-          items: { $ref: "#/components/schemas/InstalledRow" }
-      required: [ stats, items ]
-      additionalProperties: false
     InstructionsDraft:
       description: Body of PUT /admin/v1/assistants/{assistantId}/instructions-draft.
       type: object
@@ -11997,6 +12131,85 @@ components:
           items: { type: string }
       required: [ items, routes, departments, profiles, expiries ]
       additionalProperties: false
+    KnowledgeSource:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [ upload, sharepoint, gdrive, share, eoffice, web, dms, snow ]
+        name: { type: string }
+        about: { type: string }
+        connected: { type: boolean }
+        readsWith:
+          type: string
+          description: The read-only account, e.g. "DSPDCL\svc-utinix-read"; empty when not connected.
+        account:
+          type: string
+          description: What the account is, e.g. "Active Directory account".
+        scope: { type: string, description: What it may read. }
+        readsPermissions:
+          type: boolean
+          description: Whether each file's permissions are read too, so people only find what they could open.
+        credentials:
+          type: string
+          description: Where the credentials live and when they rotate. The secret itself is never returned.
+        lastTest: { type: string }
+        collections:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              documents: { type: number }
+            required: [ id, name, documents ]
+            additionalProperties: false
+      required:
+        - kind
+        - name
+        - about
+        - connected
+        - readsWith
+        - account
+        - scope
+        - readsPermissions
+        - credentials
+        - lastTest
+        - collections
+      additionalProperties: false
+    KnowledgeSourceConnect:
+      description: "Body of POST .../knowledge/sources/{kind}/actions/test and PUT .../knowledge/sources/{kind}. `secret` (password, client secret or key) is write-only: it goes straight to the secrets vault."
+      type: object
+      properties:
+        address: { type: string }
+        account: { type: string }
+        secret: { type: string }
+        readPermissions: { type: boolean }
+      required: [ address, account, readPermissions ]
+      additionalProperties: false
+    KnowledgeSourceKind:
+      description: A system collections copy documents from, connected once with a read-only account.
+      type: string
+      enum: [ sharepoint, gdrive, share, eoffice, web, dms, snow ]
+    KnowledgeSourcesView:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeSource" }
+        available:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { $ref: "#/components/schemas/KnowledgeSourceKind" }
+              name: { type: string }
+              about: { type: string }
+            required: [ kind, name, about ]
+            additionalProperties: false
+          description: Systems that can still be connected.
+      required: [ items, available ]
+      additionalProperties: false
     LatestResult:
       type: object
       properties:
@@ -12038,69 +12251,6 @@ components:
         since: { type: string }
         requestedBy: { type: string }
       required: [ id, hold, covers, since, requestedBy ]
-      additionalProperties: false
-    LibraryTool:
-      description: One operation in one connected system that assistants may use.
-      type: object
-      properties:
-        id: { type: string }
-        name: { type: string }
-        system: { type: string }
-        kind:
-          type: string
-          enum: [ Read, Write ]
-        does: { type: string }
-        sees: { type: string }
-        status:
-          type: string
-          enum: [ Allowed, On request, Blocked ]
-        usedBy:
-          type: array
-          items: { type: string }
-        scope: { type: string }
-        approval: { type: string }
-        limit: { type: number }
-        masked:
-          type: array
-          items: { type: string }
-      required:
-        - id
-        - name
-        - system
-        - kind
-        - does
-        - sees
-        - status
-        - usedBy
-        - scope
-        - approval
-        - limit
-        - masked
-      additionalProperties: false
-    LibraryToolCreate:
-      description: Body of POST /admin/v1/tools.
-      type: object
-      properties:
-        connector: { type: string }
-        name: { type: string }
-        kind:
-          type: string
-          enum: [ Read, Write ]
-      required: [ connector, name, kind ]
-      additionalProperties: false
-    LibraryToolUpdate:
-      description: Body of PATCH /admin/v1/tools/{toolId}.
-      type: object
-      properties:
-        status:
-          type: string
-          enum: [ Allowed, On request, Blocked ]
-        scope: { type: string }
-        approval: { type: string }
-        limit: { type: number }
-        masked:
-          type: array
-          items: { type: string }
       additionalProperties: false
     LifecycleEvent:
       type: object
@@ -12280,14 +12430,6 @@ components:
           enum: [ approve, reject, rescan ]
       required: [ decision ]
       additionalProperties: false
-    McpServerCreate:
-      type: object
-      properties:
-        name: { type: string }
-        address: { type: string }
-        auth: { type: string }
-      required: [ name, address, auth ]
-      additionalProperties: false
     McpServerDetail:
       type: object
       properties:
@@ -12314,7 +12456,10 @@ components:
         health: { type: string }
         review: { type: string }
         availableTo: { type: string }
-      required: [ id, name, address, tools, health, review, availableTo ]
+        connectorId:
+          type: [ string, "null" ]
+          description: The connector page, once the server is connected.
+      required: [ id, name, address, tools, health, review, availableTo, connectorId ]
       additionalProperties: false
     McpServerRowList:
       type: object
@@ -12328,28 +12473,44 @@ components:
         nextCursor:
           type: string
           description: Pass as ?cursor= for the next page. Absent on the last page.
-    ModelAction:
-      type: object
-      properties:
-        action:
-          type: string
-          enum: [ approve, reject, retire ]
-      required: [ action ]
-      additionalProperties: false
     ModelDetail:
       type: object
       properties:
         model: { $ref: "#/components/schemas/ModelRow" }
-        approvedBy: { type: string }
+        review:
+          type: [ array, "null" ]
+          items:
+            type: object
+            properties:
+              step: { type: string }
+              status: { type: string }
+            required: [ step, status ]
+            additionalProperties: false
+          description: Steps of a review still in progress; null once the model is approved.
+        record:
+          type: [ object, "null" ]
+          properties:
+            requestedBy: { type: string }
+            proofRun: { type: string }
+            approved: { type: string }
+          required: [ requestedBy, proofRun, approved ]
+          additionalProperties: false
+          description: The approval record of an approved model; null while in review.
+        routes:
+          type: array
+          items:
+            type: object
+            properties:
+              route: { type: string }
+              role:
+                type: string
+                enum: [ Primary, Fallback ]
+            required: [ route, role ]
+            additionalProperties: false
         benchmarks:
           type: array
           items: { $ref: "#/components/schemas/BreakdownItem" }
-        actions:
-          type: array
-          items:
-            type: string
-            enum: [ approve, reject, retire ]
-      required: [ model, approvedBy, benchmarks, actions ]
+      required: [ model, review, record, routes, benchmarks ]
       additionalProperties: false
     ModelRow:
       type: object
@@ -12378,30 +12539,17 @@ components:
         - servedOn
         - origin
       additionalProperties: false
-    ModelSubmit:
-      type: object
-      properties:
-        tier: { type: string }
-        package: { type: string }
-        origin: { type: string }
-      required: [ tier, package, origin ]
-      additionalProperties: false
     ModelsView:
+      description: "The register is view only: the platform team adds, approves and retires models through the change process."
       type: object
       properties:
+        stats:
+          type: array
+          items: { $ref: "#/components/schemas/Stat" }
         items:
           type: array
           items: { $ref: "#/components/schemas/ModelRow" }
-        tiers:
-          type: array
-          items: { type: string }
-        packages:
-          type: array
-          items: { type: string }
-        origins:
-          type: array
-          items: { type: string }
-      required: [ items, tiers, packages, origins ]
+      required: [ stats, items ]
       additionalProperties: false
     NetworkView:
       description: Air-gap changes need a second security admin, so a request waits before it takes effect.
@@ -12432,6 +12580,10 @@ components:
         files: { type: number }
       required: [ kind, path, files ]
       additionalProperties: false
+    NewToolsRule:
+      description: "What happens to tools Utinix finds later: wait for review, or turn new read tools on."
+      type: string
+      enum: [ review, auto-read ]
     Notice:
       type: object
       properties:
@@ -12523,27 +12675,6 @@ components:
             additionalProperties: false
       required: [ approvedOnly, signedPackages, retestOnUpgrade, origins ]
       additionalProperties: false
-    OriginPolicyPatch:
-      type: object
-      properties:
-        approvedOnly: { type: boolean }
-        signedPackages: { type: boolean }
-        retestOnUpgrade: { type: boolean }
-        origins:
-          type: array
-          items:
-            type: object
-            properties:
-              id: { type: string }
-              origin: { type: string }
-              policy:
-                type: string
-                enum: [ Allow, Deny ]
-              models: { type: number }
-            required: [ id, origin, policy, models ]
-            additionalProperties: false
-      additionalProperties: false
-      description: "Any subset of OriginPolicy: send only the fields that change."
     OverviewSummary:
       description: Everything Overview › overview shows apart from its tables.
       type: object
@@ -12760,6 +12891,45 @@ components:
         office: { type: string }
       required: [ id, name, department, office ]
       additionalProperties: false
+    PersonConnectors:
+      description: "Connectors a person has: in their own chats (and why), inside assistants they use, and given to them directly."
+      type: object
+      properties:
+        own:
+          type: array
+          items:
+            type: object
+            properties:
+              connector: { type: string }
+              tools:
+                type: array
+                items: { type: string }
+              via:
+                type: array
+                items: { type: string }
+            required: [ connector, tools, via ]
+            additionalProperties: false
+        inAssistants:
+          type: array
+          items:
+            type: object
+            properties:
+              assistantId: { type: string }
+              assistant: { type: string }
+              connectors: { type: string }
+            required: [ assistantId, assistant, connectors ]
+            additionalProperties: false
+        direct:
+          type: array
+          items:
+            type: object
+            properties:
+              connectorId: { type: string }
+              connector: { type: string }
+            required: [ connectorId, connector ]
+            additionalProperties: false
+      required: [ own, inAssistants, direct ]
+      additionalProperties: false
     PiiMaskRequest:
       type: object
       properties:
@@ -12924,14 +13094,6 @@ components:
         approveNote: { type: string }
       required: [ row, file, removed, added, canApprove, approveNote ]
       additionalProperties: false
-    PoolAction:
-      type: object
-      properties:
-        action:
-          type: string
-          enum: [ drain, restart, add-gpu ]
-      required: [ action ]
-      additionalProperties: false
     PoolDetail:
       type: object
       properties:
@@ -12945,7 +13107,12 @@ components:
               use: { type: number }
             required: [ id, use ]
             additionalProperties: false
-      required: [ pool, gpus ]
+        busy:
+          description: Busiest GPU use per day, last 7 days.
+          allOf:
+            - { $ref: "#/components/schemas/Series" }
+        note: { type: string }
+      required: [ pool, gpus, busy, note ]
       additionalProperties: false
     PoolRow:
       type: object
@@ -13743,15 +13910,6 @@ components:
         autoRotate: { type: boolean }
       required: [ items, autoRotate ]
       additionalProperties: false
-    SecretsViewPatch:
-      type: object
-      properties:
-        items:
-          type: array
-          items: { $ref: "#/components/schemas/SecretRow" }
-        autoRotate: { type: boolean }
-      additionalProperties: false
-      description: "Any subset of SecretsView: send only the fields that change."
     SensitiveRow:
       description: A row of the "Sensitive content" table on Knowledge › Sensitive content.
       type: object
@@ -14052,7 +14210,7 @@ components:
       additionalProperties: false
     SourceKind:
       type: string
-      enum: [ upload, sharepoint, gdrive, share, eoffice, web, other ]
+      enum: [ upload, sharepoint, gdrive, share, eoffice, web, dms, snow, other ]
     SourceTest:
       description: Body of POST /admin/v1/collections/source-tests.
       type: object
@@ -14488,119 +14646,123 @@ components:
           items: { $ref: "#/components/schemas/AssistantChoice" }
       required: [ people, assistants ]
       additionalProperties: false
-    ToolChoice:
-      description: A library tool an owner could add, by system.
+    Tool:
       type: object
       properties:
         id: { type: string }
+        connectorId: { type: string }
         name: { type: string }
-        system: { type: string }
-        kind:
-          type: string
-          enum: [ Read, Write ]
         does: { type: string }
-        status:
+        kind: { $ref: "#/components/schemas/ToolKind" }
+        "on": { type: boolean }
+        confirm:
+          type: boolean
+          description: "Writes: the person confirms before it runs. Risky tools always ask."
+        unattended:
+          type: boolean
+          description: Level 3 and 4 agents may run this write without asking their owner, within the daily limit.
+        limit: { type: number, description: Calls per person per day. }
+        masked:
+          type: array
+          items: { type: string }
+          description: Fields hidden before the model sees the result, on top of the guardrails.
+        fresh:
+          type: [ string, "null" ]
+          description: Set while a newly found tool waits for review, e.g. "Added by the server on Dec 18".
+        rule:
           type: string
-          enum: [ Allowed, On request, Blocked ]
-      required: [ id, name, system, kind, does, status ]
-      additionalProperties: false
-    ToolLibraryView:
-      type: object
-      properties:
-        stats:
-          type: array
-          items: { $ref: "#/components/schemas/Stat" }
-        requests:
-          type: array
-          items: { $ref: "#/components/schemas/ToolRequest" }
-        systems:
-          type: array
-          items: { type: string }
-        scopes:
-          type: array
-          items: { type: string }
-        approvals:
-          type: array
-          items: { type: string }
-        masks:
-          type: array
-          items: { type: string }
-        connectors:
-          type: array
-          items: { type: string }
-        items:
-          type: array
-          items: { $ref: "#/components/schemas/LibraryTool" }
-        total:
-          type: number
-          description: Total number of items matching, before any page limit.
+          description: Plain words for what happens when it is called.
       required:
-        - stats
-        - requests
-        - systems
-        - scopes
-        - approvals
-        - masks
-        - connectors
-        - items
-        - total
+        - id
+        - connectorId
+        - name
+        - does
+        - kind
+        - "on"
+        - confirm
+        - unattended
+        - limit
+        - masked
+        - fresh
+        - rule
       additionalProperties: false
-    ToolLimits:
-      description: "Limits on one tool: what the library allows, and what this assistant narrowed them to."
+    ToolKind:
+      type: string
+      enum: [ read, write, risky ]
+    ToolListRow:
       type: object
       properties:
-        scope: { type: string }
-        approval: { type: string }
+        connectorName: { type: string }
+        givenTo: { type: string }
+        id: { type: string }
+        connectorId: { type: string }
+        name: { type: string }
+        does: { type: string }
+        kind: { $ref: "#/components/schemas/ToolKind" }
+        "on": { type: boolean }
+        confirm:
+          type: boolean
+          description: "Writes: the person confirms before it runs. Risky tools always ask."
+        unattended:
+          type: boolean
+          description: Level 3 and 4 agents may run this write without asking their owner, within the daily limit.
+        limit: { type: number, description: Calls per person per day. }
+        masked:
+          type: array
+          items: { type: string }
+          description: Fields hidden before the model sees the result, on top of the guardrails.
+        fresh:
+          type: [ string, "null" ]
+          description: Set while a newly found tool waits for review, e.g. "Added by the server on Dec 18".
+        rule:
+          type: string
+          description: Plain words for what happens when it is called.
+      required:
+        - connectorName
+        - givenTo
+        - id
+        - connectorId
+        - name
+        - does
+        - kind
+        - "on"
+        - confirm
+        - unattended
+        - limit
+        - masked
+        - fresh
+        - rule
+      additionalProperties: false
+    ToolUpdate:
+      type: object
+      properties:
+        "on": { type: boolean }
+        confirm: { type: boolean }
+        unattended: { type: boolean }
         limit: { type: number }
         masked:
           type: array
           items: { type: string }
-      required: [ scope, approval, limit, masked ]
       additionalProperties: false
-    ToolPermissionsView:
+    ToolsOn:
+      description: "Finish connecting: which of the discovered tools to switch on."
       type: object
       properties:
-        levels:
+        "on":
           type: array
           items: { type: string }
-        rows:
+      required: [ "on" ]
+      additionalProperties: false
+    ToolsView:
+      type: object
+      properties:
+        items:
           type: array
-          items:
-            type: object
-            properties:
-              system: { type: string }
-              levels:
-                type: array
-                items: { type: string }
-            required: [ system, levels ]
-            additionalProperties: false
-      required: [ levels, rows ]
-      additionalProperties: false
-    ToolPick:
-      description: Body of POST /admin/v1/assistants/{assistantId}/tools and .../tool-requests.
-      type: object
-      properties:
-        toolId: { type: string }
-      required: [ toolId ]
-      additionalProperties: false
-    ToolRequest:
-      type: object
-      properties:
-        index: { type: number }
-        tool: { type: string }
-        system: { type: string }
-        assistant: { type: string }
-        by: { type: string }
-        when: { type: string }
-        why: { type: string }
-      required: [ index, tool, system, assistant, by, when, why ]
-      additionalProperties: false
-    ToolRequestDecision:
-      description: Body of POST /admin/v1/tool-requests/{index}/decision.
-      type: object
-      properties:
-        approve: { type: boolean }
-      required: [ approve ]
+          items: { $ref: "#/components/schemas/ToolListRow" }
+        connectors:
+          type: array
+          items: { type: string }
+      required: [ items, connectors ]
       additionalProperties: false
     TopicRail:
       type: object
@@ -15328,7 +15490,7 @@ components:
       additionalProperties: false
     WfStepType:
       type: string
-      enum: [ agent, approval, trigger, ai, action, human, cond, wait, notify ]
+      enum: [ agent, trigger, ai, action, approval, human, cond, wait, notify ]
     WfTask:
       type: object
       properties:

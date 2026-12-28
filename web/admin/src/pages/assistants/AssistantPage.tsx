@@ -1,6 +1,6 @@
 // One assistant (/assistant/:id and its tabs: overview, prompts, knowledge, tools, guardrails,
-// tests, rollout). Promote checks the release gate first; tools can only be narrowed from what
-// the tool library allows; the audience is a list of directory groups.
+// tests, rollout). Promote checks the release gate first; the Connectors tab gives it connectors
+// and picks their tools; the audience is a list of directory groups.
 // Data: assistants.getAssistant and the assistant actions.
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -17,13 +17,14 @@ import { useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate, useParams } from "react-router";
 import * as api from "../../api/endpoints/assistants";
 import { useApiQuery, useApiSend } from "../../api/hooks";
-import type { AssistantCollection, AssistantDetail, AssistantTool, PromptVersion, Scorecard } from "../../api/types/assistants";
+import type { AssistantCollection, AssistantDetail, PromptVersion, Scorecard } from "../../api/types/assistants";
 import type { Column } from "../../components";
-import { Callout, ConfirmDialog, Crumbs, FilterField, Icon, IconBox, Loadable, Meter, Modal, NavButton, PageTabs, PersonAvatar, RowTable, Section, StatGrid, StatusChip, Text, ToggleChip } from "../../components";
+import { Callout, ConfirmDialog, Crumbs, FilterField, Icon, IconBox, Loadable, Meter, Modal, NavButton, PageTabs, PersonAvatar, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
 import { GroupPanel } from "../access/GroupPanel";
+import { AssistantConnectors } from "./AssistantConnectors";
 
 type Tab = "overview" | "prompts" | "knowledge" | "tools" | "guardrails" | "tests" | "rollout";
-const TABS: [Tab, string][] = [["overview", "Overview"], ["prompts", "Prompt versions"], ["knowledge", "Knowledge"], ["tools", "Tools"], ["guardrails", "Guardrails"], ["tests", "Tests"], ["rollout", "Rollout"]];
+const TABS: [Tab, string][] = [["overview", "Overview"], ["prompts", "Prompt versions"], ["knowledge", "Knowledge"], ["tools", "Connectors"], ["guardrails", "Guardrails"], ["tests", "Tests"], ["rollout", "Rollout"]];
 
 const H3 = ({ children, aside }: { children: ReactNode; aside?: ReactNode }) => (
   <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}><Typography component="h3" sx={{ fontSize: 16, fontWeight: 600, flex: 1 }}>{children}</Typography>{aside}</Box>
@@ -36,7 +37,6 @@ const Row = ({ children, to }: { children: ReactNode; to?: string }) => (
   to ? <Link component={RouterLink} to={to} underline="none" color="inherit" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13, py: 0.25 }}>{children}</Link>
     : <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}>{children}</Box>
 );
-const kindChip = (k: string) => <StatusChip label={k} tone={k === "Write" ? "warn" : "mut"} />;
 
 /** The release-gate scorecard of the latest run. */
 export function ScorecardCard({ s, name, ownerId }: { s: Scorecard; name: string; ownerId: string }) {
@@ -222,162 +222,21 @@ function Prompts({ a }: { a: AssistantDetail }) {
 function Knowledge({ a }: { a: AssistantDetail }) {
   const set = useApiSend(api.setAssistantCollection);
   const cols: Column<AssistantCollection & { id: string }>[] = [
-    { label: "Collection", width: "34%", render: (c) => <Link component={RouterLink} to={`/collection/${String(c.index)}`}><b>{c.name}</b></Link> },
-    { label: "Documents", width: "14%", align: "right", render: (c) => c.documents.toLocaleString("en-IN") },
+    { label: "Collection", width: "28%", render: (c) => <Link component={RouterLink} to={`/collection/${String(c.index)}`}><b>{c.name}</b></Link> },
+    { label: "Documents", width: "12%", align: "right", render: (c) => c.documents.toLocaleString("en-IN") },
     { label: "Owner", width: "22%", render: (c) => <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}><PersonAvatar name={c.owner} size={24} /><Link component={RouterLink} to={`/user/${c.ownerId}`}>{c.owner}</Link></Box> },
-    { label: "Verified current", width: "14%", align: "right", render: (c) => `${String(c.verified)}%` },
-    { label: "Use", width: "16%", align: "right", render: (c) => <Switch size="small" checked={c.used} slotProps={{ input: { "aria-label": `Use ${c.name}` } }} onChange={(_, on) => { set.send({ used: on }, { params: { assistantId: a.id, index: String(c.index) }, done: (r) => r.message }); }} /> },
+    { label: "Who can find it", width: "20%", render: (c) => <Text muted={c.who !== "All staff"}>{c.who}</Text> },
+    { label: "Use", width: "12%", align: "right", render: (c) => <Switch size="small" checked={c.used} slotProps={{ input: { "aria-label": `Use ${c.name}` } }} onChange={(_, on) => { set.send({ used: on }, { params: { assistantId: a.id, index: String(c.index) }, done: (r) => r.message }); }} /> },
   ];
   return (
     <>
-      <Text muted>Collections this assistant may search. People still only see passages they are allowed to open.</Text>
+      <Text muted>Collections {a.name} searches. Each person still only finds passages they are allowed to see; a collection someone can’t search is skipped for them.</Text>
       <RowTable rows={a.collections.map((c) => ({ ...c, id: String(c.index) }))} columns={cols} />
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
         <NavButton to="/knowledge/collections" label="All collections" icon="book" />
         <NavButton to="/knowledge/new" label="New collection" icon="plus" />
         <NavButton to="/knowledge/retrieval" label="Test retrieval" icon="search" />
       </Box>
-    </>
-  );
-}
-
-function ToolLimitsDialog({ a, t, onClose }: { a: AssistantDetail; t: AssistantTool; onClose: () => void }) {
-  const [f, setF] = useState(t.limits);
-  const send = useApiSend(api.updateAssistantTool);
-  const MASKS = ["Phone", "Email", "Aadhaar", "PAN", "Bank account", "UPI ID", "Address"];
-  return (
-    <Modal open wide onClose={onClose} title={`${t.name} · limits for ${a.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" loading={send.pending} onClick={() => { send.send(f, { params: { assistantId: a.id, toolId: t.id }, done: (r) => r.message, then: onClose }); }}>Save limits</Button></>}>
-      <Box sx={{ fontSize: 14 }}>{t.does}</Box>
-      <Box sx={{ display: "grid", gridTemplateColumns: "140px 1fr", rowGap: 1, columnGap: 2, fontSize: 14 }}>
-        <Box component="span" sx={{ color: "text.secondary" }}>System</Box><span>{t.system}</span>
-        <Box component="span" sx={{ color: "text.secondary" }}>Data it returns</Box><span>{t.sees}</span>
-        <Box component="span" sx={{ color: "text.secondary" }}>Runs as</Box><span>The person asking, with their own permissions in {t.system}</span>
-      </Box>
-      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { sm: "1fr 1fr" } }}>
-        <TextField select label="Data it may see" value={f.scope} onChange={(e) => { setF({ ...f, scope: e.target.value }); }} helperText={`Can’t be wider than IT allows (${(t.scopes[t.scopes.length - 1] ?? "").toLowerCase()}).`}>{t.scopes.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}</TextField>
-        <TextField select label="Approval before it runs" value={f.approval} onChange={(e) => { setF({ ...f, approval: e.target.value }); }} helperText={t.kind === "Write" ? "Writes always need the person’s approval." : "Reads normally need none."}>{t.approvals.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}</TextField>
-        <TextField type="number" label="Calls per chat (most)" value={f.limit} onChange={(e) => { setF({ ...f, limit: Number(e.target.value) || 1 }); }} slotProps={{ htmlInput: { min: 1, max: t.maxLimit } }} />
-      </Box>
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-        <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary" }}>Hide these fields from the answer</Typography>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-          {MASKS.map((m) => {
-            const locked = t.lockedMasks.includes(m);
-            const on = f.masked.includes(m);
-            return (
-              <Box key={m} component="span" sx={{ opacity: locked ? 0.7 : 1 }}>
-                <ToggleChip on={on} onClick={() => { if (!locked) setF({ ...f, masked: on ? f.masked.filter((x) => x !== m) : [...f.masked, m] }); }}>{m}{locked ? <Icon name="lock" sx={{ fontSize: 12, ml: 0.5 }} /> : null}</ToggleChip>
-              </Box>
-            );
-          })}
-        </Box>
-        <Text muted>Locked fields are always hidden by IT.</Text>
-      </Box>
-    </Modal>
-  );
-}
-
-function AddTool({ a, onClose }: { a: AssistantDetail; onClose: () => void }) {
-  const add = useApiSend(api.addAssistantTool);
-  const ask = useApiSend(api.requestAssistantTool);
-  const bySys = new Map<string, AssistantDetail["toolChoices"]>();
-  for (const t of a.toolChoices) bySys.set(t.system, [...(bySys.get(t.system) ?? []), t]);
-  const p = { params: { assistantId: a.id } };
-  return (
-    <Modal open wide onClose={onClose} title={`Add a tool to ${a.name}`} footer={<Button onClick={onClose}>Done</Button>}>
-      <Text muted>Pick single operations. Blocked tools can’t be added; “On request” tools need IT approval first.</Text>
-      {[...bySys].map(([sys, list]) => (
-        <Box key={sys} sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-          <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary" }}>{sys}</Typography>
-          {list.map((t) => (
-            <Box key={t.id} sx={{ display: "flex", alignItems: "flex-start", gap: 1, py: 0.75, borderBottom: 1, borderColor: "divider" }}>
-              <Box sx={{ flex: 1 }}><Box component="b" sx={{ fontSize: 13 }}>{t.name}</Box> {kindChip(t.kind)}<Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}>{t.does}</Box></Box>
-              {t.status === "Allowed" ? <Button size="small" variant="contained" onClick={() => { add.send({ toolId: t.id }, { ...p, done: (r) => r.message, then: onClose }); }}>Add</Button>
-                : t.status === "Blocked" ? <StatusChip label="Blocked" tone="err" />
-                : <Button size="small" onClick={() => { ask.send({ toolId: t.id }, { ...p, done: (r) => r.message, then: onClose }); }}>Request</Button>}
-            </Box>
-          ))}
-        </Box>
-      ))}
-    </Modal>
-  );
-}
-
-function TestTools({ a, onClose }: { a: AssistantDetail; onClose: () => void }) {
-  const [who, setWho] = useState(a.testPeople[0] ?? "");
-  const on = a.tools.filter((t) => t.on);
-  return (
-    <Modal open wide onClose={onClose} title={`Test tools · ${a.name}`} footer={<Button variant="contained" onClick={onClose}>Close</Button>}>
-      <TextField select label="Test as" value={who} onChange={(e) => { setWho(e.target.value); }} helperText="Shows what each tool would return for this person, without calling the real system.">
-        {a.testPeople.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
-      </TextField>
-      <RowTable rows={on} columns={[{ label: "Tool", width: "30%", render: (t) => <b>{t.name}</b> }, { label: "Result for this person", width: "70%", render: (t) => <Text>{t.preview}</Text> }]} empty="No tools switched on." />
-    </Modal>
-  );
-}
-
-function Tools({ a }: { a: AssistantDetail }) {
-  const upd = useApiSend(api.updateAssistantTool);
-  const rm = useApiSend(api.removeAssistantTool);
-  const [dialog, setDialog] = useState<"add" | "test" | null>(null);
-  const [limits, setLimits] = useState<AssistantTool | null>(null);
-  const [removing, setRemoving] = useState<AssistantTool | null>(null);
-  const p = (t: AssistantTool) => ({ params: { assistantId: a.id, toolId: t.id } });
-  const cols: Column<AssistantTool>[] = [
-    { label: "Tool", width: "28%", render: (t) => <Box><b>{t.name}</b><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}>{t.system}</Box></Box> },
-    { label: "Kind", width: "8%", render: (t) => kindChip(t.kind) },
-    { label: "What applies", width: "40%", render: (t) => <Text>{t.sentence}</Text> },
-    { label: "Calls (30 d)", width: "9%", align: "right", render: (t) => t.calls.toLocaleString("en-IN") },
-    { label: "On", width: "6%", align: "right", render: (t) => <Switch size="small" checked={t.on} slotProps={{ input: { "aria-label": t.name } }} onChange={(_, on) => { upd.send({ on }, { ...p(t), done: (r) => r.message }); }} /> },
-    {
-      label: "", width: "9%", align: "right",
-      render: (t) => (
-        <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-          <IconButton size="small" aria-label={`Limits for ${t.name}`} onClick={() => { setLimits(t); }}><Icon name="sliders" fontSize="small" /></IconButton>
-          <IconButton size="small" aria-label={`Remove ${t.name}`} onClick={() => { setRemoving(t); }}><Icon name="trash" fontSize="small" /></IconButton>
-        </Box>
-      ),
-    },
-  ];
-  return (
-    <>
-      <CardCol>
-        <H3>How tools work</H3>
-        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { md: "repeat(3, 1fr)" } }}>
-          {[["1 · IT approves the tool", "Each tool is one operation in one system, never the whole system. IT sets the most it may see and do in the tool library."], ["2 · The owner adds it here", "The assistant owner picks tools from the library and can only narrow them: smaller data scope, stricter approval, fewer calls."], ["3 · It runs as the person", "Every call uses the asking person’s own login and permissions. Writes wait for their approval. Everything is logged."]].map(([h, t]) => (
-            <Box key={h}><Box component="b" sx={{ fontSize: 13, display: "block" }}>{h}</Box><Text muted>{t}</Text></Box>
-          ))}
-        </Box>
-      </CardCol>
-      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
-        <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600, flex: 1 }}>Tools this assistant can use ({a.tools.length})</Typography>
-        <Button startIcon={<Icon name="play" fontSize="small" />} onClick={() => { setDialog("test"); }}>Test tools</Button>
-        <Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setDialog("add"); }}>Add tool</Button>
-      </Box>
-      <RowTable rows={a.tools} columns={cols} empty="No tools. The assistant only answers from its knowledge." />
-      {a.toolRequests.length ? (
-        <Callout>
-          {a.toolRequests.map((r) => <Box key={r.tool}><b>{r.tool}</b> requested by {r.by} ({r.when}): “{r.why}”. <Link component={RouterLink} to="/integrations/tools">Review in the tool library</Link></Box>)}
-        </Callout>
-      ) : null}
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-        <NavButton to="/integrations/tools" label="Tool library" icon="grid" />
-        <NavButton to="/integrations/approvals" label="Writes waiting for approval" icon="clock" />
-        <NavButton to="/agents/tools" label="What agents may do" icon="bot" />
-      </Box>
-      {dialog === "add" ? <AddTool a={a} onClose={() => { setDialog(null); }} /> : null}
-      {dialog === "test" ? <TestTools a={a} onClose={() => { setDialog(null); }} /> : null}
-      {limits ? <ToolLimitsDialog a={a} t={limits} onClose={() => { setLimits(null); }} /> : null}
-      <ConfirmDialog
-        open={removing !== null}
-        title={`Remove ${removing?.name ?? ""}?`}
-        text="The assistant stops using it from the next message. You can add it back later."
-        confirm="Remove"
-        danger
-        pending={rm.pending}
-        onClose={() => { setRemoving(null); }}
-        onConfirm={() => { if (removing) rm.send(undefined, { ...p(removing), done: (r) => r.message, then: () => { setRemoving(null); } }); }}
-      />
     </>
   );
 }
@@ -519,7 +378,7 @@ function Page({ a, tab }: { a: AssistantDetail; tab: Tab }) {
       {tab === "overview" ? <Overview a={a} />
         : tab === "prompts" ? <Prompts a={a} />
         : tab === "knowledge" ? <Knowledge a={a} />
-        : tab === "tools" ? <Tools a={a} />
+        : tab === "tools" ? <AssistantConnectors id={a.id} name={a.name} />
         : tab === "guardrails" ? <Guardrails a={a} />
         : tab === "tests" ? <Tests a={a} />
         : <Rollout a={a} onPromote={promote} />}

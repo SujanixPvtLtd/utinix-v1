@@ -3,7 +3,7 @@
 import Box from "@mui/material/Box";
 import * as api from "../../api/endpoints/deployment";
 import { useApiQuery } from "../../api/hooks";
-import { Columns, Heading, Icon, KeyValues, Loadable, PageHeader, Panel, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
+import { Columns, DeploymentViewOnly, Heading, Icon, KeyValues, Loadable, PageHeader, Panel, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
 
 export default function DeploymentEnvironmentPage() {
   const q = useApiQuery(api.getEnvironment);
@@ -13,6 +13,7 @@ export default function DeploymentEnvironmentPage() {
       <Loadable query={q}>
         {(d) => (
           <>
+            <DeploymentViewOnly />
             <StatGrid stats={d.stats} />
             <Columns cols={2}>
               <Panel title="Sites" outlined>

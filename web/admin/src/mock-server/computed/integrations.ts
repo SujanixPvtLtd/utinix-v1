@@ -15,14 +15,13 @@ import type {
   ConnectorInstall,
   ConnectorKind,
   InstalledRow,
-  InstalledView,
   McpReview,
-  McpServerCreate,
   McpServerDetail,
   McpServerRow,
   ProcedureRecord,
 } from "../../api/types/integrations";
 import catalogJson from "../model/catalog.json";
+import { CONNS } from "../model/connectors";
 import { D, personName } from "../model/db";
 import { Problem, bodyOf, slug, type Computed } from "./types";
 
@@ -49,18 +48,6 @@ const findConnector = (id: string | undefined) => {
   return c;
 };
 
-const listInstalled: Computed = (): InstalledView => {
-  const all = installed();
-  return {
-    stats: [
-      { label: "Connectors installed", value: String(all.length), tone: "pri", icon: "plug" },
-      { label: "Healthy", value: String(all.filter((c) => c[3] === "Healthy").length), tone: "ok", icon: "check" },
-      { label: "Need attention", value: String(all.filter((c) => c[3] !== "Healthy").length), tone: "warn", icon: "alert" },
-      { label: "Actions awaiting approval", value: String(approvals().length), tone: "sec", icon: "clock" },
-    ],
-    items: all.map(row),
-  };
-};
 
 const getConnector: Computed = (ctx): ConnectorDetail => {
   const c = findConnector(ctx.params.connectorId);
@@ -186,7 +173,7 @@ const recordProcedure: Computed = (ctx): ActionResult => {
   return ok("Procedure saved at step 1 · next, supervised runs");
 };
 
-const mcpRow = (m: McpTuple, i: number): McpServerRow => ({ id: `m${String(i)}`, name: m[0], address: m[1], tools: m[2], health: m[3], review: m[4], availableTo: m[5] });
+const mcpRow = (m: McpTuple, i: number): McpServerRow => ({ id: `m${String(i)}`, name: m[0], address: m[1], tools: m[2], health: m[3], review: m[4], availableTo: m[5], connectorId: CONNS.find((c) => c.inst === m[0])?.id ?? null });
 const findMcp = (id: string | undefined) => {
   const i = Number((id ?? "").replace(/^m/, ""));
   const m = mcp()[i];
@@ -201,19 +188,6 @@ const MCP_TOOLS: McpServerDetail["tools"] = [
   { name: "flag_reading", kind: "Actions", permission: "Approval required" },
 ];
 
-const registerMcpServer: Computed = (ctx): ActionResult => {
-  const b = bodyOf<McpServerCreate>(ctx);
-  if (!b.name?.trim()) throw new Problem(422, "name", "Name the server.");
-  let url: URL;
-  try {
-    url = new URL((b.address ?? "").trim());
-  } catch {
-    throw new Problem(422, "address", "Give the server address inside your network, starting https://");
-  }
-  if (url.protocol !== "https:") throw new Problem(422, "https", "MCP servers must use https.");
-  mcp().push([b.name.trim(), url.href.replace(/\/$/, ""), 3, "Pending review", "Submitted just now", "—"]);
-  return ok("Registered · 3 tools found and sent for review");
-};
 
 const reviewMcpServer: Computed = (ctx): ActionResult => {
   const { m } = findMcp(ctx.params.serverId);
@@ -232,8 +206,7 @@ const reviewMcpServer: Computed = (ctx): ActionResult => {
 };
 
 export const integrationHandlers: Record<string, Computed> = {
-  "integrations.listInstalled": listInstalled,
-  "integrations.getConnector": getConnector,
+  "integrations.getInstalledSystem": getConnector,
   "integrations.connectorAction": connectorAction,
   "integrations.getCatalog": getCatalog,
   "integrations.installConnector": installConnector,
@@ -249,6 +222,5 @@ export const integrationHandlers: Record<string, Computed> = {
     const { m, i } = findMcp(ctx.params.serverId);
     return { row: mcpRow(m, i), tools: MCP_TOOLS.slice(0, Math.min(4, m[2])) };
   },
-  "integrations.registerMcpServer": registerMcpServer,
   "integrations.reviewMcpServer": reviewMcpServer,
 };

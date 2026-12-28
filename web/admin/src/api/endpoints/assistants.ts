@@ -5,7 +5,6 @@ import type {
   AssistantCreate,
   AssistantDetail,
   AssistantsView,
-  AssistantToolUpdate,
   AssistantUpdate,
   AudienceAdd,
   CollectionUse,
@@ -15,7 +14,6 @@ import type {
   OwnerRuleUpdate,
   StaffAssistantsView,
   StaffDecision,
-  ToolPick,
 } from "../types/assistants";
 
 export const listAssistants = defineEndpoint<AssistantsView>({
@@ -131,57 +129,6 @@ export const setAssistantCollection = defineEndpoint<ActionResult, CollectionUse
   usedBy: ["/assistant/:id/knowledge"],
 });
 
-export const addAssistantTool = defineEndpoint<ActionResult, ToolPick, { assistantId: string }>({
-  id: "assistants.addAssistantTool",
-  method: "POST",
-  path: "/admin/v1/assistants/{assistantId}/tools",
-  layer: "weave",
-  kind: "action",
-  summary: "Add an allowed library tool to an assistant with IT's default limits.",
-  response: "ActionResult",
-  request: "ToolPick",
-  pathParams: ["assistantId"],
-  usedBy: ["/assistant/:id/tools"],
-});
-
-export const updateAssistantTool = defineEndpoint<ActionResult, AssistantToolUpdate, { assistantId: string; toolId: string }>({
-  id: "assistants.updateAssistantTool",
-  method: "PATCH",
-  path: "/admin/v1/assistants/{assistantId}/tools/{toolId}",
-  layer: "weave",
-  kind: "action",
-  summary: "Turn a tool on or off, or narrow its limits. Limits can never be wider than the tool library allows.",
-  response: "ActionResult",
-  request: "AssistantToolUpdate",
-  pathParams: ["assistantId", "toolId"],
-  usedBy: ["/assistant/:id/tools"],
-});
-
-export const removeAssistantTool = defineEndpoint<ActionResult, undefined, { assistantId: string; toolId: string }>({
-  id: "assistants.removeAssistantTool",
-  method: "DELETE",
-  path: "/admin/v1/assistants/{assistantId}/tools/{toolId}",
-  layer: "weave",
-  kind: "action",
-  summary: "Remove a tool from an assistant.",
-  response: "ActionResult",
-  pathParams: ["assistantId", "toolId"],
-  usedBy: ["/assistant/:id/tools"],
-});
-
-export const requestAssistantTool = defineEndpoint<ActionResult, ToolPick, { assistantId: string }>({
-  id: "assistants.requestAssistantTool",
-  method: "POST",
-  path: "/admin/v1/assistants/{assistantId}/tool-requests",
-  layer: "weave",
-  kind: "action",
-  summary: "Ask the security admin for an On-request tool.",
-  response: "ActionResult",
-  request: "ToolPick",
-  pathParams: ["assistantId"],
-  usedBy: ["/assistant/:id/tools"],
-});
-
 export const addAudience = defineEndpoint<ActionResult, AudienceAdd, { assistantId: string }>({
   id: "assistants.addAudience",
   method: "POST",
@@ -280,4 +227,3 @@ export const updateOwnerRule = defineEndpoint<ActionResult, OwnerRuleUpdate, { i
   pathParams: ["index"],
   usedBy: ["/assistants/owners"],
 });
-

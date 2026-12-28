@@ -14,7 +14,7 @@ import { Callout, Icon, Modal, StatusChip, Text } from "../../components";
 import { toneColors, type Tone } from "../../theme";
 
 export const SRC: Record<SourceKind, [string, Tone]> = {
-  upload: ["upload", "pri"], sharepoint: ["cloud", "sec"], gdrive: ["cloud", "ok"], share: ["server", "warn"], eoffice: ["file", "pri"], web: ["globe", "sec"], other: ["plug", "pri"],
+  upload: ["upload", "pri"], sharepoint: ["cloud", "sec"], gdrive: ["cloud", "ok"], share: ["server", "warn"], eoffice: ["file", "pri"], web: ["globe", "sec"], dms: ["folder", "sec"], snow: ["book", "ok"], other: ["plug", "pri"],
 };
 
 export function SourceIcon({ kind, size = 36 }: { kind: SourceKind; size?: number }) {

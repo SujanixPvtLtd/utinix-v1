@@ -19,6 +19,8 @@ import type {
 import type { ActionResult } from "../../api/types/common";
 import { colAcc, colConf, colPeople, effAccess, gDept, groupsByDept, setTpl, tplGroups, tplOf } from "../model/access";
 import { K } from "../model/consts";
+import { asstToolList } from "../model/connectors";
+import { canMirror } from "../model/knowSources";
 import { D, audOf, db, type Person } from "../model/db";
 import { Problem, bodyOf, slug, type Computed } from "./types";
 
@@ -185,6 +187,9 @@ function collectionAccess(c: (typeof D.collections)[number]): CollectionAccess {
     confidential: colConf(c[0]),
     rulesFrom: c[8],
     lastSync: c[6],
+    mirror: canMirror(c) && (a.mirror ?? true),
+    canMirror: canMirror(c),
+    ownChats: !colConf(c[0]) && a.own !== false,
   };
 }
 
@@ -210,14 +215,15 @@ const updateCollectionAccess: Computed = (ctx) => {
   const named = conf ? (b.named ?? []).filter((id) => D.people[id]) : [];
   const all = !conf && b.allStaff === true;
   if (!all && !groups.length && !named.length) throw new Problem(422, "nobody", "Choose at least one group, or All staff.");
-  Object.assign(colAcc(c[0]), { tpl, all, groups, named });
+  const prev = colAcc(c[0]);
+  const mirror = canMirror(c) && (b.mirror ?? prev.mirror ?? true);
+  const own = !conf && (b.ownChats ?? prev.own ?? true);
+  Object.assign(prev, { tpl, all, groups, named, mirror, own });
   return collectionAccess(c);
 };
 
 // ---------- permission tester ----------
 
-interface LibTool { id: string; name: string; kind: string }
-const toolById = (id: string): LibTool | undefined => (K.TOOL_LIB as LibTool[]).find((t) => t.id === id);
 
 const getTesterOptions: Computed = (): TesterOptions => ({
   people: D.U.map(choice),
@@ -234,10 +240,7 @@ const runPermissionTest: Computed = (ctx): PermissionTestResult => {
   const q = (b.question ?? "").trim();
   const askConf = /board|vigilance|salary/i.test(q);
   const boardOk = e.collections.find((c) => c.name === "Board papers")?.on ?? false;
-  const tools = ((D.asstTools as Record<string, { id: string; on: boolean }[]> | undefined)?.[as.id] ?? [])
-    .filter((t) => t.on)
-    .map((t) => toolById(t.id))
-    .filter((t): t is LibTool => t !== undefined);
+  const tools = asstToolList(as.id).map((t) => ({ name: t.name, kind: t.kind === "read" ? "Read" : t.kind === "write" ? "Write" : "Risky" }));
   const searchable = e.collections.filter((c) => c.on).length;
   return {
     userId: u.id,

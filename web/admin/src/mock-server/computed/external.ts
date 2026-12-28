@@ -264,7 +264,6 @@ export const external: Record<string, Computed> = {
     flagged().splice(flagged().indexOf(f), 1);
     return ok("Closed · kept in the audit log");
   },
-  "access.blockExternalSource": (ctx) => { flag(ctx); return ok("Blocked for 24 hours"); },
   "access.reportExternalFlag": (ctx) => { flag(ctx); return ok("Sent to security"); },
   "access.exportExternalActivity": () => ok("Report exported · CSV"),
 };
