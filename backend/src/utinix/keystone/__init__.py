@@ -13,6 +13,14 @@ from utinix.keystone.access import (
     Permission,
     level_from_name,
 )
+from utinix.keystone.directory import (
+    Directory,
+    DirectorySyncStore,
+    SyncReport,
+    group_paths,
+    run_directory_sync,
+    sync_directory,
+)
 from utinix.keystone.internal.oidc import SignInError
 from utinix.keystone.ports import KeystoneConfig, OidcClient, Principal
 from utinix.keystone.service import Keystone, NewSession, Session, SignInStart
@@ -23,6 +31,8 @@ __all__ = [
     "ROLE_PERMISSIONS",
     "WORKSPACE",
     "AppPolicy",
+    "Directory",
+    "DirectorySyncStore",
     "Keystone",
     "KeystoneConfig",
     "Level",
@@ -33,5 +43,9 @@ __all__ = [
     "Session",
     "SignInError",
     "SignInStart",
+    "SyncReport",
+    "group_paths",
     "level_from_name",
+    "run_directory_sync",
+    "sync_directory",
 ]

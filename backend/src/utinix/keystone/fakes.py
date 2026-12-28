@@ -8,7 +8,10 @@ from __future__ import annotations
 import base64
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from uuid import UUID
+
+from utinix.vault.fakes import FakeSessionStore
 
 
 def _b64(data: bytes) -> str:
@@ -78,3 +81,53 @@ class FakeOidcProvider:
                 **self.users[user],
             }
         )
+
+
+@dataclass
+class FakeDirectory:
+    """A `Directory` in memory: each enabled person's group paths. `down` plays an outage,
+    `unclear` the people it has two records for."""
+
+    people: dict[str, frozenset[str]] = field(default_factory=lambda: {})
+    down: bool = False
+    unclear: frozenset[str] = frozenset()
+
+    async def groups_of(self, subject: str) -> frozenset[str] | None:
+        if self.down:
+            raise ConnectionError("the directory is down")
+        if subject in self.unclear:
+            raise LookupError("the directory has no single answer")
+        return self.people.get(subject)
+
+
+@dataclass
+class FakeDirectorySyncStore:
+    """A `DirectorySyncStore` over `FakeSessionStore`'s sessions. `names` maps a group's full path
+    to its name, as `identity.user_group` does with `external_id`."""
+
+    sessions: FakeSessionStore
+    names: dict[str, str] = field(default_factory=lambda: {})
+
+    def _of(self, org_id: UUID, subject: str) -> list[bytes]:
+        found = self.sessions.sessions.items()
+        return [key for key, (s, _, _) in found if (s.org_id, s.subject) == (org_id, subject)]
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        now = self.sessions.now
+        return frozenset(
+            s.subject
+            for s, _, seen in self.sessions.sessions.values()
+            if s.org_id == org_id and now < s.expires_at and now < seen + s.idle_timeout
+        )
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        names = frozenset(self.names[g] for g in groups if g in self.names)
+        for key in self._of(org_id, subject):
+            sign_in, user, seen = self.sessions.sessions[key]
+            self.sessions.sessions[key] = (replace(sign_in, groups=names), user, seen)
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        ended = self._of(org_id, subject)
+        for key in ended:
+            del self.sessions.sessions[key]
+        return len(ended)

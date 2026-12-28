@@ -52,9 +52,16 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    leaf names; Keystone then sends full paths; a later Vault migration drops the leaf names.
 9. **Revocation reaches the next request (#83).** `identity.resolve_session` re-reads the
    user's memberships and status on every request, so a change to those rows applies at once.
-   A Keystone directory sync job writes them from Keycloak between sign-ins, through a Vault
-   SECURITY DEFINER function, so a user removed from a group, or marked left or suspended,
-   loses access within one sync interval. Until that job runs, the rows change only at sign-in.
+   A Keystone directory sync job (`keystone/directory.py`) looks up everyone with a live session
+   in Keycloak at each interval, through Vault SECURITY DEFINER functions: it replaces their
+   directory groups, and ends the sessions of anyone disabled or gone. It never writes
+   `app_user.status`: a user kept out by a status this job set would stay out after Keycloak
+   enables them again, since sign-in refuses them and the job looks only at live sessions. When
+   Keycloak cannot be reached the job changes nothing. Someone Keycloak has two records for is
+   passed over and logged as a count, so one bad record does not hold back everyone else's
+   removals. It reads Keycloak's Admin API (`relay/keycloak_directory.py`) as a service account
+   of its own that holds only `view-users`, with `kc-admin-api` as a default client scope
+   (Keycloak 26.8.2 and later refuse it otherwise). Until the job runs, the rows change only at sign-in.
 10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
     (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
     asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the
@@ -98,6 +105,7 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
 | Trust Keycloak to enforce MFA, without checking `acr` | A realm change or a reused cookie would open an admin session silently; the check costs one claim. |
 | Match groups on the last path segment (today's P0 code) | `/north/billing` and `/south/billing` become one group, so each branch reads the other's documents (I-5). |
 | Re-read the directory from Keycloak on every request | A network call on every request, and Keycloak down would stop every page; the sync job and `resolve_session` give the same result within one interval. |
+| Sync every directory user, and mark missing ones `left` | Reads the whole directory each interval, and one wrong filter would lock everyone out until an admin repairs each account; ending sessions lets them sign in again. |
 | One idle timeout for every app (plan 03: 30 min) | Signs chat users out mid-shift; the console keeps the short one. |
 | App and level in new `identity.session` columns | Needs a migration and new function arguments for values the hashed session id already carries unforgeably. |
 | Drop admin roles below a security key | The console could not tell "not an admin" from "an admin who must step up". |
