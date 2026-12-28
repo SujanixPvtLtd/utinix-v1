@@ -9,20 +9,43 @@ Owner: Shield + Proof (Kartick).
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from utinix.shield.ports import Outcome, RailMode, RailResult, ToolCall
 
+# Matched against the normalised name (see `_normalise`): lower case, camelCase split with
+# "_", so "ADMS.openSwitch" is checked as "adms.open_switch". `(?<![a-z])` and `(?![a-z])`
+# mark word edges; "_", ".", "-" and digits count as edges, unlike `\b`, which treats "_" as a
+# letter and so missed "open_switch" (#508). The rail fails closed: a false refusal of a
+# harmless tool is the accepted cost (for example "travel.trip_claim" or a document store named
+# "dms"), because I-7 has no exception. "ot" keeps the old `\b` edge, so it still needs a
+# start or "." before it and an "hr_ot_hours" (overtime) tool is not refused.
 FORBIDDEN_TOOLS = re.compile(
-    r"scada|\bot[_\-.]|disconnect|reconnect|load[_\-]?shed|breaker|switching|remote[_\-]?(off|cut)",
-    re.IGNORECASE,
+    r"scada|disconnect|reconnect|load[_\-]?shed|breaker|remote[_\-]?(?:off|cut)"
+    r"|(?<![a-z0-9_])ot[_\-.]"
+    r"|(?<![a-z])(?:switch|feeder|isolat|historian|recloser|modbus|dnp3)"
+    r"|(?<![a-z])(?:a?dms|rtus?|plc|trip(?:s|ped|ping)?)(?![a-z])"
+    r"|(?<![a-z])iec[_\-]?(?:104|61850|60870)",
 )
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def _normalise(tool: str) -> str:
+    """NFKC folds full-width and compatibility letters to ASCII, then camelCase becomes
+    snake_case ("ADMSOpenSwitch" -> "adms_open_switch"), then lower case."""
+    return _CAMEL.sub("_", unicodedata.normalize("NFKC", tool)).lower()
+
+
+def is_forbidden_tool(tool: str) -> bool:
+    """True when a tool name could reach OT, SCADA or supply switching (I-7)."""
+    return FORBIDDEN_TOOLS.search(_normalise(tool)) is not None
 
 
 @dataclass(frozen=True, slots=True)
 class ToolPermissionRail:
     name: str = "tool_permission"
-    version: str = "v1.0"
+    version: str = "v1.1"
     default_mode: RailMode = RailMode.ENFORCE
     fail_closed: bool = True
 
@@ -30,7 +53,7 @@ class ToolPermissionRail:
         def result(outcome: Outcome, reason: str) -> RailResult:
             return RailResult(self.name, self.version, outcome, reason)
 
-        if FORBIDDEN_TOOLS.search(request.tool):
+        if is_forbidden_tool(request.tool):
             return result(Outcome.BLOCK, "forbidden_tool")
         if request.tool not in request.granted_tools:
             return result(Outcome.BLOCK, "beyond_rights")
