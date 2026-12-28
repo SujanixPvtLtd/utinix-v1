@@ -46,21 +46,34 @@ _NAME_TITLED = re.compile(
     r"(?i:\b(?:mr|mrs|ms|dr|smt|shri|sri|kumari|[sdwc]/o)\.?\s+)"
     rf"(?P<name>{_TITLED_CAP}(?:\s*{_TITLED_CAP}){{0,3}})(?![a-z])"
 )
+# The characters that end a name word: space, comma, danda, ! and ?, and the Arabic comma,
+# question mark and full stop (U+060C, U+061F, U+06D4).
+_NAME_END = r"\s,।!?\u060c\u061f\u06d4"
+
+
+def _indic_name(cues: str, stops: str) -> re.Pattern[str]:
+    """A "my name is" cue and up to three name words. The first word is always the name; a later
+    word ends it only if it is a whole stop word ("आरिफ", Arif, is not "आर", and)."""
+    word = rf"[^{_NAME_END}0-9]+"
+    later = rf"(?!(?:{stops})(?:[{_NAME_END}]|$)){word}"
+    return re.compile(rf"(?:{cues})\s*(?P<name>{word}(?:\s+{later}){{0,2}})")
+
+
 # "My name is" in Hindi, Bengali, Odia, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi,
-# Marathi, Assamese, Nepali, Maithili, Sanskrit, Konkani, Dogri, Urdu, Sindhi, Kashmiri, Santali
-# and Manipuri (ADR 0034; Bodo still needs a native speaker's cue). The stops are "is", "am" and
-# "and" in those languages, and stop only as whole words: "আরিফ" (Arif) starts with "আর" (and).
-_INDIC_STOP = (
-    r"है|हूँ|हूं|এবং|আর|ଅଟେ|ଅଟନ୍ତି|ଏବଂ|ஆகும்|மற்றும்|అని|మరియు|ಮತ್ತು|ആണ്|છે|ਹੈ|आहे|হয়"
-    r"|हो|हुँ|अछि|अस्ति|आसा|ہے|ہوں|اور|آهي|چھ|ᱠᱟᱱᱟ|ꯅꯤ"
+# Marathi and Assamese; the stops are "is", "am" and "and" in those languages.
+_INDIC_STOP = r"है|हूँ|हूं|এবং|আর|ଅଟେ|ଅଟନ୍ତି|ଏବଂ|ஆகும்|மற்றும்|అని|మరియు|ಮತ್ತು|ആണ്|છે|ਹੈ|आहे|হয়"
+_NAME_INDIC = _indic_name(
+    r"मेरा नाम|नाम\s*[:\-]|আমার নাম|নাম\s*[:\-]|ମୋ ନାମ|ମୋର ନାମ|என் பெயர்|எனது பெயர்"
+    r"|నా పేరు|ನನ್ನ ಹೆಸರು|എന്റെ പേര്|મારું નામ|ਮੇਰਾ ਨਾਮ|माझे नाव|माझं नाव|মোৰ নাম",
+    _INDIC_STOP,
 )
-_INDIC_WORD = rf"(?!(?:{_INDIC_STOP})(?:[\s,।!?\u06d4]|$))[^\s,।!?\u06d40-9]+"
-_NAME_INDIC = re.compile(
-    r"(?:मेरा नाम|नाम\s*[:\-]|আমার নাম|নাম\s*[:\-]|ମୋ ନାମ|ମୋର ନାମ|என் பெயர்|எனது பெயர்"
-    r"|నా పేరు|ನನ್ನ ಹೆಸರು|എന്റെ പേര്|મારું નામ|ਮੇਰਾ ਨਾਮ|माझे नाव|माझं नाव|মোৰ নাম"
-    r"|मेरो नाम|हमर नाम|मम नाम|म्हजें नांव|मेरा नां|میرا نام|منهنجو نالو|میون ناو"
-    r"|ᱤᱧᱟᱜ ᱧᱩᱛᱩᱢ|ꯑꯩꯒꯤ ꯃꯤꯡ)\s*"
-    rf"(?P<name>{_INDIC_WORD}(?:\s+{_INDIC_WORD}){{0,2}})"
+# ADR 0034: Nepali, Maithili, Sanskrit, Konkani, Dogri, Urdu, Sindhi, Kashmiri, Santali and
+# Manipuri (Bodo still needs a native speaker's cue). Their own stops ("हो", "अस्ति", "आसा"...)
+# apply only to these cues, so a Hindi "मेरा नाम आसा सिंह" (Asa Singh) is still masked.
+_NAME_INDIC_MORE = _indic_name(
+    r"मेरो नाम|हमर नाम|मम नाम|म्हजें नांव|मेरा नां|میرا نام|منهنجو نالو|میون ناو"
+    r"|ᱤᱧᱟᱜ ᱧᱩᱛᱩᱢ|ꯑꯩꯒꯤ ꯃꯤꯡ",
+    _INDIC_STOP + r"|हो|हुँ|अछि|अस्ति|आसा|ہے|ہوں|اور|آهي|چھ|ᱠᱟᱱᱟ|ꯅꯤ",
 )
 # "I am Ramesh", "this is Ramesh Patnaik": a self-introduction only when the name is capitalised,
 # so "I am facing a power cut" is left alone; these words are never a name here.
@@ -175,7 +188,8 @@ def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -
         return name(m)
 
     address = group("address", IdentifierKind.ADDRESS, "[ADDRESS]")
-    for pattern in (_NAME_ANY_CASE, _NAME_INDIC, _NAME_INTRO):  # self-introduction
+    # self-introduction
+    for pattern in (_NAME_ANY_CASE, _NAME_INDIC, _NAME_INDIC_MORE, _NAME_INTRO):
         text = pattern.sub(self_name, text)
     text = _NAME_TITLED.sub(name, text)  # a titled name is a third party; always masked
     text = _ADDRESS_CUE.sub(address, text)
