@@ -10,7 +10,9 @@ Outcomes, also counted in Pulse (``utinix_chat_files``):
     ready        chunks stored; the next answer in that chat may quote them
     failed       Lens refused the file (a typed reason, shown to the user)
     quarantined  the scan blocked it
-    released     a service was down; the file waits for the next try
+    released     a service was down; the file waits for the next try. After
+                 ``MAX_RELEASES`` tries in a row it fails as ``dependency_unavailable``
+                 instead of being retried for ever (Lens review of #575)
 Owner: Vault (Indra).
 """
 
@@ -18,9 +20,10 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
+from uuid import UUID
 
 from utinix.lens.api import (
     AttachmentDeps,
@@ -30,6 +33,7 @@ from utinix.lens.api import (
 )
 from utinix.pulse import METRICS
 from utinix.vault.ports import (
+    MAX_CHAT_FILE_CHUNKS,
     AttachmentRepository,
     ChatFileChunk,
     ChatFileStore,
@@ -41,6 +45,7 @@ from utinix.vault.ports import (
 _log = logging.getLogger("utinix.vault.chat_files")
 
 STALE_AFTER: Final = timedelta(minutes=10)  # a claim older than this is a dead worker's
+MAX_RELEASES: Final = 5  # tries in a row while a service is down, then the file fails
 Outcome = Literal["ready", "failed", "quarantined", "released"]
 
 
@@ -54,6 +59,8 @@ class ChatFileReader:
     lens: AttachmentDeps
     worker: str
     store: Literal["seaweedfs", "local"] = "local"
+    # Releases in a row per file, in this worker only: enough to stop an endless retry.
+    releases: dict[UUID, int] = field(default_factory=dict[UUID, int])
 
 
 async def read_next_chat_file(reader: ChatFileReader) -> Outcome | None:
@@ -63,6 +70,10 @@ async def read_next_chat_file(reader: ChatFileReader) -> Outcome | None:
         return None
     started = time.perf_counter()
     outcome = await _read(reader, claimed)
+    if outcome == "released":
+        outcome = await _give_up_if_stuck(reader, claimed.attachment_id)
+    else:
+        reader.releases.pop(claimed.attachment_id, None)
     seconds = time.perf_counter() - started
     ready_after = (
         (datetime.now(UTC) - claimed.created_at).total_seconds() if outcome == "ready" else None
@@ -70,6 +81,24 @@ async def read_next_chat_file(reader: ChatFileReader) -> Outcome | None:
     METRICS.chat_file(outcome, seconds, ready_after)
     _log.info("vault.chat_file.read", extra={"utinix.outcome": outcome})
     return outcome
+
+
+async def _give_up_if_stuck(reader: ChatFileReader, file_id: UUID) -> Outcome:
+    """Count a release; after `MAX_RELEASES` in a row, claim the file once more and fail it."""
+    tries = reader.releases.get(file_id, 0) + 1
+    if tries < MAX_RELEASES:
+        reader.releases[file_id] = tries
+        return "released"
+    reader.releases.pop(file_id, None)
+    again = await reader.files.claim_next(reader.worker)
+    if again is None or again.attachment_id != file_id:
+        if again is not None:  # another file came first: give it back untouched
+            await reader.files.release(reader.worker, again.attachment_id)
+        return "released"
+    await reader.attachments.mark_failed(
+        reader.worker, file_id, error_code="dependency_unavailable"
+    )
+    return "failed"
 
 
 async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  # noqa: PLR0911 - one return per outcome
@@ -108,7 +137,15 @@ async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  #
         )
         for c in read.chunks
     ]
-    if not await reader.files.store_chunks(reader.worker, file_id, chunks):
+    if len(chunks) > MAX_CHAT_FILE_CHUNKS:  # no retry can make it fit (Lens review of #575)
+        await reader.attachments.mark_failed(reader.worker, file_id, error_code="too_large")
+        return "failed"
+    try:
+        stored = await reader.files.store_chunks(reader.worker, file_id, chunks)
+    except ValueError:  # Vault refused a chunk: a bug, but the file must still end
+        await reader.attachments.mark_failed(reader.worker, file_id, error_code="chunk_invalid")
+        return "failed"
+    if not stored:
         return "released"  # the claim was reaped or the file deleted meanwhile
     if not await reader.attachments.mark_ready(reader.worker, file_id, chunk_count=len(chunks)):
         return "released"

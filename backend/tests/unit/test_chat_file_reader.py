@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import UUID, uuid4
 
+import pytest
+
 from utinix.contracts.text import MaskedText
 from utinix.lens.api import AttachmentDeps, AttachmentUnavailable, default_registry
 from utinix.lens.fakes import FakeMask
@@ -15,7 +17,8 @@ from utinix.lens.ports import Embedding
 from utinix.pulse import METRICS
 from utinix.vault.fakes import FakeAttachmentRepository, FakeChatFileStore, FakeObjectStore
 from utinix.vault.ports import ATTACHMENT_MIME, NewAttachment, Requester
-from utinix_server.chat_file_reader import ChatFileReader, read_next_chat_file
+from utinix_server import chat_file_reader
+from utinix_server.chat_file_reader import MAX_RELEASES, ChatFileReader, read_next_chat_file
 
 ME = Requester(uuid4(), uuid4())
 TEXT = b"Casual leave is twelve days a year. Call 9876543210 for leave questions.\n"
@@ -118,3 +121,43 @@ async def test_a_file_lens_refuses_fails_with_a_reason_code() -> None:
     assert row.status == "failed"
     assert row.error_code
     assert row.error_code.isidentifier(), "a code, never prose (I-1)"
+
+
+async def test_a_file_stuck_behind_an_outage_fails_after_a_few_tries() -> None:
+    """Lens review of #575: a file was claimed and released 9,013 times in 3 s with the embedder
+    down. Now it is retried MAX_RELEASES times, then fails with a code the user can act on."""
+    reader, _, chat, file_id = await _world(embedder_down=True)
+    outcomes = [await read_next_chat_file(reader) for _ in range(MAX_RELEASES)]
+    assert outcomes == ["released"] * (MAX_RELEASES - 1) + ["failed"]
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert (row.status, row.error_code) == ("failed", "dependency_unavailable")
+    assert await read_next_chat_file(reader) is None, "nothing left to retry"
+
+
+async def test_a_recovered_service_resets_the_count() -> None:
+    reader, _, chat, file_id = await _world(embedder_down=True)
+    for _ in range(MAX_RELEASES - 1):
+        assert await read_next_chat_file(reader) == "released"
+    embedder = reader.lens.embedder
+    assert isinstance(embedder, Embedder)
+    embedder.down = False
+    assert await read_next_chat_file(reader) == "ready"
+    assert file_id not in reader.releases
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert row.status == "ready"
+
+
+async def test_a_file_over_the_chunk_limit_fails_as_too_large(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lens review of #575: a 4.8 MB text file gave over 2,000 chunks and was retried for ever.
+    The limit is lowered here so a small file stands in for a long one."""
+    monkeypatch.setattr(chat_file_reader, "MAX_CHAT_FILE_CHUNKS", 0)
+    reader, files, chat, file_id = await _world()
+    assert await read_next_chat_file(reader) == "failed"
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert (row.status, row.error_code) == ("failed", "too_large")
+    assert file_id not in files.chunks

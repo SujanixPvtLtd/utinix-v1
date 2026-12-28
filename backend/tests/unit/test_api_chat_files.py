@@ -91,6 +91,7 @@ async def test_only_the_uploader_can_attach_and_only_a_clean_readable_file() -> 
     for knobs, status in (
         ({"blocked": True}, 422),
         ({"mime": "image/png"}, 415),
+        ({"mime": "application/json"}, 415),  # Lens's Chat lane refuses JSON (review of #575)
         ({"size_bytes": 21 * 1024 * 1024}, 413),
     ):
         chat, _, file_id = await _world(upload=knobs)

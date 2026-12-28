@@ -35,7 +35,12 @@ from utinix.vault.ports import (
 
 _log = logging.getLogger("utinix.api")
 router = APIRouter()
-_KIND_OF: dict[str, AttachmentKind] = {mime: kind for kind, mime in ATTACHMENT_MIME.items()}
+# The kinds Lens's Chat lane reads. JSON is a Vault attachment kind but Lens refuses it, so it
+# is not offered here (Lens review of #575).
+READ_KINDS: frozenset[AttachmentKind] = frozenset({"pdf", "docx", "txt"})
+_KIND_OF: dict[str, AttachmentKind] = {
+    mime: kind for kind, mime in ATTACHMENT_MIME.items() if kind in READ_KINDS
+}
 
 
 class AttachFile(BaseModel):
@@ -93,7 +98,7 @@ async def attach_chat_file(chat_id: str, request: Request) -> Response:  # noqa:
         return problem(422, "file_blocked", "The virus scan refused this file")
     kind = _KIND_OF.get(upload.mime)
     if kind is None:
-        return problem(415, "unsupported_type", "Only PDF, Word, text and JSON files are read")
+        return problem(415, "unsupported_type", "Only PDF, Word and text files are read")
     if upload.size_bytes > MAX_ATTACHMENT_BYTES:
         return problem(413, "file_too_large", "A chat file can be at most 20 MB")
     used = await attachments.chat_total_bytes(who, chat)
