@@ -343,8 +343,8 @@ class FakeChunkRepository:
         end: datetime | None,
     ) -> UUID:
         version = uuid.uuid4()
+        self.version_document[version] = document_id  # before the chunks, which name it
         self._write_chunks(org_id, version, chunks, status=status, start=start, end=end)
-        self.version_document[version] = document_id
         self._written.setdefault(document_id, []).append(version)
         return version
 
@@ -363,7 +363,7 @@ class FakeChunkRepository:
                 chunk_id=uuid.uuid4(),
                 org_id=org_id,
                 document_version_id=version,
-                document_id=document_id,
+                document_id=self.version_document.get(version),
                 content=c.content,
                 embedding=tuple(c.embedding),
                 audience=c.audience,
