@@ -134,6 +134,20 @@ class Keystone:
         endpoint = await self._oidc.authorization_endpoint()
         return SignInStart(f"{endpoint}?{query}", login.seal(self.config.state_key))
 
+    def began_here(self, login_cookie: str | None) -> bool:
+        """Whether this browser holds an unexpired login cookie this API signed.
+
+        Only then is a refused callback a sign-in worth auditing: anyone can call the callback
+        without one (#432).
+        """
+        if not login_cookie:
+            return False
+        try:
+            LoginState.open(login_cookie, self.config.state_key, now=self._clock())
+        except SignInError:
+            return False
+        return True
+
     async def complete_sign_in(
         self, *, code: str | None, state: str | None, login_cookie: str | None
     ) -> NewSession:

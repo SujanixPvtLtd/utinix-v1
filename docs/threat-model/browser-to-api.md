@@ -32,16 +32,16 @@ trail.
 | S4 | Replay a stolen code, or inject one (login CSRF) | `state` must match the HMAC-signed, 10-minute login cookie bound to this browser; PKCE S256; nonce in the ID token | `internal/oidc.py` `LoginState`, `verify_id_token` | Done |
 | S5 | Forge an ID token | Claims are checked (issuer, audience, azp, expiry, issue time, nonce). The **signature is not**, by OIDC Core 3.1.3.7(6), because the token comes over the API's own back channel | ADR 0011 decision 2 | **Accepted for P0**; JWKS check when the token endpoint is reached over a network (switch trigger) |
 | S6 | Sign in with a password alone where a second factor is required | The API asks Keycloak for the level (`acr_values`) and refuses an ID token whose `acr` is weaker or missing | `service.py`; `test_keystone_levels.py` | Done (#183) |
-| S7 | Use an admin role from a stolen password | Admin roles hold only after a security-key sign-in; admin routes need a console session | `access.py` `split_roles`; `require_permission`; Keycloak level-3 step (#185) | Done (#184); the Keycloak step is tested (O7) |
+| S7 | Use an admin role from a stolen password | Admin roles hold only after a security-key sign-in; admin routes need a console session | `access.py` `split_roles`; `require_permission`; Keycloak level-3 step (#275) | Done (#184, #275); tested with a virtual key (O7) |
 | S8 | Change the app or level part of a session id | The database keys the session by the hash of the whole id | `service.py` `_attributes`; forged-id test | Done (#183) |
 | T1 | Tamper with the login-state cookie | HMAC-SHA256 with a per-deployment key of at least 32 bytes; constant-time compare | `LoginState.open`; tamper test | Done |
 | T2 | Send the sign-in to an attacker's callback | The callback is chosen only from configured URLs, by the Host or X-Forwarded-Host header, and repeated at the code exchange | `KeystoneConfig.redirect_for`; LAN-origin tests | Done |
 | T3 | Open redirect after sign-in through `return_to` | One leading `/`, no scheme, host, backslash or control characters; HTML-escaped on the landing page | `safe_return_to`; parametrized test | Done |
 | T4 | Claim another user id, group or role in a body, query or header (I-2) | Identity comes only from the resolved session | `authenticate()`; `test_identity_in_the_query_or_a_header_is_ignored` | Done |
 | T5 | Cross-site request on a mutating route | SameSite=Strict, plus the CSRF token echoed in `X-CSRF-Token` and checked against its stored hash | `authenticate()`; CSRF test | Done |
-| R1 | Deny having signed in or out | Audit events `auth.sign_in.completed`, `auth.sign_in.refused` and `auth.sign_out`, with codes and the keyed user hash only (I-1, I-11) | `api/auth.py` `_audit` | In review (#188); the server wires the audit repository since #145 |
+| R1 | Deny having signed in or out | Audit events `auth.sign_in.completed`, `auth.sign_in.refused` and `auth.sign_out`, with codes and the keyed user hash only (I-1, I-11). A row needs a real event: a sign-out needs a live session, a refusal needs the login cookie of a sign-in started here (#432) | `api/auth.py` `_audit`, `_refused`; `test_keystone_audit.py` | Done (#278); the #432 rule is in review |
 | I1 | Leak names, emails or tokens in logs (I-1) | Log events carry codes only; the provider's error text is not echoed | `api/auth.py`; provider-error test | Done |
-| I2 | Leak the client secret or state key through the admin API | `GET /admin/v1/directory` returns no secret (tested) | `api/auth.py` | In review (#187) |
+| I2 | Leak the client secret or state key through the admin API | `GET /admin/v1/directory` returns no secret (tested) | `api/auth.py` | Done (#277) |
 | I3 | Leak another user's session list | The API login has no grant on `identity.session`; three SECURITY DEFINER functions return only the caller's | Migration 0014 | Done |
 | D1 | Flood `/auth/login` or `/auth/callback` | Keycloak's brute-force protection guards the password form. The API itself does not rate-limit `/auth/*` | Dev realm `bruteForceProtected` | **Open** (O3) |
 | D2 | Pile up sessions | Absolute expiry 8 h; idle sign-out per app (console 30 min, workspace 8 h) | Migration 0014; `AppPolicy` | Done; per-app values in review (#183) |
@@ -59,7 +59,7 @@ trail.
 | O4 | Verify the ID token signature with JWKS | Keystone | S5; required before Keycloak runs off the API's host |
 | O5 | End the Keycloak session at sign-out by default | Converse (follow `logout_url`) | Signing out of Utinix leaves the Keycloak session alive on a shared machine |
 | O6 | Playwright check that no token or HR data is in `localStorage`, `sessionStorage` or a readable cookie | Keystone with Converse chat (Ajith) | I-3 needs a browser-level test, not only the API test |
-| O7 | ~~Test the security-key sign-in with a real or virtual key~~ Done 2026-12-18 with a virtual key: first sign-in registers it, the next uses it, both `acr=phr` (#185). Still to do once: a physical key on the Spark | Keystone | S7 end to end |
+| O7 | ~~Test the security-key sign-in with a real or virtual key~~ Done 2026-12-18 with a virtual key: first sign-in registers it, the next uses it, both `acr=phr` (#275). Still to do once: a physical key on the Spark | Keystone | S7 end to end |
 | O8 | The chat profile page lets users change their own Department | Converse chat (Ajith) | Department is identity and must come from the directory (I-2) |
 
 ## Out of scope here
