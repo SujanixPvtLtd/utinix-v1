@@ -1099,6 +1099,20 @@ async def test_feedback_down_with_reason_and_note_masks_note_before_vault() -> N
     assert conv.ratings[(mid, who.user_id)] == "down"
 
 
+async def test_feedback_with_a_reason_that_is_not_a_code_is_a_400_not_a_500() -> None:
+    """The SPA once sent kebab-case reasons (\"not-accurate\"); Vault rejects them, and the API
+    answered 500 and stored nothing. It is the client's error: a 400 with a problem body."""
+    conv = FakeConversations()
+    who, mid = await _answered_message(conv)
+    chat = await services(messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await _post_feedback(chat, mid, {"thumb": "down", "reasons": ["not-accurate"]})
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
+    assert (mid, who.user_id) not in conv.ratings
+
+
 async def test_feedback_on_another_users_message_is_not_found() -> None:
     """Another user's message is not visible: I-2 ownership comes from the session, not the id."""
     conv = FakeConversations()

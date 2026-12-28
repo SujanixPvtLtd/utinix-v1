@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -517,6 +518,8 @@ class FakeConversations:
     ) -> None:
         if comment is not None:
             require_masked(comment, "feedback comment")
+        if reason is not None and not re.match(r"^[a-z][a-z_]{0,39}$", reason):
+            raise ValueError("feedback reason must be a code from the fixed list")  # as Vault does
         mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
         if message not in mine:
             raise LookupError("message not found for this user")
