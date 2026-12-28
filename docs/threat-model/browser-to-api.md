@@ -44,7 +44,7 @@ trail.
 | I2 | Leak the client secret or state key through the admin API | `GET /admin/v1/directory` returns no secret (tested) | `api/auth.py` | Done (#277) |
 | I3 | Leak another user's session list | The API login has no grant on `identity.session`; three SECURITY DEFINER functions return only the caller's | Migration 0014 | Done |
 | D1 | Flood `/auth/login` or `/auth/callback` | Keycloak's brute-force protection guards the password form. The API itself does not rate-limit `/auth/*` | Dev realm `bruteForceProtected` | **Open** (O3) |
-| D2 | Pile up sessions | Absolute expiry 8 h; idle sign-out per app (console 30 min, workspace 8 h) | Migration 0014; `AppPolicy` | Done; per-app values in review (#183) |
+| D2 | Pile up sessions | Absolute expiry 8 h; idle sign-out per app (console 30 min, workspace 8 h) | Migration 0014; `AppPolicy` | Done (#183) |
 | E1 | Keep access after being suspended | Every request resolves the session in the database, which refuses an inactive user and reads live roles | Migration 0014 `resolve_session` | Done |
 | E2 | Gain a group from a made-up claim | Groups come only from the directory claim, mapped to groups Utinix knows; local groups are never set from a claim | Migration 0014; groups test | Done |
 | E3 | Do admin work from a chat session | `require_permission` answers 403 `console_sign_in_required` | `api/auth.py` | Done (#184); existing ingestion routes still use role checks |
@@ -54,13 +54,13 @@ trail.
 | # | Item | Owner | Why it matters |
 |---|---|---|---|
 | O1 | Security headers on the API's HTML and the web apps: `Content-Security-Policy` with `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` | Converse (Ajith, Joel) and Bedrock for the proxy | XSS cannot read the session cookie, but it can still act as the user; a CSP narrows that. The callback landing page can be framed today |
-| O2 | Check `Origin` on mutating requests as well as the CSRF token | Keystone (Rajesh) | Defence in depth if the CSRF cookie is ever readable cross-site |
+| O2 | ~~Check `Origin` on mutating requests as well as the CSRF token~~ Done (#283) | Keystone (Rajesh) | Defence in depth if the CSRF cookie is ever readable cross-site |
 | O3 | Rate-limit `/auth/login` and `/auth/callback` per client address | Keystone with Bedrock | D1 |
 | O4 | Verify the ID token signature with JWKS | Keystone | S5; required before Keycloak runs off the API's host |
 | O5 | End the Keycloak session at sign-out by default | Converse (follow `logout_url`) | Signing out of Utinix leaves the Keycloak session alive on a shared machine |
-| O6 | Playwright check that no token or HR data is in `localStorage`, `sessionStorage` or a readable cookie | Keystone with Converse chat (Ajith) | I-3 needs a browser-level test, not only the API test |
+| O6 | Playwright check that no token or HR data is in `localStorage`, `sessionStorage` or a readable cookie. Done for the chat app with its mock sign-in (#498); still to do: a real Keystone sign-in, and the admin console | Keystone with Converse chat (Ajith) | I-3 needs a browser-level test, not only the API test |
 | O7 | ~~Test the security-key sign-in with a real or virtual key~~ Done 2026-12-18 with a virtual key: first sign-in registers it, the next uses it, both `acr=phr` (#275). Still to do once: a physical key on the Spark | Keystone | S7 end to end |
-| O8 | The chat profile page lets users change their own Department | Converse chat (Ajith) | Department is identity and must come from the directory (I-2) |
+| O8 | ~~The chat profile page lets users change their own Department~~ Done (#274, #280) | Converse chat (Ajith) | Department is identity and must come from the directory (I-2) |
 
 ## Out of scope here
 
