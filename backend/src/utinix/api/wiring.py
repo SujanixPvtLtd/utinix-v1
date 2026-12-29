@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
+from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
     ChatAlias,
@@ -1146,6 +1147,23 @@ class ChatServices:
     file_flow: FileFlow = "normal"
     attachments: AttachmentRepository | None = None  # chat files; the routes 503 without
     chat_files: ChatFileStore | None = None  # what Lens read from them (``lens`` only)
+    # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
+    # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
+    claude_enabled: bool = False
+    # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
+    gateway_admin: GatewayAdmin | None = None
+
+    def answer_alias(self, model_id: str | None) -> ChatAlias | None:
+        """The alias that writes the answer for the model the user picked.
+
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
+        """
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
+            return ChatAlias.CLAUDE if self.claude_enabled else None
+        return ChatAlias.REASON
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1172,10 +1190,17 @@ class ChatServices:
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
     def ports_for(
-        self, principal: Principal, *, request_id: UUID, chat_id: UUID | None = None
+        self,
+        principal: Principal,
+        *,
+        request_id: UUID,
+        chat_id: UUID | None = None,
+        answer_alias: ChatAlias = ChatAlias.REASON,
     ) -> WeavePorts:
-        """The answer's ports. With the Lens file flow and a chat, the retriever also searches
-        that chat's own files, as the caller."""
+        """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
+        general); the small steps (lane, rewrite) and the safety check stay on our models.
+        With the Lens file flow and a chat, the retriever also searches that chat's own
+        files, as the caller."""
         caller = self.caller_for(principal)
         reads_files = self.file_flow == "lens" and chat_id is not None
         audit_sink: AuditSink
@@ -1206,12 +1231,16 @@ class ChatServices:
                 requester=self.requester_for(principal) if reads_files else None,
             ),
             generator=GatewayGenerator(
-                self.gateway, caller, usage=usage, answer_format=self.answer_format
+                self.gateway,
+                caller,
+                alias=answer_alias,
+                usage=usage,
+                answer_format=self.answer_format,
             ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            general=GatewayGeneralResponder(self.gateway, caller, alias=answer_alias, usage=usage),
             rewriter=GatewayQueryRewriter(
                 self.gateway, caller, usage=usage, own_name=principal.display_name or None
             ),

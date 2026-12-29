@@ -22,6 +22,8 @@ from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
 from utinix.api.chat_files import router as chat_files_router
 from utinix.api.chats import router as chats_router
+from utinix.api.gateway_admin import GatewayAdmin
+from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge_uploads import StoresFor, build_upload_router
@@ -141,6 +143,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     jobs_for: JobsFor | None = None,
     stores_for: StoresFor | None = None,
     held_review: HeldReview | None = None,
+    gateway_admin: GatewayAdmin | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -152,6 +155,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     the knowledge upload route their object store; omitted, that route answers 503.
     `held_review` is Vault's store of held documents, for the routes that list, accept and
     reject them; omitted, those routes answer 503.
+    `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -183,6 +187,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
         build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)
     )
     app.include_router(build_upload_router(stores_for))
+    app.include_router(build_gateway_admin_router(gateway_admin))
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal
