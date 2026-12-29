@@ -372,6 +372,7 @@ Body: none.
 | `agents[].tools[].on` | `boolean` | yes |  |  |
 | `agents[].tools[].rule` | `string` | yes |  | What happens when this target calls it, e.g. "Asks Priya first" for an agent. |
 | `agents[].offCount` | `number` | yes |  | Selected tools IT has since switched off. |
+| `knowledgeSource` | `{ readsWith: string; collections: string[] } \| null` | yes |  | Set when the same system is also read into collections, with its own read-only account. |
 | `sharedRisk` | `string \| null` | yes |  | A shared account given with all tools to a large group. |
 
 Errors (`application/problem+json`, see [README](README.md#errors)):
@@ -400,6 +401,8 @@ interface ConnectorView {
   assistants: GrantRow[];
   people: GrantRow[];
   agents: GrantRow[];
+  /** Set when the same system is also read into collections, with its own read-only account. */
+  knowledgeSource: { readsWith: string; collections: string[] } | null;
   /** A shared account given with all tools to a large group. */
   sharedRisk: string | null;
 }

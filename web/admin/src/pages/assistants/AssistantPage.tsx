@@ -224,8 +224,8 @@ function Knowledge({ a }: { a: AssistantDetail }) {
   const cols: Column<AssistantCollection & { id: string }>[] = [
     { label: "Collection", width: "28%", render: (c) => <Link component={RouterLink} to={`/collection/${String(c.index)}`}><b>{c.name}</b></Link> },
     { label: "Documents", width: "12%", align: "right", render: (c) => c.documents.toLocaleString("en-IN") },
-    { label: "Owner", width: "22%", render: (c) => <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}><PersonAvatar name={c.owner} size={24} /><Link component={RouterLink} to={`/user/${c.ownerId}`}>{c.owner}</Link></Box> },
-    { label: "Who can find it", width: "20%", render: (c) => <Text muted={c.who !== "All staff"}>{c.who}</Text> },
+    { label: "Who can find it", width: "22%", render: (c) => <Box><Box sx={{ fontSize: 13 }}>{c.who}</Box>{c.whoDepartments ? <Box sx={{ fontSize: 12, color: "text.secondary" }}>{c.whoDepartments}</Box> : null}</Box> },
+    { label: "Owner", width: "20%", render: (c) => <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}><PersonAvatar name={c.owner} size={24} /><Link component={RouterLink} to={`/user/${c.ownerId}`}>{c.owner}</Link></Box> },
     { label: "Use", width: "12%", align: "right", render: (c) => <Switch size="small" checked={c.used} slotProps={{ input: { "aria-label": `Use ${c.name}` } }} onChange={(_, on) => { set.send({ used: on }, { params: { assistantId: a.id, index: String(c.index) }, done: (r) => r.message }); }} /> },
   ];
   return (
@@ -235,7 +235,6 @@ function Knowledge({ a }: { a: AssistantDetail }) {
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
         <NavButton to="/knowledge/collections" label="All collections" icon="book" />
         <NavButton to="/knowledge/new" label="New collection" icon="plus" />
-        <NavButton to="/knowledge/retrieval" label="Test retrieval" icon="search" />
       </Box>
     </>
   );
@@ -343,7 +342,7 @@ function Rollout({ a, onPromote }: { a: AssistantDetail; onPromote: () => void }
           {["Not started", "In testing", "Pilot", "Live"].map((st) => (
             <Row key={st}><Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: st === a.status ? "primary.main" : "text.disabled" }} /><Box sx={{ flex: 1, fontWeight: st === a.status ? 600 : 400 }}>{st}</Box></Row>
           ))}
-          <Button variant="contained" startIcon={<Icon name="up2" fontSize="small" />} onClick={onPromote}>Promote to next stage</Button>
+          <Button variant="contained" startIcon={<Icon name="up2" fontSize="small" />} disabled={!a.nextStage} title={a.nextStage ? undefined : "Already live for its audience"} onClick={onPromote}>Promote to next stage</Button>
           <Box component="span" sx={{ fontSize: 12, color: "text.disabled" }}>Promotion checks the release gate in Testing &amp; release first. Audience changes take effect at once and are recorded in the audit log.</Box>
         </CardCol>
       </Box>
@@ -378,7 +377,7 @@ function Page({ a, tab }: { a: AssistantDetail; tab: Tab }) {
       {tab === "overview" ? <Overview a={a} />
         : tab === "prompts" ? <Prompts a={a} />
         : tab === "knowledge" ? <Knowledge a={a} />
-        : tab === "tools" ? <AssistantConnectors id={a.id} name={a.name} />
+        : tab === "tools" ? <AssistantConnectors id={a.id} name={a.name} groups={a.audience.length} />
         : tab === "guardrails" ? <Guardrails a={a} />
         : tab === "tests" ? <Tests a={a} />
         : <Rollout a={a} onPromote={promote} />}

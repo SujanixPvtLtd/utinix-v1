@@ -48,35 +48,34 @@ export function PersonConnectorsSection({ userId, name }: { userId: string; name
   const first = name.split(" ")[0] ?? name;
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
-      <Heading level={3} aside={<Button size="small" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setGiving(true); }}>Give {first} a connector</Button>}>Connectors and tools</Heading>
+      <Heading level={3}>Connectors and tools</Heading>
       <Loadable query={q}>
         {(v) => (
           <>
-            <Text muted>In {first}’s own chats</Text>
             <RowTable
               rows={v.own.map((o) => ({ ...o, id: o.connector }))}
               empty="None. Give one here, or to a group they are in."
               columns={[
-                { label: "Connector", width: "26%", render: (o) => <b style={{ fontSize: 13 }}>{o.connector}</b> },
+                { label: "In their own chats", width: "26%", render: (o) => <b style={{ fontSize: 13 }}>{o.connector}</b> },
                 { label: "Tools", width: "44%", render: (o) => <Text>{o.tools.join(", ")}</Text> },
                 { label: "Because of", width: "30%", render: (o) => <Text muted>{o.via.join(" · ")}</Text> },
               ]}
             />
-            {v.direct.length ? (
-              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", fontSize: 13 }}>
-                Given to {first} directly:
-                {v.direct.map((d) => <Box key={d.connectorId} component="span" sx={{ display: "inline-flex", alignItems: "center" }}>{d.connector}<RemoveGrant to={`user:${userId}`} connectorId={d.connectorId} connector={d.connector} label={name} people /></Box>)}
-              </Box>
-            ) : null}
-            <Text muted>Inside the assistants {first} can use</Text>
             <RowTable
               rows={v.inAssistants.map((a) => ({ ...a, id: a.assistantId }))}
               empty="None of their assistants has connectors."
               columns={[
-                { label: "Assistant", width: "30%", render: (a) => <NavLink to={`/assistant/${a.assistantId}/tools`}>{a.assistant}</NavLink> },
+                { label: "Inside assistants", width: "30%", render: (a) => <NavLink to={`/assistant/${a.assistantId}/tools`}>{a.assistant}</NavLink> },
                 { label: "Connectors", width: "70%", render: (a) => <Text>{a.connectors}</Text> },
               ]}
             />
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", fontSize: 13 }}>
+              <Box component="span" sx={{ flex: 1 }}>
+                Given to {first} directly: {v.direct.length ? null : "nothing"}
+                {v.direct.map((d) => <Box key={d.connectorId} component="span" sx={{ display: "inline-flex", alignItems: "center", ml: 0.5 }}>{d.connector}<RemoveGrant to={`user:${userId}`} connectorId={d.connectorId} connector={d.connector} label={name} people /></Box>)}
+              </Box>
+              <Button size="small" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setGiving(true); }}>Give a connector</Button>
+            </Box>
           </>
         )}
       </Loadable>

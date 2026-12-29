@@ -18,6 +18,7 @@ import type {
   QualityAction,
   RetrievalSettings,
   RetrievalSummary,
+  RetrievalTestResult,
   SensitiveRow,
   SensitiveSettings,
   SensitiveSummary,
@@ -101,14 +102,14 @@ export const testSave = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/knowledge/retrieval"],
 });
 
-export const search = defineEndpoint<ActionResult, ActionRequest>({
+export const search = defineEndpoint<RetrievalTestResult, ActionRequest>({
   id: "knowledge.search",
   method: "POST",
   path: "/admin/v1/knowledge/retrieval/actions/search",
   layer: "lens",
   kind: "action",
-  summary: '"Search" on Knowledge › Search settings.',
-  response: "ActionResult",
+  summary: '"Search" on Knowledge › Search settings: the passages a person would get, searched with their permissions.',
+  response: "RetrievalTestResult",
   request: "ActionRequest",
   usedBy: ["/knowledge/retrieval"],
 });

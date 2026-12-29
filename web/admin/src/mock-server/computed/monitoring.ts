@@ -106,12 +106,13 @@ const getTrace: Computed = (ctx): TraceView => {
     assistant: d[2],
     when: `Dec 11, ${d[0]}`,
     took: "2.38 s",
-    askedFrom: d[3],
-    decision: d[5],
-    question: d[2] === "Bill Explainer" ? "Why is the October bill for consumer CN-⟨token⟩ so high?" : `A question to ${d[2]} (stored masked)`,
+    askedFrom: d[3].replace(/\bSO-(\d+)/, "Section Office $1"),
+    // A redaction lets the request through: the trace reports the request as passed.
+    decision: d[5] === "Redact" ? "Pass" : d[5],
+    question: d[2] === "Bill Explainer" ? "Why is the October bill for consumer CN-⟨tok_7f3a⟩ so high?" : `A question to ${d[2]} (stored masked)`,
     spans: STEPS.map(([label, note, start, ms]) => ({
       label,
-      note: label.startsWith("Shield") && d[4].includes(label.includes("out") ? "out" : "in") ? `${d[4]}: ${d[6]}` : note,
+      note: label.startsWith("Shield") && d[5] !== "Redact" && d[4].includes(label.includes("out") ? "out" : "in") ? `${d[4]}: ${d[6]}` : note,
       duration: ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${String(ms)} ms`,
       start: (start / total) * 100,
       width: (ms / total) * 100,

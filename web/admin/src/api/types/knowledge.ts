@@ -168,6 +168,8 @@ export interface CollectionSource {
   files: number;
   permissions: string;
   signsInAs: string;
+  /** When the read-only account's credentials next change, e.g. "Certificate valid to 30 Jun 2027"; empty for uploads. */
+  credentials: string;
   changeDetection: string;
 }
 
@@ -305,4 +307,22 @@ export interface KnowledgeSourceConnect {
   account: string;
   secret?: string;
   readPermissions: boolean;
+}
+
+/** One passage a test search found, in rank order. */
+export interface RetrievalHit {
+  source: string;
+  score: number;
+  /** "Current", "Replaced – excluded", "Hidden: sensitive", or empty. */
+  note: string;
+  /** False when the passage is left out of answers (superseded, sensitive or not permitted). */
+  included: boolean;
+}
+
+/** Result of POST /admin/v1/knowledge/retrieval/actions/search: what the person would get. */
+export interface RetrievalTestResult {
+  ok: boolean;
+  message: string;
+  as: string;
+  hits: RetrievalHit[];
 }

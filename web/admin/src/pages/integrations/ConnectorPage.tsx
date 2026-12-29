@@ -14,12 +14,12 @@ import RadioGroup from "@mui/material/RadioGroup";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Alert from "@mui/material/Alert";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import * as api from "../../api/endpoints/connectors";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { ConnectorIdentity, ConnectorView, GrantRow, NewToolsRule, Tool } from "../../api/types/connectors";
-import { Callout, ConfirmDialog, Crumbs, Heading, Hint, Icon, KeyValues, Label, Loadable, Modal, NavLink, PageHeader, PageTabs, Panel, RowTable, Section, StatusChip, Text } from "../../components";
+import { Callout, ConfirmDialog, Crumbs, Heading, Hint, Icon, KeyValues, Label, Loadable, Modal, NavButton, NavLink, PageHeader, PageTabs, Panel, RowTable, Section, StatusChip, Text } from "../../components";
 import { GiveDialog, GrantChips, KindChip, RemoveGrant, type GiveProps } from "./connectorParts";
 
 const MASKS = ["Phone", "Email", "Aadhaar", "PAN", "Bank account", "Address"];
@@ -156,6 +156,13 @@ function SettingsTab({ v }: { v: ConnectorView }) {
           { label: "Health", value: <StatusChip label={c.health} /> }, { label: "Calls today", value: c.callsToday.toLocaleString("en-IN") },
         ]} />
       </Panel>
+      {v.knowledgeSource ? (
+        <Panel title="Also a knowledge source" outlined>
+          <Text muted>Tools run with each person’s sign-in. To copy documents into collections, Utinix reads with a separate read-only account.</Text>
+          <KeyValues items={[{ label: "Reads with", value: v.knowledgeSource.readsWith }, { label: "Collections", value: v.knowledgeSource.collections.join(", ") || "—" }]} />
+          <Box><NavButton to="/knowledge/sources" label="Knowledge sources" icon="plug" /></Box>
+        </Panel>
+      ) : null}
       <Panel title="Disconnect" outlined>
         <Text muted>Every assistant, person and agent loses its tools at once. You can connect it again later.</Text>
         <Box><Button size="small" color="error" variant="outlined" onClick={() => { setAsking(true); }}>Disconnect {c.name}</Button></Box>
@@ -179,6 +186,11 @@ export default function ConnectorPage() {
   const tab = pathname.endsWith("/access") ? "access" : pathname.endsWith("/settings") ? "settings" : "tools";
   const q = useApiQuery(api.getConnector, { connectorId: id });
   const [giving, setGiving] = useState(false);
+  const nav = useNavigate();
+  // Gone (just disconnected, or a stale link): back to the list instead of an error.
+  const gone = q.isError && "status" in q.error && q.error.status === 404;
+  useEffect(() => { if (gone) void nav("/integrations/installed", { replace: true }); }, [gone, nav]);
+  if (gone) return null;
   return (
     <Section>
       <Crumbs items={[{ label: "Integrations", to: "/integrations/installed" }, { label: "Connectors", to: "/integrations/installed" }]} />

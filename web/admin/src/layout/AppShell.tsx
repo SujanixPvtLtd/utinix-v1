@@ -19,6 +19,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
+import * as accessApi from "../api/endpoints/access";
 import * as assistantsApi from "../api/endpoints/assistants";
 import * as integrationsApi from "../api/endpoints/integrations";
 import * as monitoringApi from "../api/endpoints/monitoring";
@@ -84,11 +85,14 @@ function Shortcuts({ onNavigate }: { onNavigate: () => void }) {
   const approvals = useApiQuery(integrationsApi.listApprovals);
   const alerts = useApiQuery(monitoringApi.listAlerts);
   const open = alerts.data?.alerts.filter((a) => a.status === "Open").length;
+  const requests = useApiQuery(accessApi.listRequests);
+  const staff = useApiQuery(assistantsApi.listStaffAssistants);
+  const toApprove = staff.data?.items.filter((x) => x.status === "Pending approval").length;
   const links: { to: string; icon: string; label: string; count?: string | number | undefined }[] = [
     { to: "/integrations/approvals", icon: "check", label: "Approvals waiting", count: approvals.data?.total },
     { to: "/monitoring/alerts", icon: "alert", label: "Open alerts", count: open },
-    { to: "/access/requests", icon: "users", label: "Staff requests" },
-    { to: "/assistants/staff", icon: "bot", label: "Assistants to approve" },
+    { to: "/access/requests", icon: "users", label: "Staff requests", count: requests.data?.total },
+    { to: "/assistants/staff", icon: "bot", label: "Assistants to approve", count: toApprove },
     { to: "/access/reviews", icon: "shield", label: "Access review", count: "64%" },
   ];
   return (
@@ -117,7 +121,10 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
   return (
     <Box sx={{ px: 1.75, py: 2.25, display: "flex", flexDirection: "column", gap: 1.5, minHeight: "100%" }}>
       <Box>
-        <Typography variant="h2" sx={{ px: 0.5 }}>{section.key === "overview" ? "Utinix Admin" : section.label}</Typography>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Typography variant="h2" sx={{ px: 0.5 }}>{section.key === "overview" ? "Utinix Admin" : section.label}</Typography>
+          {section.key === "overview" ? <Chip label="Enterprise" size="small" color="secondary" variant="outlined" sx={{ height: 20, fontSize: 11 }} /> : null}
+        </Box>
         {section.layer ? <Typography variant="caption" sx={{ px: 0.5, display: "block", color: "text.secondary" }}>{section.layer}</Typography> : null}
       </Box>
       <List dense disablePadding>

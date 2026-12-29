@@ -9,12 +9,13 @@ import { useApiQuery } from "../../api/hooks";
 import { Icon, Loadable, NavLink, Panel, StatusChip, Text } from "../../components";
 import { GiveDialog, RemoveGrant } from "../integrations/connectorParts";
 
-export function AgentConnectors({ id, name }: { id: string; name: string }) {
+export function AgentConnectors({ id, name, owner }: { id: string; name: string; owner: string }) {
   const to = `agent:${id}`;
   const q = useApiQuery(api.listGrants, undefined, { to });
   const [giving, setGiving] = useState<{ connectorId?: string; title: string; ok?: string } | null>(null);
   return (
     <Panel title="Connectors" outlined aside={<Button size="small" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setGiving({ title: `Add a connector to ${name}`, ok: "Add" }); }}>Add</Button>}>
+      <Box sx={{ fontSize: 12, color: "text.secondary" }}>Runs with {owner}’s access. Writes stop for {owner.split(" ")[0]}’s approval unless the tool is marked for unattended runs and the agent is level 3 or 4.</Box>
       <Loadable query={q}>
         {(v) => (v.items.length ? (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>

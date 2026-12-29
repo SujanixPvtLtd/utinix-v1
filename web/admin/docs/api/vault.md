@@ -921,6 +921,7 @@ Body: none.
 | `sources[].files` | `number` | yes |  |  |
 | `sources[].permissions` | `string` | yes |  |  |
 | `sources[].signsInAs` | `string` | yes |  |  |
+| `sources[].credentials` | `string` | yes |  | When the read-only account's credentials next change, e.g. "Certificate valid to 30 Jun 2027"; empty for uploads. |
 | `sources[].changeDetection` | `string` | yes |  |  |
 | `documents` | `CollectionDoc[]` | yes |  |  |
 | `documents[].index` | `number` | yes |  |  |
@@ -997,6 +998,8 @@ interface CollectionSource {
   files: number;
   permissions: string;
   signsInAs: string;
+  /** When the read-only account's credentials next change, e.g. "Certificate valid to 30 Jun 2027"; empty for uploads. */
+  credentials: string;
   changeDetection: string;
 }
 

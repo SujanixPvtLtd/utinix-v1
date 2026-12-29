@@ -8,7 +8,7 @@ export interface KSrc { on: boolean; acct: string; idn: string; scope: string; p
 /** The systems a collection can read, in the order the Sources page lists them. */
 export const KS_KINDS = ["sharepoint", "gdrive", "share", "eoffice", "dms", "snow", "web"] as const;
 export type KsKind = (typeof KS_KINDS)[number];
-export const KS_NAMES: Record<KsKind | "upload", string> = { sharepoint: "SharePoint", gdrive: "Google Drive", share: "File share", eoffice: "NIC e-Office", dms: "Documentum", snow: "ServiceNow knowledge", web: "Websites", upload: "Uploads" };
+export const KS_NAMES: Record<KsKind | "upload", string> = { sharepoint: "SharePoint / OneDrive", gdrive: "Google Drive", share: "Windows file share", eoffice: "NIC e-Office", dms: "Documentum", snow: "ServiceNow knowledge", web: "Websites", upload: "Uploads" };
 export const KS_ABOUT: Record<KsKind, string> = {
   sharepoint: "Sites, libraries and folders, read with an app registration and a certificate.",
   gdrive: "Shared drives and folders, read with a service account.",

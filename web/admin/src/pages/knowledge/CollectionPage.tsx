@@ -34,7 +34,7 @@ const TYPES: [SourceKind, string, string][] = [
   ["eoffice", "NIC e-Office", "File categories from e-Office, as each user."],
   ["web", "Web pages", "Approved sites, re-checked on a schedule."],
 ];
-const SCHEDULES = ["Live (change notifications)", "Hourly", "Daily 02:00", "Weekly, Sunday 02:00", "Manual only"];
+const SCHEDULES = ["Live (change notifications)", "Hourly", "Daily 02:00", "Weekly, Monday", "Manual only"];
 
 function SourceCard({ c, s, full }: { c: CollectionDetail; s: CollectionSource; full?: boolean }) {
   const params = { collectionId: c.id, sourceIndex: String(s.index) };
@@ -52,20 +52,27 @@ function SourceCard({ c, s, full }: { c: CollectionDetail; s: CollectionSource; 
         <SourceIcon kind={s.kind} />
         <Box sx={{ flex: 1, minWidth: 200 }}><b style={{ fontSize: 13 }}>{s.label}</b><Box sx={{ fontSize: 12, color: "text.secondary" }}>{s.path}</Box></Box>
         <StatusChip label={s.status} tone={s.status === "Healthy" ? "ok" : "warn"} />
-        {s.kind !== "upload" ? <Button size="small" variant="outlined" startIcon={<Icon name="retry" sx={{ fontSize: 14 }} />} loading={sync.pending} onClick={() => { sync.send({}, { params, done: (r) => r.message }); }}>Sync</Button> : null}
-        <IconButton size="small" aria-label="More for this source" aria-haspopup="menu" onClick={(e) => { setMenu(e.currentTarget); }}><Icon name="more" fontSize="small" /></IconButton>
+        {s.kind === "upload" ? null : <><IconButton size="small" aria-label="More for this source" aria-haspopup="menu" onClick={(e) => { setMenu(e.currentTarget); }}><Icon name="more" fontSize="small" /></IconButton>
         <Menu anchorEl={menu} open={menu !== null} onClose={() => { setMenu(null); }}>
-          <MenuItem onClick={() => { setMenu(null); setEditing(true); }}><Icon name="pencil" fontSize="small" sx={{ mr: 1 }} />Edit folders and filters</MenuItem>
+          <MenuItem onClick={() => { setMenu(null); setEditing(true); }}><Icon name="pencil" fontSize="small" sx={{ mr: 1 }} />Edit what’s included</MenuItem>
+          <MenuItem disabled={sync.pending} onClick={() => { setMenu(null); sync.send({}, { params, done: (r) => r.message }); }}><Icon name="retry" fontSize="small" sx={{ mr: 1 }} />Sync now</MenuItem>
           <MenuItem onClick={() => { setMenu(null); upd.send({ paused: s.status !== "Paused" }, { params, done: (r) => r.message }); }}><Icon name={s.status === "Paused" ? "play" : "pause"} fontSize="small" sx={{ mr: 1 }} />{s.status === "Paused" ? "Resume" : "Pause"} syncing</MenuItem>
           <MenuItem onClick={() => { setMenu(null); setRemoving(true); }} sx={{ color: "error.main" }}><Icon name="trash" fontSize="small" sx={{ mr: 1 }} />Remove source</MenuItem>
-        </Menu>
+        </Menu></>}
       </Box>
       <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", fontSize: 12, color: "text.secondary" }}>
         <span>{s.files.toLocaleString("en-IN")} files</span><span>Refresh: {s.schedule}</span><span>Last: {s.last}</span><span>Permissions: {s.permissions}</span>
       </Box>
-      {full ? <KeyValues items={[{ label: "Signs in as", value: s.signsInAs }, { label: "Leaves out", value: "*draft*, */Archive/*, ~$*" }, { label: "Change detection", value: s.changeDetection }]} /> : null}
+      {full ? (
+        <KeyValues items={[
+          { label: "Reads with", value: s.kind === "upload" ? s.signsInAs : <>{s.signsInAs} <NavLink to="/knowledge/sources">Sign-in settings</NavLink></> },
+          { label: "At the source", value: s.kind === "upload" ? "—" : "Read only · nothing is written back" },
+          ...(s.credentials ? [{ label: "Credentials", value: s.credentials }] : []),
+        ]} />
+      ) : null}
+      {s.kind !== "upload" ? <Box><Button size="small" variant="outlined" startIcon={<Icon name="folder" sx={{ fontSize: 14 }} />} onClick={() => { setEditing(true); }}>Change what’s included</Button></Box> : null}
       {editing ? (
-        <Modal open onClose={() => { setEditing(false); }} title={`Edit ${s.label}`} footer={<><Button onClick={() => { setEditing(false); }}>Cancel</Button><Button variant="contained" loading={upd.pending} onClick={() => { upd.send({ path, schedule }, { params, done: (r) => r.message, then: () => { setEditing(false); } }); }}>Save</Button></>}>
+        <Modal open onClose={() => { setEditing(false); }} title={`What ${s.label} includes`} footer={<><Button onClick={() => { setEditing(false); }}>Cancel</Button><Button variant="contained" loading={upd.pending} onClick={() => { upd.send({ path, schedule }, { params, done: (r) => r.message, then: () => { setEditing(false); } }); }}>Save</Button></>}>
           <TextField label="Location" value={path} onChange={(e) => { setPath(e.target.value); }} />
           <TextField label="Leave out files matching" defaultValue="*draft*, */Archive/*, ~$*" />
           <TextField select label="Refresh" value={schedule} onChange={(e) => { setSchedule(e.target.value); }}>{[...new Set([s.schedule, ...SCHEDULES])].map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}</TextField>
@@ -322,7 +329,7 @@ function UsedBy({ c }: { c: CollectionDetail }) {
           <IconButton size="small" aria-label={`Stop ${u.name} searching ${c.name}`} onClick={() => { use(u.id, false); }}><Icon name="x" fontSize="small" /></IconButton>
         </Box>
       )) : <Text muted>Not used by an assistant yet.</Text>}
-      <Box><Button size="small" startIcon={<Icon name="plus" fontSize="small" />} disabled={!free.length} onClick={() => { setPick(free[0]?.id ?? ""); setAdding(true); }}>Use in an assistant</Button></Box>
+      <Box><Button size="small" startIcon={<Icon name="plus" fontSize="small" />} disabled={!free.length} onClick={() => { setPick(free[0]?.id ?? ""); setAdding(true); }}>Add to an assistant</Button></Box>
       <Modal open={adding} onClose={() => { setAdding(false); }} title={`Use ${c.name} in an assistant`} footer={<><Button onClick={() => { setAdding(false); }}>Cancel</Button><Button variant="contained" loading={set.pending} disabled={!pick} onClick={() => { use(pick, true, () => { setAdding(false); }); }}>Add</Button></>}>
         <TextField select label="Assistant" value={pick} onChange={(e) => { setPick(e.target.value); }}>
           {free.map((a) => <MenuItem key={a.id} value={a.id}>{a.name} · {a.status}</MenuItem>)}

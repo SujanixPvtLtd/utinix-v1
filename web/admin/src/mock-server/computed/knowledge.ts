@@ -81,6 +81,19 @@ function col(id: string | undefined): [CollectionTuple, number] {
   return [c, i];
 }
 
+/** What each seeded collection's source includes and how often it refreshes (the prototype's picker selections). */
+const SEL: Record<string, { path: string; sched: string }> = {
+  "HR rules and circulars": { path: "sites/hr › Documents › Policies", sched: "Daily 02:00" },
+  "Tariff orders and supply code": { path: "\\\\docs\\regulatory", sched: "Weekly, Monday" },
+  "Commercial circulars": { path: "Commercial circulars", sched: "Daily 02:00" },
+  "Safety manuals and SOPs": { path: "sites/operations › Documents › Policies", sched: "Weekly, Sunday" },
+  "IT known errors": { path: "IT knowledge base", sched: "Hourly" },
+  "Contracts and PPAs": { path: "Contracts", sched: "Weekly, Friday" },
+  "Board papers": { path: "\\\\fs03\\board", sched: "Manual only" },
+  "Tender documents 2026": { path: "\\\\fs02\\eproc-export", sched: "Daily 03:00" },
+  "Meter reading SOPs": { path: "sites/commercial › Documents › Policies › Meter reading", sched: "Live (change notifications)" },
+};
+
 function meta(c: CollectionTuple, i: number): Meta {
   const have = metas.get(c);
   if (have) return have;
@@ -97,8 +110,8 @@ function meta(c: CollectionTuple, i: number): Meta {
     profile: c[1] === "Legal" ? "Legal texts" : c[1] === "Operations" ? "Technical manuals" : "Policies and circulars",
     version: "Newest by effective date wins; older kept as superseded",
     sources: [{
-      k, name: c[8], path: k === "sharepoint" ? `sites/${c[1].toLowerCase()} › Documents › Policies` : k === "share" ? c[8].replace("File share ", "") : c[8],
-      sched: c[5], last: c[6], st: "Healthy", files: c[3],
+      k, name: c[8], path: SEL[c[0]]?.path ?? (k === "sharepoint" ? `sites/${c[1].toLowerCase()} › Documents › Policies` : k === "share" ? c[8].replace("File share ", "") : c[8]),
+      sched: SEL[c[0]]?.sched ?? c[5], last: c[6], st: "Healthy", files: c[3],
       perms: k === "sharepoint" || k === "eoffice" ? "Mirrored from source" : k === "share" ? "Mirrored from NTFS groups" : "Collection groups",
     }],
     docs: names.map((n, j) => ({
@@ -179,7 +192,7 @@ function detail(c: CollectionTuple, i: number): CollectionDetail {
   const waiting = m.docs.filter((d) => d.st === "Needs review" || d.st === "Held").length;
   const sources: CollectionSource[] = m.sources.map((s, index) => ({
     index, kind: s.k, label: LABEL[s.k][0] === "Other connector" ? s.name : LABEL[s.k][0], path: s.path, schedule: s.sched, last: s.last, status: s.st, files: s.files, permissions: permsOf(c, s.k),
-    signsInAs: signsIn(s.k), changeDetection: s.k === "sharepoint" || s.k === "gdrive" ? "Change notifications, plus a nightly full check" : "Compares file dates and checksums",
+    signsInAs: signsIn(s.k), credentials: s.k === "upload" ? "" : (ksrc()[s.k]?.on ? ksrc()[s.k]?.rot ?? "" : ""), changeDetection: s.k === "sharepoint" || s.k === "gdrive" ? "Change notifications, plus a nightly full check" : "Compares file dates and checksums",
   }));
   const documents: CollectionDoc[] = m.docs.map((d, index) => ({ index, name: d.n, type: d.t, path: d.path, version: d.ver, status: d.st, effective: d.eff, pages: d.pages, quality: d.qual, tables: d.tbls, note: d.note, addedBy: d.by ? personName(d.by) : "" }));
   return {

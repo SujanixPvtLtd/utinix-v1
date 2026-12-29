@@ -6,6 +6,7 @@ import type { EndpointMeta } from "../api/endpoint";
 import { endpoints } from "../api/registry";
 import type { ActionResult } from "../api/types/common";
 import { Problem, computed } from "./computed";
+import { jsonActions } from "./jsonActions";
 
 const files = import.meta.glob<unknown>("../mocks/**/*.json", { eager: true, import: "default" });
 const store = new Map<string, unknown>();
@@ -51,6 +52,9 @@ function handler(ep: EndpointMeta): HttpHandler {
         return HttpResponse.json({ type: "about:blank", title: e.message, status: e.status, code: e.code, detail: e.message }, { status: e.status });
       }
     }
+
+    const effect = jsonActions[ep.id];
+    if (effect) return HttpResponse.json(effect(load, p, ep.method === "GET" ? undefined : await request.json().catch(() => undefined)));
 
     if (ep.kind === "action") {
       const result: ActionResult = { ok: true, message: `${ep.summary.replace(/^"([^"]+)".*$/, "$1")}: done` };

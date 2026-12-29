@@ -7,34 +7,48 @@ import Button from "@mui/material/Button";
 import { useState } from "react";
 import * as api from "../../api/endpoints/connectors";
 import { useApiQuery } from "../../api/hooks";
-import { Callout, Heading, Icon, Loadable, NavButton, NavLink, RowTable, Text } from "../../components";
-import { GiveDialog, GrantChips, RemoveGrant } from "../integrations/connectorParts";
+import { Callout, Heading, Icon, Loadable, Panel, NavButton, NavLink, Text } from "../../components";
+import { ConnBox, GiveDialog, GrantChips, RemoveGrant } from "../integrations/connectorParts";
 
-export function AssistantConnectors({ id, name }: { id: string; name: string }) {
+export function AssistantConnectors({ id, name, groups }: { id: string; name: string; groups: number }) {
   const to = `assistant:${id}`;
   const q = useApiQuery(api.listGrants, undefined, { to });
   const [giving, setGiving] = useState<{ connectorId?: string; title: string; ok?: string } | null>(null);
   return (
     <>
-      <Heading aside={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setGiving({ title: `Add a connector to ${name}`, ok: "Add" }); }}>Add connector</Button>}>Connectors this assistant can use</Heading>
-      <Text muted>Everyone who can use {name} can use these tools inside it. Every call runs as the person asking, with their own permissions, and is recorded.</Text>
+      <Text muted>
+        Everyone who can use {name} (<NavLink to={`/assistant/${id}/rollout`}>{groups} {groups === 1 ? "group" : "groups"} in its rollout audience</NavLink>) can use these tools inside it, each with their own access. Nothing for them to set up.
+      </Text>
       <Loadable query={q}>
         {(v) => (
-          <RowTable
-            rows={v.items.map((g) => ({ ...g, id: g.connector.id }))}
-            empty="No connectors. The assistant only answers from its knowledge."
-            columns={[
-              { label: "Connector", width: "24%", render: (g) => <NavLink to={`/integrations/c/${g.connector.id}`}>{g.connector.name}</NavLink> },
-              { label: "Tools", width: "44%", render: (g) => <GrantChips g={g} /> },
-              { label: "Runs as", width: "16%", render: (g) => <Text muted>{g.connector.identity === "user" ? "The person’s own sign-in" : "Shared account"}</Text> },
-              { label: "", width: "16%", align: "right", render: (g) => <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 0.5 }}><Button size="small" onClick={() => { setGiving({ connectorId: g.connector.id, title: `Change ${g.connector.name} for ${name}`, ok: "Save" }); }}>Change</Button><RemoveGrant to={to} connectorId={g.connector.id} connector={g.connector.name} label={name} people={false} /></Box> },
-            ]}
-          />
+          <>
+            <Heading aside={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setGiving({ title: `Add a connector to ${name}`, ok: "Add" }); }}>Add a connector</Button>}>Connectors ({v.items.length})</Heading>
+            {v.items.length === 0 ? <Panel outlined><Text muted>No connectors. The assistant only answers from its knowledge.</Text></Panel> : null}
+            {v.items.map((g) => {
+              const writes = g.tools.filter((t) => t.on && t.kind !== "read");
+              return (
+                <Panel key={g.connector.id} outlined>
+                  <Box sx={{ display: "flex", gap: 1.5, alignItems: "flex-start" }}>
+                    <ConnBox short={g.connector.short} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Box><NavLink to={`/integrations/c/${g.connector.id}`}><b>{g.connector.name}</b></NavLink></Box>
+                      <Box sx={{ fontSize: 12, color: "text.secondary" }}>{g.connector.identityLabel}</Box>
+                    </Box>
+                    <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+                      <Button size="small" variant="outlined" onClick={() => { setGiving({ connectorId: g.connector.id, title: `Change ${g.connector.name} for ${name}`, ok: "Save" }); }}>Change tools</Button>
+                      <RemoveGrant to={to} connectorId={g.connector.id} connector={g.connector.name} label={name} people={false} />
+                    </Box>
+                  </Box>
+                  <Box sx={{ mt: 1 }}><GrantChips g={g} /></Box>
+                  {writes.length ? <Box sx={{ mt: 1, fontSize: 12, color: "text.secondary" }}>{writes.map((t) => `${t.name}: ${t.kind === "risky" ? "always asks first" : "the person confirms before it runs"}`).join(" · ")}</Box> : null}
+                </Panel>
+              );
+            })}
+          </>
         )}
       </Loadable>
-      <Callout>Which tools exist, whether they ask the person first and their daily limits are set once per tool by IT on the connector’s page. Writes always wait for the person to confirm.</Callout>
+      <Callout>Tools are switched on or off for everyone on each <NavLink to="/integrations/installed">connector’s page</NavLink>. Writes show the person a confirmation card before anything changes.</Callout>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-        <NavButton to="/integrations/installed" label="All connectors" icon="plug" />
         <NavButton to="/integrations/approvals" label="Writes waiting for approval" icon="clock" />
       </Box>
       {giving ? <GiveDialog to={to} {...giving} onClose={() => { setGiving(null); }} /> : null}

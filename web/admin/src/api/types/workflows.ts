@@ -195,7 +195,8 @@ export interface WfTransfer {
 
 export interface WfRunDetail extends WfRunRow {
   stats: Stat[];
-  timeline: { name: string; type: string; state: "done" | "cur" | "bad" | "todo"; detail: string }[];
+  /** link: where the step's record is, e.g. its trace or agent run. */
+  timeline: { name: string; type: string; state: "done" | "cur" | "bad" | "todo"; detail: string; link: { label: string; to: string } | null }[];
   taskId: string | null;
   canStop: boolean;
   canRemind: boolean;

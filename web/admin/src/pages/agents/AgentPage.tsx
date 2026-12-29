@@ -35,7 +35,7 @@ function Agent({ a }: { a: AgentDetail }) {
       {a.blockedReason ? <Callout severity="error"><b>Blocked by policy.</b> {a.blockedReason}</Callout> : null}
       <Split>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <AgentConnectors id={a.id} name={a.name} />
+          <AgentConnectors id={a.id} name={a.name} owner={a.owner} />
           <Panel title="Release check" outlined>
             <Breakdown items={a.checks.map((c) => ({ label: c.label, value: `${String(c.pct)}%`, pct: c.pct }))} />
             <Box component="span" sx={{ fontSize: 12, color: "text.disabled" }}>Proof runs these on every change to the agent.</Box>

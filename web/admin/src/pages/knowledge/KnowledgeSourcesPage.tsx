@@ -138,7 +138,7 @@ export default function KnowledgeSourcesPage() {
                   { label: "Reads with", width: "26%", render: (s) => <Text>{s.readsWith || "—"}</Text> },
                   { label: "Permissions", width: "14%", render: (s) => <Text>{s.kind === "upload" ? "Collection’s groups" : s.connected ? (s.readsPermissions ? "Read from source" : "Not read") : "—"}</Text> },
                   { label: "Collections", width: "10%", align: "right", render: (s) => s.collections.length },
-                  { label: "Credentials", width: "20%", render: (s) => <Box sx={{ fontSize: 12 }}>{s.credentials}</Box> },
+                  { label: "Credentials", width: "20%", render: (s) => <Box sx={{ fontSize: 12 }}>{s.credentials.replace(/^In the secrets vault · /, "")}</Box> },
                   { label: "Status", width: "12%", render: (s) => <StatusChip label={s.connected ? "Connected" : "Not connected"} tone={s.connected ? "ok" : "warn"} /> },
                 ]}
               />

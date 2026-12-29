@@ -80,6 +80,8 @@ export interface AssistantCollection {
   verified: number;
   /** Who can find it, e.g. "All staff" or "Confidential · 1 group + 2 named". */
   who: string;
+  /** Departments of those groups, e.g. "Commercial, Customer Care +3 more"; empty for all staff. */
+  whoDepartments: string;
   used: boolean;
 }
 

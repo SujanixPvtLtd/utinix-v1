@@ -118,6 +118,8 @@ export interface ConnectorView {
   assistants: GrantRow[];
   people: GrantRow[];
   agents: GrantRow[];
+  /** Set when the same system is also read into collections, with its own read-only account. */
+  knowledgeSource: { readsWith: string; collections: string[] } | null;
   /** A shared account given with all tools to a large group. */
   sharedRisk: string | null;
 }

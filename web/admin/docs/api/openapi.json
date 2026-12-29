@@ -19737,7 +19737,7 @@
     "/admin/v1/knowledge/retrieval/actions/search": {
       "post": {
         "operationId": "knowledge_search",
-        "summary": "\"Search\" on Knowledge › Search settings.",
+        "summary": "\"Search\" on Knowledge › Search settings: the passages a person would get, searched with their permissions.",
         "tags": [
           "lens",
           "knowledge"
@@ -19753,7 +19753,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ActionResult"
+                  "$ref": "#/components/schemas/RetrievalTestResult"
                 },
                 "example": {
                   "ok": true,
@@ -29110,6 +29110,9 @@
       "{ on: number; total: number }": {
         "type": "object"
       },
+      "{ readsWith: string; collections: string[] }": {
+        "type": "object"
+      },
       "{ requestedBy: string; proofRun: string; approved: string }": {
         "type": "object"
       },
@@ -31312,6 +31315,7 @@
           "files",
           "permissions",
           "signsInAs",
+          "credentials",
           "changeDetection"
         ],
         "properties": {
@@ -31344,6 +31348,10 @@
           },
           "signsInAs": {
             "type": "string"
+          },
+          "credentials": {
+            "type": "string",
+            "description": "When the read-only account's credentials next change, e.g. \"Certificate valid to 30 Jun 2027\"; empty for uploads."
           },
           "changeDetection": {
             "type": "string"
@@ -31660,6 +31668,7 @@
           "assistants",
           "people",
           "agents",
+          "knowledgeSource",
           "sharedRisk"
         ],
         "properties": {
@@ -31707,6 +31716,17 @@
             "items": {
               "$ref": "#/components/schemas/GrantRow"
             }
+          },
+          "knowledgeSource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/{ readsWith: string; collections: string[] }"
+              },
+              {
+                "$ref": "#/components/schemas/null"
+              }
+            ],
+            "description": "Set when the same system is also read into collections, with its own read-only account."
           },
           "sharedRisk": {
             "oneOf": [
@@ -35280,6 +35300,32 @@
           }
         }
       },
+      "RetrievalHit": {
+        "type": "object",
+        "description": "One passage a test search found, in rank order.",
+        "required": [
+          "source",
+          "score",
+          "note",
+          "included"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "note": {
+            "type": "string",
+            "description": "\"Current\", \"Replaced – excluded\", \"Hidden: sensitive\", or empty."
+          },
+          "included": {
+            "type": "boolean",
+            "description": "False when the passage is left out of answers (superseded, sensitive or not permitted)."
+          }
+        }
+      },
       "RetrievalSettings": {
         "type": "object",
         "description": "Editable settings on Knowledge › Search settings.",
@@ -35387,6 +35433,33 @@
         "properties": {
           "settings": {
             "$ref": "#/components/schemas/RetrievalSettings"
+          }
+        }
+      },
+      "RetrievalTestResult": {
+        "type": "object",
+        "description": "Result of POST /admin/v1/knowledge/retrieval/actions/search: what the person would get.",
+        "required": [
+          "ok",
+          "message",
+          "as",
+          "hits"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "as": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetrievalHit"
+            }
           }
         }
       },

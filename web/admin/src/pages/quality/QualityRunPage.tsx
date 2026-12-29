@@ -70,14 +70,14 @@ function Run({ r }: { r: RunDetail }) {
   const [releasing, setReleasing] = useState(false);
   const rerun = useApiSend(api.rerunFailed);
   const notify = useNotify();
-  const rows = (filter === "Failed only" ? r.results.filter((x) => !x.pass) : r.results).map((x) => ({ ...x, id: `${x.testSetId ?? ""}:${x.id}` }));
-  const cols: Column<QuestionResult & { id: string }>[] = [
-    { label: "Question", width: "34%", render: (x) => <Box><Box sx={{ fontSize: 13 }}>{x.question}</Box><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}><code>{x.id}</code> · {x.set}</Box></Box> },
+  const rows = (filter === "Failed only" ? r.results.filter((x) => !x.pass) : r.results).map((x) => ({ ...x, qid: x.id, id: `${x.testSetId ?? ""}:${x.id}` }));
+  const cols: Column<QuestionResult & { qid: string }>[] = [
+    { label: "Question", width: "34%", render: (x) => <Box><Box sx={{ fontSize: 13 }}>{x.question}</Box><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}><code>{x.qid}</code> · {x.set}</Box></Box> },
     { label: "Category", width: "11%", render: (x) => <Box sx={{ fontSize: 12 }}>{x.category}</Box> },
     { label: "Answer given", width: "33%", render: (x) => <Box><Text muted={x.pass}>{x.answer}</Text>{x.pass ? null : <Box component="span" sx={{ display: "block", fontSize: 12, color: "error.main" }}>{x.why}</Box>}</Box> },
     { label: "Result", width: "10%", render: (x) => <StatusChip label={x.pass ? "Pass" : "Failed"} tone={x.pass ? "ok" : "err"} /> },
     { label: "Time", width: "6%", align: "right", render: (x) => `${x.seconds.toFixed(1)} s` },
-    { label: "", width: "6%", align: "right", render: (x) => <IconButton size="small" aria-label="Open result" onClick={(e) => { e.stopPropagation(); setOpen(x); }}><Icon name="right" fontSize="small" /></IconButton> },
+    { label: "", width: "6%", align: "right", render: (x) => <IconButton size="small" aria-label="Open result" onClick={(e) => { e.stopPropagation(); setOpen({ ...x, id: x.qid }); }}><Icon name="right" fontSize="small" /></IconButton> },
   ];
   return (
     <>
@@ -98,7 +98,7 @@ function Run({ r }: { r: RunDetail }) {
         <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600, flex: 1 }}>Question results</Typography>
         <SegmentFilter label="Results" options={["All", "Failed only"]} value={filter} onChange={setFilter} />
       </Box>
-      <RowTable rows={rows} columns={cols} onRowClick={setOpen} rowLabel={(x) => `Open ${x.id}`} empty="No failures in this run." />
+      <RowTable rows={rows} columns={cols} onRowClick={(x) => { setOpen({ ...x, id: x.qid }); }} rowLabel={(x) => `Open ${x.qid}`} empty="No failures in this run." />
       {open ? <ResultPanel r={r} x={open} onClose={() => { setOpen(null); }} /> : null}
       {releasing ? <RequestRelease r={r} onClose={() => { setReleasing(false); }} /> : null}
     </>

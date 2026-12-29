@@ -145,8 +145,14 @@ function usedCollections(a: Assistant): Set<number> {
 function colWho(name: string): string {
   const x = colAcc(name);
   if (x.all) return "All staff";
-  const g = `${String(x.groups.length)} group${x.groups.length === 1 ? "" : "s"}`;
-  return x.tpl === "Confidential files" ? `Confidential · ${g}${x.named.length ? ` + ${String(x.named.length)} named` : ""}` : g;
+  return `${String(x.groups.length)} group${x.groups.length === 1 ? "" : "s"}${x.named.length ? ` + ${String(x.named.length)} named` : ""}`;
+}
+/** The departments of the groups that can find a collection, e.g. "Commercial, Customer Care +3 more". */
+function colWhoDepts(name: string): string {
+  const x = colAcc(name);
+  if (x.all) return "";
+  const depts = [...new Set(x.groups.map(deptOfGroup))];
+  return depts.length > 3 ? `${depts.slice(0, 3).join(", ")} +${String(depts.length - 3)} more` : depts.join(", ");
 }
 
 const ownerChange = (c: OwnerChangeTuple, index: number): OwnerChange => ({
@@ -196,7 +202,7 @@ function detail(a: Assistant): AssistantDetail {
       return { from: v[1]?.version ?? "", to: v[0]?.version ?? "", lines: [{ text: `You are the ${a.name}. Answer only from the passages provided.`, added: false }, { text: `${chg}.`, added: true }, { text: "Cite the clause and page for every fact.", added: false }] };
     })(),
     collections: D.collections
-      .map((c, index): AssistantCollection => ({ index, name: c[0], documents: c[3], ownerId: c[2], owner: personName(c[2]), verified: c[7], who: colWho(c[0]), used: used.has(index) }))
+      .map((c, index): AssistantCollection => ({ index, name: c[0], documents: c[3], ownerId: c[2], owner: personName(c[2]), verified: c[7], who: colWho(c[0]), whoDepartments: colWhoDepts(c[0]), used: used.has(index) }))
       .sort((x, y) => Number(y.used) - Number(x.used)),
     checks: (D.checks as CheckTuple[]).map((c) => ({ name: c[1], mode: c[4] })),
     topics: { allowed: a.desc, refuse: `legal advice, named individuals’ records, anything outside ${a.dept}` },

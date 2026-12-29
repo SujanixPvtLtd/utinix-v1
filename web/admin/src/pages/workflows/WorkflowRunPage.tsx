@@ -27,7 +27,7 @@ function Timeline({ r }: { r: WfRunDetail }) {
           </Box>
           <Box sx={{ flex: 1, minWidth: 0, pb: 2, opacity: s.state === "todo" ? 0.6 : 1 }}>
             <Box sx={{ display: "flex", gap: 1, fontSize: 13 }}><b style={{ flex: 1 }}>{s.name}</b><Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{s.type}</Box></Box>
-            <Box sx={{ fontSize: 12, color: s.state === "bad" ? "error.main" : "text.secondary" }}>{s.detail}</Box>
+            <Box sx={{ fontSize: 12, color: s.state === "bad" ? "error.main" : "text.secondary" }}>{s.detail}{s.link ? <> · <NavLink to={s.link.to}>{s.link.label}</NavLink></> : null}</Box>
           </Box>
         </Box>
       ))}

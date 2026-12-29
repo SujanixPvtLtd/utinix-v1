@@ -176,7 +176,8 @@ function getRun(id: string): WfRunDetail {
   const timeline = path.map((s, i) => {
     const state = i < at ? "done" as const : i === at ? (problem(now) ? "bad" as const : "cur" as const) : "todo" as const;
     const text = state === "done" ? done(s, i) : state === "cur" ? [now, s.who, r[7] ? `due ${r[7]}` : ""].filter(Boolean).join(" · ") : state === "bad" ? (r[8] || now) : "Not started";
-    return { name: s.name, type: NAMES[s.t], state, detail: text };
+    const link = state !== "done" ? null : s.t === "ai" ? { label: "trace", to: "/monitoring/traces" } : s.t === "agent" ? { label: "R-2288", to: "/agentrun/R-2288" } : null;
+    return { name: s.name, type: NAMES[s.t], state, detail: s.t === "agent" && link ? "Agent run within limits" : text, link };
   });
   return {
     ...runRow(r),

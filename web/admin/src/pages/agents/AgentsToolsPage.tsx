@@ -11,7 +11,7 @@ export default function AgentsToolsPage() {
   const send = useApiSend(api.updateTool);
   return (
     <Section>
-      <PageHeader title="Connectors" subtitle="What each agent may use. Agents get connectors the same way assistants do; every call runs as the agent’s owner and is recorded." />
+      <PageHeader title="Agent connectors" subtitle="Agents get connectors the same way assistants do, and run with their owner’s access. Read tools just run. Writes stop for the owner’s approval, unless the tool is marked below and the agent is level 3 or 4. Risky tools never run unattended." />
       <Loadable query={q}>
         {(v) => (
           <>

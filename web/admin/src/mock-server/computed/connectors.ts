@@ -58,6 +58,7 @@ import {
   type Grant,
 } from "../model/connectors";
 import { D, personName } from "../model/db";
+import { ksColls, ksrc } from "../model/knowSources";
 import { Problem, bodyOf, slug, type Computed } from "./types";
 
 const CATALOG = catalogJson as unknown as Record<string, { items: [string, string[]][] }>;
@@ -79,6 +80,14 @@ function mustConn(id: string | undefined): Conn {
 const summary = (c: Conn): ConnectorSummary => ({ id: c.id, name: c.name, short: c.short, category: c.cat, identity: c.ident, identityLabel: identLabel(c), custom: c.custom, pending: c.pending, health: connHealth(c) });
 
 /** A shared account given with all tools to more than 500 people reaches everything that account can. */
+/** Tool connectors whose system is also read into collections (prototype ksConnCard). */
+const KS_OF: Record<string, string> = { sp: "sharepoint", eoffice: "eoffice", snow: "snow" };
+function knowledgeSourceOf(id: string): { readsWith: string; collections: string[] } | null {
+  const k = KS_OF[id];
+  const s = k ? ksrc()[k] : undefined;
+  if (!k || !s) return null;
+  return { readsWith: s.on ? s.acct : "Not set up", collections: ksColls(k).map(([c]) => c[0]) };
+}
 const sharedRisk = (c: Conn, to: GrantTarget) => c.ident === "service" && isPeople(to) && targetPeople(to) > 500;
 
 function validTarget(to: string | undefined): GrantTarget {
@@ -125,7 +134,15 @@ const listConnectors: Computed = (): ConnectorsView => {
     const c = byInst(m[0]);
     return c ? [row(c, true)] : [];
   });
-  const items = [...installed, ...mcp];
+  const shown = new Set([...installed, ...mcp].map((r) => r.connectorId));
+  const mcpIds = new Set((D.mcp as McpTuple[]).map((m) => byInst(m[0])?.id));
+  const others = ["oracle", "pbi", "jira", ...CONNS.map((c) => c.id)].flatMap((id) => {
+    const c = CONNS.find((x) => x.id === id);
+    if (!c || shown.has(c.id) || mcpIds.has(c.id)) return [];
+    shown.add(c.id);
+    return [row(c, false)];
+  });
+  const items = [...installed, ...others, ...mcp];
   return {
     stats: [
       { label: "Connectors", value: String(items.length), tone: "pri", icon: "plug" },
@@ -151,6 +168,7 @@ const getConnector: Computed = (ctx): ConnectorView => {
     assistants: connAsstIds(c.id).map((k) => grantRow(`assistant:${k}`, getGrant(`assistant:${k}`, c.id) as Grant)),
     people,
     agents: connAgentIds(c.id).map((k) => grantRow(`agent:${k}`, getGrant(`agent:${k}`, c.id) as Grant)),
+    knowledgeSource: knowledgeSourceOf(c.id),
     sharedRisk: risky.length ? `${c.name} uses a shared account and ${risky.map((g) => targetLabel(g.to)).join(", ")} ${risky.length === 1 ? "has" : "have"} all its tools. Each person reaches everything that account can, limited to their office and department.` : null,
   };
 };
