@@ -1,82 +1,54 @@
-// AI gateway › Budgets (/gateway/budgets).
-// Data: gateway.getBudgetsSummary, gateway.listBudgets, gateway.updateBudget, gateway.addBudget, gateway.temporaryIncreaseBudget.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/gateway";
-import { useApiQuery } from "../../api/hooks";
-import type { BudgetsRow } from "../../api/types/gateway";
+// AI gateway › Budgets (/gateway/budgets), on the real gateway log (Conduit).
+// Data: GET /admin/v1/gateway/budgets: each department's spend this month, India time. No monthly
+// limit is set yet, so none is shown; setting one is a policy change (four-eyes, I-9).
+import { useQuery } from "@tanstack/react-query";
+import { count, fetchBudgets, inr, tokens, type GatewayBudgetRow } from "../../api/live/gateway";
+import type { ListResponse } from "../../api/types/common";
 import type { Column } from "../../components";
-import {
-  ActionButton,
-  DataTable,
-  Inline,
-  Loadable,
-  PageHeader,
-  RichCell,
-  Section,
-  SettingSwitch,
-  StatGrid,
-  Text,
-} from "../../components";
+import { DataTable, Loadable, PageHeader, RichCell, Section, StatGrid, StatusChip } from "../../components";
 
-const colsBudgets: Column<BudgetsRow>[] = [
-  { label: "Department", width: "16%", render: (r) => <RichCell text={r.department} bold /> },
-  { label: "Owner", width: "17%", render: (r) => <RichCell text={r.owner} person={r.owner} /> },
-  { label: "Monthly budget", width: "13%", align: "right", render: (r) => <RichCell text={r.monthlyBudget} /> },
-  { label: "Used", width: "22%", render: (r) => <RichCell note={r.used} pct={r.usedPct} /> },
-  { label: "Alert at", width: "8%", align: "right", render: (r) => <RichCell text={r.alert} /> },
-  {
-    label: "Hard limit",
-    width: "10%",
-    align: "right",
-    render: (r) => (
-      <SettingSwitch
-        ep={api.updateBudget}
-        params={{ id: r.id }}
-        field="hardLimit"
-        value={r.hardLimit}
-        label={"Hard limit"}
-      />
-    ),
-  },
-  {
-    label: "",
-    width: "14%",
-    align: "right",
-    render: (r) => (
-      <Inline>
-        <ActionButton ep={api.temporaryIncreaseBudget} params={{ id: r.id }} label={"Temporary increase"} />
-      </Inline>
-    ),
-  },
+type Row = GatewayBudgetRow & { id: string };
+
+const cols: Column<Row>[] = [
+  { label: "Department", width: "24%", render: (r) => <RichCell text={r.department ?? "No department"} bold /> },
+  { label: "Requests", width: "14%", align: "right", render: (r) => <RichCell text={count(r.requests)} /> },
+  { label: "Tokens", width: "18%", align: "right", render: (r) => <RichCell text={tokens(r.prompt_tokens + r.completion_tokens)} note={`${tokens(r.prompt_tokens)} in / ${tokens(r.completion_tokens)} out`} /> },
+  { label: "Spent this month", width: "16%", align: "right", render: (r) => <RichCell text={inr(r.cost_inr)} /> },
+  { label: "Monthly budget", width: "14%", align: "right", render: (r) => <RichCell text={r.limit_inr === null ? "Not set" : inr(r.limit_inr)} /> },
+  { label: "Used", width: "14%", align: "right", render: (r) => (r.used_pct === null ? <RichCell text={"—"} /> : <RichCell text={`${String(Math.round(r.used_pct))}%`} pct={r.used_pct} />) },
 ];
 
 export default function GatewayBudgetsPage() {
-  const summary = useApiQuery(api.getBudgetsSummary);
-  const qBudgets = useApiQuery(api.listBudgets);
+  const budgets = useQuery({ queryKey: ["live.gateway.budgets"], queryFn: fetchBudgets });
+  const rows = useQuery({
+    queryKey: ["live.gateway.budgets.rows", budgets.dataUpdatedAt],
+    enabled: budgets.isSuccess,
+    queryFn: (): ListResponse<Row> => {
+      const items = (budgets.data?.rows ?? []).map((r) => ({ ...r, id: r.department ?? "none" }));
+      return { items, total: items.length };
+    },
+  });
+  const since = budgets.data ? new Date(budgets.data.since).toLocaleDateString("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" }) : "";
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader
+        title={"Budgets"}
+        subtitle={`What each department has spent through the gateway since ${since}.`}
+        actions={budgets.data ? <StatusChip label={budgets.data.enabled ? "Monthly budgets enforced" : "Monthly budgets not set yet"} tone={budgets.data.enabled ? "ok" : "mut"} /> : null}
+      />
+      <Loadable query={budgets}>
         {(d) => (
-          <>
-            <PageHeader
-              title={"Budgets"}
-              subtitle={"Department chargeback instead of credit cards. Owners get alerts before a budget runs out."}
-              actions={
-                <>
-                  <ActionButton ep={api.addBudget} label={"Add budget"} variant="primary" />
-                </>
-              }
-            />
-            <StatGrid stats={d.stats} />
-            <DataTable query={qBudgets} columns={colsBudgets} />
-            <Text muted>
-              {
-                "Cost is worked out from GPU time on your own servers, so it shows real usage rather than a vendor bill."
-              }
-            </Text>
-          </>
+          <StatGrid
+            stats={[
+              { label: "Requests this month", value: count(d.total.requests), tone: "pri" },
+              { label: "Tokens this month", value: tokens(d.total.prompt_tokens + d.total.completion_tokens), tone: "sec" },
+              { label: "Spent this month", value: inr(d.total.cost_inr), tone: "ok", note: d.priced ? "At catalogue prices" : "Our own models carry no price yet" },
+              { label: "Departments", value: String(d.rows.filter((r) => r.department !== null).length), tone: "mut" },
+            ]}
+          />
         )}
       </Loadable>
+      <DataTable query={rows} columns={cols} />
     </Section>
   );
 }

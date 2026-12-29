@@ -1,11 +1,10 @@
 // Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // AI gateway endpoints. Layer: conduit (see each endpoint for exceptions).
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
+import type { ActionResult, ActionRequest } from "../types/common";
 import type {
   BudgetsRow,
   BudgetsSummary,
-  KeysRow,
   OverviewSummary,
   PoliciesSettings,
   PoliciesSummary,
@@ -99,18 +98,6 @@ export const getBudgetsSummary = defineEndpoint<BudgetsSummary>({
   usedBy: ["/gateway/budgets"],
 });
 
-export const listBudgets = defineEndpoint<ListResponse<BudgetsRow>>({
-  id: "gateway.listBudgets",
-  method: "GET",
-  path: "/admin/v1/gateway/budgets",
-  layer: "conduit",
-  kind: "list",
-  summary: 'Rows of the "Budgets" table on AI gateway › Budgets.',
-  response: "ListResponse<BudgetsRow>",
-  mock: "gateway/budgets.list.json",
-  usedBy: ["/gateway/budgets"],
-});
-
 export const updateBudget = defineEndpoint<BudgetsRow, Partial<BudgetsRow>, { id: string }>({
   id: "gateway.updateBudget",
   method: "PATCH",
@@ -148,18 +135,6 @@ export const temporaryIncreaseBudget = defineEndpoint<ActionResult, ActionReques
   request: "ActionRequest",
   pathParams: ["id"],
   usedBy: ["/gateway/budgets"],
-});
-
-export const listKeys = defineEndpoint<ListResponse<KeysRow>>({
-  id: "gateway.listKeys",
-  method: "GET",
-  path: "/admin/v1/gateway/keys",
-  layer: "conduit",
-  kind: "list",
-  summary: 'Rows of the "Apps & keys" table on AI gateway › Apps & keys.',
-  response: "ListResponse<KeysRow>",
-  mock: "gateway/keys.list.json",
-  usedBy: ["/gateway/keys"],
 });
 
 export const createKey = defineEndpoint<ActionResult, ActionRequest>({
