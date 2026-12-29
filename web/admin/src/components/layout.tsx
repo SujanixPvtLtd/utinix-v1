@@ -13,7 +13,7 @@ import Typography from "@mui/material/Typography";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
-import { ApiError } from "../api/client";
+import { ApiError, needsSignIn, signInUrl } from "../api/client";
 import { Icon } from "./Icon";
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string | undefined; actions?: ReactNode }) {
@@ -110,9 +110,9 @@ export function Loading() {
 
 /** A failed call. Signed out and not allowed are states of their own, not errors to retry. */
 export function LoadError({ error }: { error: Error }) {
-  if (error instanceof ApiError && error.status === 401) {
+  if (needsSignIn(error)) {
     return (
-      <Alert severity="warning" action={<Button color="inherit" size="small" href="/auth/login">Sign in</Button>}>
+      <Alert severity="warning" action={<Button color="inherit" size="small" href={signInUrl()}>Sign in</Button>}>
         You are signed out. Sign in to see this page.
       </Alert>
     );

@@ -6,11 +6,15 @@ import { Loading } from "./components";
 import { firstLiveRoute, isLive, mocksOn } from "./config/capabilities";
 import { AppShell } from "./layout/AppShell";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { SignedOutPage, useSignIn } from "./pages/SignedOutPage";
 import { pageRoutes } from "./pages/routes";
 
 const ApiCataloguePage = lazy(() => import("./pages/ApiCataloguePage"));
 
 export function App() {
+  const signIn = useSignIn();
+  if (signIn === "checking") return <Loading />;
+  if (signIn === "signed-out") return <SignedOutPage />;
   return (
     <AppShell>
       <Suspense fallback={<Loading />}>

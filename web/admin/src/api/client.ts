@@ -25,6 +25,13 @@ export class ApiError extends Error {
   }
 }
 
+/** No session (401), or only a chat session, which console routes refuse (ADR 0011). */
+export const needsSignIn = (error: unknown) =>
+  error instanceof ApiError && (error.status === 401 || error.code === "console_sign_in_required");
+
+/** The console's own sign-in, coming back to the page on screen. */
+export const signInUrl = () => `/auth/login?app=console&return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+
 /** How requests reach the server. The mock server swaps this only when a service worker is unavailable. */
 let transport: (request: Request) => Promise<Response> = (request) => fetch(request);
 
