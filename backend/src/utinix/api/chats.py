@@ -593,22 +593,23 @@ async def _audit_chat(
 ) -> None:
     """One audit row per chat operation (I-11); codes and ids only, never content (I-1).
 
-    ``ids`` is the list of chats a bulk action acted on (not what the user sent — ids that
-    turned out not to be theirs are already filtered by RLS and do not appear). An empty
-    list is left out of the audit row (no change).
+    ``ids`` is the list of chats a bulk action acted on; the first and last are recorded so
+    the trail has an anchor without exploding the ``AuditEvent.details`` map (its values are
+    scalars and its text pattern rejects comma-separated lists). The row remains one per
+    bulk call — one per id would be a different audit model.
 
     Audit must never abort the user's action, the same trade-off the answer path makes.
     """
     repo = bound.services.audit
     if repo is None:  # dev without the audit DB: the action still happens, the row is skipped
         return
-    # ``AuditEvent.details`` values are ``str | int | bool | None``; ids go as one joined
-    # string so the trail stays scalar (I-1 is unaffected: an id is not content).
     details: dict[str, str | int | bool | None] = {}
     if chat_id is None:
         details["count"] = count
     if ids:
-        details["ids"] = ",".join(str(i) for i in ids)
+        details["first_id"] = str(ids[0])
+        if len(ids) > 1:
+            details["last_id"] = str(ids[-1])
     try:
         await repo.record(
             AuditEvent(

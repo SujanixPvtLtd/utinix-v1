@@ -205,7 +205,9 @@ async def test_a_chat_is_archived_and_restored() -> None:
     assert (await call(chat, "GET", "/api/v1/chats?tab=active")).json() == {"items": []}
     tab = (await call(chat, "GET", "/api/v1/chats?tab=archived")).json()["items"]
     assert [c["id"] for c in tab] == [chat_id]
-    assert tab[0]["archived"]["auto"] is False
+    # No auto-archive job exists yet (Lourdu #251), so ``autoAt`` and ``auto`` are left out
+    # rather than filled in with the user's own archive time.
+    assert tab[0]["archived"] == {"at": tab[0]["archived"]["at"]}
     assert tab[0]["archived"]["at"]
 
     reopened = await call(chat, "GET", f"/api/v1/chats/{chat_id}")
@@ -302,7 +304,12 @@ async def test_chat_operations_write_audit_rows_without_content() -> None:
     assert first.org_id == ORG
     assert first.details == {}
     assert audit.events[2].object_id is None
-    assert audit.events[2].details == {"count": 2}
+    # Lourdu #251: the bulk audit row carries ``first_id`` and ``last_id`` so the trail has
+    # anchors; ``AuditEvent.details`` values are scalars so a full list would not fit.
+    bulk_row = audit.events[2].details
+    assert bulk_row["count"] == 2
+    assert bulk_row["first_id"] == chat_id
+    assert bulk_row["last_id"] == second
 
 
 async def test_titles_are_masked_and_short() -> None:
