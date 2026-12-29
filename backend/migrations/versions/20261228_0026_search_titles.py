@@ -27,7 +27,8 @@ down_revision: str | None = "0025_file_space"
 SIGNATURE = "retrieval.search_chunks(uuid, text[], text, vector, timestamptz, integer)"
 OWNER = "utinix_retrieval_owner"
 
-# 0021's text; `{cols}` and `{select}` extend it.
+# 0021's text with 0023's query through `knowledge.lexical_text()` (#612); `{cols}` and
+# `{select}` extend it.
 _HEAD = """
 CREATE FUNCTION retrieval.search_chunks(
     p_org uuid, p_groups text[], p_query text, p_dense vector(1024), p_as_of timestamptz,
@@ -60,7 +61,8 @@ BEGIN
     RETURN QUERY
     WITH lexical AS (
         SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.content_tsv, q) DESC, c.id) AS rnk
-        FROM knowledge.chunk c, plainto_tsquery('simple', coalesce(p_query, '')) q
+        FROM knowledge.chunk c,
+             plainto_tsquery('simple', knowledge.lexical_text(coalesce(p_query, ''))) q
         WHERE c.org_id = p_org AND c.audience && p_groups
           AND c.status = 'effective' AND c.valid @> p_as_of
           AND c.content_tsv @@ q
