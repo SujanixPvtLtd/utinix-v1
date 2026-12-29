@@ -108,10 +108,8 @@ def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str
                     "model_info": {"disable_background_health_check": True},
                 }
             )
-        # Never retry a generation (Cortex's rule): a retry to a provider is a second bill. No
-        # cooldown either: measured on 1.112.1, one failed call parks the model, and the next
-        # call gets 429 "busy" instead of its real error. Conduit's circuit breaker does this job.
-        config["router_settings"] = {"num_retries": 0, "disable_cooldowns": True}
+        # No router override here: the pinned settings above (no retry, which would be a second
+        # bill at a provider; no cooldown; the 360 s timeout) already apply to every config.
     return config
 
 

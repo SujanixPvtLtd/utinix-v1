@@ -73,7 +73,6 @@ def _claude_cfg() -> dict[str, Any]:
 def test_the_default_config_has_no_outside_model() -> None:
     model_list = cast(list[dict[str, Any]], _cfg()["model_list"])
     assert all(not m["litellm_params"]["model"].startswith("anthropic/") for m in model_list)
-    assert "router_settings" not in _cfg()
 
 
 def test_the_claude_config_adds_claude_and_keeps_our_model_identical() -> None:
@@ -93,7 +92,11 @@ def test_the_claude_config_adds_claude_and_keeps_our_model_identical() -> None:
 
 def test_the_claude_config_never_retries_and_keeps_the_sovereign_settings() -> None:
     cfg = _claude_cfg()
-    assert cfg["router_settings"] == {"num_retries": 0, "disable_cooldowns": True}
+    # The same pinned settings as our own config: no retry (a second bill), no cooldown, and a
+    # timeout that gives up only after Conduit's backstop.
+    assert cfg["router_settings"] == _cfg()["router_settings"]
+    assert cfg["router_settings"]["num_retries"] == 0
+    assert cfg["general_settings"] == _cfg()["general_settings"]  # no background prompt
     assert cfg["litellm_settings"] == _cfg()["litellm_settings"]  # content logging stays off
 
 
