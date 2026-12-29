@@ -67,7 +67,7 @@ backup must pass the same suite.
    against a Testcontainers Postgres built by the same migrations. It also runs after a
    backup-and-restore cycle in staging.
 
-### Words in every scheduled language (ADR 0034, #612; migration 0023)
+### Words in every scheduled language (ADR 0034, #612; migration 0026)
 
 The lexical leg is `to_tsvector('simple', knowledge.lexical_text(content))`, and the query goes
 through the same `knowledge.lexical_text()`. `simple` keeps every script and stems nothing.

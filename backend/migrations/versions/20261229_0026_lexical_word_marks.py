@@ -17,15 +17,16 @@ ZWNJ and ZWJ (U+200C, U+200D) are kept: they sit inside Indic and Urdu words.
 rebuilds its GIN index once. The function keeps its signature and result columns, so `CREATE OR
 REPLACE` is enough; owner and grants are unchanged.
 
-Revision number: chains from `0022_ingestion_held`, the head on `main` when this was written.
+Revision number: chains from `0023_gateway_request_message_id` (#568), the head on `main`;
+0024 and 0025 are taken by #546 and #251.
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0023_lexical_word_marks"
-down_revision: str | None = "0022_ingestion_held"
+revision: str = "0026_lexical_word_marks"
+down_revision: str | None = "0023_gateway_request_message_id"
 
 # Sentence marks of the scheduled languages, plus the spaces and punctuation of the General
 # Punctuation block (without ZWNJ/ZWJ), as code-point ranges so the locale cannot change them.
