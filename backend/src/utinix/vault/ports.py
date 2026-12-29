@@ -1600,11 +1600,13 @@ class WorkflowStepLog(Protocol):
 # source from the general lane (ADR 0021), may not state utility rules.
 ArtifactType = Literal["Document", "Code"]
 
-# Per-version body cap. ADR 0029 decision 3: bodies live in the ``ut-artifacts`` object store
-# bucket; Postgres holds only the index and a pointer. 64 KiB covers a long document or a
-# code file comfortably; anything larger is a sign the model is streaming prose that should
-# be chunked, not stored as one artifact.
+# Per-version body cap. ADR 0029 decision 3 (as amended on #169): the body is a column of its
+# ``conversation.artifact_version`` row, in Postgres like chat message text; no object store.
+# 64 KiB covers a long document or a code file comfortably; anything larger is a sign the model
+# is streaming prose that should be chunked, not stored as one artifact.
 MAX_ARTIFACT_VERSION_BYTES = 64 * 1024
+# Title cap in characters; mirrors the ``length(title) <= 200`` CHECK on conversation.artifact.
+MAX_ARTIFACT_TITLE_CHARS = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -1635,7 +1637,7 @@ class NewArtifact:
 class StoredArtifact:
     """One row of ``conversation.artifact`` + the ``current_version`` from
     ``conversation.artifact_version``, as a reader sees it. The body itself is not here —
-    the reader fetches it from the object store through ``get_version_body``."""
+    the reader fetches it with ``get_version(..., with_body=True)``."""
 
     id: UUID
     chat_id: UUID
@@ -1681,24 +1683,25 @@ class ArtifactRepository(Protocol):
     ``[]``, never raise, so the API can map them to 404 without leaking existence (I-5)."""
 
     async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
-        """Insert the artifact with version 1, upload the body to ``ut-artifacts``, return
+        """Insert the artifact and its version 1 (body included) in one transaction, return
         the stored row. Raises ``LookupError`` when the chat is not this user's (the API
         maps that to 404, same as every other chat read). ``ValueError`` for a malformed
-        body, a title that is not ``MaskedText``, or a body over the size cap."""
+        body, a title that is not ``MaskedText`` or is over ``MAX_ARTIFACT_TITLE_CHARS``, or a
+        body over the size cap."""
         ...
 
     async def get(
         self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None
     ) -> StoredArtifact | None:
         """Return the stored row, or ``None`` if not this user's or missing. The body is
-        fetched separately via ``get_version_body`` so the list and the single-version
-        routes share one metadata read."""
+        fetched separately via ``get_version`` so the list and the single-version routes
+        share one metadata read. ``with_body_version`` is accepted and ignored."""
         ...
 
     async def get_version(
         self, who: Requester, artifact_id: UUID, version: int, *, with_body: bool = False
     ) -> ArtifactVersion | None:
-        """One version's metadata, optionally with the body loaded from the object store.
+        """One version's metadata, optionally with the body (read from its version row).
         ``None`` for not-this-user or missing version."""
         ...
 
@@ -1727,6 +1730,8 @@ def check_new_artifact(new: NewArtifact) -> None:
         raise ValueError("artifact body must not be empty")
     if "\x00" in new.body.value or "\x00" in new.title.value:
         raise ValueError("artifact title and body must not contain NUL")  # Postgres text cannot
+    if len(new.title.value) > MAX_ARTIFACT_TITLE_CHARS:
+        raise ValueError(f"artifact title is over {MAX_ARTIFACT_TITLE_CHARS} characters")
     if len(body_bytes) > MAX_ARTIFACT_VERSION_BYTES:
         raise ValueError(
             f"artifact body is {len(body_bytes)} bytes, "

@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0023_artifact"
-down_revision: str | None = "0022_ingestion_held"
+revision: str = "0024_artifact"
+down_revision: str | None = "0023_gateway_request_message_id"
 branch_labels: str | None = None
 depends_on: str | None = None
 
@@ -39,7 +39,8 @@ CREATE TABLE conversation.artifact (
     updated_at timestamptz NOT NULL DEFAULT now(),
     deleted_at timestamptz
 );
-CREATE INDEX artifact_mine ON conversation.artifact (user_id, created_at DESC, id)
+-- list_mine pages by id (UUIDv7, so time-ordered) under the owner's RLS: index what it reads.
+CREATE INDEX artifact_mine ON conversation.artifact (user_id, id DESC)
     WHERE deleted_at IS NULL;
 CREATE INDEX artifact_by_chat ON conversation.artifact (chat_id, created_at)
     WHERE deleted_at IS NULL;
@@ -56,10 +57,8 @@ CREATE TABLE conversation.artifact_version (
     citations jsonb NOT NULL DEFAULT '[]'::jsonb,
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by uuid NOT NULL,
-    PRIMARY KEY (artifact_id, version)
+    PRIMARY KEY (artifact_id, version)  -- also serves ``ORDER BY version DESC`` (backward scan)
 );
-CREATE INDEX artifact_version_newest ON conversation.artifact_version
-    (artifact_id, version DESC);
 """
 
 GRANTS = """
