@@ -26,7 +26,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "0024_chat_file_chunks"
-down_revision: str | None = "0022_ingestion_held"
+down_revision: str | None = "0023_lexical_word_marks"
 branch_labels: str | None = None
 depends_on: str | None = None
 
@@ -49,7 +49,9 @@ CREATE TABLE conversation.attachment_chunk (
                AND length(array_to_string(breadcrumb, '')) <= 500),
     page integer CHECK (page IS NULL OR page >= 1),
     embedding vector({EMBEDDING_DIM}) NOT NULL,
-    content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED,
+    content_tsv tsvector GENERATED ALWAYS AS (
+        to_tsvector('simple', knowledge.lexical_text(content))
+    ) STORED,
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (attachment_id, ordinal)
 );
@@ -214,7 +216,7 @@ BEGIN
            AND a.deleted_at IS NULL AND c.deleted_at IS NULL
     ), lexical AS (
         SELECT l.id, row_number() OVER (ORDER BY ts_rank_cd(l.content_tsv, q) DESC, l.id) AS rnk
-          FROM live l, plainto_tsquery('simple', coalesce(p_query, '')) q
+          FROM live l, plainto_tsquery('simple', knowledge.lexical_text(coalesce(p_query, ''))) q
          WHERE l.content_tsv @@ q
          ORDER BY ts_rank_cd(l.content_tsv, q) DESC, l.id
          LIMIT depth
