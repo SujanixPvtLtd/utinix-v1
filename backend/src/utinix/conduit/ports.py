@@ -18,7 +18,14 @@ from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from utinix.cortex.ports import ChatAlias, ChatEvent, ChatResult, Message, OutputSchema
+from utinix.cortex.ports import (
+    ChatAlias,
+    ChatEvent,
+    ChatResult,
+    LiteLLMTeam,
+    Message,
+    OutputSchema,
+)
 from utinix.vault.ports import Caller as ConnectionCaller
 from utinix.vault.ports import ConnectionInfo, ToolPolicy
 
@@ -88,6 +95,9 @@ class GatewayRequestRecord:
     latency_ms: int
     first_token_ms: int | None
     outcome: GatewayOutcome
+    # The chat answer this call served (Weave's message id; Shield's request_id). An id only,
+    # never content (I-1). None for calls outside a chat answer. Traces join on it (#560).
+    message_id: UUID | None = None
 
 
 class Clock(Protocol):
@@ -108,6 +118,40 @@ class GatewayPolicyPort(Protocol):
     """
 
     async def get(self, key: str, scope: str) -> Mapping[str, object]: ...
+
+
+class LiteLLMAdminPort(Protocol):
+    """The LiteLLM proxy's team and key admin, as the department sync uses it (#577).
+
+    Implemented by ``utinix.cortex.litellm_admin.LiteLLMAdminClient`` with the master key, which
+    only the sync job holds. Keys returned by ``create_key`` are secrets: never logged.
+    """
+
+    async def teams(self) -> list[LiteLLMTeam]: ...
+
+    async def create_team(
+        self, alias: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> str: ...
+
+    async def update_team(
+        self, team_id: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> None: ...
+
+    async def delete_teams(self, team_ids: Sequence[str]) -> None: ...
+
+    async def create_key(self, team_id: str, alias: str) -> str: ...
+
+    async def delete_keys(self, aliases: Sequence[str]) -> None: ...
+
+
+class DepartmentKeys(Protocol):
+    """Each department's LiteLLM virtual keys (#578; written by the #577 sync job).
+
+    ``external`` asks for the key of the department's outside-model team (Claude). ``None``
+    means the department has no such key. Keys are secrets: never logged, never in a record.
+    """
+
+    def key_for(self, department: str | None, *, external: bool) -> str | None: ...
 
 
 class GatewayRequestSink(Protocol):
@@ -141,9 +185,15 @@ class GatewayPort(Protocol):
 
     Admission failures raise a ``GatewayError`` before the first event; upstream failures raise
     one mid-stream. The stream yields Cortex's events unchanged: text, then one ``Finished``.
+
+    ``new_question`` (POL-GW-01): an answer call counts as one question against the user's
+    per-minute limit. A caller that tries again for the same question (Weave regenerates an
+    answer that failed its checks) passes ``False``, so one question is counted once.
+
+    ``message_id`` names the chat answer the call serves; it is only stored on the request log.
     """
 
-    def stream(
+    def stream(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -151,9 +201,11 @@ class GatewayPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: UUID | None = None,
     ) -> AsyncIterator[ChatEvent]: ...
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -161,6 +213,8 @@ class GatewayPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: UUID | None = None,
     ) -> ChatResult: ...
 
 
