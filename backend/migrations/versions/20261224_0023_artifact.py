@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0021_artifact"
-down_revision: str | None = "0020_chat_attachment"
+revision: str = "0023_artifact"
+down_revision: str | None = "0022_ingestion_held"
 branch_labels: str | None = None
 depends_on: str | None = None
 
