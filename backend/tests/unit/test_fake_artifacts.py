@@ -6,6 +6,7 @@ version, and ``check_new_artifact`` refusing the same bad input the Postgres CHE
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from uuid import UUID
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from utinix.contracts.text import MaskedText
 from utinix.vault.fakes import FakeArtifactRepository
 from utinix.vault.ports import (
+    MAX_ARTIFACT_TITLE_CHARS,
     MAX_ARTIFACT_VERSION_BYTES,
     ArtifactCitation,
     NewArtifact,
@@ -218,3 +220,12 @@ async def test_code_artifact_round_trips_without_citations() -> None:
     assert v.citations == ()
     assert v.body is not None
     assert v.body.value == "print('hello')\n"
+
+
+def test_check_new_artifact_refuses_a_title_over_the_column_cap() -> None:
+    chat = uuid.uuid4()
+    check_new_artifact(replace(_code(chat), title=MaskedText("t" * MAX_ARTIFACT_TITLE_CHARS)))
+    with pytest.raises(ValueError, match="title"):
+        check_new_artifact(
+            replace(_code(chat), title=MaskedText("t" * (MAX_ARTIFACT_TITLE_CHARS + 1)))
+        )
