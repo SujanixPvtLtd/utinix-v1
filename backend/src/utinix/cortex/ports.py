@@ -18,12 +18,16 @@ type Vector = tuple[float, ...]
 
 class ChatAlias(StrEnum):
     """Generation aliases. reason, draft and swift share one model server with different
-    settings; guard is a separate, smaller safety model (Qwen3Guard-Gen)."""
+    settings; guard is a separate, smaller safety model (Qwen3Guard-Gen); claude is an outside
+    model, reached through the LiteLLM proxy (ADR 0030)."""
 
     REASON = "reason"  # grounded answers: thinking off, short output, first word fast
     DRAFT = "draft"  # letters, tables, files: thinking capped, long output
     SWIFT = "swift"  # small classification and rewrite tasks: tiny output
     GUARD = "guard"  # safety moderation (Qwen3Guard-Gen): a verdict Shield reads, never shown
+    # Answers written by Claude (Anthropic) through the LiteLLM proxy, only when the user picks it
+    # in the model menu and the server has it switched on (ADR 0030). The prompt leaves the box.
+    CLAUDE = "claude"
 
 
 Role = Literal["system", "user", "assistant"]
@@ -147,3 +151,18 @@ class CallObserver(Protocol):
 class NullObserver:
     def record(self, call: CallRecord) -> None:
         del call
+
+
+OcrReader = Literal["ocr", "ocr_lite"]
+"""``ocr`` is the page-level vision model, ``ocr_lite`` the line OCR."""
+
+
+@runtime_checkable
+class OcrReaderPort(Protocol):
+    """Reads the text on one page picture. The reply is the reader's own JSON, not checked: the
+    caller parses it as hostile input."""
+
+    async def read(self, image: bytes, *, reader: OcrReader, media_type: str) -> object:
+        """Raises `ModelUnavailable`, `ModelTimeout` or `ModelOverloaded` for an outage, and
+        `InvalidModelOutput` when the reader answered but could not read this page."""
+        ...

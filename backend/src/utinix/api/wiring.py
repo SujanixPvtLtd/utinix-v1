@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
+from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
     ChatAlias,
@@ -189,7 +190,8 @@ _LANE_PROMPT = (
     "draft = asks for a letter, note or message to be written from the utility's own "
     "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
     "the assistant itself: what it can do, how to use it, or an example question to ask; "
-    "out_of_scope = anything else, including general-knowledge questions and "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
     "requests to write something that is not based on the utility's documents. When unsure "
     "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
@@ -403,7 +405,7 @@ class VaultRetriever:
                     clause_id=str(hit.clause_id or hit.chunk_id),
                     title=source.title,
                     doc_id=str(source.document_id),
-                    page=None,  # Vault's search does not return pages yet
+                    page=hit.page_start,  # where the chunk starts; None for unpaged formats
                     score=rank.score,
                 )
             )
@@ -490,6 +492,11 @@ _HINTS = {
         "source again. If any states the fact asked for, in any wording (a rule that something "
         "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
         "refuse only if none does."
+    ),
+    "refused_relevant_sources": (
+        "You refused, but the search found sources about this question. Read each source "
+        "again. If any states what was asked, or the rule that applies to such a case, reply "
+        "kind=answered with that quote; refuse only if none does."
     ),
     "refs_quotes_mismatch": (
         "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
@@ -668,8 +675,10 @@ _GENERAL_PROMPT = (
     "is for greetings and small talk, general-knowledge questions, and questions about you — "
     "what you are, what you can do, and how to ask. Answer those yourself; do not deflect them.\n"
     "You may explain that you help utility staff by answering their questions from the utility's "
-    "own documents (rules, circulars, tariffs, procedures, safety and HR policies), and you may "
-    "give a few example questions the user could ask. For general knowledge, answer what you "
+    "own documents (rules, circulars, tariffs, procedures, safety and HR policies). Do not "
+    "suggest example questions or name topics they could ask about: you cannot see which "
+    "documents this user may read, so an example could be one that is never answered. Invite "
+    "them to ask about their own work instead. For general knowledge, answer what you "
     "know; if a fact may be out of date or you are unsure, say so briefly rather than refusing.\n"
     "You do not have the utility's documents in this turn; do not tell the user so, just invite "
     "them to ask their question directly. Never state, quote, quantify, guess "
@@ -1059,6 +1068,23 @@ class ChatServices:
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
+    # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
+    claude_enabled: bool = False
+    # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
+    gateway_admin: GatewayAdmin | None = None
+
+    def answer_alias(self, model_id: str | None) -> ChatAlias | None:
+        """The alias that writes the answer for the model the user picked.
+
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
+        """
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
+            return ChatAlias.CLAUDE if self.claude_enabled else None
+        return ChatAlias.REASON
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1084,7 +1110,15 @@ class ChatServices:
 
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self,
+        principal: Principal,
+        *,
+        request_id: UUID,
+        answer_alias: ChatAlias = ChatAlias.REASON,
+    ) -> WeavePorts:
+        """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
+        general); the small steps (lane, rewrite) and the safety check stay on our models."""
         caller = self.caller_for(principal)
         audit_sink: AuditSink
         if self.audit is not None:
@@ -1111,12 +1145,16 @@ class ChatServices:
                 clock=self.clock,
             ),
             generator=GatewayGenerator(
-                self.gateway, caller, usage=usage, answer_format=self.answer_format
+                self.gateway,
+                caller,
+                alias=answer_alias,
+                usage=usage,
+                answer_format=self.answer_format,
             ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            general=GatewayGeneralResponder(self.gateway, caller, alias=answer_alias, usage=usage),
             rewriter=GatewayQueryRewriter(
                 self.gateway, caller, usage=usage, own_name=principal.display_name or None
             ),
