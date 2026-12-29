@@ -65,7 +65,7 @@ class ScriptedModel:
     closed: int = 0
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -73,10 +73,13 @@ class ScriptedModel:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         del messages, output
         self.calls.append((alias, max_tokens))
         self.tags.append(tag)
+        if self.call_id is not None and on_call_id is not None:
+            on_call_id(self.call_id)  # as Cortex does: from the reply headers, before any text
         self.running += 1
         if self.running == self.started_target:
             self.started.set()

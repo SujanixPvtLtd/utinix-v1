@@ -179,8 +179,17 @@ class _Attempt:
     structured_text: list[str] | None = None  # kept only when an output schema must be checked
     first_token_ms: int | None = None
     finished: Finished | None = None
+    call_id: str | None = None  # LiteLLM's, kept as soon as Cortex has it, even if the stream fails
     outcome: GatewayOutcome = "error"
     retry_after_s: int | None = None
+
+    def note_call_id(self, call_id: str) -> None:
+        self.call_id = call_id
+
+    def usage_is_reported(self) -> bool:
+        """True when ``usage()`` is the model's own count, not an estimate."""
+        f = self.finished
+        return f is not None and f.usage.prompt_tokens > 0
 
     def usage(self) -> tuple[int, int]:
         """(prompt, completion) tokens to charge.
@@ -189,7 +198,7 @@ class _Attempt:
         server processed (no phantom reservation survives a disconnect); otherwise nothing.
         """
         f = self.finished
-        if f is not None and f.usage.prompt_tokens > 0:
+        if f is not None and self.usage_is_reported():
             return f.usage.prompt_tokens, f.usage.completion_tokens
         streamed = _tokens(self.streamed_ascii, self.streamed_other)
         processed = streamed > 0 or self.outcome in _PROCESSED
@@ -303,7 +312,12 @@ class Gateway:
                 attempt.structured_text = []
             attempt.dispatched = True
             upstream = self._model.stream(
-                alias_ok, messages, output=output, max_tokens=output_cap, tag=attempt.tag
+                alias_ok,
+                messages,
+                output=output,
+                max_tokens=output_cap,
+                tag=attempt.tag,
+                on_call_id=attempt.note_call_id,
             )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.
@@ -558,10 +572,12 @@ class Gateway:
             outcome=attempt.outcome,
             message_id=attempt.message_id,
             provider=None if pricing is None else pricing.provider,
-            cost_inr=None
-            if pricing is None
-            else pricing.cost_inr(prompt_tokens, completion_tokens),
-            litellm_call_id=finished.call_id if finished is not None else None,
+            # Only the model's own token count is priced: an estimate (a cut or abandoned
+            # stream) leaves the cost NULL, and #584 takes it from LiteLLM's spend log.
+            cost_inr=pricing.cost_inr(prompt_tokens, completion_tokens)
+            if pricing is not None and attempt.usage_is_reported()
+            else None,
+            litellm_call_id=attempt.call_id or (finished.call_id if finished is not None else None),
         )
         log_request(logger, record, retry_after_s=attempt.retry_after_s)
         record_span(

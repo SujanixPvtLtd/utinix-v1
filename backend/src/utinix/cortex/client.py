@@ -16,7 +16,7 @@ import json
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import httpx
@@ -251,7 +251,7 @@ class VLLMCortex:
             }
         return body
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -259,6 +259,7 @@ class VLLMCortex:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
         url = f"{self._cat.base_url(name)}/v1/chat/completions"
@@ -287,6 +288,8 @@ class VLLMCortex:
                         raise budget
                 _raise_for_status(response, name)
                 call_id = _call_id(response.headers)
+                if call_id is not None and on_call_id is not None:
+                    on_call_id(call_id)  # before any text: a cut stream still keeps it (#579)
                 async for chunk in state.chunks(response.aiter_lines()):
                     for text in state.apply(chunk):
                         yield TextDelta(text)

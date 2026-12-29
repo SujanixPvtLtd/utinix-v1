@@ -4,9 +4,11 @@
 
 - `provider`: who served the answer, `local` (our vLLM) or the outside provider (`anthropic`);
 - `cost_inr`: rupees for the request, from its tokens times the catalogue price at the time it
-  ran (LiteLLM sends no cost header on a stream); NULL when the catalogue has no price;
+  ran (LiteLLM sends no cost header on a stream); NULL when the catalogue has no price, and NULL
+  when the stream did not finish (its token count is then an estimate, not the model's);
 - `litellm_call_id`: the `x-litellm-call-id` reply header, so the nightly comparison can join a
-  row to LiteLLM's spend log. Set for every call through the proxy; NULL for the direct engine.
+  row to LiteLLM's spend log. Set for every call through the proxy, also a cut or abandoned one;
+  NULL for the direct engine.
 
 No content column (I-1): an enum, a number and an opaque id. Old rows stay NULL.
 
@@ -24,7 +26,7 @@ down_revision: str | None = "0023_gateway_request_message_id"
 
 COMMENTS = {
     "provider": "ORG: who served the answer (local or the outside provider)",
-    "cost_inr": "ORG: rupees at the catalogue price when the request ran",
+    "cost_inr": "ORG: rupees at the catalogue price; NULL with no price or an unfinished stream",
     "litellm_call_id": "ORG: LiteLLM call id, joins the spend log of the proxy",
 }
 

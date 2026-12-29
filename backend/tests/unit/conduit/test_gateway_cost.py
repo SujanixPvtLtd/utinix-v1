@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from tests.unit.conduit.conftest import MakeGateway, ScriptedModel
-from tests.unit.conduit.test_gateway import drain
+from tests.unit.conduit.test_gateway import as_generator, drain
 from utinix.conduit.errors import AliasNotAllowed
 from utinix.conduit.fakes import FakeRequestSink
 from utinix.conduit.ports import AliasPricing, PricingLookup, Route
-from utinix.cortex.ports import ChatAlias
+from utinix.cortex.errors import ModelUnavailable
+from utinix.cortex.ports import ChatAlias, TextDelta
 
 # 40 prompt and 2 completion tokens (ScriptedModel's usage) at ₹50 / ₹250 per million.
 PRICED = AliasPricing("local", input_per_mtok=50.0, output_per_mtok=250.0)
@@ -89,3 +92,52 @@ async def test_a_failing_lookup_never_fails_the_answer(
     assert events
     assert sink.records[0].outcome == "ok"
     assert sink.records[0].provider is None
+
+
+# ------------------------------------------------- streams that never finish (Dasharatha, #638)
+
+
+async def test_a_stream_cut_mid_answer_keeps_the_call_id_and_prices_nothing(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    """LiteLLM logs spend for a cut call, so #584 must find its id here; the token count is an
+    estimate, so the cost is left to LiteLLM's spend log, never guessed."""
+    model.call_id = "chatcmpl-cut"
+    model.fail, model.fail_at = ModelUnavailable("reason: upstream lost mid-stream"), 1
+
+    with pytest.raises(Exception):  # noqa: B017, PT011 - the mapped gateway error is not the point
+        await drain(make_gateway(pricing=table(reason=PRICED)))
+
+    (rec,) = sink.records
+    assert rec.litellm_call_id == "chatcmpl-cut"
+    assert rec.provider == "local"
+    assert rec.cost_inr is None
+    assert rec.completion_tokens > 0  # the estimate still settles the token budget
+
+
+async def test_a_stream_the_user_leaves_keeps_the_call_id_and_prices_nothing(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    model.call_id = "chatcmpl-left"
+    model.gate, model.gate_at = asyncio.Event(), 1  # hold after the first delta
+    stream = as_generator(make_gateway(pricing=table(reason=PRICED)))
+
+    assert await anext(stream) == TextDelta("Hello ")
+    await stream.aclose()
+
+    (rec,) = sink.records
+    assert rec.outcome == "cancelled"
+    assert (rec.litellm_call_id, rec.cost_inr) == ("chatcmpl-left", None)
+
+
+async def test_a_failure_before_any_text_still_keeps_the_call_id(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    model.call_id = "chatcmpl-early"
+    model.fail, model.fail_at = ModelUnavailable("reason: generation aborted"), 0
+
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        await drain(make_gateway(pricing=table(reason=PRICED)))
+
+    (rec,) = sink.records
+    assert (rec.litellm_call_id, rec.cost_inr) == ("chatcmpl-early", None)
