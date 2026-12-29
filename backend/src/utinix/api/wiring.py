@@ -457,8 +457,10 @@ _BLOCKS_LINES = (
     "callout with tone=warn for a condition or exception the reader "
     "must not miss; a heading only to split a long answer. Put the key figure or term in "
     "**bold**, sparingly. No other markup: no '#', no links, no HTML, no '*' bullets;\n"
-    "- followups: two or three short questions the user may ask next about the same topic, "
-    "with no [n] and no facts;\n"
+    "- followups: two or three short questions the user may ask next, each one answered by "
+    "a sentence or table row in the sources above, so that asking it gets an answer, not a "
+    "refusal. Never suggest a question the sources do not answer, such as an application "
+    "procedure, a form or a rule they do not state; with no [n] and no facts;\n"
 )
 _ANSWER_PROMPT_BLOCKS = _ANSWER_PROMPT.replace(
     "- answer: a short answer that cites with [1], [2], written in the language named below;\n",
