@@ -50,12 +50,14 @@ from utinix.conduit.internal.limits import (
 )
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
+    AliasPricing,
     Caller,
     Clock,
     GatewayOutcome,
     GatewayPolicyPort,
     GatewayRequestRecord,
     GatewayRequestSink,
+    PricingLookup,
 )
 from utinix.cortex.errors import (
     CortexError,
@@ -211,7 +213,7 @@ async def read_limits(policy: GatewayPolicyPort, department: str | None = None) 
 class Gateway:
     """Implements ``GatewayPort``: the single front door for chat generation."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - keyword-only ports, injected at start-up
         self,
         config: GatewayConfig,
         *,
@@ -219,8 +221,10 @@ class Gateway:
         policy: GatewayPolicyPort,
         sink: GatewayRequestSink,
         clock: Clock | None = None,
+        pricing: PricingLookup | None = None,
     ) -> None:
         self._config = config
+        self._pricing = pricing
         self._model = model
         self._sink = sink
         self._clock: Clock = clock or SystemClock()
@@ -468,6 +472,7 @@ class Gateway:
         """Build the request-log row and emit its log event and span. Synchronous."""
         prompt_tokens, completion_tokens = attempt.usage()
         finished = attempt.finished
+        pricing = self._price(attempt)
         record = GatewayRequestRecord(
             request_id=uuid.uuid4(),
             started_at=attempt.started_at,
@@ -482,6 +487,11 @@ class Gateway:
             latency_ms=self._elapsed_ms(attempt),
             first_token_ms=attempt.first_token_ms,
             outcome=attempt.outcome,
+            provider=None if pricing is None else pricing.provider,
+            cost_inr=None
+            if pricing is None
+            else pricing.cost_inr(prompt_tokens, completion_tokens),
+            litellm_call_id=finished.call_id if finished is not None else None,
         )
         log_request(logger, record, retry_after_s=attempt.retry_after_s)
         record_span(
@@ -498,6 +508,17 @@ class Gateway:
             error=record.outcome in _FAULTS,
         )
         return record
+
+    def _price(self, attempt: _Attempt) -> AliasPricing | None:
+        """Provider and price for the alias, if it was sent to a model. A missing or failing
+        lookup only leaves the row's provider and cost empty: it never fails the answer."""
+        if self._pricing is None or attempt.alias is None or not attempt.dispatched:
+            return None
+        try:
+            return self._pricing(attempt.alias.value)
+        except Exception:  # noqa: BLE001 - a log row must not fail an answer the user has
+            logger.warning("conduit.pricing_failed", extra={"utinix.alias": attempt.alias.value})
+            return None
 
     def _elapsed_ms(self, attempt: _Attempt) -> int:
         return max(0, round((self._clock.monotonic() - attempt.started) * 1000))

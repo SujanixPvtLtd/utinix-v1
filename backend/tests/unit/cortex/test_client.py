@@ -479,3 +479,33 @@ async def test_claude_without_the_proxy_address_is_never_called(catalogue: Catal
 
     with pytest.raises(CortexError, match="only through the LiteLLM proxy"):
         await make(catalogue, handler).complete(ChatAlias.CLAUDE, MSGS)
+
+
+# ------------------------------------------------------------------ LiteLLM call id (ADR 0033)
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (
+            {"x-litellm-call-id": "6f1c2a7e-0d1b-4a39-9f4e-2b9d7c8e1a55"},
+            "6f1c2a7e-0d1b-4a39-9f4e-2b9d7c8e1a55",
+        ),
+        ({}, None),  # vLLM directly sends no such header
+        ({"x-litellm-call-id": "bad id; drop table"}, None),  # not a plain id: dropped
+        ({"x-litellm-call-id": "x" * 129}, None),  # too long
+    ],
+)
+async def test_finished_carries_the_litellm_call_id_only_when_it_is_a_plain_id(
+    catalogue: Catalogue, headers: dict[str, str], expected: str | None
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))),
+            headers={"content-type": "text/event-stream", **headers},
+        )
+
+    events = [e async for e in make(catalogue, handler).stream(ChatAlias.REASON, MSGS)]
+
+    final = events[-1]
+    assert isinstance(final, Finished)
+    assert final.call_id == expected

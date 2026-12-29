@@ -62,6 +62,9 @@ _EMBED_BATCH = 128
 _SPECIAL_TOKEN = re.compile(r"<\|[^|<>]{1,40}\|>")
 # Finish reasons that mean the model ended the answer itself (stop) or hit the token cap (length).
 _COMPLETE = frozenset({"stop", "length"})
+# LiteLLM names each call in a reply header (ADR 0033). Kept only if it is a plain opaque id.
+_CALL_ID_HEADER = "x-litellm-call-id"
+_CALL_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 type _Json = dict[str, Any]
 
@@ -234,15 +237,17 @@ class VLLMCortex:
         timeout = httpx.Timeout(connect=2.0, read=cfg.first_token_timeout_s, write=10.0, pool=5.0)
         state = _StreamState(name, cfg.first_token_timeout_s, cfg.total_timeout_s)
         outcome: Outcome = "error"
+        call_id: str | None = None
         try:
             async with self._http.stream("POST", url, json=body, timeout=timeout) as response:
                 _raise_for_status(response, name)
+                call_id = _call_id(response.headers)
                 async for chunk in state.chunks(response.aiter_lines()):
                     for text in state.apply(chunk):
                         yield TextDelta(text)
             state.check_complete()
             outcome = "ok"
-            yield Finished(state.finish_reason, state.usage, state.model)
+            yield Finished(state.finish_reason, state.usage, state.model, call_id=call_id)
         except (GeneratorExit, asyncio.CancelledError):
             # The caller stopped reading or its task was cancelled (user closed the stream);
             # closing the HTTP stream aborts the vLLM job.
@@ -408,6 +413,12 @@ class VLLMCortex:
         if not isinstance(payload, dict):
             raise InvalidModelOutput(f"{name}: response is not a JSON object")
         return cast(_Json, payload)
+
+
+def _call_id(headers: Mapping[str, str]) -> str | None:
+    """LiteLLM's call id from the reply, or None: absent (vLLM directly) or not a plain id."""
+    value = headers.get(_CALL_ID_HEADER)
+    return value if value is not None and _CALL_ID.fullmatch(value) else None
 
 
 class _StreamState:

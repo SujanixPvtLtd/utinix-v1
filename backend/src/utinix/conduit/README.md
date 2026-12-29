@@ -27,6 +27,10 @@ carries the call to the model. Claude is one more alias, used only when a user p
 
 - **AD-GW-02** Routes (one general route, read-only in the console)
 - **AD-GW-10** Request log: model, alias, tokens, latency, outcome, HMAC user — never content
+  - Each row also stores `provider` (`local` or e.g. `anthropic`), `cost_inr` (tokens × the
+    catalogue price at the time; NULL with no price) and `litellm_call_id` (LiteLLM's
+    `x-litellm-call-id`; NULL with the direct engine), so the nightly check can join the proxy's
+    spend log (ADR 0033, #579). The lookup comes from `utinix_server.main.pricing_from_catalogue`.
 - **AD-GW-11** Gateway policies: sovereign mode locked on, retention 180 d fixed
 - Model allow-list; per-user token buckets; global cap of 32 concurrent generations
 - Overload returns **429** with `retry_after_s` so the UI shows "busy, retry in N s" instead of queuing into OOM

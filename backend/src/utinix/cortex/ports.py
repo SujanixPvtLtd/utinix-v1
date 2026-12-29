@@ -65,6 +65,9 @@ class Finished:
     finish_reason: str
     usage: Usage
     model: str
+    # LiteLLM's `x-litellm-call-id` reply header (ADR 0033): joins Conduit's request log to the
+    # proxy's spend log. None from vLLM directly, or when the header is absent or malformed.
+    call_id: str | None = None
 
 
 type ChatEvent = TextDelta | Finished

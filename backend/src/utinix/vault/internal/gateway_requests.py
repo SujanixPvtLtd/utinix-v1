@@ -33,9 +33,10 @@ from utinix.vault.ports import (
 _INSERT = text(
     "INSERT INTO gateway.gateway_request (request_id, org_id, started_at, route, alias, model, "
     "user_hmac, department, reserved_tokens, prompt_tokens, completion_tokens, latency_ms, "
-    "first_token_ms, outcome) VALUES (:request_id, :org_id, :started_at, :route, :alias, :model, "
-    ":user_hmac, :department, :reserved_tokens, :prompt_tokens, :completion_tokens, :latency_ms, "
-    ":first_token_ms, :outcome)"
+    "first_token_ms, outcome, provider, cost_inr, litellm_call_id) VALUES (:request_id, :org_id, "
+    ":started_at, :route, :alias, :model, :user_hmac, :department, :reserved_tokens, "
+    ":prompt_tokens, :completion_tokens, :latency_ms, :first_token_ms, :outcome, :provider, "
+    ":cost_inr, :litellm_call_id)"
 )
 
 
@@ -67,6 +68,9 @@ class PostgresGatewayRequestRepository:
                     "latency_ms": record.latency_ms,
                     "first_token_ms": record.first_token_ms,
                     "outcome": record.outcome,
+                    "provider": record.provider,
+                    "cost_inr": record.cost_inr,
+                    "litellm_call_id": record.litellm_call_id,
                 },
             )
 
