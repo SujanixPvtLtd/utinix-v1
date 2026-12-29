@@ -41,12 +41,12 @@ const allRailItems: SitemapItem[] = [
   { key: "connectors", label: "Connectors", icon: "material-symbols:power-outline-rounded", path: "/connectors", group: "data" },
 ];
 
-// P0 serves chat only; every other section waits for its backend (DNR-06, ADR 0019).
-const P0_SECTIONS = new Set<SectionKey>(["new", "chats", "settings"]);
+// Sections whose backend exists; every other one waits for its own (DNR-06, ADR 0019).
+const LIVE_SECTIONS = new Set<SectionKey>(["new", "chats", "knowledge", "settings"]);
 
 export const railItems: SitemapItem[] = mockEnabled
   ? allRailItems
-  : allRailItems.filter((i) => P0_SECTIONS.has(i.key));
+  : allRailItems.filter((i) => LIVE_SECTIONS.has(i.key));
 
 const GROUP_LABEL: Record<SitemapGroup["id"], string> = {
   pin: "Pinned",

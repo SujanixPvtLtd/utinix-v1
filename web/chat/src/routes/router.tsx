@@ -62,6 +62,8 @@ export const router = createBrowserRouter([
           { path: "chat/:id", element: <ConversationPage /> },
           { path: "chats", element: <ChatListPage /> },
           { path: "chats/archived", element: <ChatListArchivedPage /> },
+          { path: "knowledge", element: <KnowledgePage /> },
+          { path: "knowledge/:id/*", element: <KnowledgeDetailPage /> },
 
           // Out-of-phase sections (ADR 0019) exist only while the mock API is on; otherwise they redirect home.
           {
@@ -111,9 +113,7 @@ export const router = createBrowserRouter([
             { path: "task/:id", element: <TaskDetailPage /> },
             { path: "start/:i", element: <StartWorkflowPage /> },
 
-            { path: "knowledge", element: <KnowledgePage /> },
             { path: "knowledge/review", element: <KnowledgePage /> },
-            { path: "knowledge/:id/*", element: <KnowledgeDetailPage /> },
 
             { path: "connectors", element: <ConnectorsPage /> },
             { path: "connectors/:category", element: <ConnectorsPage /> },
