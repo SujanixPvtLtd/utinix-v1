@@ -2,14 +2,15 @@
 
 Runs inside the Lens worker, ahead of a knowledge job, because a person is waiting in the
 chat. It runs as ``utinix_worker``: it claims a file through Vault's functions, reads the bytes
-(only clean ones: the object store refuses a blocked or unscanned file), has Lens read them on
-the Chat lane (masked, chunked, embedded; 60 s, 50 pages) and stores the chunks. It never sees
-the file's name or owner (I-6), and logs codes only (I-1).
+(only clean ones: the object store refuses a blocked or unscanned file), runs Shield's file
+scan on them (ClamAV passes macros and PDF JavaScript; Shield refuses them, #594), has Lens
+read them on the Chat lane (masked, chunked, embedded; 60 s, 50 pages) and stores the chunks.
+It never sees the file's name or owner (I-6), and logs codes only (I-1).
 
 Outcomes, also counted in Pulse (``utinix_chat_files``):
     ready        chunks stored; the next answer in that chat may quote them
     failed       Lens refused the file (a typed reason, shown to the user)
-    quarantined  the scan blocked it
+    quarantined  ClamAV or Shield's file scan blocked it
     released     a service was down; the file waits for the next try. After
                  ``MAX_RELEASES`` tries in a row it fails as ``dependency_unavailable``
                  instead of being retried for ever (Lens review of #575)
@@ -32,7 +33,9 @@ from utinix.lens.api import (
     read_attachment,
 )
 from utinix.pulse import METRICS
+from utinix.shield.api import scan_upload
 from utinix.vault.ports import (
+    ATTACHMENT_MIME,
     MAX_CHAT_FILE_CHUNKS,
     AttachmentRepository,
     ChatFileChunk,
@@ -118,6 +121,15 @@ async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  #
         await reader.files.release(reader.worker, file_id)
         return "released"
     METRICS.store_op(reader.store, "get", time.perf_counter() - fetching)
+    # ClamAV, at the store, finds known malware. Shield refuses what we never read whatever
+    # ClamAV says: DOCX macros, PDF JavaScript, embedded or encrypted files (#594).
+    verdict = await scan_upload(payload, ATTACHMENT_MIME[claimed.kind])
+    if verdict.blocked():
+        _log.warning("vault.chat_file.refused", extra={"utinix.reason": verdict.reason})
+        await reader.attachments.mark_quarantined(
+            reader.worker, file_id, error_code="blocked_by_scan"
+        )
+        return "quarantined"
     try:
         # The file's real name stays with the API; Lens gets the kind as a type hint only.
         read = await read_attachment(reader.lens, payload, filename=f"file.{claimed.kind}")
