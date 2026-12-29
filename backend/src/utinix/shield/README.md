@@ -58,7 +58,7 @@ leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 
 | Area | Where | Default |
 |---|---|---|
-| Tier-0 masking, custom patterns, PII pack, test masking (CH-33, AD-SF-04/05/06) | `internal/tier0.py`, `internal/custom_patterns.py` | on |
+| Tier-0 masking, custom patterns, PII pack, test masking (CH-33, AD-SF-04/05/06) | `internal/tier0.py`, `internal/fold.py`, `internal/custom_patterns.py` | on |
 | Rail engine, modes, decision records and log rows (AD-SF-11) | `internal/engine.py`, `internal/decision_log.py` | - |
 | Input: hidden text, injection (PG2), abuse (Indic MuRIL), harm by Indian law (Qwen3Guard), handover | `internal/input_rails.py`, `internal/harm_rails.py`, `internal/india_policy.py`, `internal/dialog_rails.py` | shadow |
 | Topic rails, editable and versioned (AD-SF-07) | `internal/topic_rails.py` | off |
@@ -66,6 +66,7 @@ leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 | Retrieved passages and tool results | `internal/passage_scan.py` | shadow |
 | Seeded-identifier scan | `internal/seeded_scan.py` | run in the P0 gate |
 | The console's eleven checks, decision labels, reasons, overview counts, maturity | `internal/checks.py` | - |
+| Console rows for the Checks and Personal data tables (real modes, rule versions, hits, masked examples) | `internal/console.py`, `Shield.check_rows` | - |
 | Tool permission and approval (I-7, I-8) | `internal/tool_rails.py` | enforced |
 | Personal data actions per identifier for prompts, answers and logs | `internal/pii_policy.py` | on |
 | Names, emails, addresses; Presidio for names with no cue | `internal/personal.py`, `internal/entities.py` | on |

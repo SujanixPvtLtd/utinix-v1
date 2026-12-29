@@ -8,7 +8,7 @@ import Breadcrumbs from "./Breadcrumbs";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import NotificationsMenu from "./NotificationsMenu";
 import ThemeToggler from "./ThemeToggler";
-import UserAvatar from "./UserAvatar";
+import UserAvatar, { initials } from "./UserAvatar";
 
 const Topbar = ({
   onOpenMenu,
@@ -97,6 +97,7 @@ const Topbar = ({
         {/* describeChild: the avatar names the button, so its visible initials are in the name. */}
         <Tooltip title="Account" arrow describeChild>
           <IconButton
+            aria-label={`Account menu: ${initials(user)}`}
             aria-haspopup="menu"
             onClick={(e) => {
               onOpenAccount(e.currentTarget);

@@ -23,8 +23,7 @@ const WorkspaceSwitcher = (): JSX.Element => {
         variant="outlined"
         size="small"
         aria-haspopup="menu"
-        // Starts with the visible workspace name (WCAG 2.5.3, label in name).
-        aria-label={`${current?.name ?? "Workspace"}: switch workspace`}
+        aria-label={`${current?.name ?? "Workspace"}, switch workspace`}
         onClick={(e) => {
           setAnchor(e.currentTarget);
         }}

@@ -88,6 +88,8 @@ export interface Model {
   desc?: string;
   contextLen: number;
   enabled: boolean;
+  /** An outside provider writes the answer: the question leaves the premises (ADR 0030). */
+  external?: boolean;
 }
 export interface Suggestions {
   starters: Array<{ text: string; label?: string; icon?: string }>;
@@ -153,6 +155,12 @@ export interface Message {
   refusalType?: "not_found" | "not_permitted" | "out_of_scope";
   usage?: { inputTokens?: number; outputTokens?: number };
   thinkingSummary?: string;
+  /** Seconds the model spent thinking, shown as "Thought for 9s". */
+  thinkingSecs?: number;
+  /** Name of the response style applied (e.g. "Formal circular"). */
+  styleName?: string;
+  /** Citation ref -> source id for this message's `[cite ref=N]` tokens. */
+  citations?: Record<number, string>;
   toolCalls?: ToolCall[];
   research_?: ResearchState;
   streaming?: boolean;
@@ -162,6 +170,8 @@ export interface ToolCall {
   callId: string;
   tool: string;
   label: string;
+  /** Short result, e.g. "3 queries". */
+  detail?: string;
   status?: "ok" | "denied" | "failed";
 }
 
@@ -897,6 +907,8 @@ export interface Source {
     | "pdf-attached"
     | "sharepoint-doc"
     | "knowledge-article";
+  /** Human label for the kind when it is not one of the enum values (e.g. "PDF in collection"). */
+  kindLabel?: string;
   via: string;
   excerpt: string;
   accessOk: boolean;

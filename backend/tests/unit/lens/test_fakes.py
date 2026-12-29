@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from utinix.lens.fakes import (
@@ -14,7 +16,7 @@ from utinix.lens.fakes import (
 )
 from utinix.lens.internal.failures import FailureReason, FailureRecord
 from utinix.lens.internal.model import DocumentMeta
-from utinix.lens.ports import AuditEntry, IngestionJob, JobState
+from utinix.lens.ports import AuditEntry, IngestionJob, JobState, StoredMatch
 
 
 def _meta() -> DocumentMeta:
@@ -88,18 +90,24 @@ async def test_fake_job_store_returns_none_for_an_unknown_key() -> None:
     assert await FakeJobStore().find_by_key("nope") is None
 
 
-async def test_fake_chunk_store_reports_known_content() -> None:
+async def test_fake_chunk_store_compares_within_one_family() -> None:
     store = FakeChunkStore()
     await store.write(
         collection_id="c", doc_family_id="d", meta=_meta(), chunks=(), content_sha256="abc"
     )
-    assert await store.has_content(collection_id="c", doc_family_id="d", content_sha256="abc")
-    assert not await store.has_content(
-        collection_id="other", doc_family_id="d", content_sha256="abc"
-    )
-    assert not await store.has_content(
-        collection_id="c", doc_family_id="other", content_sha256="abc"
-    )
+
+    async def compare(collection: str, family: str, sha256: str = "abc") -> StoredMatch:
+        return await store.compare(
+            collection_id=collection,
+            doc_family_id=family,
+            chunks=(),
+            content_sha256=sha256,
+        )
+
+    assert await compare("c", "d") is StoredMatch.CURRENT
+    assert await compare("c", "d", "other text") is StoredMatch.NEW
+    assert await compare("other", "d") is StoredMatch.NEW
+    assert await compare("c", "other") is StoredMatch.NEW
 
 
 async def test_claim_pending_returns_each_job_once() -> None:
@@ -149,3 +157,34 @@ def test_an_audit_entry_has_no_field_that_could_carry_text() -> None:
     """I-1: the audit surface is a closed type precisely so content cannot slip in."""
     text_bearing = {"text", "title", "filename", "content", "snippet", "detail"}
     assert not text_bearing & set(AuditEntry.__dataclass_fields__)
+
+
+SAMPLES_93 = [
+    "+91 98765 43210",
+    "98765 43210",
+    "98765-43210",
+    "09876543210",
+    "1234  5678  9012",
+    "1234.5678.9012",
+    "Aadhaar123456789012",
+    "Mob9876543210",
+    "phone_9876543210",
+    "51-0000012345",
+]
+
+
+@pytest.mark.parametrize("sample", SAMPLES_93)
+async def test_fake_mask_covers_issue_93_formats(sample: str) -> None:
+    masked, count = await FakeMask().mask(f"call {sample} now")
+    assert count >= 1
+    assert not re.search(r"\d{5,}", masked)
+
+
+async def test_fake_job_store_reports_a_lost_job_as_no_longer_held() -> None:
+    store = FakeJobStore()
+    job = IngestionJob(
+        job_id="j1", collection_id="c", object_ref="o", doc_family_id="f", state=JobState.RUNNING
+    )
+    assert await store.still_held(job) is True
+    store.lost.add("j1")
+    assert await store.still_held(job) is False
