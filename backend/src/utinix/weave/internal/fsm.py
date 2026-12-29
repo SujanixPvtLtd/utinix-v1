@@ -178,11 +178,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         yield emitter.text_delta(blocks_markdown(general_blocks))
                     elif said:
                         yield emitter.text_delta(said)
-                    if (
-                        said
-                        and wants_code
-                        and ports.artifact_writer is not None
-                    ):
+                    if said and wants_code and ports.artifact_writer is not None:
                         try:
                             artifact_id = await ports.artifact_writer.store(
                                 chat_id=request.chat_id,
