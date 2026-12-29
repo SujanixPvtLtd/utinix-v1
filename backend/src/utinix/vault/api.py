@@ -22,6 +22,7 @@ from utinix.vault.internal.connections import PostgresConnectionStore
 from utinix.vault.internal.conversations import (
     PostgresChatRepository,
     PostgresMessageRepository,
+    PostgresUsageReader,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
 from utinix.vault.internal.gateway_requests import (
@@ -59,6 +60,7 @@ from utinix.vault.ports import (
     ScannerStore,
     SessionStore,
     ToolPolicyStore,
+    UsageReader,
     VirusScanner,
     WorkflowStepLog,
 )
@@ -144,6 +146,11 @@ def create_chat_repository(engine: AsyncEngine) -> ChatRepository:
 def create_message_repository(engine: AsyncEngine) -> MessageRepository:
     """For Weave. Text is `MaskedText` only (I-6). The engine's user must be in `utinix_api`."""
     return PostgresMessageRepository(engine)
+
+
+def create_usage_reader(engine: AsyncEngine) -> UsageReader:
+    """For `GET /me/usage`: the caller's own counts only (RLS). The engine's user: `utinix_api`."""
+    return PostgresUsageReader(engine)
 
 
 def create_ingestion_queue(

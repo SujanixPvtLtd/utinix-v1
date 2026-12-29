@@ -586,6 +586,18 @@ class MessageRepository(Protocol):
     ) -> None: ...
 
 
+class UsageReader(Protocol):
+    """The caller's own usage, for the My usage settings screen (`GET /me/usage`).
+
+    Counts only: no text, no titles (I-1). RLS limits every count to the caller's own rows, so
+    nobody can read another user's usage (I-5).
+    """
+
+    async def user_messages_since(self, who: Requester, since: datetime) -> int:
+        """How many questions ``who`` asked from ``since`` on, in every chat, deleted ones too."""
+        ...
+
+
 # Share-chat tokens (I-10, ADR 0025). The owner creates one, anyone with the token
 # can read the masked chat, the owner can revoke. The server stores only the hash.
 

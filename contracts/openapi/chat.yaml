@@ -171,7 +171,16 @@ paths:
     get:
       tags: [me]
       operationId: getMeUsage
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Usage' } } } } }
+      summary: >
+        The caller's own usage this calendar month (India time), for the information-only
+        My usage screen. Counts only, from the caller's own rows (I-1, I-5); the caller comes
+        from the session (I-2). A cell the server cannot count yet (research runs, file uploads)
+        is left out rather than sent as zero, and `limit` is left out while no monthly limit is
+        set.
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Usage' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: Usage is not stored on this server, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/me/limits:request:
     post:
       tags: [me]
@@ -1343,16 +1352,17 @@ components:
     Usage:
       type: object
       properties:
+        since: { type: string, format: date-time, description: Start of the period counted (the 1st of this month, 00:00 India time) }
         messages: { $ref: '#/components/schemas/UsageCell' }
         research: { $ref: '#/components/schemas/UsageCell' }
         files: { $ref: '#/components/schemas/UsageCell' }
         topAssistantId: { type: string }
     UsageCell:
       type: object
-      required: [used, limit]
+      required: [used]
       properties:
-        used: { type: integer }
-        limit: { type: integer }
+        used: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, description: Absent while no limit is set for the period }
     LimitRequest:
       type: object
       required: [kind, amount, reason]

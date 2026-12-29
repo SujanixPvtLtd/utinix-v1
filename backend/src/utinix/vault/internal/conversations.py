@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -273,6 +274,23 @@ class PostgresMessageRepository:
         )  # fmt: skip
         row = result.one()
         return MessageRef(row.id, row.created_at)
+
+
+class PostgresUsageReader:
+    """Implements ``UsageReader``. Counts rows; never selects a text column (I-1)."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def user_messages_since(self, who: Requester, since: datetime) -> int:
+        # RLS (message_own) already limits this to the caller; the user_id filter says so too.
+        async with _as_user(self._engine, who) as conn:
+            count = await conn.scalar(
+                sql("SELECT count(*) FROM conversation.message "
+                     "WHERE user_id = :u AND role = 'user' AND created_at >= :since"),
+                {"u": who.user_id, "since": since},
+            )  # fmt: skip
+            return int(count or 0)
 
 
 async def _touch(conn: AsyncConnection, chat_id: UUID) -> None:
