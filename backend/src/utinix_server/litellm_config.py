@@ -115,6 +115,10 @@ def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str
                             "api_key": f"os.environ/{env}_API_KEY",
                             "api_base": f"os.environ/{env}_API_BASE",  # the SNI relay
                             "max_parallel_requests": _MAX_PARALLEL_EXTERNAL,
+                            # ADR 0030: no identity leaves the premises. Conduit's `user` field
+                            # (the HMAC, #578) stays at the proxy for budgets; the provider call
+                            # drops it, so Anthropic never gets a per-user id.
+                            "additional_drop_params": ["user"],
                         },
                         ext.price,
                     ),
@@ -149,3 +153,14 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def pinned_settings() -> tuple[int, int, bool, bool]:
+    """The settings every generated proxy config carries (#620), for the admin console:
+    (timeout in seconds, retries, cooldowns on, background health checks on)."""
+    return (
+        PROXY_TIMEOUT_S,
+        int(str(_ROUTER_SETTINGS["num_retries"])),
+        not _ROUTER_SETTINGS["disable_cooldowns"],
+        bool(_GENERAL_SETTINGS["background_health_checks"]),
+    )
