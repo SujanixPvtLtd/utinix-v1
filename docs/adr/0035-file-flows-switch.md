@@ -1,4 +1,4 @@
-# 0033. Two file flows behind one switch: `normal` (kept) and `lens` (read into the chat)
+# 0035. Two file flows behind one switch: `normal` (kept) and `lens` (read into the chat)
 
 - Status: Proposed
 - Date: 2026-12-28

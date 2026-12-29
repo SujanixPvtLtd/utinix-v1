@@ -1152,7 +1152,7 @@ paths:
       operationId: uploadFile
       requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
       responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileRef' } } } } }
-  # The two file flows (UTINIX_FILE_FLOW, ADR 0033). An upload is stored and scanned in both;
+  # The two file flows (UTINIX_FILE_FLOW, ADR 0035). An upload is stored and scanned in both;
   # only the lens flow reads a chat's files into its answers.
   /api/v1/chats/{chat_id}/attachments:
     parameters:
