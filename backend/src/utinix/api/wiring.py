@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
+from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
     ChatAlias,
@@ -91,6 +92,13 @@ from utinix.weave import (
     WeavePorts,
     detect_language,
     verify_citations,
+)
+from utinix.weave.api import (
+    AnswerBlock,
+    CalloutBlock,
+    HeadingBlock,
+    ListBlock,
+    ParagraphBlock,
 )
 
 _log = logging.getLogger("utinix.api")
@@ -187,11 +195,13 @@ _LANE_PROMPT = (
     "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT, and "
     "the date of a holiday or festival; a question that names a person (or shows a hidden "
     "[NAME]) is still policy when it asks a rule; asking to show an answer as a table or list "
-    "is policy; "
+    "is policy; loss figures (AT&C), bid comparisons (QCBS, L1), OCR or system-accuracy "
+    "numbers are policy, not general knowledge; "
     "draft = asks for a letter, note or message to be written from the utility's own "
     "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
     "the assistant itself: what it can do, how to use it, or an example question to ask; "
-    "out_of_scope = anything else, including general-knowledge questions and "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
     "requests to write something that is not based on the utility's documents. When unsure "
     "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
@@ -206,6 +216,8 @@ class GatewayLaneClassifier:
     gateway: GatewayPort
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def classify(self, query: str) -> LaneDecision:
         result = await self.gateway.complete(
@@ -213,6 +225,7 @@ class GatewayLaneClassifier:
             ChatAlias.SWIFT,
             [Message("system", _LANE_PROMPT), Message("user", query)],
             output=_LANE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -405,7 +418,7 @@ class VaultRetriever:
                     clause_id=str(hit.clause_id or hit.chunk_id),
                     title=source.title,
                     doc_id=str(source.document_id),
-                    page=None,  # Vault's search does not return pages yet
+                    page=hit.page_start,  # where the chunk starts; None for unpaged formats
                     score=rank.score,
                 )
             )
@@ -475,6 +488,35 @@ def answer_format_from_env(env: Mapping[str, str]) -> AnswerFormat:
     return "blocks" if env.get(ANSWER_FORMAT_ENV, "").strip().lower() == "blocks" else "string"
 
 
+# #510 item 1: draft requests are not policy look-ups. A draft reads a format from the sources
+# and produces text; a specific case (vendor name, amount, PO number, date) is often not in the
+# sources, and refusing not_found hides a usable format. This addendum, appended for the draft
+# lane only, teaches two moves: draft from the format with ``{{placeholder}}`` for every fact
+# the user has not given; and, when the user references text they have not pasted ("this office
+# order", "these notes"), ask for the text instead of refusing. I-4 still holds: every rule or
+# figure the draft states is cited from the sources.
+_DRAFT_ADDENDUM = (
+    "This is a draft request: the user wants a letter, note, reply, table, minutes or "
+    "message written from the utility's own formats and records.\n"
+    "If the sources contain a format, template, sample layout, departmental-order "
+    "layout, letter format, circular layout or MIS schema that fits the request, draft "
+    "from it. Keep the source's structure exactly (headers, numbering, salutation, "
+    "sign-off, column order). Fill in the facts the user has given, and for every "
+    "specific fact the user has NOT given (names, dates, amounts, PO numbers, MIS "
+    "figures) insert ``{{placeholder_in_curly_braces}}`` naming the fact (e.g. "
+    "``{{vendor_name}}``, ``{{po_number}}``, ``{{amount_in_rupees}}``). A format that "
+    "does not already carry the exact wording for this case is still a valid base: do "
+    "NOT refuse not_found when a usable format is in the sources.\n"
+    'If the user refers to text they have not pasted (phrases like "this office '
+    'order", "these notes", "the attached email", "the message below"), you '
+    "cannot read that text from the sources. Reply kind=answered with: a short polite "
+    "request for that text in the answer, written in the question's language; one "
+    "short quote from a source whose format you will apply (its heading, section label "
+    "or opening phrase); and refs=[1]. Do NOT refuse not_found in this case either.\n"
+    "Every rule, figure or fact the draft states must be supported by a quote and "
+    "cited with [n]: a statement that no quote supports is an error. Placeholders "
+    "themselves are not facts and need no citation."
+)
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
@@ -492,6 +534,11 @@ _HINTS = {
         "source again. If any states the fact asked for, in any wording (a rule that something "
         "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
         "refuse only if none does."
+    ),
+    "refused_relevant_sources": (
+        "You refused, but the search found sources about this question. Read each source "
+        "again. If any states what was asked, or the rule that applies to such a case, reply "
+        "kind=answered with that quote; refuse only if none does."
     ),
     "refs_quotes_mismatch": (
         "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
@@ -670,8 +717,10 @@ _GENERAL_PROMPT = (
     "is for greetings and small talk, general-knowledge questions, and questions about you — "
     "what you are, what you can do, and how to ask. Answer those yourself; do not deflect them.\n"
     "You may explain that you help utility staff by answering their questions from the utility's "
-    "own documents (rules, circulars, tariffs, procedures, safety and HR policies), and you may "
-    "give a few example questions the user could ask. For general knowledge, answer what you "
+    "own documents (rules, circulars, tariffs, procedures, safety and HR policies). Do not "
+    "suggest example questions or name topics they could ask about: you cannot see which "
+    "documents this user may read, so an example could be one that is never answered. Invite "
+    "them to ask about their own work instead. For general knowledge, answer what you "
     "know; if a fact may be out of date or you are unsure, say so briefly rather than refusing.\n"
     "You do not have the utility's documents in this turn; do not tell the user so, just invite "
     "them to ask their question directly. Never state, quote, quantify, guess "
@@ -744,6 +793,8 @@ class GatewayQueryRewriter:
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
     own_name: str | None = None  # the caller's verified name (I-2), left unmasked by CH-33
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
@@ -753,6 +804,7 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWRITE_PROMPT), Message("user", transcript)],
             output=_REWRITE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -780,6 +832,7 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWORD_PROMPT), Message("user", query)],
             output=_REWRITE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -822,6 +875,8 @@ class GatewayGeneralResponder:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def stream(
         self, *, query: str, history: Sequence[PriorTurn] = ()
@@ -830,7 +885,11 @@ class GatewayGeneralResponder:
         prior = [Message(turn.role, turn.text) for turn in history]
         messages = [Message("system", _GENERAL_PROMPT), *prior, Message("user", query)]
         async for event in self.gateway.stream(
-            self.caller, self.alias, messages, max_tokens=ANSWER_MAX // 4
+            self.caller,
+            self.alias,
+            messages,
+            max_tokens=ANSWER_MAX // 4,
+            message_id=self.message_id,
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
@@ -840,6 +899,41 @@ class GatewayGeneralResponder:
                     output_tokens=event.usage.completion_tokens,
                 )
         yield GenToken(kind="done")
+
+
+# #510 item 6: ``(S1)``..``(Sn)`` are the *internal* labels the generator uses to tell the
+# model which source each quote came from; only the ``[n]`` citation marker belongs on the
+# wire. A tidy post-process in ``parse`` catches a model that writes the internal label
+# alongside the marker (seen on EX-01, EX-04). The regex eats the token and its leading
+# whitespace; a second pass collapses horizontal double-spaces that can remain when the
+# label was surrounded by spaces, and ``.strip()`` trims any border whitespace.
+_STRIP_S_LABEL_RE = re.compile(r"\s*\(S\d+\)")
+
+
+def _strip_s_labels(text: str) -> str:
+    """Return ``text`` with every ``(S<n>)`` source label removed and whitespace tidied."""
+    stripped = _STRIP_S_LABEL_RE.sub("", text)
+    stripped = re.sub(r"[ \t]{2,}", " ", stripped)
+    return stripped.strip()
+
+
+def _strip_block_s_labels(block: AnswerBlock) -> AnswerBlock:
+    """Return ``block`` with every user-facing text field cleaned of ``(S<n>)`` labels.
+
+    A new block type added to ``AnswerBlock`` needs its own branch here (pyright's
+    exhaustiveness check against the discriminated union catches the omission).
+    """
+    if isinstance(block, ParagraphBlock | HeadingBlock | CalloutBlock):
+        return block.model_copy(update={"text": _strip_s_labels(block.text)})
+    if isinstance(block, ListBlock):
+        return block.model_copy(update={"items": [_strip_s_labels(i) for i in block.items]})
+    # Only ``TableBlock`` remains in ``AnswerBlock`` at this point.
+    return block.model_copy(
+        update={
+            "head": [_strip_s_labels(c) for c in block.head],
+            "rows": [[_strip_s_labels(c) for c in row] for row in block.rows],
+        }
+    )
 
 
 @dataclass
@@ -855,9 +949,13 @@ class GatewayGenerator:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
     answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
+    # One instance serves one question: a regenerated answer is not a new question (POL-GW-01).
+    _asked: bool = False
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -870,7 +968,7 @@ class GatewayGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del lane, mode
+        del mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
         # #76: pin the schema's language and tell the model which language to use. English
         # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
@@ -887,7 +985,12 @@ class GatewayGenerator:
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
+        # Pick the base answer format (string vs blocks, ADR 0026), then append the
+        # #510 item 1 draft addendum when the lane is DRAFT so the model drafts from
+        # a format with ``{{placeholder}}``s instead of refusing not_found.
         prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
+        if lane == Lane.DRAFT:
+            prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
         messages = [
             Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
@@ -899,7 +1002,15 @@ class GatewayGenerator:
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
     ) -> AsyncIterator[GenToken]:
-        async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
+        new_question, self._asked = not self._asked, True
+        async for event in self.gateway.stream(
+            self.caller,
+            self.alias,
+            messages,
+            output=output,
+            new_question=new_question,
+            message_id=self.message_id,
+        ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
             else:  # ChatEvent is exactly TextDelta | Finished
@@ -919,7 +1030,17 @@ class GatewayGenerator:
             q.model_copy(update={"chunk_id": self._labels.get(q.chunk_id, q.chunk_id)})
             for q in verdict.quotes
         ]
-        return ModelOutput(verdict=verdict.model_copy(update={"quotes": quotes}))
+        # #510 item 6: the model sometimes writes the internal source label ``(S1)`` alongside
+        # the ``[1]`` citation marker. Only ``[1]`` belongs on the wire; ``quotes[].text`` is
+        # kept verbatim so I-4 verification stays byte-for-byte against the source chunk.
+        update: dict[str, object] = {"quotes": quotes}
+        if verdict.answer:
+            update["answer"] = _strip_s_labels(verdict.answer)
+        if verdict.blocks is not None:
+            update["blocks"] = [_strip_block_s_labels(b) for b in verdict.blocks]
+        if verdict.followups:
+            update["followups"] = [_strip_s_labels(f) for f in verdict.followups]
+        return ModelOutput(verdict=verdict.model_copy(update=update))
 
 
 class WeaveQuoteVerifier:
@@ -1066,6 +1187,23 @@ class ChatServices:
     # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
     audit_reader: AuditReader | None = None
     staff: StaffDirectory | None = None
+    # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
+    # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
+    claude_enabled: bool = False
+    # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
+    gateway_admin: GatewayAdmin | None = None
+
+    def answer_alias(self, model_id: str | None) -> ChatAlias | None:
+        """The alias that writes the answer for the model the user picked.
+
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
+        """
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
+            return ChatAlias.CLAUDE if self.claude_enabled else None
+        return ChatAlias.REASON
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1096,7 +1234,15 @@ class ChatServices:
         digest = hmac.new(self.hmac_key, user_id.encode(), hashlib.sha256).digest()
         return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self,
+        principal: Principal,
+        *,
+        request_id: UUID,
+        answer_alias: ChatAlias = ChatAlias.REASON,
+    ) -> WeavePorts:
+        """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
+        general); the small steps (lane, rewrite) and the safety check stay on our models."""
         caller = self.caller_for(principal)
         audit_sink: AuditSink
         if self.audit is not None:
@@ -1113,7 +1259,9 @@ class ChatServices:
 
         safety = ShieldSafetyGate(shield=self.shield_engine) if self.shield_engine else None
         return WeavePorts(
-            classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
+            classifier=GatewayLaneClassifier(
+                self.gateway, caller, usage=usage, message_id=request_id
+            ),
             retriever=VaultRetriever(
                 self.retrieval,
                 self.embedder,
@@ -1123,14 +1271,25 @@ class ChatServices:
                 clock=self.clock,
             ),
             generator=GatewayGenerator(
-                self.gateway, caller, usage=usage, answer_format=self.answer_format
+                self.gateway,
+                caller,
+                alias=answer_alias,
+                usage=usage,
+                answer_format=self.answer_format,
+                message_id=request_id,
             ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            general=GatewayGeneralResponder(
+                self.gateway, caller, alias=answer_alias, usage=usage, message_id=request_id
+            ),
             rewriter=GatewayQueryRewriter(
-                self.gateway, caller, usage=usage, own_name=principal.display_name or None
+                self.gateway,
+                caller,
+                usage=usage,
+                own_name=principal.display_name or None,
+                message_id=request_id,
             ),
             safety=safety,
             usage=usage,
