@@ -26,6 +26,7 @@ from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge_uploads import StoresFor, build_upload_router
+from utinix.api.me import router as me_router
 from utinix.api.problems import problem_response
 from utinix.api.uploads import router as uploads_router
 from utinix.api.wiring import ChatServices, build_ingestion_deps
@@ -180,6 +181,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(auth_router)
     app.include_router(chat_router)
     app.include_router(chats_router)
+    app.include_router(me_router)
     app.include_router(uploads_router)
     app.include_router(
         build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)

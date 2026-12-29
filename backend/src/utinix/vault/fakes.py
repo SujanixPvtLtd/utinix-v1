@@ -30,6 +30,7 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
+    UNLIMITED,
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
@@ -52,6 +53,7 @@ from utinix.vault.ports import (
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
+    IstMonth,
     JobCompletion,
     JobHold,
     MessageRef,
@@ -79,6 +81,8 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    UsagePolicy,
+    UsageTotals,
     VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
@@ -1748,6 +1752,41 @@ class FakeWorkflowStepLog:
 
 
 EICAR: Final = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+
+
+@dataclass
+class FakeUsageRepository:
+    """In-memory ``UsageRepository`` (ADR 0035).
+
+    ``counts`` holds this month's totals per ``(user_id, IstMonth)``; ``policy`` is the
+    single-row policy with ``UNLIMITED`` by default so tests see no artificial ceiling. Set
+    ``fail`` to raise on the next call, so the API test can pin that a Vault outage becomes
+    a 503 and not a 500. No text is ever stored (I-1)."""
+
+    counts: dict[tuple[UUID, IstMonth], UsageTotals] = field(
+        default_factory=dict[tuple[UUID, IstMonth], UsageTotals],
+    )
+    policy: UsagePolicy = field(
+        default_factory=lambda: UsagePolicy(
+            messages_per_month=UNLIMITED,
+            research_per_month=UNLIMITED,
+            files_per_month=UNLIMITED,
+        )
+    )
+    fail: Exception | None = None
+
+    async def get_usage(self, who: Requester, period: IstMonth) -> UsageTotals:
+        if self.fail is not None:
+            raise self.fail
+        return self.counts.get(
+            (who.user_id, period),
+            UsageTotals(messages_used=0, research_used=0, files_used=0, top_assistant_id=None),
+        )
+
+    async def get_policy(self) -> UsagePolicy:
+        if self.fail is not None:
+            raise self.fail
+        return self.policy
 
 
 @dataclass

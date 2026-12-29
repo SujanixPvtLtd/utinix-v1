@@ -1590,3 +1590,64 @@ class WorkflowStepLog(Protocol):
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
         ...
+
+
+# ------------------------------------------------------------------------- /me/usage (ADR 0035)
+
+
+UNLIMITED: Final = -1
+"""``-1`` in a policy cell means no limit; the API returns the sentinel verbatim so the SPA
+can show "Unlimited" without threshold math (ADR 0035 decision 3)."""
+
+
+@dataclass(frozen=True, slots=True)
+class IstMonth:
+    """A calendar month in Asia/Kolkata (ADR 0035 decision 4). Resets at the 1st."""
+
+    year: int
+    month: int
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.month <= 12:
+            raise ValueError(f"month must be 1..12, got {self.month}")
+
+
+@dataclass(frozen=True, slots=True)
+class UsageTotals:
+    """What this user consumed in one ``IstMonth`` (ADR 0035). Counts only, never text (I-1)."""
+
+    messages_used: int
+    research_used: int
+    files_used: int
+    top_assistant_id: UUID | None  # None when there are no messages in the period
+
+
+@dataclass(frozen=True, slots=True)
+class UsagePolicy:
+    """The utility's single-row usage policy (``ops.user_usage_policy``, ADR 0035 decision 3).
+
+    ``-1`` means no limit. Changes need the four-eyes ``ChangeRequest`` of ADR 0024.
+    """
+
+    messages_per_month: int
+    research_per_month: int
+    files_per_month: int
+
+
+class UsageRepository(Protocol):
+    """The data behind ``GET /api/v1/me/usage``. Reads only; limits write through a
+    ``ChangeRequest`` (ADR 0024), not this port.
+
+    One call per request, under the caller's ``utinix_api`` role so RLS fails closed on a
+    wrong principal (I-5). The counts come from Vault's own tables (``conversation.message``,
+    ``conversation.chat_attachment``); nothing is read from Pulse or Conduit (I-1)."""
+
+    async def get_usage(self, who: Requester, period: IstMonth) -> UsageTotals:
+        """This user's counts for the given month; all zeros and ``top_assistant_id=None``
+        when the user has done nothing in the period."""
+        ...
+
+    async def get_policy(self) -> UsagePolicy:
+        """The utility-wide policy row. Admin-only via a ``ChangeRequest`` to write;
+        everyone reads it so the Settings screen can show the limit."""
+        ...

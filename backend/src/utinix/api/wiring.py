@@ -70,6 +70,7 @@ from utinix.vault.ports import (
     RetrievalPort,
     RetrievalScope,
     ShareRepository,
+    UsageRepository,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -1059,6 +1060,9 @@ class ChatServices:
     # ``/chats/{id}:share`` and ``GET /s/{token}`` consult it; the CLI path leaves it ``None``,
     # and those routes answer 503 then.
     shares: ShareRepository | None = None
+    # ``GET /api/v1/me/usage`` (ADR 0035). ``None``: the route answers 503. Read-only; limits
+    # are changed through the four-eyes ``ChangeRequest`` of ADR 0024, not through this port.
+    usage: UsageRepository | None = None
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
     # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text
