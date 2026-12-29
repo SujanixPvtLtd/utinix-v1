@@ -10,17 +10,17 @@
 
 No content column (I-1): an enum, a number and an opaque id. Old rows stay NULL.
 
-Revision number: chains from `0022_ingestion_held`, the head on `main` when this was written.
-`0023`-`0026` are taken by open PRs (#625, #575, #604, #606) and #568; whichever merges later
-chains from the one before it.
+Revision number: chains from `0023_gateway_request_message_id` (#568), the head on `main`.
+`0024`-`0029` are taken by open PRs (#546, #251, then #625, #575, #604, #606); whichever merges
+later chains from the one before it.
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0027_gateway_request_cost"
-down_revision: str | None = "0022_ingestion_held"
+revision: str = "0030_gateway_request_cost"
+down_revision: str | None = "0023_gateway_request_message_id"
 
 COMMENTS = {
     "provider": "ORG: who served the answer (local or the outside provider)",

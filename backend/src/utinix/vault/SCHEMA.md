@@ -153,7 +153,7 @@ not agree on instead of refusing it:
 |---|---|
 | `model_register` | AD-MD-01: alias, kind (`reason`, `embed`, `rerank`), served model, digest, status |
 | `model_route` | AD-GW-02: one read-only `general` route in P0 |
-| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content. 0027 adds `provider`, `cost_inr`, `litellm_call_id` (ADR 0033, #579) |
+| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content. 0030 adds `provider`, `cost_inr`, `litellm_call_id` (ADR 0033, #579) |
 | `budget`, `app_key` (hashed) | P1 |
 
 ### `integration` (connector, connection, sync_cursor; built for #178)
