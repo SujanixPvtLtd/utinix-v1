@@ -19,6 +19,19 @@ Cortex → vLLM embed / rerank / guard                       (direct, never thro
 cd backend && uv run python -m utinix_server.litellm_config > ../deploy/litellm/litellm-config.yaml
 ```
 
+## Pinned settings (29 Dec 2026)
+
+The proxy must never do Conduit's jobs a second time, or do them before Conduit:
+
+| Setting | Value | Why |
+|---|---|---|
+| `router_settings.num_retries` | 0 | A retry is a second load on vLLM, or a second bill at a provider |
+| `router_settings.disable_cooldowns` | true | Measured on 1.112.1: one failed call parked the model and the next caller got a false 429. Conduit's circuit breaker does this job |
+| `router_settings.timeout` | 360 s | Above Cortex's deadlines and Conduit's 330 s backstop, so ours always fire first |
+| `general_settings.background_health_checks` | false | It sent a real prompt to every model every 5 minutes. Probe `/health/readiness`, never plain `/health` (that calls every model) |
+
+`tests/unit/test_litellm_config.py` fails if any of these drift.
+
 ## Switch (API process env)
 
 | Variable | Meaning |
@@ -106,3 +119,40 @@ uv run python ../deploy/litellm/smoke.py              # pass-through, usage, log
 uv run python ../deploy/litellm/smoke.py concurrency  # stub started with SLEEP_S=3
 uv run python ../deploy/litellm/smoke.py disconnect   # stub started with CHUNK_SLEEP_S=2
 ```
+
+## Claude in the model menu (ADR 0030)
+
+Off by default. The default compose serves our own models only and has no way out. The override
+adds the `claude` model (`litellm-config.claude.yaml`, generated with `--claude`), the Anthropic
+key, and one way out: `anthropic-relay`, nginx in SNI-passthrough mode on `172.30.27.1:8443`,
+which forwards `api.anthropic.com` and drops every other name. TLS stays end to end.
+
+```sh
+# once, by the lead (typed where nobody sees it; the file is never printed):
+install -m 600 /dev/null ~/.local/state/utinix-dev/anthropic-api-key
+read -rs KEY && printf '%s' "$KEY" > ~/.local/state/utinix-dev/anthropic-api-key && unset KEY
+
+cli/utinix litellm claude on       # proxy with the override, API with UTINIX_CLAUDE=on
+cli/utinix litellm claude status
+cli/utinix litellm claude off      # back to local only; the relay is removed
+```
+
+Only a question a user asks with Claude picked goes to Anthropic. Every other question, and the
+lane, rewrite and safety steps of a Claude question, stay on our models. The Conduit audit row
+says `alias = claude` for each one that left.
+
+## LiteLLM's own database (ADR 0033)
+
+Off by default. The override adds `utinix-litellm-db`, a Postgres only for LiteLLM (teams,
+department keys, budgets, spend log), on the same internal network, with no host port. It is not
+Vault's database. The secrets are dev secrets the CLI creates (mode 600, never printed).
+
+```sh
+cli/utinix litellm db on        # proxy + its database; LiteLLM migrates its schema at start
+cli/utinix litellm db status
+cli/utinix litellm db off       # back to no database; the data stays in the volume
+```
+
+Until the teams-and-keys sync job lands, this changes nothing for users. Prices come from `price`
+in `deploy/cortex/catalogue.yaml` (rupees per million tokens); none is set yet.
+

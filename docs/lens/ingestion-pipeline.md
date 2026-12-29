@@ -59,7 +59,7 @@ handler in `ingest_object`.
 
 ```
 fetch -> detect -> route -> extract -> normalize -> reject-if-empty -> screen
-      -> mask -> dedup -> chunk -> embed -> store -> audit
+      -> mask -> chunk -> compare -> embed -> store -> audit
 ```
 
 | # | Stage | Code | Notes |
@@ -72,8 +72,8 @@ fetch -> detect -> route -> extract -> normalize -> reject-if-empty -> screen
 | 5 | Reject if empty | `document.is_empty()` | A parse that yields only whitespace is a failure, not a success. |
 | 6 | Screen | `scan_for_injection(document)` | Runs on the **parsed** document, before masking and before any embedding spend. |
 | 7 | Mask | `_mask_document(deps.mask, document)` | Spans block boundaries (§2.1), and masks breadcrumbs and the title as well as block text. |
-| 8 | Hash + dedup | `hashlib.sha256(masked.text())`, `deps.chunks.has_content` | Keyed on the **masked** text and scoped to `(collection_id, doc_family_id)`. A hit returns `SUCCEEDED` with the chunk count the family already holds and skips embed+store. |
-| 9 | Chunk | `chunk_document(masked)` | Takes a `MaskedDocument` only. |
+| 8 | Chunk | `chunk_document(masked)` | Takes a `MaskedDocument` only. |
+| 9 | Hash + compare | `hashlib.sha256(masked.text())`, `deps.chunks.compare` | Keyed on the **masked** text and scoped to `(collection_id, doc_family_id)`. The same text in the same passages returns `SUCCEEDED` with the chunk count the family already holds and skips embed+store. The same text cut otherwise replaces the stored passages; the version keeps its id and period (see below). |
 | 10 | Embed + store | `_embed_and_store(...)` | **One** embedding call for the whole document, then one write. |
 | 11 | Audit | `_finish(...)` | Every path lands here, including an unexpected exception. Counts and ids only, never text. |
 
@@ -82,6 +82,23 @@ there is exactly one place where a job's state is persisted and audited. The has
 **after** masking, not on the raw bytes: a hash of the original stored beside the masked text
 would be a confirmation oracle — for a one-row CSV, anyone with read access could enumerate
 candidate identifiers, rebuild the document and compare.
+
+**Uploading the same file again** brings its stored passages up to date with the pipeline:
+
+| `compare` answers | When | What happens |
+|---|---|---|
+| `NEW` | No version in force, or still to come, has this text | A new version is published |
+| `CURRENT` | Same text, same passages | Nothing is written or embedded |
+| `OUTDATED` | Same text, other passages (cut, pages, breadcrumbs, boxes or audience) | Passages replaced in place; audited as `document_refreshed` |
+
+A replacement keeps the version's dates, even if the request gives others. A copy with no page
+numbers, no boxes or no headings at all, where the stored passages have them, is `CURRENT` and
+changes nothing, not even the audience: a plain-text copy never replaces a stored PDF or Word file.
+
+**A file that now reads as other text is `NEW`**, for example a Hindi PDF first read without OCR.
+Without a start date it becomes a new version. With the start date it already has, it is refused as
+`backdated_version` and the stored text stays, because nothing here can tell whether the new
+reading is the better one: OCR may be off this time, or a table's numbers unchecked.
 
 ```python
 async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
@@ -515,6 +532,12 @@ the call yourself and re-raise, or add a `_dependency("extract")` guard around `
 quarantines the document terminally and a human has to re-queue it by hand. §8 explains why the
 split exists.
 
+One kind of page goes to OCR without a row above: Hindi with spaces inside its words, as PDFium
+reads a PDF printed by a browser at some font sizes. With OCR on, the vision model reads the page in
+both lanes (line OCR cannot read Hindi), and a reading that fails refuses the document as for any
+other page. Without a vision model nothing is refused: the damaged text is indexed as it is, and
+search finds little of it. The metric `utinix_lens_pages_needing_ocr` counts these pages either way.
+
 Do not write `except Exception: pass`, a bare `except`, or any catch that drops an error — ruff
 BLE001 and S110 fail the build.
 
@@ -813,6 +836,9 @@ Behaviour that is not obvious from the signature:
   exceed `target_chars` without bound.
 - **Blocks only pack together when `path` and `page` match.** Two paragraphs under different
   headings never share a chunk, so a chunk's breadcrumb is always unambiguous.
+- **A heading joins the first text or table under it**, also when that text is a numbered
+  sub-clause with its own breadcrumb ("3. Supersession" and "3.1 ..."). The chunk takes the
+  sub-clause's breadcrumb. A heading stands alone only when nothing under it can take it.
 - **A long block cuts at the last sentence ending before the limit**, falling back to a hard cut
   at `target_chars` when there is none — `test_prose_with_no_sentence_boundary_hard_cuts_at_the_target`
   pins `[300, 300, 300, 100]` for 1000 `x`s at `target_chars=300`. Without that fallback, text
@@ -947,8 +973,8 @@ note on two places where the resolution is partial.
 
 5. **A dedup hit and a genuine ingest are still the same audit event.** A hit now reports the
    chunk count the family already holds (not `0`, which under-reported an indexed document), but
-   both audit as `document_ingested`. A distinct `deduplicated` event or flag would let operators
-   tell "we already had this" from "we indexed it just now"; today they cannot.
+   both audit as `document_ingested` (a refresh has its own event). A distinct `deduplicated`
+   event or flag would let operators tell "we already had this" from "we indexed it just now"; today they cannot.
 
 **Partially resolved — read the code before relying on it:**
 
