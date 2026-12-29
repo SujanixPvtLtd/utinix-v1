@@ -10,11 +10,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from utinix.cortex.ports import (
+    CallTag,
     ChatAlias,
     ChatEvent,
     ChatResult,
     Finished,
     Message,
+    OcrReader,
     OutputSchema,
     RerankHit,
     TextDelta,
@@ -32,6 +34,7 @@ class FakeChatModel:
     calls: list[tuple[ChatAlias, tuple[Message, ...], OutputSchema | None]] = field(
         default_factory=list[tuple[ChatAlias, tuple[Message, ...], OutputSchema | None]]
     )
+    tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])  # one per call
 
     def _next(self) -> str:
         return self.script.pop(0) if self.script else self.default
@@ -43,9 +46,11 @@ class FakeChatModel:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         del max_tokens
         self.calls.append((alias, tuple(messages), output))
+        self.tags.append(tag)
         text = self._next()
         for piece in re.findall(r"\S+\s*|\s+", text):
             yield TextDelta(piece)
@@ -65,10 +70,13 @@ class FakeChatModel:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in self.stream(
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+        ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:
@@ -111,3 +119,18 @@ class FakeReranker:
         ]
         hits.sort(key=lambda h: (-h.score, h.index))
         return hits[:top_n] if top_n is not None else hits
+
+
+@dataclass
+class FakeOcrReader:
+    """Answers from a script keyed by reader; an exception in it is raised. Calls are kept."""
+
+    replies: dict[str, object] = field(default_factory=dict[str, object])
+    calls: list[tuple[str, str, int]] = field(default_factory=list[tuple[str, str, int]])
+
+    async def read(self, image: bytes, *, reader: OcrReader, media_type: str) -> object:
+        self.calls.append((reader, media_type, len(image)))
+        reply = self.replies.get(reader)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply

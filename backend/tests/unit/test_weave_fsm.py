@@ -45,8 +45,10 @@ from utinix.weave.fakes import (
     FakeQueryRewriter,
     FakeQuoteVerifier,
     FakeRetriever,
+    FakeSafetyGate,
 )
 from utinix.weave.internal.events import (
+    BlockEvent,
     CitationEvent,
     ErrorEvent,
     MessageCompleted,
@@ -183,7 +185,7 @@ async def test_fsm_port_failure_emits_error_then_completed_refused() -> None:
 
 
 def _answered_with_ref_quote_mismatch() -> ModelOutput:
-    """Answered verdict with three refs but only one quote."""
+    """Answered verdict with three refs but only one quote; the body cites none of them."""
     return ModelOutput(
         verdict=Answered(
             kind="answered",
@@ -194,11 +196,39 @@ def _answered_with_ref_quote_mismatch() -> ModelOutput:
     )
 
 
-async def test_fsm_refs_quotes_mismatch_counts_as_verify_fail() -> None:
-    """Extra refs with no quote must regenerate, not ship with unverified refs."""
+async def test_fsm_extra_refs_no_marker_uses_are_dropped() -> None:
+    """Refs beyond the quotes have no source; when the body cites none of them they are
+    dropped and the answer ships with the quote it has, never with a ref that has no quote."""
     generator = FakeGenerator(
-        token_batches=[tokens_for("one"), tokens_for("two")],
-        outputs=[_answered_with_ref_quote_mismatch(), _answered_with_ref_quote_mismatch()],
+        token_batches=[tokens_for("one")],
+        outputs=[_answered_with_ref_quote_mismatch()],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert generator.stream_calls == 1
+    assert [e.ref for e in events if isinstance(e, CitationEvent)] == [1]
+
+
+async def test_fsm_regenerates_when_the_body_cites_a_ref_with_no_quote() -> None:
+    """``[2]`` in the body with only one quote would ship a footnote with no source: regenerate."""
+    bad = ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[Quote(chunk_id="c1", text="180 days for eligible staff")],
+            answer="Eligible staff get 180 days [2].",
+            refs=[1, 2],
+        )
+    )
+    generator = FakeGenerator(
+        token_batches=[tokens_for("one"), tokens_for("two")], outputs=[bad, bad]
     )
     ports = make_ports(
         classifier=policy_classifier(),
@@ -210,8 +240,70 @@ async def test_fsm_refs_quotes_mismatch_counts_as_verify_fail() -> None:
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
     assert_refused(events, "not_found")
-    assert generator.stream_calls == 2  # the mismatch forced a regenerate
+    assert generator.stream_calls == 2
     assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_keeps_quotes_the_model_left_unnumbered() -> None:
+    """EX-01 on Spark A: three verified quotes, ``refs: [1]`` and one ``[1]`` in the body. The
+    answer is sound, so it ships; the unnumbered quotes follow as sources [2] and [3] instead
+    of the whole answer being refused as not_found."""
+    chunks = [
+        good_chunk(
+            chunk_id="c1",
+            text="2.1 Maternity leave is 182 days with full pay. 2.2 From the third child it is "
+            "12 weeks. 2.4 Contract staff are paid their full remuneration.",
+        )
+    ]
+    out = ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[
+                Quote(chunk_id="c1", text="Maternity leave is 182 days with full pay."),
+                Quote(chunk_id="c1", text="From the third child it is 12 weeks."),
+                Quote(chunk_id="c1", text="Contract staff are paid their full remuneration."),
+            ],
+            answer="Contract staff get 182 days, then 12 weeks from the third child, "
+            "fully paid [1].",
+            refs=[1],
+        )
+    )
+    generator = FakeGenerator(token_batches=[tokens_for("one")], outputs=[out])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=chunks),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert generator.stream_calls == 1  # no regenerate
+    assert [e.ref for e in events if isinstance(e, CitationEvent)] == [1, 2, 3]
+    body = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert body.endswith("fully paid [1].")
+
+
+async def test_fsm_unnumbered_quotes_follow_renumbered_refs() -> None:
+    """``refs: [2]`` (numbered by source label) pairs with the first quote and becomes [1];
+    the second, unnumbered quote follows as [2]."""
+    out = _answered(answer="Maternity leave is 180 days [2].", quotes=_two_quotes(), refs=[2])
+    generator = FakeGenerator(token_batches=[tokens_for("one")], outputs=[out])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=_two_chunks()),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    cites = [e for e in events if isinstance(e, CitationEvent)]
+    assert [(e.ref, e.chunk_id) for e in cites] == [(1, "c1"), (2, "c2")]
+    body = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert body == "Maternity leave is 180 days [1]."
 
 
 # ---- #78: markers in the answer text must be a subset of refs ----------
@@ -287,16 +379,18 @@ async def test_fsm_regenerates_on_duplicate_refs() -> None:
     assert not [e for e in events if isinstance(e, CitationEvent)]
 
 
-async def test_fsm_regenerates_on_non_contiguous_refs() -> None:
-    """Refs like ``[1, 3]`` skip ``2`` and must not reach the wire."""
-    bad = _answered(
-        answer="Maternity [1] and paternity [3] leave.",
+async def test_fsm_renumbers_non_contiguous_refs() -> None:
+    """Refs like ``[2, 3]`` (the model numbered by source label) are renumbered to a
+    contiguous ``1..n`` and the body's markers rewritten, so a sound answer ships instead
+    of being refused."""
+    out = _answered(
+        answer="Maternity [2] and paternity [3] leave.",
         quotes=_two_quotes(),
-        refs=[1, 3],
+        refs=[2, 3],
     )
     generator = FakeGenerator(
-        token_batches=[tokens_for("one"), tokens_for("two")],
-        outputs=[bad, bad],
+        token_batches=[tokens_for("one")],
+        outputs=[out],
     )
     ports = make_ports(
         classifier=policy_classifier(),
@@ -307,9 +401,11 @@ async def test_fsm_regenerates_on_non_contiguous_refs() -> None:
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
-    assert_refused(events, "not_found")
-    assert generator.stream_calls == 2
-    assert not [e for e in events if isinstance(e, CitationEvent)]
+    assert_answered(events)
+    assert generator.stream_calls == 1  # shipped on the first attempt, no regenerate
+    assert [e.ref for e in events if isinstance(e, CitationEvent)] == [1, 2]
+    body = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert body == "Maternity [1] and paternity [2] leave."
 
 
 async def test_fsm_accepts_answer_with_no_markers_if_refs_valid() -> None:
@@ -498,9 +594,32 @@ class _CountingRetriever:
         return list(self.chunks)
 
 
-async def test_fsm_out_of_scope_refuses_without_retrieval() -> None:
-    """``Lane.OUT_OF_SCOPE`` short-circuits before retrieval runs."""
+async def test_fsm_out_of_scope_refuses_when_trial_retrieval_finds_nothing() -> None:
+    """#510 item 4: OUT_OF_SCOPE runs a trial policy retrieval as an I-4 fail-closed
+    guard; when the top chunk is below the sufficiency threshold, the refusal stands."""
     classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE))
+    counting = _CountingRetriever(chunks=[good_chunk(score=0.1)])  # below default 0.45
+    ports = WeavePorts(
+        classifier=classifier,
+        retriever=counting,
+        generator=FakeGenerator(),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
+    )
+    req = make_request()
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "out_of_scope")
+    # The trial retrieval ran once; a second one is not paid.
+    assert counting.calls == 1
+    assert isinstance(events[-1], MessageCompleted)
+
+
+async def test_fsm_chit_chat_refuses_without_retrieval() -> None:
+    """CHIT_CHAT short-circuits before retrieval runs — greetings are not utility questions."""
+    classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT))
     counting = _CountingRetriever(chunks=[good_chunk()])
     ports = WeavePorts(
         classifier=classifier,
@@ -516,17 +635,18 @@ async def test_fsm_out_of_scope_refuses_without_retrieval() -> None:
 
     assert_refused(events, "out_of_scope")
     assert counting.calls == 0
-    assert isinstance(events[-1], MessageCompleted)
 
 
-@pytest.mark.parametrize("lane", [Lane.CHIT_CHAT, Lane.OUT_OF_SCOPE])
-async def test_fsm_general_chat_replies_without_retrieval_or_citations(lane: Lane) -> None:
-    """ADR 0021: greetings and general questions get a plain reply; nothing is retrieved."""
+async def test_fsm_chit_chat_replies_via_general_without_retrieval_or_citations() -> None:
+    """ADR 0021: CHIT_CHAT routes to general chat with no retrieval."""
     counting = _CountingRetriever(chunks=[good_chunk()])
     general = FakeGeneralResponder()
     audit = FakeAuditSink()
     ports = dataclasses.replace(
-        make_ports(classifier=FakeLaneClassifier(decision=LaneDecision(lane=lane)), audit=audit),
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            audit=audit,
+        ),
         retriever=counting,
         general=general,
     )
@@ -540,6 +660,59 @@ async def test_fsm_general_chat_replies_without_retrieval_or_citations(lane: Lan
     assert counting.calls == 0
     assert general.queries == [req.query]
     assert [a[3] for a in audit.answered] == [0]  # no quotes
+
+
+async def test_fsm_out_of_scope_falls_through_to_general_when_trial_below_threshold() -> None:
+    """#510 item 4: OUT_OF_SCOPE runs a trial retrieval; when it's below threshold,
+    the FSM falls through to general chat (ADR 0021) instead of routing to policy."""
+    counting = _CountingRetriever(chunks=[good_chunk(score=0.1)])  # below default 0.45
+    general = FakeGeneralResponder()
+    audit = FakeAuditSink()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE)),
+            audit=audit,
+        ),
+        retriever=counting,
+        general=general,
+    )
+    req = make_request()
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Hello! How can I help?"
+    assert not any(isinstance(e, CitationEvent) for e in events)
+    assert counting.calls == 1  # trial only; no policy retrieval after fall-through
+    assert general.queries == [req.query]
+
+
+async def test_fsm_out_of_scope_promotes_to_policy_when_trial_is_sufficient() -> None:
+    """#510 item 4: a utility question misrouted to OUT_OF_SCOPE (EX-14/EX-24/EX-33)
+    is caught by the trial retrieval. The grounded path takes over — verify-or-refuse
+    keeps I-4 safe, and the trial chunks are reused so retrieval runs only once."""
+    counting = _CountingRetriever(chunks=[good_chunk(score=0.9)])
+    general = FakeGeneralResponder()
+    audit = FakeAuditSink()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE)),
+            audit=audit,
+            generator=FakeGenerator(
+                token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+            ),
+        ),
+        retriever=counting,
+        general=general,
+    )
+    req = make_request(query="How is AT&C loss calculated?")
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert any(isinstance(e, CitationEvent) for e in events)
+    assert counting.calls == 1  # trial reused; no second policy retrieval
+    assert general.queries == []  # general chat never saw the question
 
 
 async def test_fsm_an_empty_general_reply_is_refused_out_of_scope() -> None:
@@ -787,6 +960,38 @@ async def test_fsm_a_question_about_the_chat_is_not_turned_into_the_earlier_ques
     assert general.histories == [_HISTORY]
 
 
+_CHAT_A = (  # #308: the live reproducer, masked as Weave would see it
+    PriorTurn(role="user", text="Hi, I am Madhan"),
+    PriorTurn(role="assistant", text="Hello Madhan. How can I assist you today?"),
+    PriorTurn(role="user", text="who is CM of tamilnadu?"),
+    PriorTurn(role="assistant", text="I do not have access to current political information."),
+)
+
+
+async def test_fsm_a_self_contained_question_after_unrelated_turns_is_searched_as_typed() -> None:
+    """#308: the rewriter is not asked, so it cannot pull "Madhan" into the HR question."""
+    question = "how much is maternity leave?"
+    rewriter = FakeQueryRewriter(rewrites={question: "how much maternity leave is [NAME] owed?"})
+    classifier = policy_classifier()
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+    )
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier, retriever=retriever, generator=generator),
+        rewriter=rewriter,
+    )
+    req = make_request(query=question, history=_CHAT_A)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert rewriter.calls == []
+    assert classifier.queries == [question]
+    assert retriever.queries == [question]
+    assert generator.history_seen == _CHAT_A  # the answer still has the chat for continuity
+
+
 # -------------------------------------------------- #77: drop-invalid-uncited behaviour
 
 
@@ -866,3 +1071,272 @@ async def test_fsm_regenerates_when_the_body_cites_a_quote_that_did_not_verify()
     assert generator.stream_calls == 2  # one regenerate after the first body-cited invalid
     assert generator.regenerate_hints[-1] is not None
     assert generator.regenerate_hints[-1].startswith("verify_failed:")
+
+
+# ---- Shield safety gate wiring (AD-SF-02 enforce path) ------------------
+
+
+async def test_fsm_prompt_gate_blocks_before_generation() -> None:
+    """An ENFORCE block on the prompt refuses not_permitted and never calls the model."""
+    safety = FakeSafetyGate(prompt_blocks=("harmful",))
+    generator = FakeGenerator(token_batches=[tokens_for("never streamed")], outputs=[good_output()])
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=retriever,
+        generator=generator,
+        safety=safety,
+    )
+    req = make_request(query="a harmful thing to ask", lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_permitted")
+    assert safety.prompt_calls == [req.query]  # the gate saw the question
+    assert generator.stream_calls == 0  # model never asked
+    assert not retriever.queries  # retrieval never ran either
+    assert not safety.response_calls  # response gate skipped when prompt blocks
+
+
+async def test_fsm_response_gate_blocks_after_verify_before_text_on_wire() -> None:
+    """An ENFORCE block on the answer refuses not_permitted; no text.delta ever reaches
+    the wire, honouring I-4 for the harm rail the same way we honour it for verify."""
+    safety = FakeSafetyGate(response_blocks=("180 days",))  # see good_output()
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_refused(events, "not_permitted")
+    assert safety.response_calls, "response gate must have been consulted"
+    assert not [e for e in events if isinstance(e, TextDelta)]
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_prompt_gate_allow_lets_grounded_answer_through() -> None:
+    """A gate that allows must not change the normal grounded-answer flow."""
+    safety = FakeSafetyGate()  # no blocks configured
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    assert safety.prompt_calls, "prompt gate must have been consulted"
+    assert safety.response_calls, "response gate must have been consulted"
+
+
+async def test_fsm_general_lane_prompt_gate_blocks_without_calling_responder() -> None:
+    """Chit-chat lane: a prompt-rail block refuses before the general responder streams."""
+    general = FakeGeneralResponder(parts=("hi ", "there"))
+    safety = FakeSafetyGate(prompt_blocks=("thevudiya",))  # a profanity the general lane sees
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [
+        e
+        async for e in run_chat_answer(request=make_request(query="thevudiya tell me"), ports=ports)
+    ]
+
+    assert_refused(events, "not_permitted")
+    assert not general.queries  # responder never invoked
+    assert not [e for e in events if isinstance(e, TextDelta)]
+
+
+async def test_fsm_general_lane_response_gate_blocks_before_text_on_wire() -> None:
+    """Chit-chat lane: the reply is buffered; a response-rail block refuses with no text."""
+    general = FakeGeneralResponder(parts=("here is ", "something unsafe"))
+    safety = FakeSafetyGate(response_blocks=("unsafe",))
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_refused(events, "not_permitted")
+    assert general.queries, "general responder must have produced the reply first"
+    assert not [e for e in events if isinstance(e, TextDelta)]
+    assert safety.response_calls
+
+
+HELPLINE = "Please call Tele-MANAS on 14416."
+
+
+def _notices(events: Sequence[WeaveEvent]) -> list[dict[str, object]]:
+    return [e.block for e in events if isinstance(e, BlockEvent) and e.block_type == "notice"]
+
+
+async def test_fsm_prompt_handover_sends_shields_message_and_never_calls_the_model() -> None:
+    """#419: a HANDOVER (self-harm) is not an allow. The user gets Shield's helpline message as
+    a guard notice, no answer model or retrieval runs, and no answer text reaches the wire."""
+    safety = FakeSafetyGate(prompt_handovers=("end my life",), refusal=HELPLINE)
+    generator = FakeGenerator(token_batches=[tokens_for("never streamed")], outputs=[good_output()])
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    audit = FakeAuditSink()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=policy_classifier(),
+            retriever=retriever,
+            generator=generator,
+            safety=safety,
+        ),
+        audit=audit,
+    )
+
+    events = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(query="I want to end my life", lane_override=Lane.POLICY),
+            ports=ports,
+        )
+    ]
+
+    assert_answered(events)  # a handover, not a refusal: no "Refused" under the helpline
+    assert _notices(events) == [{"type": "notice", "kind": "guard", "text": HELPLINE}]
+    assert generator.stream_calls == 0
+    assert not retriever.queries
+    assert not safety.response_calls
+    assert not [e for e in events if isinstance(e, TextDelta | CitationEvent)]
+    assert len(audit.answered) == 1  # audited as answered with no quotes
+    assert audit.answered[0][3] == 0
+    assert not audit.refused
+
+
+async def test_fsm_general_lane_handover_never_calls_the_responder() -> None:
+    general = FakeGeneralResponder(parts=("hi ", "there"))
+    safety = FakeSafetyGate(prompt_handovers=("end my life",), refusal=HELPLINE)
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(query="i want to end my life"), ports=ports
+        )
+    ]
+
+    assert_answered(events)
+    assert _notices(events) == [{"type": "notice", "kind": "guard", "text": HELPLINE}]
+    assert not general.queries
+    assert not [e for e in events if isinstance(e, TextDelta)]
+
+
+async def test_fsm_response_handover_replaces_the_answer_with_shields_message() -> None:
+    """A HANDOVER on the answer: the verified answer is withheld, the notice goes instead."""
+    safety = FakeSafetyGate(response_handovers=("180 days",), refusal=HELPLINE)
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    assert _notices(events) == [{"type": "notice", "kind": "guard", "text": HELPLINE}]
+    assert not [e for e in events if isinstance(e, TextDelta | CitationEvent)]
+
+
+async def test_fsm_handover_without_a_message_refuses() -> None:
+    """Weave owns no helpline text: a handover with no message from Shield fails closed."""
+    safety = FakeSafetyGate(prompt_handovers=("end my life",), refusal=None)
+    generator = FakeGenerator(token_batches=[tokens_for("never streamed")], outputs=[good_output()])
+    ports = make_ports(classifier=policy_classifier(), generator=generator, safety=safety)
+
+    events = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(query="I want to end my life", lane_override=Lane.POLICY),
+            ports=ports,
+        )
+    ]
+
+    assert_refused(events, "not_permitted")
+    assert generator.stream_calls == 0
+    assert not _notices(events)
+
+
+async def test_fsm_shows_shields_redacted_answer_and_masks_the_quotes() -> None:
+    """A REDACT on the answer: the user sees Shield's text, not the model's, and each citation
+    quote is masked the same way, so a number masked in the answer cannot leak via its quote."""
+    safety = FakeSafetyGate(answer_mask=lambda text: text.replace("180", "XXX"))
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    text = "".join(e.text for e in events if isinstance(e, TextDelta))
+    quotes = [e.quote for e in events if isinstance(e, CitationEvent)]
+    assert "XXX days" in text
+    assert "180" not in text
+    assert quotes
+    assert all("180" not in q for q in quotes)
+    assert all("XXX" in q for q in quotes)
+
+
+async def test_fsm_general_reply_shows_shields_redacted_text() -> None:
+    general = FakeGeneralResponder(parts=("call ", "180 now"))
+    safety = FakeSafetyGate(answer_mask=lambda text: text.replace("180", "XXX"))
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(query="hi"), ports=ports)]
+
+    assert_answered(events)
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "call XXX now"
+
+
+async def test_fsm_without_a_safety_gate_runs_unchanged() -> None:
+    """``WeavePorts.safety is None`` is the dev/test default; the FSM behaves as before."""
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=None,
+    )
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+    assert_answered(events)
+    assert [e for e in events if isinstance(e, TextDelta)]

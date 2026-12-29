@@ -38,10 +38,11 @@ import yaml
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy import text
 
-from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.vault.api import create_chunk_repository, create_engine, create_object_store
 from utinix.vault.ports import NewChunk
+from utinix_server import gateway_engine
 from utinix_synth.db import RUNTIME, ensure_runtime, secret
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,14 +100,60 @@ SAMPLES = [
 ]
 
 
+# `utinix litellm on|off` writes the engine here, so a restart from the console keeps it.
+ENGINE_FILE = RUNTIME / "gateway-engine"
+
+
+def litellm_on() -> bool:
+    """True when the engine is ``litellm`` (ADR 0027): generation goes via the proxy.
+
+    ``UTINIX_GATEWAY_ENGINE`` wins; otherwise the saved choice in ``ENGINE_FILE``, which is
+    copied into the environment so the API started from here sees the same engine.
+    """
+    if gateway_engine.ENGINE_ENV not in os.environ and ENGINE_FILE.exists():
+        saved = ENGINE_FILE.read_text(encoding="utf-8").strip()
+        os.environ[gateway_engine.ENGINE_ENV] = saved or "vllm"
+    return os.environ.get(gateway_engine.ENGINE_ENV, "vllm") == "litellm"
+
+
+# `utinix litellm claude on|off` writes the Claude mode here (ADR 0030).
+CLAUDE_FILE = RUNTIME / "claude"
+
+
+def claude_on() -> bool:
+    """True when Claude is in the model menu; ``UTINIX_CLAUDE`` wins over the saved mode."""
+    if gateway_engine.CLAUDE_ENV not in os.environ and CLAUDE_FILE.exists():
+        saved = CLAUDE_FILE.read_text(encoding="utf-8").strip()
+        os.environ[gateway_engine.CLAUDE_ENV] = saved or "off"
+    return os.environ.get(gateway_engine.CLAUDE_ENV, "off") == "on"
+
+
 def local_cortex() -> None:
-    """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does."""
+    """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does.
+
+    With the LiteLLM switch on, the ``reason`` server is left to the gateway engine, which points
+    it at the proxy, and the proxy key comes from the dev state (``litellm-master-key``, mode 600)
+    unless set: ``cli/utinix litellm up`` starts the proxy with the same key.
+    """
     raw = yaml.safe_load((ROOT / "deploy/cortex/catalogue.yaml").read_text(encoding="utf-8"))
+    claude_on()  # copies the saved mode into the environment; the API checks it at start-up
+    if litellm_on():
+        os.environ.setdefault(gateway_engine.KEY_ENV, secret("litellm-master-key"))
     for name, spec in raw["servers"].items():
+        if name == "reason" and litellm_on():
+            continue
         os.environ.setdefault(
             f"UTINIX_CORTEX_URL_{name.upper().replace('-', '_')}",
             f"http://127.0.0.1:{int(spec['port']) + FORGE_PORT_OFFSET}",
         )
+
+
+def dev_cortex(catalogue: Catalogue) -> VLLMCortex:
+    """Cortex as the API builds it (``utinix_server.main``): via the LiteLLM proxy, with its
+    key, when the switch is on; straight to vLLM otherwise. Call ``local_cortex`` first."""
+    auth = gateway_engine.proxy_auth(os.environ)
+    gateway_engine.apply_gateway_engine(os.environ)
+    return VLLMCortex(catalogue) if auth is None else VLLMCortex(catalogue, proxy_auth=auth)
 
 
 def db_url(user: str, password: str, database: str = "utinix") -> str:
@@ -188,7 +235,7 @@ def cmd_db() -> None:
 async def _seed() -> None:
     local_cortex()
     engine = create_engine(db_url("postgres", secret("db-admin-password")))
-    cortex = VLLMCortex(load_catalogue(ROOT / "deploy/cortex/catalogue.yaml"))
+    cortex = dev_cortex(load_catalogue(ROOT / "deploy/cortex/catalogue.yaml"))
     repo = create_chunk_repository(engine)
     collection = uuid.uuid5(DEV, "collection")
     manifest_path = RUNTIME / "sources.json"
@@ -309,6 +356,7 @@ async def _lens_add(  # noqa: PLR0913 - keyword-only after the file
 ) -> None:
     """Store FILE as the dev user, then queue it through the real admin endpoint."""
     # Imported here: the worker module pulls in the Cortex client this command does not need.
+    from utinix.lens.api import PIPELINE_VERSION  # noqa: PLC0415
     from utinix_server.lens_worker import default_object_root  # noqa: PLC0415
 
     mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -322,8 +370,10 @@ async def _lens_add(  # noqa: PLR0913 - keyword-only after the file
                             "filename": name}  # fmt: skip
     if family:
         body["doc_family_id"] = family
-    # Same file, collection and family: same key, so re-running `lens add` never duplicates.
-    key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:40]
+    # Same file, collection and family: same key, so re-running `lens add` returns the first job.
+    # A new pipeline version is a new key: the job runs again and refreshes the stored passages.
+    asked = json.dumps([PIPELINE_VERSION, body], sort_keys=True)
+    key = hashlib.sha256(asked.encode()).hexdigest()[:40]
     auth = _auth(user, mutating=True)
     async with httpx.AsyncClient(base_url=API_URL, timeout=30, headers=auth) as client:
         response = await client.post(

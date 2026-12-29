@@ -17,11 +17,17 @@ type Vector = tuple[float, ...]
 
 
 class ChatAlias(StrEnum):
-    """Generation aliases. All three run on the same model server with different settings."""
+    """Generation aliases. reason, draft and swift share one model server with different
+    settings; guard is a separate, smaller safety model (Qwen3Guard-Gen); claude is an outside
+    model, reached through the LiteLLM proxy (ADR 0030)."""
 
     REASON = "reason"  # grounded answers: thinking off, short output, first word fast
     DRAFT = "draft"  # letters, tables, files: thinking capped, long output
     SWIFT = "swift"  # small classification and rewrite tasks: tiny output
+    GUARD = "guard"  # safety moderation (Qwen3Guard-Gen): a verdict Shield reads, never shown
+    # Answers written by Claude (Anthropic) through the LiteLLM proxy, only when the user picks it
+    # in the model menu and the server has it switched on (ADR 0030). The prompt leaves the box.
+    CLAUDE = "claude"
 
 
 Role = Literal["system", "user", "assistant"]
@@ -78,7 +84,10 @@ class RerankHit:
     score: float
 
 
-Outcome = Literal["ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"]
+# "refused": the LiteLLM proxy turned the call down for a spent budget (#578); not a model fault.
+Outcome = Literal[
+    "ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "refused", "error"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +105,20 @@ class CallRecord:
     extra: Mapping[str, str] = field(default_factory=dict[str, str])
 
 
+@dataclass(frozen=True, slots=True)
+class CallTag:
+    """Who a chat call is for, as the LiteLLM proxy needs it for budgets (#578, ADR 0033).
+
+    ``user`` is Conduit's HMAC of the verified user id, never a name, email or raw id (I-1);
+    the proxy keeps per-user budgets under it. ``key`` is the department's virtual key, or
+    ``None`` for the proxy's default key. Cortex sends both to the proxy's origin only; a call
+    straight to vLLM carries neither.
+    """
+
+    user: str
+    key: str | None = field(default=None, repr=False)
+
+
 @runtime_checkable
 class ChatModelPort(Protocol):
     def stream(
@@ -105,6 +128,7 @@ class ChatModelPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         """Yield visible text as it is generated, then exactly one ``Finished``."""
         ...
@@ -116,6 +140,7 @@ class ChatModelPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> ChatResult: ...
 
 
@@ -145,3 +170,31 @@ class CallObserver(Protocol):
 class NullObserver:
     def record(self, call: CallRecord) -> None:
         del call
+
+
+OcrReader = Literal["ocr", "ocr_lite"]
+"""``ocr`` is the page-level vision model, ``ocr_lite`` the line OCR."""
+
+
+@runtime_checkable
+class OcrReaderPort(Protocol):
+    """Reads the text on one page picture. The reply is the reader's own JSON, not checked: the
+    caller parses it as hostile input."""
+
+    async def read(self, image: bytes, *, reader: OcrReader, media_type: str) -> object:
+        """Raises `ModelUnavailable`, `ModelTimeout` or `ModelOverloaded` for an outage, and
+        `InvalidModelOutput` when the reader answered but could not read this page."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class LiteLLMTeam:
+    """One team as the proxy reports it. Budgets are in the proxy's spend unit (the
+    catalogue's price unit, rupees per million tokens: ADR 0033)."""
+
+    team_id: str
+    alias: str
+    models: tuple[str, ...]
+    max_budget: float | None
+    budget_duration: str | None
+    managed: bool = False  # made by the department sync (metadata managed_by: utinix-sync)

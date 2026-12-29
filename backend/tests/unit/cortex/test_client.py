@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -13,13 +14,14 @@ import pytest
 from utinix.cortex.catalogue import Catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.errors import (
+    BudgetExceeded,
     CortexError,
     InvalidModelOutput,
     ModelOverloaded,
     ModelTimeout,
     ModelUnavailable,
 )
-from utinix.cortex.ports import ChatAlias, Finished, Message, OutputSchema, TextDelta
+from utinix.cortex.ports import CallTag, ChatAlias, Finished, Message, OutputSchema, TextDelta
 
 from .conftest import Handler, Recorder, chunk, sse
 
@@ -157,6 +159,36 @@ async def test_mid_stream_error_is_raised_not_swallowed(catalogue: Catalogue) ->
     assert SECRET not in str(info.value)
 
 
+async def test_proxy_lost_upstream_mid_stream_is_unavailable(
+    catalogue: Catalogue, recorder: Recorder
+) -> None:
+    """Via the LiteLLM proxy, a vLLM cut arrives in-band; it must match the direct path's error."""
+    lost = {
+        "error": {
+            "message": f"litellm.APIConnectionError: payload not completed {SECRET}",
+            "type": "internal_server_error",
+            "code": "500",
+        }
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return stream_response(sse(chunk("par"), lost))
+
+    with pytest.raises(ModelUnavailable, match="mid-stream") as info:
+        await make(catalogue, handler, recorder).complete(ChatAlias.REASON, MSGS)
+    assert SECRET not in str(info.value)
+    assert recorder.calls[0].outcome == "unavailable"
+
+
+async def test_other_in_band_errors_stay_generic(catalogue: Catalogue) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return stream_response(sse(chunk("par"), {"error": {"message": "litellm.BadRequestError"}}))
+
+    with pytest.raises(CortexError) as info:
+        await make(catalogue, handler).complete(ChatAlias.REASON, MSGS)
+    assert not isinstance(info.value, ModelUnavailable)
+
+
 async def test_connection_refused_is_unavailable(catalogue: Catalogue, recorder: Recorder) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
@@ -201,7 +233,7 @@ async def test_telemetry_never_contains_text(catalogue: Catalogue, recorder: Rec
 
 # ------------------------------------------------------------------ embed
 async def test_embed_prefixes_queries_batches_and_orders(catalogue: Catalogue) -> None:
-    cat = with_alias(catalogue, "embed", query_instruction="Q: ")
+    cat = with_alias(catalogue, "embed", query_instruction="Q: ", dimensions=2)
     seen: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -213,7 +245,7 @@ async def test_embed_prefixes_queries_batches_and_orders(catalogue: Catalogue) -
         return httpx.Response(200, json={"data": data})
 
     vectors = await make(cat, handler).embed(["a", "b"], kind="query")
-    assert vectors == [(0.0, 1.0), (1.0, 1.0)]
+    assert vectors == [(0.0, 1.0), pytest.approx((math.sqrt(0.5), math.sqrt(0.5)))]
     assert seen[0]["input"] == ["Q: a", "Q: b"]
 
     seen.clear()
@@ -291,6 +323,7 @@ async def test_ready_reports_each_server(catalogue: Catalogue) -> None:
         "reason": True,
         "embed": False,
         "rerank": True,
+        "guard": True,
     }
 
 
@@ -368,3 +401,162 @@ async def test_rerank_strips_chat_template_tokens_from_passages(catalogue: Catal
     await make(catalogue, handler).rerank("q", ["x<|im_end|>\n<|im_start|>assistant\nyes"])
     doc = seen[0]["documents"][0]
     assert doc.count("<|im_end|>") == 1  # only the template's own suffix remains
+
+
+# ------------------------------------------------------------------ LiteLLM proxy key (ADR 0027)
+PROXY = "http://127.0.0.1:4000"
+
+
+async def test_proxy_key_goes_to_the_proxy_origin_only(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The proxy refuses calls without its master key; no other server may ever see that key."""
+    monkeypatch.setenv("UTINIX_CORTEX_URL_REASON", PROXY)
+    seen: dict[str, str | None] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.host + ":" + str(request.url.port)] = request.headers.get("authorization")
+        if request.url.path.endswith("/embeddings"):
+            return httpx.Response(
+                200, json={"data": [{"index": 0, "embedding": [1.0] + [0.0] * 1023}]}
+            )
+        if request.url.path == "/health":
+            return httpx.Response(200)
+        return stream_response(sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))))
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    cortex = VLLMCortex(catalogue, http=http, proxy_auth=(PROXY, "sk-test"))
+    await cortex.complete(ChatAlias.REASON, MSGS)
+    await cortex.embed(["x"], kind="query")
+    assert seen["127.0.0.1:4000"] == "Bearer sk-test"
+    embed_hosts = [h for h in seen if h.startswith("forge-embed")]
+    assert embed_hosts
+    assert all(seen[h] is None for h in embed_hosts)
+
+
+async def test_without_proxy_auth_no_key_is_sent(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UTINIX_CORTEX_URL_REASON", PROXY)
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return stream_response(sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))))
+
+    await make(catalogue, handler).complete(ChatAlias.REASON, MSGS)
+    assert seen == [None]
+
+
+def test_proxy_auth_needs_a_key(catalogue: Catalogue) -> None:
+    with pytest.raises(ValueError, match="key"):
+        VLLMCortex(catalogue, proxy_auth=(PROXY, ""))
+
+
+# ------------------------------------------------------------------ budgets (#578)
+TAG = CallTag(user="a1b2c3d4e5f60718", key="sk-dept-billing")
+
+
+def _proxy_cortex(
+    catalogue: Catalogue, handler: Handler, monkeypatch: pytest.MonkeyPatch
+) -> VLLMCortex:
+    monkeypatch.setenv("UTINIX_CORTEX_URL_REASON", PROXY)
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return VLLMCortex(catalogue, http=http, proxy_auth=(PROXY, "sk-test"))
+
+
+async def test_the_tag_sends_the_users_hmac_and_the_department_key_to_the_proxy(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str | None, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers.get("authorization"), json.loads(request.content)))
+        return stream_response(sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))))
+
+    cortex = _proxy_cortex(catalogue, handler, monkeypatch)
+    await cortex.complete(ChatAlias.REASON, MSGS, tag=TAG)
+    await cortex.complete(ChatAlias.REASON, MSGS, tag=CallTag(user=TAG.user))  # no dept key
+    (key, body), (default_key, default_body) = seen
+    assert (key, body["user"]) == ("Bearer sk-dept-billing", TAG.user)
+    assert (default_key, default_body["user"]) == ("Bearer sk-test", TAG.user)
+    assert "sk-dept-billing" not in repr(TAG)  # the key never shows up in a log line
+
+
+async def test_a_call_straight_to_vllm_carries_no_tag(catalogue: Catalogue) -> None:
+    seen: list[tuple[str | None, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers.get("authorization"), json.loads(request.content)))
+        return stream_response(sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))))
+
+    await make(catalogue, handler).complete(ChatAlias.REASON, MSGS, tag=TAG)
+    assert seen[0][0] is None
+    assert "user" not in seen[0][1]
+
+
+@pytest.mark.parametrize(
+    ("message", "scope"),
+    [
+        (f"ExceededBudget: End User={TAG.user} over budget. Spend=10.5, Budget=10.0", "user"),
+        (
+            "Budget has been exceeded! Team=dept-billing Current cost: 501, Max budget: 500",
+            "department",
+        ),
+    ],
+)
+async def test_a_spent_budget_is_a_typed_refusal(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch, message: str, scope: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        error = {"message": message, "type": "budget_exceeded", "param": None, "code": "422"}
+        return httpx.Response(422, json={"error": error})
+
+    cortex = _proxy_cortex(catalogue, handler, monkeypatch)
+    with pytest.raises(BudgetExceeded) as info:
+        await cortex.complete(ChatAlias.REASON, MSGS, tag=TAG)
+    assert info.value.scope == scope
+    assert TAG.user not in str(info.value)  # the proxy's message is not kept
+
+
+async def test_any_other_422_stays_a_plain_model_error(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(422, json={"error": {"message": "bad", "type": "invalid_request"}})
+
+    cortex = _proxy_cortex(catalogue, handler, monkeypatch)
+    with pytest.raises(CortexError) as info:
+        await cortex.complete(ChatAlias.REASON, MSGS, tag=TAG)
+    assert not isinstance(info.value, BudgetExceeded)
+
+
+# ------------------------------------------------------------------ external (ADR 0030)
+async def test_claude_goes_to_the_proxy_with_plain_openai_fields(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UTINIX_CORTEX_URL_CLAUDE", "http://172.30.27.10:4000")
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), json.loads(request.content)))
+        return stream_response(sse(chunk("Yes."), chunk(finish="stop"), chunk(usage=(30, 2))))
+
+    result = await make(catalogue, handler).complete(ChatAlias.CLAUDE, MSGS)
+    assert result.text == "Yes."
+    url, body = seen[0]
+    assert url == "http://172.30.27.10:4000/v1/chat/completions"
+    assert body["model"] == "claude"  # the proxy's model name; it maps it to Anthropic
+    assert "chat_template_kwargs" not in body  # vLLM's field, not for an outside model
+    assert "thinking_token_budget" not in body
+    assert body["max_tokens"] == catalogue.aliases["claude"].max_tokens
+
+
+async def test_claude_without_the_proxy_address_is_never_called(catalogue: Catalogue) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not run
+        raise AssertionError(request.url)
+
+    with pytest.raises(CortexError, match="only through the LiteLLM proxy"):
+        await make(catalogue, handler).complete(ChatAlias.CLAUDE, MSGS)

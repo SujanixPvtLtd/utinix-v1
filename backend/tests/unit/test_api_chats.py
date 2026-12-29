@@ -8,22 +8,26 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import yaml
 
 from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
 from utinix.api.app import create_app
 from utinix.api.chat import prior_turns
-from utinix.api.chats import title_from
+from utinix.api.chats import shown_title, title_from
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex.fakes import FakeChatModel
+from utinix.shield.api import Shield, ShieldPorts
+from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeSafetyClassifier
+from utinix.shield.ports import RailMode, SafetyLevel, SafetyResult
 from utinix.vault.fakes import FakeConversations
-from utinix.vault.ports import MessageRef, StoredMessage
+from utinix.vault.ports import AssistantReply, MessageRef, StoredMessage
 from utinix.weave import PriorTurn
 
 REPO = Path(__file__).resolve().parents[3]
@@ -88,6 +92,46 @@ async def test_a_chat_is_created_answered_and_reopened_with_its_citations() -> N
     assert (await call(chat, "GET", "/api/v1/chats?tab=archived")).json() == {"items": []}
 
 
+async def test_a_reopened_chat_shows_the_blocks_the_live_answer_sent() -> None:
+    """ADR 0026, Spark A 24 Dec: reopened from Recents, a table came back as 'a | b' text."""
+    reply = json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [
+                    {
+                        "chunk_id": "S1",
+                        "text": "The penalty for meter tampering is three times the assessed "
+                        "energy charge",
+                    }
+                ],
+                "blocks": [
+                    {"type": "paragraph", "text": "It is **three times** the charge [1]."},
+                    {
+                        "type": "table",
+                        "head": ["Offence", "Penalty"],
+                        "rows": [["Meter tampering", "Three times the assessed energy charge [1]"]],
+                    },
+                ],
+                "refs": [1],
+                "followups": ["What counts as tampering?"],
+                "language": "en",
+            }
+        }
+    )
+    chat = dataclasses.replace(await stored("{}", reply), answer_format="blocks")
+    chat_id = await new_chat(chat)
+    streamed = await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    live = [e["block"] for e in events(streamed) if e["type"] == "block"]
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+
+    assert reopened["blocks"] == [b for b in live if b["type"] != "followups"]
+    assert reopened["blocks"][1]["rows"] == [
+        ["Meter tampering", "Three times the assessed energy charge [cite ref=1]"]
+    ]
+
+
 async def test_a_refusal_is_stored_with_its_type() -> None:
     chat = await stored("{}", REFUSAL)
     chat_id = await new_chat(chat)
@@ -95,6 +139,27 @@ async def test_a_refusal_is_stored_with_its_type() -> None:
     reply = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
     assert reply["outcome"] == "refused"
     assert reply.get("refusalType") in {"not_found", "out_of_scope"}
+
+
+async def test_a_handover_is_stored_with_shields_message() -> None:
+    """#419: self-harm is handed over with Shield's helpline notice and no answer model call.
+    The notice is the reply's stored text, so the helpline is still there when the chat is
+    opened again."""
+    self_harm = SafetyResult(SafetyLevel.UNSAFE, ("Suicide & Self-Harm",))
+    ports = ShieldPorts(
+        FakeDecisionSink(), FakeClock(), safety=FakeSafetyClassifier({"end my life": self_harm})
+    )
+    chat = dataclasses.replace(
+        await stored("{}"),  # the lane reply only: an answer model call would fail the test
+        shield_engine=Shield(ports, modes={"harm": RailMode.ENFORCE}),
+    )
+    chat_id = await new_chat(chat)
+    await call(
+        chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"content": "I want to end my life"}
+    )
+    reply = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+    assert reply["outcome"] == "answered"
+    assert "14416" in reply["text"]  # Tele-MANAS
 
 
 async def test_another_users_chat_is_not_found() -> None:
@@ -137,6 +202,90 @@ async def test_titles_are_masked_and_short() -> None:
     assert title_from("   ") is None
 
 
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("hi I am [NAME]", "hi"),
+        ("Hey, my name is [NAME_1], what can you do", "Hey, what can you do"),
+        ("Can Mr [NAME] in my team take earned leave", "Can Mr … in my team take earned leave"),
+        ("When is Dr [NAME_2] holiday in 2026?", "When is Dr … holiday in 2026?"),
+        ("I am [NAME]", "New chat"),
+        ("What is the domestic LT tariff?", "What is the domestic LT tariff?"),
+    ],
+)
+def test_a_title_never_shows_a_placeholder(stored: str, shown: str) -> None:
+    """Spark A, 24 Dec: Recents read "hi I am [NAME]" and "Can Mr [NAME] in my team t…"."""
+    assert shown_title(stored) == shown
+
+
+async def test_a_chat_is_renamed_and_starred() -> None:
+    """#161: PATCH honours title and starred, alone or together, and returns the summary."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    renamed = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "My new title"})
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "My new title"
+    assert renamed.json()["starred"] is False
+
+    starred = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", {"starred": True})
+    assert starred.status_code == 200
+    assert starred.json()["starred"] is True
+
+    both = await call(
+        chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "Second title", "starred": False}
+    )
+    assert both.status_code == 200
+    assert (both.json()["title"], both.json()["starred"]) == ("Second title", False)
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()
+    assert reopened["title"] == "Second title"
+    assert reopened["starred"] is False
+
+
+async def test_a_rename_is_masked() -> None:
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    renamed = await call(
+        chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "Call 9876543210 back"}
+    )
+    assert renamed.status_code == 200
+    assert "9876543210" not in renamed.json()["title"]
+
+
+async def test_a_patch_rejects_what_p0_does_not_honour() -> None:
+    """#161: projectId waits for Projects (#166); unknown and empty fields are a typed 400."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    for body in [
+        {},
+        {"projectId": "p1"},
+        {"projectId": None},
+        {"keepActive": True},
+        {"title": ""},
+        {"title": 7},
+        {"starred": "yes"},
+        {"nope": 1},
+        {"title": "ok", "nope": 1},
+    ]:
+        response = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", body)
+        assert response.status_code == 400, body
+        assert response.json()["code"] == "invalid_request"
+
+
+async def test_another_users_patch_is_not_found() -> None:
+    alice = await stored()
+    chat_id = await new_chat(alice)
+    bob = as_user(alice, "user-2")
+    response = await call(bob, "PATCH", f"/api/v1/chats/{chat_id}", {"starred": True})
+    assert response.status_code == 404
+    assert response.json()["code"] == "chat_not_found"
+    assert (await call(alice, "GET", f"/api/v1/chats/{chat_id}")).json()["starred"] is False
+    unknown = await call(bob, "PATCH", f"/api/v1/chats/{uuid4()}", {"starred": True})
+    assert unknown.status_code == 404
+    malformed = await call(bob, "PATCH", "/api/v1/chats/not-a-uuid", {"starred": True})
+    assert malformed.status_code == 404
+
+
 async def test_without_storage_the_chat_routes_answer_503() -> None:
     chat = await services()
     for method, path in [("POST", "/api/v1/chats"), ("GET", "/api/v1/chats")]:
@@ -158,6 +307,11 @@ def test_the_chat_routes_are_in_the_contract() -> None:
     assert paths["/api/v1/chats"]["get"]["operationId"] == "listChats"
     assert paths["/api/v1/chats/{id}"]["get"]["operationId"] == "getChat"
     assert "404" in paths["/api/v1/chats/{id}"]["get"]["responses"]
+    assert paths["/api/v1/chats/{id}"]["patch"]["operationId"] == "patchChat"  # #161
+    assert paths["/api/v1/chats/{id}"]["patch"]["responses"]["400"]
+    patch_schema = spec["components"]["schemas"]["ChatPatch"]
+    assert patch_schema["additionalProperties"] is False
+    assert set(patch_schema["properties"]) == {"title", "starred"}
     assert "404" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
 
 
@@ -234,6 +388,52 @@ async def test_a_rewrite_is_masked_and_an_unreadable_one_leaves_the_message_as_t
     assert await rewriter.standalone(query="Who can order it?", history=history) == (
         "Who can order it?"
     )
+
+
+async def test_a_rewrite_that_imports_a_name_from_the_chat_is_dropped() -> None:
+    """#308: a follow-up rewritten with a name from earlier turns is masked to [NAME], which
+    would search for nobody; the message as typed is searched instead."""
+    chat = await stored(_rewrite("How much maternity leave is Madhan entitled to?"),
+                        _rewrite("How much maternity leave does [NAME] get?"),
+                        _rewrite("How much is maternity leave for the third child?"))  # fmt: skip
+    assert chat.principal is not None
+    madhan = dataclasses.replace(chat.principal, display_name="Madhan")
+    rewriter = chat.ports_for(madhan, request_id=uuid4()).rewriter
+    assert rewriter is not None
+    history = (PriorTurn("user", "Hi, I am Madhan"), PriorTurn("assistant", "Hello Madhan."))
+    for _ in range(2):  # the caller's own name, then a masked one, pulled from the chat
+        assert await rewriter.standalone(query="and how much is it?", history=history) == (
+            "and how much is it?"
+        )
+    # A rewrite that adds no identifier still goes through.
+    assert await rewriter.standalone(query="and for the third child?", history=history) == (
+        "How much is maternity leave for the third child?"
+    )
+
+
+async def test_chat_a_is_answered_like_a_new_chat() -> None:
+    """#308 reproducer: after unrelated turns, a question that names its subject is answered
+    from the corpus exactly as in a fresh chat; no rewrite runs."""
+    chat = await stored("{}", answer())
+    assert chat.principal is not None
+    assert chat.messages is not None
+    chat_id = await new_chat(chat)
+    who = chat.requester_for(chat.principal)
+    for user, reply in (
+        ("Hi, I am Madhan", "Hello Madhan. How can I assist you today?"),
+        ("who is CM of tamilnadu?", "I do not have access to current political information."),
+    ):
+        await chat.messages.add_user_message(who, UUID(chat_id), MaskedText(user))
+        await chat.messages.add_reply(
+            who, UUID(chat_id), AssistantReply(status="answered", text=MaskedText(reply))
+        )
+
+    streamed = await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+
+    assert events(streamed)[-1]["outcome"] == "answered"
+    assert [e for e in events(streamed) if e["type"] == "citation"]
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    assert not any("Last message:" in m.content for _, msgs, _ in model.calls for m in msgs)
 
 
 # -------------------------------------------------- #164: export the chat as markdown
