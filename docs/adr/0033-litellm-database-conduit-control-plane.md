@@ -1,7 +1,9 @@
 # 0033. The AI gateway for production: LiteLLM with its own database, Conduit as the control plane
 
-- Status: Proposed
+- Status: Accepted (lead, 29 Dec 2026)
 - Date: 2026-12-28
+- Switch: `utinix litellm db on|off`, off by default. Owner Conduit (Dasharatha); removed when
+  monthly budgets go live (#586).
 - Owner: Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju)
 - Reviewers: leads, Vault (Indra), Keystone (Rajesh), Shield + Proof (Kartick)
 - Amends: [0027](0027-conduit-gateway-on-litellm.md). It reverses "DB-less" there; the rest of
