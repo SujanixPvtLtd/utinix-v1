@@ -212,3 +212,25 @@ async def test_the_worker_login_cannot_read_chunks(
     async with worker_engine.begin() as conn:
         with pytest.raises(DBAPIError):
             await conn.execute(text("SELECT content FROM conversation.attachment_chunk"))
+
+
+def test_chat_files_split_words_like_knowledge_search(migrated_engine: Engine) -> None:
+    """ADR 0034 (#612): the stored passages and the query both go through
+    `knowledge.lexical_text()`, so a danda or Urdu full stop splits words in any locale."""
+    with migrated_engine.connect() as conn:
+        column = conn.execute(
+            text(
+                "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d "
+                "JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum "
+                "WHERE d.adrelid = 'conversation.attachment_chunk'::regclass "
+                "AND a.attname = 'content_tsv'"
+            )
+        ).scalar_one()
+        search = conn.execute(
+            text(
+                "SELECT pg_get_functiondef(p.oid) FROM pg_proc p "
+                "WHERE p.oid = 'conversation.search_attachment_chunks'::regproc"
+            )
+        ).scalar_one()
+    assert "knowledge.lexical_text(content)" in column
+    assert "knowledge.lexical_text(coalesce(p_query, ''))" in search
