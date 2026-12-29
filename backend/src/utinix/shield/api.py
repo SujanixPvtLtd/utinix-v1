@@ -56,6 +56,7 @@ from utinix.shield.internal.entities import apply_spans
 from utinix.shield.internal.grounding import GroundingRail
 from utinix.shield.internal.harm_rails import PromptHarmRail, ResponseHarmRail
 from utinix.shield.internal.input_rails import (
+    ABUSE_LANGUAGES,
     HiddenTextRail,
     InjectionRail,
     ScoreRail,
@@ -417,7 +418,7 @@ class Shield:
         if ports.injection:
             rails.append(InjectionRail(ports.injection))
         if ports.abuse:
-            rails.append(ScoreRail(ports.abuse, "abuse"))
+            rails.append(ScoreRail(ports.abuse, "abuse", languages=ABUSE_LANGUAGES))
         if ports.safety:
             rails.append(PromptHarmRail(ports.safety))
         if ports.topic_judge:
