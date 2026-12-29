@@ -1,4 +1,4 @@
-"""`PostgresChatFileStore` on real Postgres (migration 0024, the Lens file flow):
+"""`PostgresChatFileStore` on real Postgres (migration 0027, the Lens file flow):
 
 - a file is claimed only once its scan has a verdict, and by one worker;
 - only the worker holding the claim stores chunks; release and reap give it back;

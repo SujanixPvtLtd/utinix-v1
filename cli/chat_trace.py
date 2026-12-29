@@ -194,11 +194,19 @@ class TracedGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: uuid.UUID | None = None,
     ) -> ChatResult:
         started = self._begin(alias, output)
         try:
             result = await self.inner.complete(
-                caller, alias, messages, output=output, max_tokens=max_tokens
+                caller,
+                alias,
+                messages,
+                output=output,
+                max_tokens=max_tokens,
+                new_question=new_question,
+                message_id=message_id,
             )
         except Exception as error:
             self.rec.end(started, f"denied or failed: {type(error).__name__}", ok=False,
@@ -216,12 +224,20 @@ class TracedGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: uuid.UUID | None = None,
     ) -> AsyncIterator[ChatEvent]:
         started = self._begin(alias, output)
         events = 0
         try:
             async for event in self.inner.stream(
-                caller, alias, messages, output=output, max_tokens=max_tokens
+                caller,
+                alias,
+                messages,
+                output=output,
+                max_tokens=max_tokens,
+                new_question=new_question,
+                message_id=message_id,
             ):
                 events += 1
                 yield event

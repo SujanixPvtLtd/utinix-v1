@@ -1,4 +1,4 @@
-"""Leak probe for chat files (the Lens file flow, migration 0024): a canary planted in one
+"""Leak probe for chat files (the Lens file flow, migration 0027): a canary planted in one
 person's chat file never reaches anyone else, through the store or through raw SQL as each
 runtime role, so a missing policy shows up even if the store filtered by accident."""
 
