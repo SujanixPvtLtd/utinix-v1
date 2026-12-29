@@ -4,8 +4,8 @@ Owner: **Dasharatha** · Team: `@SujanixPvtLtd/conduit`
 
 The in-process AI gateway: the single front door every model call passes through. It checks who is
 calling, applies quotas and budgets, routes to the right model alias, and logs the request. It is a
-module inside the API, not a separate service, and it replaces LiteLLM, which is excluded
-(two 2026 supply-chain compromises; see ADR 0002 and plan 01 "Conduit").
+module inside the API, not a separate service. It decides; the LiteLLM proxy (ADR 0027) only
+carries the call to the model. Claude is one more alias, used only when a user picks it (ADR 0030).
 
 ## Where you work
 
@@ -51,8 +51,10 @@ Decided in [ADR 0012](../../../../docs/adr/0012-conduit-in-process-gateway.md): 
 fail-closed rules, token settling and switch triggers.
 
 Admission order, denied at the first failing step: caller (401), input limits (400), alias on the
-route (403), policy limits (503), token reservation (429/413), one of 32 permits (429), then the
-circuit breaker last, just before dispatch (503; the permit is released and tokens refunded).
+route (403), policy limits (503), one question from the user's request bucket (429; answer calls
+only, POL-GW-01), token reservation (429/413), one of 32 permits (429), the alias's own cap
+(Claude: 8, 429), then the circuit breaker last, just before dispatch (503; permits are released,
+tokens refunded and the question given back).
 
 | Module | Holds |
 |---|---|
@@ -70,8 +72,8 @@ circuit breaker last, just before dispatch (503; the permit is released and toke
 | `request_too_large` | 413 | Needs more tokens than the bucket can ever hold |
 | `alias_not_allowed` | 403 | Alias not on the route |
 | `policy_unavailable` | 503 | Policy lookup failed or returned a bad value |
-| `rate_limited` | 429 | User or department token bucket empty; has `retry_after_s` |
-| `overloaded` | 429 | 32 generations running, or Cortex shed load; has `retry_after_s` |
+| `rate_limited` | 429 | User or department token bucket empty, or the user's 30 questions a minute used (POL-GW-01); has `retry_after_s` |
+| `overloaded` | 429 | 32 generations running, an alias at its own cap (Claude: 8), or Cortex shed load; has `retry_after_s` |
 | `model_unavailable` | 503 | Circuit open (has `retry_after_s`) or model server down |
 | `model_timeout` | 504 | Cortex deadline or the 330 s backstop passed |
 | `model_bad_output` | 502 | Model answered in the wrong shape, or cut off or invalid JSON when a schema was asked |
@@ -81,4 +83,25 @@ circuit breaker last, just before dispatch (503; the permit is released and toke
 
 1. ADR 0012: Conduit as an in-process module, the switch trigger for Agent Router (>3 providers or >20 routes).
 2. Spec `GatewayPort` with Madhan and Lourdu Raju.
-3. Contract PR for `/admin/v1/gateway/*` with Joel.
+3. Contract PR for `/admin/v1/gateway/*` with Joel. Done for the read routes (#622), below.
+
+## Admin read API (#622)
+
+The admin console reads the gateway only through our API, never from the LiteLLM proxy. All
+routes are `GET`, need the view-dashboards permission and live in `utinix/api/gateway_admin.py`.
+
+| Route | Screen | Comes from |
+|---|---|---|
+| `/admin/v1/gateway/routing` | Models & routing | `GatewayConfig` + Cortex catalogue; proxy pin when the engine is LiteLLM |
+| `/admin/v1/gateway/policies` | Gateway policies | `gateway.limits` from Policy, read with `read_limits`; locked values from config |
+| `/admin/v1/gateway/requests` | Request log | Vault's `GatewayRequestReader` over `gateway.gateway_request`, newest first, cursor paging |
+| `/admin/v1/gateway/overview` | Overview | Request-log totals by alias and outcome, with p50/p95 latency |
+| `/admin/v1/gateway/usage` | Usage, cost | Request-log totals per department, alias or day (India time) |
+
+- **Cost** is tokens × the catalogue's price per alias, in rupees: the same price the proxy
+  meters with (ADR 0033). With no price set, `cost_inr` is `null`, never a guess.
+- **Who sees the log:** row-level security shows it to platform admins, budget owners and
+  auditors only; any other role gets an empty answer (I-5).
+- **No content:** no text, names or emails. A user is a 12-character prefix of the HMAC (I-1).
+- **Not here yet:** monthly budgets (LiteLLM, #586/#587), which limit refused a call (#578),
+  editing limits through a ChangeRequest (I-9), a turn id per question.
