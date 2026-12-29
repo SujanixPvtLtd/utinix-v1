@@ -7,7 +7,7 @@
 export const mocksOn: boolean = __API_MOCKS__;
 
 /** Routes backed by real /admin/v1 endpoints. */
-const liveRoutes: readonly string[] = ["/knowledge/ingestions", "/knowledge/quarantine"];
+const liveRoutes: readonly string[] = ["/knowledge/ingestions", "/knowledge/quality", "/knowledge/quarantine"];
 
 export const isLive = (path: string): boolean => mocksOn || liveRoutes.includes(path);
 
