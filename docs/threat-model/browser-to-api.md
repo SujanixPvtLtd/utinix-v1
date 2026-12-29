@@ -39,7 +39,7 @@ trail.
 | T3 | Open redirect after sign-in through `return_to` | One leading `/`, no scheme, host, backslash or control characters; HTML-escaped on the landing page | `safe_return_to`; parametrized test | Done |
 | T4 | Claim another user id, group or role in a body, query or header (I-2) | Identity comes only from the resolved session | `authenticate()`; `test_identity_in_the_query_or_a_header_is_ignored` | Done |
 | T5 | Cross-site request on a mutating route | SameSite=Strict, plus the CSRF token echoed in `X-CSRF-Token` and checked against its stored hash | `authenticate()`; CSRF test | Done |
-| R1 | Deny having signed in or out | Audit events `auth.sign_in.completed`, `auth.sign_in.refused` and `auth.sign_out`, with codes and the keyed user hash only (I-1, I-11). A row needs a real event: a sign-out needs a live session, a refusal needs the login cookie of a sign-in started here (#432) | `api/auth.py` `_audit`, `_refused`; `test_keystone_audit.py` | Done (#278); the #432 rule is in review |
+| R1 | Deny having signed in or out | Audit events `auth.sign_in.completed`, `auth.sign_in.refused` and `auth.sign_out`, with codes and the keyed user hash only (I-1, I-11). A row needs a real event: a sign-out needs a live session, a refusal needs the login cookie of a sign-in started here (#432) | `api/auth.py` `_audit`, `_refused`; `test_keystone_audit.py` | Done (#278, #558) |
 | I1 | Leak names, emails or tokens in logs (I-1) | Log events carry codes only; the provider's error text is not echoed | `api/auth.py`; provider-error test | Done |
 | I2 | Leak the client secret or state key through the admin API | `GET /admin/v1/directory` returns no secret (tested) | `api/auth.py` | Done (#277) |
 | I3 | Leak another user's session list | The API login has no grant on `identity.session`; three SECURITY DEFINER functions return only the caller's | Migration 0014 | Done |
@@ -55,7 +55,7 @@ trail.
 |---|---|---|---|
 | O1 | Security headers on the API's HTML and the web apps: `Content-Security-Policy` with `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` | Converse (Ajith, Joel) and Bedrock for the proxy | XSS cannot read the session cookie, but it can still act as the user; a CSP narrows that. The callback landing page can be framed today |
 | O2 | ~~Check `Origin` on mutating requests as well as the CSRF token~~ Done (#283) | Keystone (Rajesh) | Defence in depth if the CSRF cookie is ever readable cross-site |
-| O3 | Rate-limit `/auth/login` and `/auth/callback` per client address | Keystone with Bedrock | D1 |
+| O3 | Rate-limit `/auth/login` and `/auth/callback` per client address | Keystone with Bedrock | D1. Also R1: one login cookie can still write refusal rows for its 10 minutes (#432) |
 | O4 | Verify the ID token signature with JWKS | Keystone | S5; required before Keycloak runs off the API's host |
 | O5 | End the Keycloak session at sign-out by default | Converse (follow `logout_url`) | Signing out of Utinix leaves the Keycloak session alive on a shared machine |
 | O6 | Playwright check that no token or HR data is in `localStorage`, `sessionStorage` or a readable cookie. Done for the chat app with its mock sign-in (#498); still to do: a real Keystone sign-in, and the admin console | Keystone with Converse chat (Ajith) | I-3 needs a browser-level test, not only the API test |

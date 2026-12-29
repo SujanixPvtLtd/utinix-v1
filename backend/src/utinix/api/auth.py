@@ -249,7 +249,10 @@ async def complete_sign_in(
         return _not_configured()
     if error is not None:
         # The provider's own error text is not echoed: it can carry the user's input.
-        await _refused(request, keystone, "provider_refused")
+        refusal = keystone.provider_refusal(
+            state=state, login_cookie=request.cookies.get(LOGIN_COOKIE)
+        )
+        await _refused(request, keystone, refusal)
         return problem_response(
             status_code=400,
             title="Sign-in was not completed",

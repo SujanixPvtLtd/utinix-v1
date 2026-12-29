@@ -67,15 +67,32 @@ async def test_a_refused_sign_in_is_audited_with_its_code_only() -> None:
 
 async def test_a_refusal_by_the_provider_is_audited_without_its_text() -> None:
     repo = FakeAuditRepository()
-    _, http = audited(repo)
+    provider, http = audited(repo)
     async with http as browser:
-        await browser.get("/auth/login")
-        answer = await browser.get("/auth/callback", params={"error": "access_denied"})
+        start = await browser.get("/auth/login")
+        _, state = provider.authorize(start.headers["location"])
+        params = {"error": "access_denied", "state": state}
+        answer = await browser.get("/auth/callback", params=params)
     assert answer.status_code == 400
     [refused] = repo.events
     assert refused.action == "auth.sign_in.refused"
     assert dict(refused.details) == {"code": "provider_refused"}
     assert "access_denied" not in repr(refused)
+
+
+@pytest.mark.parametrize("state", [{}, {"state": "someone-elses"}])
+async def test_an_error_the_provider_did_not_send_is_not_recorded_as_its_refusal(
+    state: dict[str, str],
+) -> None:
+    """Any page can link to the callback with `error=`; only `state` ties it to the sign-in."""
+    repo = FakeAuditRepository()
+    _, http = audited(repo)
+    async with http as browser:
+        await browser.get("/auth/login")
+        answer = await browser.get("/auth/callback", params={"error": "access_denied", **state})
+    assert answer.json()["code"] == "provider_refused"  # the page shown does not change
+    [refused] = repo.events
+    assert dict(refused.details) == {"code": "state_mismatch"}
 
 
 @pytest.mark.parametrize("params", [{"code": "c", "state": "s"}, {"error": "access_denied"}])
