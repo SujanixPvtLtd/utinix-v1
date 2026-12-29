@@ -67,6 +67,8 @@ from utinix.vault.ports import (
     PendingObject,
     PersonalToolPolicy,
     PrivacyClass,
+    ReadableCollection,
+    ReadableDocument,
     Reading,
     Requester,
     RereadOutcome,
@@ -1927,3 +1929,53 @@ class FakeVirusScanner:
         if EICAR in data:
             return ScanResult(clean=False, engine="fake:1", reason="malware")
         return ScanResult(clean=True, engine="fake:1")
+
+
+@dataclass
+class FakeKnowledgeReader:
+    """`KnowledgeReader` over what a test adds. The audience is the collection's; the finer rule,
+    a passage's own audience and period, is SQL's and is tested there."""
+
+    org_id: UUID
+    added: dict[UUID, tuple[str, frozenset[str], list[ReadableDocument]]] = field(
+        default_factory=lambda: {}
+    )
+
+    def add(
+        self,
+        collection_id: UUID,
+        name: str,
+        audience: set[str],
+        documents: Sequence[ReadableDocument],
+    ) -> None:
+        ordered = sorted(documents, key=lambda d: (d.name.lower(), d.id))
+        self.added[collection_id] = (name, frozenset(audience), ordered)
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        if caller.org_id != self.org_id:
+            return []
+        found: list[ReadableCollection] = []
+        for collection_id, (name, audience, documents) in self.added.items():
+            if audience & caller.groups:
+                readings = [d.reading for d in documents if d.reading is not None]
+                found.append(
+                    ReadableCollection(
+                        id=collection_id,
+                        name=name,
+                        owned="knowledge_owner" in caller.roles,
+                        documents=len(documents),
+                        parts=sum(r.parts for r in readings),
+                        clean=sum(r.clean for r in readings),
+                        tables=sum(r.tables for r in readings),
+                        tables_clean=sum(r.tables_clean for r in readings),
+                    )
+                )
+        return sorted(found, key=lambda c: (c.name.lower(), c.id))
+
+    async def collection(
+        self, caller: Caller, collection_id: UUID, limit: int
+    ) -> tuple[ReadableCollection, list[ReadableDocument]] | None:
+        for found in await self.collections(caller):
+            if found.id == collection_id:
+                return found, self.added[collection_id][2][: max(1, min(limit, 500))]
+        return None
