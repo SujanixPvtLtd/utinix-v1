@@ -27,6 +27,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -37,6 +38,7 @@ from sqlalchemy import text
 
 CONTAINER = "utinix-keycloak"
 IMAGE = "quay.io/keycloak/keycloak:26.8.2"
+THEMES = Path(__file__).resolve().parent.parent / "deploy" / "keystone" / "themes"
 KC_PORT = 18080
 KC_URL = f"http://127.0.0.1:{KC_PORT}"
 REALM = "utinix"
@@ -117,6 +119,7 @@ def _start_container() -> None:
     _docker(
         "run", "-d", "--name", CONTAINER, "-p", f"127.0.0.1:{KC_PORT}:8080",
         "--label", f"utinix.hostname={public}",
+        "-v", f"{THEMES / 'utinix'}:/opt/keycloak/themes/utinix:ro",
         "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
         "-e", f"KC_BOOTSTRAP_ADMIN_PASSWORD={secret(ADMIN_PASSWORD)}",
         IMAGE, "start-dev", f"--hostname={public}", "--hostname-backchannel-dynamic=true",
@@ -190,6 +193,10 @@ def _realm(admin: Admin) -> None:
         "realm": REALM,
         "enabled": True,
         "displayName": "Utinix (dev)",
+        "loginTheme": "utinix",  # deploy/keystone/themes; in containers made before it: down, up
+        "internationalizationEnabled": True,  # sets the page language, which screen readers need
+        "supportedLocales": ["en"],
+        "defaultLocale": "en",
         "loginWithEmailAllowed": False,
         "registrationAllowed": False,
         "resetPasswordAllowed": False,
