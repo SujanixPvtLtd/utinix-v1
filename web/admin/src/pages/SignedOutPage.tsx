@@ -39,14 +39,14 @@ export function SignedOutPage() {
       <Box component="main" sx={{ width: { md: "50%" }, flex: { xs: 1, md: "none" }, p: { xs: 3, md: 5 }, display: "flex", flexDirection: "column", alignItems: "center" }}>
         <Box sx={{ width: "100%", maxWidth: 480, my: "auto" }}>
           <Typography variant="h1" sx={{ fontSize: 28, lineHeight: 1.5, mb: 1 }}>Log in</Typography>
-          <Typography color="text.secondary" sx={{ mb: 4 }}>
+          <Typography sx={{ color: "text.secondary", mb: 4 }}>
             The admin console has its own sign-in, with a code from your authenticator app.
           </Typography>
-          <Button variant="contained" fullWidth sx={{ height: 44, fontSize: 16 }} href={signInUrl()}>
+          <Button variant="contained" fullWidth sx={{ height: 44, fontSize: 16, "&:focus-visible": { outline: "3px solid", outlineColor: "text.primary", outlineOffset: "2px" } }} href={signInUrl()}>
             Sign in
           </Button>
         </Box>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 5 }}>Trouble signing in? Ask your IT help desk.</Typography>
+        <Typography variant="body2" sx={{ color: "text.secondary", mt: 5 }}>Trouble signing in? Ask your IT help desk.</Typography>
       </Box>
     </Box>
   );
