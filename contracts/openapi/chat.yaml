@@ -130,6 +130,18 @@ paths:
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
         "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/suggestions:
+    get:
+      tags: [me]
+      operationId: getSuggestions
+      summary: >
+        Starter questions and the caller's scope line, chosen by their verified groups (#542).
+        Nothing is read from the request body, a query, or the model (I-2). The home page and
+        a `not_found` refusal both read the same `scope_line`. The `starters` list is empty
+        until #133 lands the Proof case behind each entry.
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Suggestions' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/me/profile:
     patch:
       tags: [me]
@@ -333,8 +345,19 @@ paths:
     patch:
       tags: [chats]
       operationId: patchChat
+      summary: Rename or star the caller's chat (#161)
+      description: |
+        P0 accepts `title` and `starred`, at least one required. `projectId` and `keepActive`
+        are rejected with 400 until the Projects layer lands (#166): the SPA shows a typed
+        error rather than a silently ignored field. Ownership is enforced by RLS: another
+        user's chat answers 404 (CH-35). The new title is masked by Shield before it is
+        stored (I-6).
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPatch' } } } }
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } }
+        "400": { description: The body is not valid, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: No such chat for this user (CH-35), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     delete:
       tags: [chats]
       operationId: deleteChat
@@ -1616,6 +1639,32 @@ components:
         kind: { type: string, enum: [messages, research, model] }
         amount: { type: integer }
         reason: { type: string }
+    Suggestions:
+      type: object
+      additionalProperties: false
+      required: [starters, scope_line]
+      description: >
+        Starter questions and the caller's scope line (#542). `starters` holds at most five
+        entries chosen by group overlap with the caller's verified groups (I-2); it is empty
+        until #133 lands the Proof cases that back each starter. `scope_line` describes the
+        user's own groups, never the documents they can't see (I-5), and is empty when none
+        of the caller's groups map to a known audience label.
+      properties:
+        starters:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, text]
+            properties:
+              id: { type: string, description: Stable id; Converse uses it as the React key. }
+              text: { type: string, description: The question text to show as a chip. }
+        scope_line:
+          type: string
+          description: >
+            One English sentence, e.g. "Your access covers HR and commercial documents."; empty
+            when the caller has no recognised groups.
     Memory:
       type: object
       required: [id, text, addedAt]
@@ -1723,10 +1772,14 @@ components:
               additionalProperties: { $ref: '#/components/schemas/Source' }
     ChatPatch:
       type: object
+      description: |
+        P0 surface (#161): `title` and `starred`, at least one. `projectId` arrives with the
+        Projects layer (#166) and is rejected with 400 until then; unknown fields are rejected.
+      additionalProperties: false
+      minProperties: 1
       properties:
-        title: { type: string }
+        title: { type: string, minLength: 1, maxLength: 200 }
         starred: { type: boolean }
-        projectId: { type: string, nullable: true }
     ChatPage:
       type: object
       required: [items]
