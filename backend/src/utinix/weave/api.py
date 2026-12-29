@@ -15,6 +15,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from utinix.weave.internal.language import Lang
+
 if TYPE_CHECKING:
     from utinix.weave.internal.events import WeaveEvent
     from utinix.weave.ports import (
@@ -232,7 +234,7 @@ class Answered(BaseModel):
     # question's language via a JSON-schema ``const``, so a mismatching value is a parse
     # fail that the FSM regenerates. ``"en"`` is the default for the few existing fakes
     # that build an ``Answered`` directly in tests.
-    language: Literal["hi", "ta", "te", "kn", "ml", "bn", "gu", "or", "pa", "en"] = "en"
+    language: Lang = "en"
 
     @model_validator(mode="after")
     def _has_a_body(self) -> Answered:
