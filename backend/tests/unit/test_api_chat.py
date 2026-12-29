@@ -926,6 +926,20 @@ async def test_generator_omits_draft_addendum_on_policy_lane() -> None:
     assert _ANSWER_PROMPT in system.content
 
 
+def test_policy_lane_covers_utility_operations_metrics_and_procurement() -> None:
+    """#510 item 4: utility questions such as AT&C loss, QCBS bid comparison and OCR
+    accuracy must land in ``policy``, not ``out_of_scope`` where general chat can state
+    a utility rule or formula without a citation (I-4 risk)."""
+    prompt = _LANE_PROMPT.lower()
+    # Explicit disambiguation for the EX cases Lourdu flagged:
+    assert "at&c" in prompt
+    assert "qcbs" in prompt
+    assert "ocr" in prompt
+    # The fail-closed clause: when the classifier is uncertain it picks policy, not
+    # out_of_scope, so general chat never gets a utility question by mistake.
+    assert "when unsure between policy and out_of_scope, choose policy" in prompt
+
+
 def test_dev_identity_is_off_unless_asked_and_complete() -> None:
     assert dev_principal_from_env({}) is None
     with pytest.raises(ValueError, match="needs"):
