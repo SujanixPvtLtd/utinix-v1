@@ -166,4 +166,9 @@ export const statusTones: Record<string, Tone> = {
   production: "ok",
   staging: "warn",
   undefined: "err",
+  Cancelled: "mut",
+  Missing: "warn",
+  None: "mut",
+  OK: "ok",
+  Refused: "warn",
 };
