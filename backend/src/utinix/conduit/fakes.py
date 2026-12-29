@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from utinix.conduit.errors import GatewayError, Unauthenticated
 from utinix.conduit.internal.limits import LIMITS_KEY
@@ -23,6 +24,7 @@ from utinix.cortex.ports import (
     ChatModelPort,
     ChatResult,
     Finished,
+    LiteLLMTeam,
     Message,
     OutputSchema,
     TextDelta,
@@ -59,13 +61,14 @@ class FakeCaller:
 
 
 def _limits(
-    user_tpm: int, user_burst: int, department_tpm: int, department_burst: int
+    user_tpm: int, user_burst: int, department_tpm: int, department_burst: int, user_rpm: int
 ) -> dict[str, object]:
     return {
         "user_tokens_per_minute": user_tpm,
         "user_burst_tokens": user_burst,
         "department_tokens_per_minute": department_tpm,
         "department_burst_tokens": department_burst,
+        "user_requests_per_minute": user_rpm,
     }
 
 
@@ -78,7 +81,7 @@ class FakePolicy:
     """
 
     limits: Mapping[str, object] = field(
-        default_factory=lambda: _limits(100_000, 100_000, 1_000_000, 1_000_000)
+        default_factory=lambda: _limits(100_000, 100_000, 1_000_000, 1_000_000, 30)
     )
     overrides: dict[str, Mapping[str, object]] = field(
         default_factory=dict[str, Mapping[str, object]]
@@ -95,8 +98,9 @@ class FakePolicy:
         user_burst: int = 100_000,
         department_tpm: int = 1_000_000,
         department_burst: int = 1_000_000,
+        user_rpm: int = 30,
     ) -> FakePolicy:
-        return cls(limits=_limits(user_tpm, user_burst, department_tpm, department_burst))
+        return cls(limits=_limits(user_tpm, user_burst, department_tpm, department_burst, user_rpm))
 
     async def get(self, key: str, scope: str) -> Mapping[str, object]:
         self.calls.append((key, scope))
@@ -107,6 +111,68 @@ class FakePolicy:
         if key != LIMITS_KEY:
             raise LookupError(key)
         return self.overrides.get(scope, self.limits)
+
+
+@dataclass
+class FakeLiteLLMAdmin:
+    """Implements ``LiteLLMAdminPort`` in memory; ``writes`` counts every change made."""
+
+    teams_by_id: dict[str, LiteLLMTeam] = field(default_factory=dict[str, LiteLLMTeam])
+    keys: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    writes: int = 0
+    _next: int = 0
+
+    def _id(self, prefix: str) -> str:
+        self._next += 1
+        return f"{prefix}-{self._next}"
+
+    async def teams(self) -> list[LiteLLMTeam]:
+        return list(self.teams_by_id.values())
+
+    async def create_team(
+        self, alias: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> str:
+        self.writes += 1
+        team_id = self._id("team")
+        self.teams_by_id[team_id] = LiteLLMTeam(
+            team_id, alias, tuple(models), max_budget, budget_duration, managed=True
+        )
+        return team_id
+
+    async def update_team(
+        self, team_id: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> None:
+        self.writes += 1
+        old = self.teams_by_id[team_id]
+        self.teams_by_id[team_id] = LiteLLMTeam(
+            team_id, old.alias, tuple(models), max_budget, budget_duration, managed=old.managed
+        )
+
+    async def delete_teams(self, team_ids: Sequence[str]) -> None:
+        self.writes += 1
+        for team_id in team_ids:
+            del self.teams_by_id[team_id]
+
+    async def create_key(self, team_id: str, alias: str) -> str:
+        self.writes += 1
+        key = self._id("sk")
+        self.keys[alias] = (team_id, key)
+        return key
+
+    async def delete_keys(self, aliases: Sequence[str]) -> None:
+        self.writes += 1
+        for alias in aliases:
+            self.keys.pop(alias, None)
+
+
+@dataclass
+class FakeDepartmentKeys:
+    """Implements ``DepartmentKeys`` from a ``{(department, external): key}`` map."""
+
+    keys: dict[tuple[str, bool], str] = field(default_factory=dict[tuple[str, bool], str])
+
+    def key_for(self, department: str | None, *, external: bool) -> str | None:
+        return None if department is None else self.keys.get((department, external))
 
 
 @dataclass
@@ -137,8 +203,12 @@ class FakeGateway:
     model: ChatModelPort = field(default_factory=FakeChatModel)
     deny: GatewayError | None = None
     calls: list[tuple[str, ChatAlias]] = field(default_factory=list[tuple[str, ChatAlias]])
+    # ``new_question`` of each call, in order, for tests of who counts a question (POL-GW-01).
+    questions: list[bool] = field(default_factory=list[bool])
+    # One entry per call: the chat message id it was given (#560), None when there was none.
+    message_ids: list[UUID | None] = field(default_factory=list["UUID | None"])
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -146,16 +216,20 @@ class FakeGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: UUID | None = None,
     ) -> AsyncIterator[ChatEvent]:
         if not _verified(caller):
             raise Unauthenticated
         self.calls.append((caller.user_id, alias))
+        self.questions.append(new_question)
+        self.message_ids.append(message_id)
         if self.deny is not None:
             raise self.deny
         async for event in self.model.stream(alias, messages, output=output, max_tokens=max_tokens):
             yield event
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -163,11 +237,19 @@ class FakeGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: UUID | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            caller, alias, messages, output=output, max_tokens=max_tokens
+            caller,
+            alias,
+            messages,
+            output=output,
+            max_tokens=max_tokens,
+            new_question=new_question,
+            message_id=message_id,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
