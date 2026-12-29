@@ -20,6 +20,7 @@ from utinix.shield.ports import (
     RailUnavailable,
     SafetyLevel,
     SafetyResult,
+    ScanChunk,
     TopicJudgement,
 )
 
@@ -144,9 +145,9 @@ class FakeScanTarget:
     name: str
     rows: list[str] = field(default_factory=list[str])
 
-    async def chunks(self) -> AsyncIterator[str]:
-        for row in self.rows:
-            yield row
+    async def chunks(self) -> AsyncIterator[ScanChunk]:
+        for i, row in enumerate(self.rows):
+            yield ScanChunk(f"{self.name}:{i}", row)
 
 
 @dataclass

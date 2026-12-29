@@ -5,7 +5,8 @@ from a run name and pushed through the real request path. Afterwards every store
 touched (database rows, vector index, logs, traces, backups) is read through a ``ScanTarget``
 and searched for the seeds in any spelling: spaced, dashed, Indian digits. The target is zero
 hits. The scan also counts identifiers that the Tier-0 rules would have masked, so a leak of a
-real number shows up even without a seed. Reports hold counts only, never the text (I-1).
+real number shows up even without a seed. Reports hold counts and places (row ids,
+``file:line``), never the text (I-1).
 
 Owner: Shield + Proof (Kartick).
 """
@@ -16,16 +17,17 @@ import random
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
 from utinix.shield.internal.tier0 import mask_text, verhoeff_valid
-from utinix.shield.ports import ScanTarget
+from utinix.shield.ports import IdentifierKind, ScanChunk, ScanTarget
 
 _DIGIT_RUN = re.compile(r"\d(?:[\s\-./]{0,2}\d)+")
 _ALNUM_RUN = re.compile(r"[A-Za-z0-9]{10,}")
+MAX_REFS = 100  # places kept per kind and store; the count is always complete
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,16 +70,19 @@ class SeedSet:
 
 @dataclass(frozen=True, slots=True)
 class FileTarget:
-    """Text files under a folder, such as exported logs or a restored backup."""
+    """Text files under a folder, such as exported logs or a restored backup, line by line."""
 
     name: str
     root: Path
     pattern: str = "**/*"
 
-    async def chunks(self) -> AsyncIterator[str]:
+    async def chunks(self) -> AsyncIterator[ScanChunk]:
         for path in sorted(self.root.glob(self.pattern)):
             if path.is_file():
-                yield path.read_text(encoding="utf-8", errors="replace")
+                where = path.relative_to(self.root).as_posix()
+                with path.open(encoding="utf-8", errors="replace") as lines:
+                    for n, line in enumerate(lines, 1):
+                        yield ScanChunk(f"{where}:{n}", line)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +91,8 @@ class TargetReport:
     chunks: int
     seed_hits: Mapping[str, int]  # seed kind -> count
     unmasked: Mapping[str, int]  # identifier kind -> count
+    # kind -> where it was found (row ids, file:line), at most MAX_REFS each; never the text
+    where: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def clean(self) -> bool:
@@ -103,15 +110,30 @@ def seed_hits(text: str, seeds: SeedSet) -> Counter[str]:
     return +hits
 
 
-async def scan(targets: Sequence[ScanTarget], seeds: SeedSet) -> list[TargetReport]:
+async def scan(
+    targets: Sequence[ScanTarget], seeds: SeedSet, kinds: Collection[IdentifierKind] | None = None
+) -> list[TargetReport]:
+    """Search every chunk of every target for the seeds and for identifiers Tier-0 masks
+    (only ``kinds`` of them, if given). Masked text such as ``XXXX XXXX 2346`` is clean."""
     reports: list[TargetReport] = []
     for target in targets:
         count, hits, unmasked = 0, Counter[str](), Counter[str]()
+        where: dict[str, list[str]] = {}
         async for chunk in target.chunks():
             count += 1
-            hits += seed_hits(chunk, seeds)
-            unmasked.update({str(k): v for k, v in mask_text(chunk).counts.items()})
+            seeded = seed_hits(chunk.text, seeds)
+            counts = mask_text(chunk.text).counts.items()
+            masked = Counter({str(k): v for k, v in counts if kinds is None or k in kinds})
+            hits += seeded
+            unmasked += masked
+            for kind in seeded | masked:
+                refs = where.setdefault(kind, [])
+                if len(refs) < MAX_REFS:
+                    refs.append(chunk.ref)
+        frozen = MappingProxyType({k: tuple(v) for k, v in where.items()})
         reports.append(
-            TargetReport(target.name, count, MappingProxyType(hits), MappingProxyType(+unmasked))
+            TargetReport(
+                target.name, count, MappingProxyType(hits), MappingProxyType(+unmasked), frozen
+            )
         )
     return reports
