@@ -45,7 +45,10 @@ class _ByQuery(FakeRetriever):
     ) -> Sequence[EvidenceChunk]:
         del lane, user_hash, groups, collections, as_of, limit
         self.queries.append(query)
-        return [good_chunk(score=0.97 if query == self.strong_for else 0.16)]
+        # Weak score sits in the partial band [floor, threshold) so the FSM still
+        # emits partial-with-closest-clause; the 0.16 originally seen on Spark A
+        # (24 Dec) now falls under the 0.2 floor (#510 item 5 blocker, 29 Dec).
+        return [good_chunk(score=0.97 if query == self.strong_for else 0.3)]
 
 
 async def _run(rewriter: FakeQueryRewriter | None, retriever: _ByQuery) -> list[WeaveEvent]:

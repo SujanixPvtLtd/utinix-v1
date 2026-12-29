@@ -60,9 +60,17 @@ from utinix.weave.internal.verification import (
 from utinix.weave.ports import GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → no generation. The FSM either emits a
-# helpful "partial" with the closest clause cited (#510 item 5, when evidence is
-# scored but under the bar) or refuses not_found (empty, or any score missing).
+# helpful "partial" with the closest clause cited (#510 item 5, when the top
+# score sits in the partial band) or refuses not_found (empty, score missing, or
+# any top score below the partial floor).
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
+
+# #510 item 5 (Lourdu live test on Spark A, 29 Dec): a 0.03 rerank score — not on
+# topic — was turning into a helpful partial that cited an unrelated clause. The
+# floor keeps the partial band narrow enough that only genuinely on-topic-but-weak
+# retrievals go through. 0.2 is the starting figure; tune against the EX-07 chunk
+# scores on Spark A before this is live for staff.
+DEFAULT_PARTIAL_FLOOR = 0.2
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 
@@ -71,7 +79,8 @@ _MAX_ATTEMPTS = 2
 # #510 item 5: shown to the reader when retrieval found on-topic chunks but none
 # clears the sufficiency bar. Backend-constructed so the model never gets a chance
 # to guess a figure (plan 03 §7.1 demo step 6: "won't guess a rate"). The `[1]`
-# marker is bound to the single citation event emitted alongside it.
+# marker is bound to the single citation event emitted alongside it. English only
+# in P0; wire through the per-language refusal path once #610 lands.
 _PARTIAL_NOT_FOUND_TEMPLATE = (
     "I couldn't find a direct answer in the sources I can see — the closest "
     "related clause is cited below [1]."
@@ -221,11 +230,16 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )  # fmt: skip
             if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
                 # #510 item 5: a helpful not-found. When every chunk has a score and
-                # the top score is just below the threshold, retrieval found on-topic
+                # the top score sits in [floor, threshold), retrieval found on-topic
                 # passages but nothing strong enough to answer — cite the closest
                 # clause and finish ``partial`` instead of a bare refusal. Missing
-                # scores (retrieval bug per POL-KN-04) still fail-closed as not_found.
-                if _scored_but_below_threshold(evidence, request.sufficiency_threshold):
+                # scores (retrieval bug per POL-KN-04) and off-topic scores below
+                # the floor still fail-closed as not_found.
+                if _in_partial_band(
+                    evidence,
+                    floor=request.partial_floor,
+                    threshold=request.sufficiency_threshold,
+                ):
                     async for event in _partial_with_closest_clause(
                         request, ports, emitter, evidence
                     ):
@@ -611,11 +625,13 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
     return max(s for s in scores if s is not None) >= threshold
 
 
-def _scored_but_below_threshold(evidence: Sequence[EvidenceChunk], threshold: float) -> bool:
-    """True when every chunk has a score and the top score is below the threshold.
+def _in_partial_band(evidence: Sequence[EvidenceChunk], *, floor: float, threshold: float) -> bool:
+    """True when every chunk has a score and the top score is in ``[floor, threshold)``.
 
-    Distinct from an empty retrieval (nothing to cite) and from a missing
-    score (a retrieval bug per POL-KN-04); only this case may finish
+    Distinct from an empty retrieval (nothing to cite), a missing score (a
+    retrieval bug per POL-KN-04), and a top score below the floor (no clause
+    is close enough to be worth citing — Lourdu live-saw 0.03 on an off-topic
+    retrieval pretend to be a helpful partial). Only this case may finish
     ``partial`` with the closest clause cited (#510 item 5).
     """
     if not evidence:
@@ -624,7 +640,8 @@ def _scored_but_below_threshold(evidence: Sequence[EvidenceChunk], threshold: fl
     if any(s is None for s in scores):
         return False
     present = [s for s in scores if s is not None]
-    return max(present) < threshold
+    top = max(present)
+    return floor <= top < threshold
 
 
 async def _partial_with_closest_clause(
@@ -661,13 +678,11 @@ async def _partial_with_closest_clause(
         quote=_shown_quote(ports, top.text),
         chunk_id=top.chunk_id,
     )
-    await ports.audit.record_answered(
-        chat_id=request.chat_id,
-        message_id=request.message_id,
-        actor_hmac=request.actor_hmac,
-        quote_count=1,
-        output_tokens=ports.usage.output_tokens,
-    )
+    # #510 item 5 (Lourdu live test, 29 Dec): a partial-with-closest-clause is not
+    # an answer. Record it as ``refused not_found`` so answer-rate metrics are not
+    # inflated by weakly-matched retrievals; the SSE still completes ``partial`` so
+    # the UI can distinguish the shape for the reader.
+    await _record_refused(request, ports, RefusalType.NOT_FOUND)
     yield emitter.message_completed(
         outcome="partial",
         refusal_type=None,
