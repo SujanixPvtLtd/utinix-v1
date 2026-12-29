@@ -1,9 +1,9 @@
 """conversation.artifact + conversation.artifact_version: Document and Code (ADR 0029 step 2b)
 
 Vault's index for the artifacts flag. One row of ``conversation.artifact`` per artifact, one
-row of ``conversation.artifact_version`` per saved version; the body itself lives in the
-``ut-artifacts`` bucket of ``storage.stored_object`` (ADR 0014). Postgres only holds the
-pointer and the metadata the read routes list.
+row of ``conversation.artifact_version`` per saved version, body included. Bodies are
+model-written, masked text of at most 64 KiB, kept in Postgres like chat message text (ADR 0029
+as amended on #169): no object store, so no quarantine wait for text Utinix wrote itself.
 
 RLS: the owner only (I-5); identity from the verified session (I-2). Masking is the caller's
 job: both ``title`` and the body MaskedText are already masked when they arrive (I-6). Every
@@ -49,9 +49,10 @@ CREATE TRIGGER artifact_updated_at BEFORE UPDATE ON conversation.artifact
 CREATE TABLE conversation.artifact_version (
     artifact_id uuid NOT NULL REFERENCES conversation.artifact (id) ON DELETE CASCADE,
     version integer NOT NULL CHECK (version >= 1),
-    object_id uuid NOT NULL REFERENCES storage.stored_object (id),
+    body text NOT NULL,
     size_bytes integer NOT NULL
-        CHECK (size_bytes > 0 AND size_bytes <= {MAX_ARTIFACT_VERSION_BYTES}),
+        CHECK (size_bytes = octet_length(body)
+               AND size_bytes BETWEEN 1 AND {MAX_ARTIFACT_VERSION_BYTES}),
     citations jsonb NOT NULL DEFAULT '[]'::jsonb,
     created_at timestamptz NOT NULL DEFAULT now(),
     created_by uuid NOT NULL,
@@ -107,7 +108,7 @@ COMMENTS: dict[tuple[str, str], str] = {
     ("artifact", "deleted_at"): "PER: soft-delete; tombstone, does not cascade to versions",
     ("artifact_version", "artifact_id"): "ORG: parent row",
     ("artifact_version", "version"): "ORG: 1-based, monotonic",
-    ("artifact_version", "object_id"): "ORG: storage.stored_object holding the body",
+    ("artifact_version", "body"): "PER: masked body (I-6); never logged (I-1)",
     ("artifact_version", "size_bytes"): "ORG: body size, capped at MAX_ARTIFACT_VERSION_BYTES",
     ("artifact_version", "citations"): (
         "PER: [{chunk_id, document_version_id, title, quote}]; quotes masked (I-6)"

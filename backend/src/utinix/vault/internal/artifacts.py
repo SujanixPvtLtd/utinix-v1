@@ -2,9 +2,9 @@
 
 Mirrors ``FakeArtifactRepository`` to the letter (ADR 0029 step 2b). The API side runs as
 ``utinix_api`` with the caller's org and user in the request context, so RLS limits every read
-and write to the caller's own rows (I-5, I-2). Bodies are uploaded to the ``ut-artifacts``
-bucket of the object store Vault already runs (ADR 0014); Postgres holds the pointer and the
-metadata the read routes list.
+and write to the caller's own rows (I-5, I-2). The body is a column of its version row (ADR 0029
+as amended on #169): an artifact and its first version are written in one transaction, so there
+is never an artifact without a version, and no object store or scan is involved.
 
 Cross-user reads return ``None``/``[]``, never raise, so the API can map them to 404 without
 leaking existence (I-5).
@@ -15,7 +15,7 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import cast
@@ -32,8 +32,6 @@ from utinix.vault.ports import (
     ArtifactType,
     ArtifactVersion,
     NewArtifact,
-    ObjectOwner,
-    ObjectStore,
     Requester,
     StoredArtifact,
     check_new_artifact,
@@ -114,28 +112,15 @@ def _row_to_artifact(
 class PostgresArtifactRepository:
     """Adapter the real server uses; must match ``FakeArtifactRepository`` behaviour-for-behaviour.
 
-    ``object_store_for(org_id)`` returns an ``ObjectStore`` for one organisation — the same
-    factory ``ChatServices.objects`` holds, so bodies land in the per-org ``ut-artifacts``
-    bucket (ADR 0014). Nothing here imports the bucket name directly.
+    Titles and bodies are never logged (I-1).
     """
 
-    def __init__(
-        self,
-        engine: AsyncEngine,
-        object_store_for: Callable[[UUID], ObjectStore],
-    ) -> None:
+    def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
-        self._object_store_for = object_store_for
 
     async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
         check_new_artifact(new)
-        body_bytes = new.body.value.encode("utf-8")
-        # Insert the artifact row first (inside a transaction) so the body upload can
-        # carry ``owner=ObjectOwner(kind='artifact', id=<artifact id>)`` — the scanner
-        # decides the clean bucket from the owner, and retention + release tie the bytes
-        # back to the row (Lourdu's note on #546, storage option B per #169). If the
-        # upload fails, the transaction rolls back and the artifact row disappears, so
-        # there is no orphan row with a dead object_id.
+        # One transaction: if the version insert fails, the artifact row rolls back with it.
         async with _as_user(self._engine, who) as conn:
             chat_exists = await conn.execute(
                 sql("SELECT 1 FROM conversation.chat WHERE id = :c AND deleted_at IS NULL"),
@@ -162,23 +147,16 @@ class PostgresArtifactRepository:
                 },
             )
             artifact_row = _row_to_artifact(inserted.one())
-            object_id = await self._object_store_for(who.org_id).put(
-                body_bytes,
-                mime="text/plain",
-                privacy_class="PER",
-                owner=ObjectOwner(kind="artifact", id=artifact_row.id),
-                created_by=who.user_id,
-            )
             await conn.execute(
                 sql(
                     "INSERT INTO conversation.artifact_version "
-                    "(artifact_id, version, object_id, size_bytes, citations, created_by) "
-                    "VALUES (:a, 1, :o, :s, CAST(:cj AS jsonb), :cb)"
+                    "(artifact_id, version, body, size_bytes, citations, created_by) "
+                    "VALUES (:a, 1, :b, :s, CAST(:cj AS jsonb), :cb)"
                 ),
                 {
                     "a": artifact_row.id,
-                    "o": object_id,
-                    "s": len(body_bytes),
+                    "b": new.body.value,
+                    "s": len(new.body.value.encode("utf-8")),
                     "cj": _citations_to_jsonb(new.citations),
                     "cb": who.user_id,
                 },
@@ -207,20 +185,17 @@ class PostgresArtifactRepository:
         async with _as_user(self._engine, who) as conn:
             result = await conn.execute(
                 sql(
-                    "SELECT artifact_id, version, object_id, size_bytes, citations, "
-                    "created_at, created_by "
+                    "SELECT artifact_id, version, size_bytes, citations, created_at, created_by, "
+                    "CASE WHEN :wb THEN body END AS body "
                     "FROM conversation.artifact_version "
                     "WHERE artifact_id = :a AND version = :v"
                 ),
-                {"a": artifact_id, "v": version},
+                {"a": artifact_id, "v": version, "wb": with_body},
             )
             row = result.first()
             if row is None:
                 return None
-            body: MaskedText | None = None
-            if with_body:
-                data = await self._object_store_for(who.org_id).get(row.object_id)
-                body = MaskedText(data.decode("utf-8"))
+            body = MaskedText(row.body) if with_body else None
             return ArtifactVersion(
                 artifact_id=row.artifact_id,
                 version=row.version,
@@ -235,8 +210,7 @@ class PostgresArtifactRepository:
         async with _as_user(self._engine, who) as conn:
             result = await conn.execute(
                 sql(
-                    "SELECT artifact_id, version, object_id, size_bytes, citations, "
-                    "created_at, created_by "
+                    "SELECT artifact_id, version, size_bytes, citations, created_at, created_by "
                     "FROM conversation.artifact_version "
                     "WHERE artifact_id = :a ORDER BY version DESC"
                 ),
