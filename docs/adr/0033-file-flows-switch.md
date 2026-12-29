@@ -24,7 +24,7 @@ and shown in Pulse (`utinix_file_flow_info`):
   `UTINIX_S3_ENDPOINT` is set).
 - `UTINIX_FILE_FLOW=normal|lens`, default `normal`, which is option B of #455 (flag off).
   `normal`: files are stored and scanned only. `lens`: the Lens worker also reads each attached
-  file, ahead of each knowledge job, into `conversation.attachment_chunk` (migration 0024), and
+  file, ahead of each knowledge job, into `conversation.attachment_chunk` (migration 0027), and
   the answer's retriever searches the chat's own files beside the collections.
 
 Isolation is in SQL (I-5): the API searches through a SECURITY INVOKER function under the

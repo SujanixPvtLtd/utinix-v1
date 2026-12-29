@@ -963,7 +963,7 @@ class FakeAttachmentRepository:
 
 @dataclass
 class FakeChatFileStore:
-    """`ChatFileStore` in memory, over a `FakeAttachmentRepository`, with migration 0024's
+    """`ChatFileStore` in memory, over a `FakeAttachmentRepository`, with migration 0027's
     rules: owner-only search of ready, live files (I-5); a claim only for files whose scan has
     a verdict (`verdicts`, default clean); store, release and reap check the claim.
 

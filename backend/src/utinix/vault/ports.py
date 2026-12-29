@@ -280,6 +280,8 @@ class GatewayRequestRow(Protocol):
     def first_token_ms(self) -> int | None: ...
     @property
     def outcome(self) -> str: ...
+    @property
+    def message_id(self) -> UUID | None: ...
 
 
 class GatewayRequestRepository(Protocol):
@@ -1250,7 +1252,7 @@ def check_new_attachment(new: NewAttachment) -> None:
         raise ValueError(f"size_bytes must be in (0, {MAX_ATTACHMENT_BYTES}]")
 
 
-# The Lens file flow (UTINIX_FILE_FLOW=lens, migration 0024): what Lens read from a chat file,
+# The Lens file flow (UTINIX_FILE_FLOW=lens, migration 0027): what Lens read from a chat file,
 # so the next answer in that chat can quote it. Only the chat's owner can search it (I-5).
 
 CHAT_FILE_SEARCH_MAX = 50  # the search function's own cap on k
@@ -1304,7 +1306,7 @@ class ChatFileHit:
 
 
 class ChatFileStore(Protocol):
-    """Chunks of chat files (migration 0024).
+    """Chunks of chat files (migration 0027).
 
     The API (`utinix_api`) finds a person's upload and searches their own chat's files; row
     level security decides what it sees, so another person's chat gives `[]` (I-5). The Lens
