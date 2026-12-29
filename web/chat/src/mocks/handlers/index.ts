@@ -37,6 +37,12 @@ const STORED_CHAT_PATH = /\/v1\/chats(\/:[A-Za-z_]\w*)?$/;
 const STORED_CHAT_METHODS = new Set(["GET", "POST", "DELETE"]);
 // The composer's single-step upload: the real backend stores it in Vault's object store.
 const UPLOAD_PATH = /\/uploads$/;
+// The composer's model menu (ADR 0030), and Knowledge with each file's Read Quality (#167).
+const SERVED_PATH = /\/v1\/(models|knowledge(\/.*)?)$/;
+const leftToServer = (h: { info: unknown }): boolean => {
+  const { path } = h.info as { path?: unknown };
+  return realChat && typeof path === "string" && SERVED_PATH.test(path);
+};
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
@@ -75,4 +81,4 @@ const areaHandlers = [
   return !LIST_ROOTS.has(info.path.replace(/^.*\/api\/v1/, "").replace(/^\/api\/v1/, ""));
 });
 
-export const handlers = [...areaHandlers, ...resourceHandlers];
+export const handlers = [...areaHandlers, ...resourceHandlers].filter((h) => !leftToServer(h));
