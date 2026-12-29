@@ -12,18 +12,22 @@ from jsonschema import Draft202012Validator
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
+    DepartmentBudgetExceeded,
     GatewayError,
     InvalidRequest,
+    NoOutsideModelKey,
     Overloaded,
     PolicyUnavailable,
     RateLimited,
     RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
     UpstreamError,
     UpstreamTimeout,
     UpstreamUnavailable,
+    UserBudgetExceeded,
 )
 from utinix.conduit.ports import GatewayFailure
 
@@ -35,13 +39,17 @@ WIRE: dict[type[GatewayError], tuple[str, int]] = {
     InvalidRequest: ("invalid_request", 400),
     RequestTooLarge: ("request_too_large", 413),
     AliasNotAllowed: ("alias_not_allowed", 403),
+    NoOutsideModelKey: ("alias_not_allowed", 403),  # #578: no outside key
     PolicyUnavailable: ("policy_unavailable", 503),
     RateLimited: ("rate_limited", 429),
     RequestLimited: ("rate_limited", 429),  # same code: the chat shows the same "retry in N s"
+    UserBudgetExceeded: ("user_budget_exceeded", 429),
+    DepartmentBudgetExceeded: ("department_budget_exceeded", 429),
     Overloaded: ("overloaded", 429),
     CircuitOpen: ("model_unavailable", 503),
     UpstreamTimeout: ("model_timeout", 504),
     UpstreamUnavailable: ("model_unavailable", 503),
+    RequestLogUnavailable: ("model_unavailable", 503),  # the chat shows "try again"
     UpstreamBadOutput: ("model_bad_output", 502),
     UpstreamError: ("model_error", 502),
 }
