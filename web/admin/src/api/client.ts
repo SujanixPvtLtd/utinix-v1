@@ -43,6 +43,12 @@ export function buildPath(path: string, params: Record<string, string> = {}): st
   });
 }
 
+/** Double-submit CSRF: the readable __Host-utinix_csrf cookie, echoed and never stored elsewhere (I-3). */
+export function csrfToken(): string | undefined {
+  const csrf = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("__Host-utinix_csrf="));
+  return csrf && decodeURIComponent(csrf.slice(csrf.indexOf("=") + 1));
+}
+
 /** `idempotencyKey` lets a form retry one submission without creating a second job. */
 export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const url = new URL(path, window.location.origin);
@@ -52,9 +58,8 @@ export async function apiFetch<T>(method: Method, path: string, options: { query
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") {
     headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
-    // Double-submit CSRF: echo the readable __Host-utinix_csrf cookie (never stored elsewhere, I-3).
-    const csrf = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("__Host-utinix_csrf="));
-    if (csrf) headers["X-CSRF-Token"] = decodeURIComponent(csrf.slice(csrf.indexOf("=") + 1));
+    const csrf = csrfToken();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
   }
 
   const res = await transport(

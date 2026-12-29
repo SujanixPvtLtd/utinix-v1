@@ -1,5 +1,5 @@
 // Plain-language labels and status tones for ingestion states and failure reasons (admin.yaml).
-import type { FailureReason, IngestionFailure, IngestionState } from "../../api/live/ingestions";
+import type { FailureReason, IngestionFailure, IngestionState, IngestionStatus } from "../../api/live/ingestions";
 
 type Tone = "ok" | "warn" | "err" | "pri" | "mut";
 
@@ -34,6 +34,16 @@ const reasonLabel: Record<FailureReason, string> = {
   low_quality: "Text could not be read reliably",
   timeout: "Reading took too long",
 };
+
+/** A job waiting for its virus scan is stored as a failure to try again; nothing has gone wrong. */
+export const isScanning = (job: IngestionStatus): boolean =>
+  job.state === "failed" && job.failures.some((f) => f.retryable && f.detail_code === "scan_pending");
+
+export const jobLabel = (job: IngestionStatus): { label: string; tone: Tone } =>
+  isScanning(job) ? { label: "Virus scan", tone: "pri" } : stateLabel[job.state];
+
+/** Why an upload was refused, by its problem code; undefined for a code that is not about the file. */
+export const refusalText = (code: string): string | undefined => (reasonLabel as Record<string, string | undefined>)[code];
 
 // The contract asks for this: a reason this build does not know is still shown, never blank.
 export const failureText = (f: IngestionFailure): string =>
