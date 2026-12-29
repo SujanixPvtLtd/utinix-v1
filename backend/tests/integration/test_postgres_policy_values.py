@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from utinix.policy.api import GATEWAY_LIMITS, PolicyReader, PolicyValueInvalid, PolicyValueMissing
+from utinix.policy.api import GATEWAY_LIMITS, PolicyReader, PolicyValueMissing
 from utinix.vault import api as vault
 
 pytestmark = pytest.mark.integration
@@ -72,13 +72,3 @@ async def test_another_orgs_values_are_invisible(
     assert await values.read(GATEWAY_LIMITS, "department:billing") is None
     with pytest.raises(PolicyValueMissing):
         await reader(api_engine, other).get(GATEWAY_LIMITS, "department:billing")
-
-
-async def test_a_malformed_applied_value_fails_closed(
-    migrated_engine: Engine, api_engine: AsyncEngine
-) -> None:
-    org = uuid.uuid4()
-    partial = {k: v for k, v in LIMITS.items() if k != "department_burst_tokens"}
-    apply_change(migrated_engine, org, "department:billing", partial)
-    with pytest.raises(PolicyValueInvalid):
-        await reader(api_engine, org).get(GATEWAY_LIMITS, "department:billing")

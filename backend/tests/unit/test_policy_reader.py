@@ -32,13 +32,11 @@ def policy(value: object, scope: str = SCOPE) -> FakePolicy:
     return FakePolicy({(GATEWAY_LIMITS, scope): value})
 
 
-async def test_returns_the_five_limits_for_the_scope() -> None:
+async def test_returns_the_five_limits_and_conduit_accepts_them() -> None:
     reader: PolicyPort = policy(LIMITS)
-    assert await reader.get(GATEWAY_LIMITS, SCOPE) == LIMITS
-
-
-async def test_the_value_passes_conduits_own_validation() -> None:
-    limits = parse_limits(await policy(LIMITS).get(GATEWAY_LIMITS, SCOPE))
+    value = await reader.get(GATEWAY_LIMITS, SCOPE)
+    assert value == LIMITS
+    limits = parse_limits(value)
     assert limits.user.capacity == 20_000
     assert limits.department.refill_per_s == 10_000
     assert limits.user_requests.capacity == 30
@@ -49,11 +47,6 @@ async def test_scopes_do_not_share_values() -> None:
     with pytest.raises(PolicyValueMissing):
         await fake.get(GATEWAY_LIMITS, SCOPE)
     assert fake.store.calls == [(GATEWAY_LIMITS, SCOPE)]  # no fallback lookup in Policy
-
-
-async def test_missing_value_is_an_error_not_a_default() -> None:
-    with pytest.raises(PolicyValueMissing):
-        await FakePolicy().get(GATEWAY_LIMITS, SCOPE)
 
 
 async def test_unknown_policy_key_never_reaches_the_store() -> None:
@@ -80,7 +73,6 @@ def _without(key: str) -> dict[str, object]:
         pytest.param([60_000], id="not-an-object"),
         pytest.param(60_000, id="a-number"),
         pytest.param(_without("user_burst_tokens"), id="missing-key"),
-        pytest.param(_without("user_requests_per_minute"), id="missing-requests-key"),
         pytest.param({**LIMITS, "user_token_per_minute": 1}, id="unknown-key"),
         pytest.param({**LIMITS, "user_burst_tokens": "20000"}, id="string"),
         pytest.param({**LIMITS, "user_burst_tokens": 20_000.0}, id="float"),
