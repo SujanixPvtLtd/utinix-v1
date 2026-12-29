@@ -221,7 +221,12 @@ class AuditSink(Protocol):
     The FSM calls one of these per chat answer:
     - ``record_started`` once, as the answer run begins;
     - ``record_answered`` on a verified answer (with quote count + output tokens);
-    - ``record_refused`` on a typed refusal (with the ``refusal_type``).
+    - ``record_refused`` on a typed refusal (with the ``refusal_type``);
+    - ``record_failed`` when the run ends without an answered or refused row
+      (an untyped ``PortFailure``, a cancellation, or an unexpected exception),
+      so Pulse's trace lookup (#539) can tell a failure from one still running.
+      ``error_code`` is a constant code string (``gateway_failure``,
+      ``cancelled``, ``internal``), never exception text (I-1).
 
     Implementers write to ``utinix_audit`` via Vault's ``AuditRepository``; the
     adapter in ``api/wiring.py`` is the only piece that bridges the two walls.
@@ -252,4 +257,13 @@ class AuditSink(Protocol):
         message_id: UUID,
         actor_hmac: str,
         refusal_type: RefusalType,
+    ) -> None: ...
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
     ) -> None: ...
