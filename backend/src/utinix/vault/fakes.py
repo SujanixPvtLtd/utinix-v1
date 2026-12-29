@@ -43,6 +43,10 @@ from utinix.vault.ports import (
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
+    GatewayRequestEntry,
+    GatewayRequestGroup,
+    GatewayRequestGroupBy,
+    GatewayRequestQuery,
     GatewayRequestRow,
     HeldFinding,
     IdempotencyKeyReusedError,
@@ -75,6 +79,7 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
     check_event,
@@ -201,6 +206,21 @@ class FakeChunkRepository:
         ends = current[2]
         return current[0] if ends is None or ends > self.clock() else None
 
+    def version_with_content(self, document_id: UUID, sha256: str) -> UUID | None:
+        """The earliest published version of this text whose period is not over."""
+        for version in self._written.get(document_id, []):
+            if self.version_sha256.get(version) == sha256 and self._period(version) is not None:
+                return version
+        return None
+
+    def _period(self, version: UUID) -> tuple[datetime, datetime | None] | None:
+        """A published version's start and end, from its chunks; None once it is over."""
+        for c in self.retrieval.chunks:
+            if c.document_version_id == version and c.status == "effective":
+                over = c.valid_to is not None and c.valid_to <= self.clock()
+                return None if over else (c.valid_from, c.valid_to)
+        return None
+
     async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: UUID,
@@ -240,6 +260,43 @@ class FakeChunkRepository:
             )
         return version
 
+    async def replace_chunks(
+        self,
+        org_id: UUID,
+        version_id: UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        sha256: str,
+        complete: JobCompletion,
+    ) -> None:
+        document_id, period = self.version_document.get(version_id), self._period(version_id)
+        if (
+            document_id is None
+            or period is None
+            or self.documents.get(document_id) != org_id
+            or self.version_sha256.get(version_id) != sha256
+        ):
+            raise VersionChangedError("the version has ended or holds another text")
+        start, end = period
+        validate_new_chunks(chunks, start)
+        if self.queue is None:
+            raise TypeError("a completion needs the fake to be given its queue")
+        if not await self.queue.complete(
+            complete.job_id,
+            complete.worker,
+            chunk_count=complete.chunk_count,
+            document_id=document_id,
+            version_id=version_id,
+        ):
+            raise ClaimLostError("the job is no longer held by this worker")
+        self.retrieval.chunks = [
+            replace(c, status="superseded")
+            if c.document_version_id == version_id and c.status == "effective"
+            else c
+            for c in self.retrieval.chunks
+        ]
+        self._write_chunks(org_id, version_id, chunks, status="effective", start=start, end=end)
+
     def _close_current(self, document_id: UUID, at: datetime) -> None:
         """End the version in force at `at`; refuse a start that is not after its own."""
         current = self._current.get(document_id)
@@ -268,6 +325,21 @@ class FakeChunkRepository:
         end: datetime | None,
     ) -> UUID:
         version = uuid.uuid4()
+        self._write_chunks(org_id, version, chunks, status=status, start=start, end=end)
+        self.version_document[version] = document_id
+        self._written.setdefault(document_id, []).append(version)
+        return version
+
+    def _write_chunks(  # noqa: PLR0913 - one version: whose, which, its status and its period
+        self,
+        org_id: UUID,
+        version: UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        status: Status,
+        start: datetime,
+        end: datetime | None,
+    ) -> None:
         self.retrieval.chunks += [
             FakeChunk(
                 chunk_id=uuid.uuid4(),
@@ -286,9 +358,6 @@ class FakeChunkRepository:
             )
             for c in chunks
         ]
-        self.version_document[version] = document_id
-        self._written.setdefault(document_id, []).append(version)
-        return version
 
     async def hold_version(  # noqa: PLR0913 - mirrors the port
         self,
@@ -386,6 +455,97 @@ class FakeGatewayRequestRepository:
         ):
             raise ValueError("duplicate request log row")  # the table's primary key
         self.rows.append(record)
+
+
+# The roles migration 0010's read policy lets see the request log.
+_GATEWAY_LOG_READERS: Final = frozenset({"platform_admin", "budget_owner", "auditor"})
+_INDIA: Final = timedelta(hours=5, minutes=30)
+
+
+def _percentile(values: list[int], fraction: float) -> int | None:
+    """Postgres's `percentile_disc`: the first value whose position reaches the fraction."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
+
+
+def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
+    if by == "day":
+        return (row.started_at.astimezone(UTC) + _INDIA).strftime("%Y-%m-%d")
+    return cast("str | None", getattr(row, by))
+
+
+@dataclass
+class FakeGatewayRequestReader:
+    """Implements `GatewayRequestReader` over a `FakeGatewayRequestRepository`'s rows, with the
+    same visibility as the table's row-level security. Set `broken = True` for an outage."""
+
+    log: FakeGatewayRequestRepository
+    broken: bool = False
+
+    def _visible(self, caller: Caller) -> list[GatewayRequestRow]:
+        if self.broken:
+            raise ConnectionError("request log store down")
+        return list(self.log.rows) if caller.roles & _GATEWAY_LOG_READERS else []
+
+    async def page(self, caller: Caller, query: GatewayRequestQuery) -> list[GatewayRequestEntry]:
+        rows = [
+            r
+            for r in self._visible(caller)
+            if query.since <= r.started_at < query.until
+            and query.alias in (None, r.alias)
+            and query.outcome in (None, r.outcome)
+            and query.department in (None, r.department)
+            and (query.after is None or (r.started_at, r.request_id) < query.after)
+        ]
+        rows.sort(key=lambda r: (r.started_at, r.request_id), reverse=True)
+        return [
+            GatewayRequestEntry(
+                request_id=r.request_id,
+                started_at=r.started_at,
+                route=r.route,
+                alias=r.alias,
+                model=r.model,
+                user_hmac=r.user_hmac,
+                department=r.department,
+                reserved_tokens=r.reserved_tokens,
+                prompt_tokens=r.prompt_tokens,
+                completion_tokens=r.completion_tokens,
+                latency_ms=r.latency_ms,
+                first_token_ms=r.first_token_ms,
+                outcome=r.outcome,
+            )
+            for r in rows[: query.limit]
+        ]
+
+    async def totals(
+        self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
+    ) -> list[GatewayRequestGroup]:
+        require_aware(since)
+        require_aware(until)
+        groups: dict[tuple[str | None, str], list[GatewayRequestRow]] = {}
+        for r in self._visible(caller):
+            if since <= r.started_at < until:
+                groups.setdefault((_group_key(r, by), r.alias), []).append(r)
+        ordered = sorted(
+            groups.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or "", kv[0][1])
+        )
+        return [
+            GatewayRequestGroup(
+                key=key,
+                alias=alias,
+                requests=len(rows),
+                prompt_tokens=sum(r.prompt_tokens for r in rows),
+                completion_tokens=sum(r.completion_tokens for r in rows),
+                p50_latency_ms=_percentile([r.latency_ms for r in rows], 0.5),
+                p95_latency_ms=_percentile([r.latency_ms for r in rows], 0.95),
+                p95_first_token_ms=_percentile(
+                    [r.first_token_ms for r in rows if r.first_token_ms is not None], 0.95
+                ),
+            )
+            for (key, alias), rows in ordered
+        ]
 
 
 @dataclass
@@ -1239,14 +1399,28 @@ class FakeKnowledgeIntake:
         self.titles[document_id] = title
         return document_id
 
-    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
-        if not SHA256.fullmatch(sha256):
-            return False
+    async def version_with_content(
+        self, collection_id: UUID, family: str, sha256: str
+    ) -> UUID | None:
         document_id = self.families.get((collection_id, family))
         if document_id is None:
-            return False
-        version = self.chunks.current_version(document_id)
-        return version is not None and self.chunks.version_sha256.get(version) == sha256
+            return None
+        return self.chunks.version_with_content(document_id, sha256)
+
+    async def stored_chunks(self, version_id: UUID) -> list[NewChunk]:
+        return [
+            NewChunk(
+                content=c.content,
+                embedding=(),
+                audience=c.audience,
+                page_start=c.page_start,
+                page_end=c.page_end,
+                breadcrumb=c.breadcrumb,
+                bboxes=c.bboxes,
+            )
+            for c in self.chunks.retrieval.chunks
+            if (c.org_id, c.document_version_id, c.status) == (self.org_id, version_id, "effective")
+        ]
 
     async def object_exists(self, object_id: UUID) -> bool:
         return object_id in self.objects

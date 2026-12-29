@@ -3,34 +3,48 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import anyio
 import pytest
 
 from tests.unit.conduit.conftest import KEY, MakeGateway, ScriptedModel, SlowSink, log_lines
 from utinix.conduit.api import Gateway, estimate_prompt_tokens, estimate_text_tokens
+from utinix.conduit.config import general_route
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
+    DepartmentBudgetExceeded,
     GatewayError,
     InvalidRequest,
+    NoOutsideModelKey,
     Overloaded,
     PolicyUnavailable,
     RateLimited,
+    RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
     UpstreamError,
     UpstreamTimeout,
     UpstreamUnavailable,
+    UserBudgetExceeded,
 )
-from utinix.conduit.fakes import FakeCaller, FakeClock, FakePolicy, FakeRequestSink
+from utinix.conduit.fakes import (
+    FakeCaller,
+    FakeClock,
+    FakeDepartmentKeys,
+    FakePolicy,
+    FakeRequestSink,
+)
 from utinix.conduit.internal.audit import user_hmac
 from utinix.conduit.ports import Caller, GatewayPort, Route
 from utinix.cortex.errors import (
+    BudgetExceeded,
     CortexError,
     InvalidModelOutput,
     ModelOverloaded,
@@ -275,6 +289,182 @@ async def test_department_bucket_is_shared_and_all_or_nothing(
     await drain(gw, caller=FakeCaller("dave"))  # no department: the shared "unassigned" pool
     with pytest.raises(RateLimited):
         await drain(gw, caller=FakeCaller("erin", department=None))
+
+
+# ------------------------------------------------------------------ questions a minute (POL-GW-01)
+
+
+async def test_the_31st_question_in_a_minute_is_429_and_swift_calls_are_not_counted(
+    make_gateway: MakeGateway, clock: FakeClock, sink: FakeRequestSink
+) -> None:
+    gw = make_gateway()
+    for _ in range(30):
+        await drain(gw, alias=ChatAlias.SWIFT)  # sorting and rewrite: part of the question
+        await drain(gw)  # the answer: one question
+
+    with pytest.raises(RequestLimited) as info:
+        await drain(gw)
+
+    # Same code and "retry in N s" as the token limit: 30 a minute refills one every 2 s.
+    assert (info.value.http_status, info.value.retry_after_s) == (429, 2)
+    assert info.value.code == "rate_limited"
+    assert sink.records[-1].outcome == "rate_limited"
+    assert sink.records[-1].reserved_tokens == 0  # refused before any token was reserved
+    await drain(gw, alias=ChatAlias.SWIFT)  # not a question, so still served
+    await drain(gw, caller=FakeCaller("u-2", department="billing"))  # per user, not shared
+    clock.advance(2)
+    await drain(gw)
+    assert sink.records[-1].outcome == "ok"
+
+
+async def test_a_regenerated_answer_is_not_a_second_question(make_gateway: MakeGateway) -> None:
+    gw = make_gateway()
+    for _ in range(30):
+        await drain(gw)  # the first answer to a question: counted
+        await drain(gw, new_question=False)  # Weave regenerates it: the same question
+
+    with pytest.raises(RequestLimited):
+        await drain(gw)
+
+
+async def test_a_question_refused_before_it_is_sent_is_given_back(
+    make_gateway: MakeGateway, policy: FakePolicy
+) -> None:
+    set_limits(policy, user_rpm=1, user_burst=PROMPT_ESTIMATE + 100)  # the clock is frozen
+    gw = make_gateway()
+    for _ in range(3):
+        with pytest.raises(RequestTooLarge):  # 1024 output tokens never fit: never sent
+            await drain(gw)
+
+    await drain(gw, max_tokens=100)  # the one question this minute is still there
+    with pytest.raises(RequestLimited):
+        await drain(gw, max_tokens=100)
+
+
+# ------------------------------------------------------------------ outside models (ADR 0030)
+
+
+async def test_the_9th_claude_answer_at_once_is_shed_and_our_models_are_not(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    gate = asyncio.Event()
+    model.gate, model.started_target = gate, 8
+    gw = make_gateway(route=general_route(external=True), external_models=True)
+    claude = [
+        asyncio.create_task(
+            drain(gw, caller=FakeCaller(f"c-{i}", department="ops"), alias=ChatAlias.CLAUDE)
+        )
+        for i in range(8)
+    ]
+    await asyncio.wait_for(model.started.wait(), timeout=5)
+
+    with pytest.raises(Overloaded) as info:  # refused at once, not queued at the proxy
+        await drain(gw, caller=FakeCaller("c-9", department="ops"), alias=ChatAlias.CLAUDE)
+
+    assert info.value.retry_after_s == 2
+    assert gw.in_flight == 8
+    gate.set()
+    await drain(gw, caller=FakeCaller("r-1", department="ops"))  # our model: not Claude's cap
+    await asyncio.gather(*claude)
+    assert Counter(r.outcome for r in sink.records) == {"ok": 9, "overloaded": 1}
+    assert gw.in_flight == 0
+    await drain(gw, caller=FakeCaller("c-9", department="ops"), alias=ChatAlias.CLAUDE)
+
+
+async def test_claude_pauses_while_the_request_log_cannot_be_written(
+    make_gateway: MakeGateway, sink: FakeRequestSink, clock: FakeClock
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True)
+    claude = FakeCaller("c-1", department="ops")
+    sink.broken = True
+    await drain(gw, caller=claude)  # our own model: served; its row is lost
+
+    with pytest.raises(RequestLogUnavailable) as info:  # nothing leaves without a record
+        await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)
+
+    assert (info.value.code, info.value.http_status) == ("model_unavailable", 503)
+    assert info.value.retry_after_s == 30  # a hint: one breaker cooldown
+    await drain(gw, caller=claude)  # our own model still answers
+    clock.advance(3600)
+    with pytest.raises(RequestLogUnavailable):  # time alone does not end the pause
+        await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)
+
+    sink.broken = False
+    with pytest.raises(RequestLogUnavailable):  # still refused, but this refusal's row is written
+        await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)
+    await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)  # so the pause is over
+    assert [(r.alias, r.outcome) for r in sink.records] == [
+        ("claude", "unavailable"),
+        ("claude", "ok"),
+    ]
+
+
+# ------------------------------------------------------------------ LiteLLM budgets (#578)
+KEYS = FakeDepartmentKeys(
+    {
+        ("billing", False): "sk-billing",
+        ("billing", True): "sk-billing-ext",
+        ("ops", False): "sk-ops",
+    }
+)
+
+
+async def test_each_call_carries_the_users_hmac_and_the_department_key(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True, keys=KEYS)
+    await drain(gw)
+    await drain(gw, alias=ChatAlias.CLAUDE)
+    await drain(gw, caller=FakeCaller("u-2", department="hr"))  # no key yet: the default key
+
+    tags = [(t.user, t.key) for t in model.tags if t is not None]
+    assert tags == [
+        (user_hmac(KEY, "u-1"), "sk-billing"),
+        (user_hmac(KEY, "u-1"), "sk-billing-ext"),
+        (user_hmac(KEY, "u-2"), None),
+    ]
+    assert all("u-1" not in user and "u-2" not in user for user, _ in tags)  # I-1
+
+
+async def test_a_department_without_an_outside_key_cannot_use_claude(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True, keys=KEYS)
+    with pytest.raises(NoOutsideModelKey) as info:
+        await drain(gw, caller=FakeCaller("o-1", department="ops"), alias=ChatAlias.CLAUDE)
+
+    assert (info.value.code, info.value.http_status) == ("alias_not_allowed", 403)
+    assert model.calls == []  # nothing left the box
+    assert sink.records[-1].outcome == "forbidden"
+
+
+async def test_without_a_key_file_every_call_uses_the_default_key(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True)
+    await drain(gw, caller=FakeCaller("o-1", department="ops"), alias=ChatAlias.CLAUDE)
+    assert [t.key for t in model.tags if t is not None] == [None]
+
+
+@pytest.mark.parametrize(
+    ("scope", "code"),
+    [("user", "user_budget_exceeded"), ("department", "department_budget_exceeded")],
+)
+async def test_a_spent_budget_reaches_the_chat_as_its_own_code(
+    make_gateway: MakeGateway,
+    model: ScriptedModel,
+    sink: FakeRequestSink,
+    scope: Literal["user", "department"],
+    code: str,
+) -> None:
+    model.fail, model.fail_at = BudgetExceeded("reason: spent", scope=scope), 0
+    gw = make_gateway(keys=KEYS)
+    with pytest.raises(GatewayError) as info:
+        await drain(gw)
+
+    assert isinstance(info.value, UserBudgetExceeded | DepartmentBudgetExceeded)
+    assert (info.value.code, info.value.http_status) == (code, 429)
+    assert sink.records[-1].outcome == "rate_limited"  # the log's fixed outcomes
 
 
 # ------------------------------------------------------------------ load shedding (P0 "done")
@@ -789,3 +979,45 @@ async def test_prompt_beyond_the_context_window_is_400_not_502(
         await drain(gw, messages=too_long)
 
     assert len(model.calls) == 1
+
+
+# ------------------------------------------------------------------ chat message id (#560)
+async def test_the_chat_message_id_is_stored_on_the_row(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    """Traces join model calls to their chat answer by this id, not by user + time window."""
+    message_id = uuid.uuid4()
+
+    await drain(make_gateway(), message_id=message_id)
+
+    (rec,) = sink.records
+    assert rec.message_id == message_id
+
+
+async def test_a_refused_call_still_carries_the_message_id(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    message_id = uuid.uuid4()
+
+    with pytest.raises(InvalidRequest):
+        await drain(make_gateway(), messages=[], message_id=message_id)
+
+    assert sink.records[0].message_id == message_id
+
+
+async def test_complete_passes_the_message_id_through(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    message_id = uuid.uuid4()
+
+    await make_gateway().complete(USER, ChatAlias.REASON, MSGS, message_id=message_id)
+
+    assert sink.records[0].message_id == message_id
+
+
+async def test_calls_outside_a_chat_answer_have_no_message_id(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    await drain(make_gateway())
+
+    assert sink.records[0].message_id is None

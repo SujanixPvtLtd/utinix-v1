@@ -10,6 +10,16 @@ from utinix.weave.api import (
     decide_answer,
     verify_citations,
 )
+from utinix.weave.internal.verification import (
+    repair_elided_citations,
+    repair_elided_quote,
+)
+
+# The tariff clause #418 names as the one the model keeps shortening.
+_TARIFF_CLAUSE = (
+    "5.5 Fixed charge per month for common domestic sanctioned loads: "
+    "1 kW: Rs 25; 2 kW: Rs 50; 3 kW: Rs 75; 5 kW: Rs 125; 6 kW: Rs 150; 10 kW: Rs 250."
+)
 
 
 def _chunk(chunk_id: str = "c1", text: str = "") -> EvidenceChunk:
@@ -224,6 +234,81 @@ def test_verify_citations_strips_list_markers_at_line_start() -> None:
     assert verify_citations([Citation(ref=1, chunk_id="c1", quote=quote)], [_chunk(text=chunk)]).ok
 
 
+#
+# #510 item 3 — table-row quotes. EX-02 ("Compare all the leave types") retrieves the
+# comparison table from the HR Leave Rules chunk; the model quotes one or more whole
+# rows and, before this PR, verify failed with ``invalid_citation`` on both attempts.
+# These regressions cover the real shapes the model emits against a chunk shaped like
+# ``utinix_synth.corpus.templates.hr._comparison_table`` output.
+#
+
+_EX_02_TABLE_CHUNK = (
+    "A table of leave entitlements by staff category:\n"
+    "\n"
+    "| Leave type | Regular staff | Contract staff | Entitlement | Accumulation |\n"
+    "|---|---|---|---|---|\n"
+    "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |\n"
+    "| Casual Leave (CL) | Yes | No | 12 days in a calendar year | Not accumulated |\n"
+    "| Maternity Leave (ML) | Yes | Yes | 180 days per occasion | Not accumulated |\n"
+)
+
+
+def test_verify_citations_accepts_one_whole_table_row_as_quote() -> None:
+    """EX-02: the model quotes a single row of the comparison table."""
+    quote = "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_accepts_two_adjacent_table_rows_as_one_quote() -> None:
+    """EX-02: the model quotes two rows that sit next to each other in the chunk."""
+    quote = (
+        "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |\n"
+        "| Casual Leave (CL) | Yes | No | 12 days in a calendar year | Not accumulated |"
+    )
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_rejects_non_adjacent_table_rows_as_one_quote() -> None:
+    """A quote must not fabricate adjacency: rows 1 and 3 with row 2 between them is a
+    verify fail, not a silent pass — the model cannot sew together an answer by dropping
+    an intermediate row (I-4)."""
+    quote = (
+        "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |\n"
+        "| Maternity Leave (ML) | Yes | Yes | 180 days per occasion | Not accumulated |"
+    )
+    assert not verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_accepts_table_row_quote_without_outer_pipes() -> None:
+    """Some models emit the row's cell text without the outer ``|``; after pipe-to-space
+    normalisation the content is the same, so verify must still accept."""
+    quote = "Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_treats_backslash_escaped_pipe_as_a_plain_pipe() -> None:
+    """CommonMark allows ``\\|`` inside a table cell for a literal pipe; the verifier
+    must strip the backslash so a quote without the escape still matches."""
+    chunk_text = "| Note | Escape a pipe as \\| in the cell | See §4 |"
+    quote = "| Note | Escape a pipe as | in the cell | See §4 |"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=chunk_text)],
+    ).ok
+
+
 def test_verify_citations_reports_invalid_refs_for_mixed_valid_and_invalid() -> None:
     """``verify_citations`` reports WHICH refs failed, so the FSM can drop uncited ones (#77)."""
     evidence = [
@@ -237,3 +322,90 @@ def test_verify_citations_reports_invalid_refs_for_mixed_valid_and_invalid() -> 
     result = verify_citations(citations, evidence)
     assert result.ok is False
     assert result.invalid_refs == (2,)
+
+
+# ---- repair_elided_quote / repair_elided_citations (#418) -------------------
+
+
+def test_repair_elided_quote_rebuilds_the_tariff_span() -> None:
+    quote = "5.5 Fixed charge per month for common domestic sanctioned loads: ... 6 kW: Rs 150; ..."
+    repaired = repair_elided_quote(quote, _TARIFF_CLAUSE)
+    # The repaired quote is the exact source span from the first fragment to the last; the
+    # verifier then accepts it as an ordinary substring.
+    assert repaired.startswith("5.5 Fixed charge per month")
+    assert repaired.endswith("6 kW: Rs 150")
+    assert "..." not in repaired
+    assert repaired in _TARIFF_CLAUSE
+
+    result = verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=repaired)],
+        [_chunk(chunk_id="c1", text=_TARIFF_CLAUSE)],
+    )
+    assert result.ok is True
+
+
+def test_repair_elided_quote_also_accepts_the_unicode_ellipsis() -> None:
+    quote = "Fixed charge per month … 6 kW: Rs 150"
+    repaired = repair_elided_quote(quote, _TARIFF_CLAUSE)
+    assert repaired != quote
+    assert "…" not in repaired
+    assert repaired in _TARIFF_CLAUSE
+
+
+def test_repair_elided_quote_passes_through_a_plain_quote() -> None:
+    # No ellipsis, nothing to repair.
+    quote = "180 days for eligible staff"
+    assert repair_elided_quote(quote, "Maternity leave is 180 days for eligible staff.") == quote
+
+
+def test_repair_elided_quote_refuses_when_a_fragment_is_missing() -> None:
+    quote = "Fixed charge per month ... 11 kW: Rs 300"
+    assert repair_elided_quote(quote, _TARIFF_CLAUSE) == quote
+
+
+def test_repair_elided_quote_refuses_when_fragments_are_out_of_order() -> None:
+    # "6 kW" comes AFTER "1 kW" in the chunk; a quote that puts them the other way around is
+    # a stitched claim, not an elision.
+    quote = "6 kW: Rs 150; ... 1 kW: Rs 25"
+    assert repair_elided_quote(quote, _TARIFF_CLAUSE) == quote
+
+
+def test_repair_elided_quote_refuses_when_the_span_is_wider_than_the_window() -> None:
+    # A chunk large enough to put fragments more than 400 normalised chars apart.
+    pad = " and the clause continues with filler words " * 20
+    chunk = f"Alpha start {pad} omega finish."
+    quote = "Alpha start ... omega finish"
+    assert repair_elided_quote(quote, chunk) == quote
+
+
+def test_repair_elided_citations_leaves_a_plain_citation_identical() -> None:
+    evidence = [_chunk(chunk_id="c1", text=_TARIFF_CLAUSE)]
+    citation = Citation(ref=1, chunk_id="c1", quote="6 kW: Rs 150")
+    [out] = repair_elided_citations([citation], evidence)
+    assert out is citation
+
+
+def test_repair_elided_citations_rebuilds_only_the_elided_one() -> None:
+    evidence = [
+        _chunk(chunk_id="c1", text=_TARIFF_CLAUSE),
+        _chunk(chunk_id="c2", text="Clause 7.3 names the rebate."),
+    ]
+    citations = [
+        Citation(
+            ref=1,
+            chunk_id="c1",
+            quote="Fixed charge per month ... 6 kW: Rs 150",
+        ),
+        Citation(ref=2, chunk_id="c2", quote="Clause 7.3 names the rebate"),
+    ]
+    out = repair_elided_citations(citations, evidence)
+    assert "..." not in out[0].quote
+    assert out[0].quote in _TARIFF_CLAUSE
+    assert out[1] is citations[1]  # untouched
+
+
+def test_repair_elided_citations_passes_through_a_citation_without_its_chunk() -> None:
+    # The verifier then refuses it, which is the same outcome as before.
+    [out] = repair_elided_citations([Citation(ref=1, chunk_id="missing", quote="a ... b")], [])
+    assert out.chunk_id == "missing"
+    assert out.quote == "a ... b"
