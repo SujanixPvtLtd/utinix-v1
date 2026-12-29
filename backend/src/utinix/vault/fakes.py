@@ -1764,3 +1764,13 @@ class FakeVirusScanner:
         if EICAR in data:
             return ScanResult(clean=False, engine="fake:1", reason="malware")
         return ScanResult(clean=True, engine="fake:1")
+
+
+@dataclass
+class FakeDepartmentDirectory:
+    """Implements ``DepartmentDirectory``: department codes per org, as RLS would show them."""
+
+    by_org: dict[UUID, list[str]] = field(default_factory=dict[UUID, list[str]])
+
+    async def codes(self, org_id: UUID) -> list[str]:
+        return sorted(self.by_org.get(org_id, []))
