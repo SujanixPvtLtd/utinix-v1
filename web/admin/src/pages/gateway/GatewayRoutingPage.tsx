@@ -1,97 +1,65 @@
-// AI gateway › Models & routing (/gateway/routing).
-// Data: gateway.getRoutingSummary, gateway.updateRoutingSettings, gateway.listRouting, gateway.createRoute, gateway.editRouting.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/gateway";
-import { useApiQuery } from "../../api/hooks";
-import type { RoutingRow } from "../../api/types/gateway";
+// AI gateway › Models & routing (/gateway/routing), on the gateway's real configuration (Conduit).
+// Data: GET /admin/v1/gateway/routing and /overview (traffic share, last 24 h).
+// Read only: a routing change is a policy change and needs a four-eyes ChangeRequest (I-9).
+import { useQuery } from "@tanstack/react-query";
+import { fetchRouting, pct, useGatewayOverview, type GatewayAlias } from "../../api/live/gateway";
+import type { ListResponse } from "../../api/types/common";
 import type { Column } from "../../components";
-import {
-  ActionButton,
-  DataTable,
-  Inline,
-  Loadable,
-  PageHeader,
-  Panel,
-  RichCell,
-  Section,
-  SettingRow,
-  SettingSwitch,
-} from "../../components";
+import { DataTable, KeyValues, Loadable, PageHeader, Panel, RichCell, Section, StatusChip, Text } from "../../components";
 
-const colsRouting: Column<RoutingRow>[] = [
-  { label: "Route", width: "16%", render: (r) => <RichCell text={r.route} code /> },
-  { label: "Primary model", width: "18%", render: (r) => <RichCell text={r.primaryModel} bold /> },
-  { label: "Fallback", width: "18%", render: (r) => <RichCell text={r.fallback} /> },
-  { label: "Used for", width: "28%", render: (r) => <RichCell note={r.used} /> },
-  { label: "Traffic", width: "10%", align: "right", render: (r) => <RichCell text={r.traffic} /> },
-  {
-    label: "",
-    width: "10%",
-    align: "right",
-    render: (r) => (
-      <Inline>
-        <ActionButton ep={api.editRouting} params={{ id: r.id }} label={"Edit"} />
-      </Inline>
-    ),
-  },
+type Row = GatewayAlias & { id: string; share: number };
+
+const cols: Column<Row>[] = [
+  { label: "Route", width: "12%", render: (r) => <RichCell text={r.alias} code /> },
+  { label: "Model", width: "22%", render: (r) => <RichCell text={r.model} bold note={r.outside ? "Outside provider" : r.server} /> },
+  { label: "Used for", width: "26%", render: (r) => <RichCell note={r.purpose} tags={[...(r.thinking ? ["thinking"] : []), ...(r.counted_as_question ? ["counted as a question"] : [])]} /> },
+  { label: "Limits", width: "20%", render: (r) => <RichCell text={`${String(r.max_output_tokens)} tokens out`} note={`first token ${String(r.first_token_timeout_s)} s · total ${String(r.total_timeout_s)} s${r.max_concurrent === null ? "" : ` · ${String(r.max_concurrent)} at once`}`} /> },
+  { label: "Traffic", width: "10%", align: "right", render: (r) => <RichCell text={`${String(r.share)}%`} pct={r.share} /> },
+  { label: "Price / M tokens", width: "10%", align: "right", render: (r) => <RichCell text={r.price_input_per_mtok === null ? "ours" : `₹${String(r.price_input_per_mtok)} / ₹${String(r.price_output_per_mtok ?? 0)}`} /> },
 ];
 
 export default function GatewayRoutingPage() {
-  const summary = useApiQuery(api.getRoutingSummary);
-  const qRouting = useApiQuery(api.listRouting);
+  const overview = useGatewayOverview(24);
+  const total = overview.data?.requests ?? 0;
+  const routing = useQuery({ queryKey: ["live.gateway.routing"], queryFn: fetchRouting });
+  const rows = useQuery({
+    queryKey: ["live.gateway.routing.rows", total],
+    enabled: routing.isSuccess,
+    queryFn: (): ListResponse<Row> => {
+      const aliases = routing.data?.aliases ?? [];
+      const used = new Map((overview.data?.by_alias ?? []).map((a) => [a.alias, a.requests]));
+      return { items: aliases.map((a) => ({ ...a, id: a.alias, share: pct(used.get(a.alias) ?? 0, total) })), total: aliases.length };
+    },
+  });
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader
+        title={"Models & routing"}
+        subtitle={"Apps ask for a route, not a model. The model behind a route changes without touching any app."}
+        actions={<StatusChip label={"Changes need four-eyes approval"} tone="mut" />}
+      />
+      <DataTable query={rows} columns={cols} />
+      <Loadable query={routing}>
         {(d) => (
-          <>
-            <PageHeader
-              title={"Models & routing"}
-              subtitle={"Apps ask for a route, not a model. Change the model behind a route without touching any app."}
-              actions={
-                <>
-                  <ActionButton ep={api.createRoute} label={"New route"} variant="primary" />
-                </>
-              }
+          <Panel title={"How calls are routed"}>
+            <KeyValues
+              items={[
+                { label: "Engine", value: d.engine === "litellm" ? "LiteLLM proxy (budgets, teams, keys)" : "Direct to our vLLM servers" },
+                { label: "Route", value: d.route },
+                { label: "Calls at once, all models", value: String(d.max_concurrent) },
+                { label: "Outside models (Claude)", value: d.claude_enabled ? "On" : "Off" },
+                ...(d.proxy
+                  ? [
+                      { label: "Proxy timeout", value: `${String(d.proxy.timeout_s)} s` },
+                      { label: "Retries on server error", value: String(d.proxy.retries) },
+                      { label: "Cool down a failing model", value: d.proxy.cooldowns ? "On" : "Off" },
+                      { label: "Background health checks", value: d.proxy.background_health_checks ? "On" : "Off" },
+                    ]
+                  : []),
+              ]}
             />
-            <DataTable query={qRouting} columns={colsRouting} />
-            <Panel title={"Routing rules"}>
-              <SettingRow label={"Fall back to Swift when Reason queue is long"} note={"When p95 wait exceeds 20 s"}>
-                <SettingSwitch
-                  ep={api.updateRoutingSettings}
-                  field="fallBackSwiftWhen"
-                  value={d.settings.fallBackSwiftWhen}
-                  label={"Fall back to Swift when Reason queue is long"}
-                />
-              </SettingRow>
-              <SettingRow label={"Retry on server error"} note={"Up to 2 times, then fall back"}>
-                <SettingSwitch
-                  ep={api.updateRoutingSettings}
-                  field="retryServerError"
-                  value={d.settings.retryServerError}
-                  label={"Retry on server error"}
-                />
-              </SettingRow>
-              <SettingRow label={"Route long documents to the long-context profile"} note={"Above 60K tokens"}>
-                <SettingSwitch
-                  ep={api.updateRoutingSettings}
-                  field="routeLongDocumentsLong"
-                  value={d.settings.routeLongDocumentsLong}
-                  label={"Route long documents to the long-context profile"}
-                />
-              </SettingRow>
-              <SettingRow
-                label={"Cache identical questions for 10 minutes"}
-                note={"Within the same permission scope only"}
-              >
-                <SettingSwitch
-                  ep={api.updateRoutingSettings}
-                  field="cacheIdenticalQuestions10"
-                  value={d.settings.cacheIdenticalQuestions10}
-                  label={"Cache identical questions for 10 minutes"}
-                />
-              </SettingRow>
-            </Panel>
-          </>
+            <Text muted>{"Read only here. A change goes through a ChangeRequest that a second admin approves."}</Text>
+          </Panel>
         )}
       </Loadable>
     </Section>
