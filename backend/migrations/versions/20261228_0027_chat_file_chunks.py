@@ -25,8 +25,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0024_chat_file_chunks"
-down_revision: str | None = "0023_lexical_word_marks"
+revision: str = "0027_chat_file_chunks"
+down_revision: str | None = "0026_lexical_word_marks"
 branch_labels: str | None = None
 depends_on: str | None = None
 

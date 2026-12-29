@@ -1,4 +1,4 @@
-"""`ChatFileStore` on Postgres (migration 0024): the Lens file flow's chunks.
+"""`ChatFileStore` on Postgres (migration 0027): the Lens file flow's chunks.
 
 The API side runs as the caller (request context set, row-level security on). The worker side
 calls only the SECURITY DEFINER functions, which check the claim.

@@ -293,7 +293,7 @@ def create_attachment_repository(engine: AsyncEngine) -> AttachmentRepository:
 
 
 def create_chat_file_store(engine: AsyncEngine, org_id: uuid.UUID | None = None) -> ChatFileStore:
-    """Chunks of chat files, for the Lens file flow (migration 0024). The API passes a
+    """Chunks of chat files, for the Lens file flow (migration 0027). The API passes a
     `utinix_api` engine and no organisation (each call names its caller); the Lens worker
     passes a `utinix_worker` engine and the one organisation it serves."""
     return PostgresChatFileStore(engine, org_id)

@@ -236,7 +236,7 @@ async def test_the_scan_job_releases_clean_files_and_keeps_eicar(world: World) -
 
 
 def test_file_space_keeps_the_owner_kinds_of_earlier_migrations(migrated_engine: Engine) -> None:
-    """0025 adds `user_space` to the owner-kind check and keeps 0020's `chat_attachment`."""
+    """0028 adds `user_space` to the owner-kind check and keeps 0020's `chat_attachment`."""
     with migrated_engine.begin() as conn:
         check = conn.execute(
             text(

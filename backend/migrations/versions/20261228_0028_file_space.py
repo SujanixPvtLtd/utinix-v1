@@ -22,8 +22,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0025_file_space"
-down_revision: str | None = "0024_chat_file_chunks"
+revision: str = "0028_file_space"
+down_revision: str | None = "0027_chat_file_chunks"
 branch_labels: str | None = None
 depends_on: str | None = None
 

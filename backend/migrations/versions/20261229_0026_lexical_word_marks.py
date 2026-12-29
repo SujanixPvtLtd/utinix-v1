@@ -24,8 +24,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0023_lexical_word_marks"
-down_revision: str | None = "0022_ingestion_held"
+revision: str = "0026_lexical_word_marks"
+down_revision: str | None = "0023_gateway_request_message_id"
 
 # Sentence marks of the scheduled languages, plus the spaces and punctuation of the General
 # Punctuation block (without ZWNJ/ZWJ), as code-point ranges so the locale cannot change them.
