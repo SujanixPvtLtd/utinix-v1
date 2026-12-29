@@ -1,10 +1,10 @@
 """`policy.get(key, scope)`: read a policy value through Vault and validate it, fail closed.
 
 Only policy objects listed in `VALIDATORS` can be read; each has a validator that rejects any
-value it does not fully understand. Today that is `gateway.limits` (AD-GW-11), the token limits
-Conduit applies per department scope (`department:<name>`; Conduit itself falls back to
-`department:unassigned`). The numbers are set by ChangeRequests (I-9), never here: there are no
-defaults, so a missing or bad value surfaces as an error and Conduit denies with 503.
+value it does not fully understand. Today that is `gateway.limits` (AD-GW-11), the token and
+question limits Conduit applies per department scope (`department:<name>`; Conduit itself falls
+back to `department:unassigned`). The numbers are set by ChangeRequests (I-9), never here: there
+are no defaults, so a missing or bad value surfaces as an error and Conduit denies with 503.
 
 Owner: Shield + Proof (Kartick).
 """
@@ -23,10 +23,11 @@ GATEWAY_LIMITS_KEYS: Final = frozenset(
         "user_burst_tokens",
         "department_tokens_per_minute",
         "department_burst_tokens",
+        "user_requests_per_minute",  # POL-GW-01: questions per user (#621)
     }
 )
-# The same ceiling Conduit enforces; far above any real budget.
-MAX_TOKENS: Final = 10**12
+# The same ceiling Conduit enforces (`MAX_LIMIT`); far above any real budget.
+MAX_LIMIT: Final = 10**12
 
 
 class PolicyValueMissing(LookupError):
@@ -38,7 +39,8 @@ class PolicyValueInvalid(ValueError):
 
 
 def validate_gateway_limits(value: object) -> Mapping[str, object]:
-    """Exactly the four token limits, each a whole number from 1 to `MAX_TOKENS`.
+    """Exactly the five limits Conduit's `parse_limits` requires (four token limits and questions
+    per user per minute), each a whole number from 1 to `MAX_LIMIT`.
 
     An unknown key is rejected too: a misspelt limit must not leave the real one unset.
     """
@@ -55,8 +57,8 @@ def validate_gateway_limits(value: object) -> Mapping[str, object]:
         number = raw[key]
         if isinstance(number, bool) or not isinstance(number, int):
             raise PolicyValueInvalid(f"{GATEWAY_LIMITS}.{key} must be a whole number")
-        if not 1 <= number <= MAX_TOKENS:
-            raise PolicyValueInvalid(f"{GATEWAY_LIMITS}.{key} must be from 1 to {MAX_TOKENS}")
+        if not 1 <= number <= MAX_LIMIT:
+            raise PolicyValueInvalid(f"{GATEWAY_LIMITS}.{key} must be from 1 to {MAX_LIMIT}")
         limits[key] = number
     return limits
 

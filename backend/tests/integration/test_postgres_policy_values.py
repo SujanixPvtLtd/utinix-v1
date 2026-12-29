@@ -22,6 +22,7 @@ LIMITS = {
     "user_burst_tokens": 20_000,
     "department_tokens_per_minute": 600_000,
     "department_burst_tokens": 200_000,
+    "user_requests_per_minute": 30,
 }
 
 

@@ -1,4 +1,4 @@
-"""`policy.get("gateway.limits", scope)` (AD-GW-11): the four keys, or an error; never defaults."""
+"""`policy.get("gateway.limits", scope)` (AD-GW-11): the five keys, or an error; never defaults."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import pytest
 from utinix.conduit.internal.limits import parse_limits
 from utinix.policy.api import (
     GATEWAY_LIMITS,
-    MAX_TOKENS,
+    GATEWAY_LIMITS_KEYS,
+    MAX_LIMIT,
     PolicyReader,
     PolicyValueInvalid,
     PolicyValueMissing,
@@ -23,6 +24,7 @@ LIMITS: dict[str, object] = {
     "user_burst_tokens": 20_000,
     "department_tokens_per_minute": 600_000,
     "department_burst_tokens": 200_000,
+    "user_requests_per_minute": 30,
 }
 
 
@@ -30,7 +32,7 @@ def policy(value: object, scope: str = SCOPE) -> FakePolicy:
     return FakePolicy({(GATEWAY_LIMITS, scope): value})
 
 
-async def test_returns_the_four_limits_for_the_scope() -> None:
+async def test_returns_the_five_limits_for_the_scope() -> None:
     reader: PolicyPort = policy(LIMITS)
     assert await reader.get(GATEWAY_LIMITS, SCOPE) == LIMITS
 
@@ -39,6 +41,7 @@ async def test_the_value_passes_conduits_own_validation() -> None:
     limits = parse_limits(await policy(LIMITS).get(GATEWAY_LIMITS, SCOPE))
     assert limits.user.capacity == 20_000
     assert limits.department.refill_per_s == 10_000
+    assert limits.user_requests.capacity == 30
 
 
 async def test_scopes_do_not_share_values() -> None:
@@ -77,13 +80,16 @@ def _without(key: str) -> dict[str, object]:
         pytest.param([60_000], id="not-an-object"),
         pytest.param(60_000, id="a-number"),
         pytest.param(_without("user_burst_tokens"), id="missing-key"),
+        pytest.param(_without("user_requests_per_minute"), id="missing-requests-key"),
         pytest.param({**LIMITS, "user_token_per_minute": 1}, id="unknown-key"),
         pytest.param({**LIMITS, "user_burst_tokens": "20000"}, id="string"),
         pytest.param({**LIMITS, "user_burst_tokens": 20_000.0}, id="float"),
         pytest.param({**LIMITS, "user_burst_tokens": True}, id="bool"),
         pytest.param({**LIMITS, "user_burst_tokens": 0}, id="zero"),
         pytest.param({**LIMITS, "department_burst_tokens": -5}, id="negative"),
-        pytest.param({**LIMITS, "department_burst_tokens": MAX_TOKENS + 1}, id="too-large"),
+        pytest.param({**LIMITS, "department_burst_tokens": MAX_LIMIT + 1}, id="too-large"),
+        pytest.param({**LIMITS, "user_requests_per_minute": 0}, id="zero-requests"),
+        pytest.param({**LIMITS, "user_requests_per_minute": 30.0}, id="float-requests"),
         pytest.param({**LIMITS, "user_burst_tokens": None}, id="null"),
     ],
 )
@@ -98,3 +104,18 @@ def test_no_policy_port_can_write_a_value(port: type) -> None:
     """I-9: only governance.apply_change_request() writes policy_value."""
     methods = {n for n, _ in inspect.getmembers(port, inspect.isfunction) if not n.startswith("_")}
     assert methods <= {"get", "read"}
+
+
+async def test_the_four_key_value_from_before_621_is_rejected() -> None:
+    """Conduit's `parse_limits` needs `user_requests_per_minute` since #621; a stored value
+    without it must fail here, by name, not reach Conduit as a valid limit."""
+    with pytest.raises(PolicyValueInvalid, match="user_requests_per_minute"):
+        await policy(_without("user_requests_per_minute")).get(GATEWAY_LIMITS, SCOPE)
+
+
+def test_policy_and_conduit_require_the_same_keys() -> None:
+    """Every key Policy accepts is one Conduit reads, and the reverse: no drift between them."""
+    parse_limits(dict.fromkeys(GATEWAY_LIMITS_KEYS, 1))
+    for key in GATEWAY_LIMITS_KEYS:
+        with pytest.raises(ValueError, match=key):
+            parse_limits({k: 1 for k in GATEWAY_LIMITS_KEYS if k != key})
