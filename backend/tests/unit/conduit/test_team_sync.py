@@ -89,6 +89,23 @@ async def test_teams_not_made_by_the_sync_are_left_alone() -> None:
     assert "ops-team" in aliases(admin)
 
 
+async def test_a_dept_team_someone_else_made_is_never_deleted() -> None:
+    """Review of #632: only teams the sync made (metadata managed_by) are removed."""
+    admin = FakeLiteLLMAdmin()
+    admin.teams_by_id["t-pilot"] = LiteLLMTeam("t-pilot", "dept-finance-pilot", (), None, None)
+    await run(admin)
+    assert "dept-finance-pilot" in aliases(admin)
+
+
+async def test_a_foreign_team_with_a_name_the_sync_needs_stops_the_run() -> None:
+    admin = FakeLiteLLMAdmin()
+    admin.teams_by_id["t-x"] = LiteLLMTeam("t-x", "dept-billing", ("other",), None, None)
+    with pytest.raises(ValueError, match="not made by the sync"):
+        await run(admin)
+    assert admin.writes == 0
+    assert aliases(admin) == {"dept-billing": (("other",), None)}
+
+
 async def test_outside_access_for_an_unknown_department_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown departments"):
         await run(FakeLiteLLMAdmin(), outside=["Legal"])

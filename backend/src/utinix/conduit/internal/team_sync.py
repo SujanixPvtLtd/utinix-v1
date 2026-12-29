@@ -7,11 +7,12 @@ Per department ``code``:
   for departments allowed to use them;
 - one virtual key per team, alias ``key-<team alias>``.
 
-Idempotent: a second run with the same input changes nothing. Teams named ``dept-*`` that match
-no department are removed with their keys. LiteLLM cannot show a key again after creating it,
-so a key is kept when the key file still has it and made anew when it does not (or when its
-team had to be created). The keys returned are secrets: the caller writes them to the key file
-and never logs them.
+Idempotent: a second run with the same input changes nothing. Teams it made (metadata
+``managed_by: utinix-sync``) that match no department are removed with their keys; teams anyone
+else made are never changed, and one holding a name the sync needs stops the run. LiteLLM cannot
+show a key again after creating it, so a key is kept when the key file still has it and made
+anew when it does not (or when its team had to be created). The keys returned are secrets: the
+caller writes them to the key file and never logs them.
 """
 
 from __future__ import annotations
@@ -103,7 +104,12 @@ async def sync_department_teams(  # noqa: PLR0913 - keyword-only inputs of one s
         internal_budget=internal_budget,
         external_budget=external_budget,
     )
-    existing = {t.alias: t for t in await admin.teams() if t.alias.startswith(TEAM_PREFIX)}
+    teams = [t for t in await admin.teams() if t.alias.startswith(TEAM_PREFIX)]
+    foreign = sorted(t.alias for t in teams if not t.managed and t.alias in wanted)
+    if foreign:
+        # Someone made a team with a name the sync needs; never take it over or duplicate it.
+        raise ValueError(f"teams not made by the sync use the names it needs: {foreign}")
+    existing = {t.alias: t for t in teams if t.managed}  # never change a team someone else made
 
     keys: KeyMap = {}
     for alias, want in wanted.items():
@@ -126,7 +132,7 @@ async def sync_department_teams(  # noqa: PLR0913 - keyword-only inputs of one s
             continue
         key_alias = f"key-{alias}"
         await admin.delete_keys([key_alias])  # a key the file lost can never be read back
-        keys[slot] = await admin.create_key(team_id, key_alias, want.models)
+        keys[slot] = await admin.create_key(team_id, key_alias)
 
     stale = [team for alias, team in existing.items() if alias not in wanted]
     if stale:

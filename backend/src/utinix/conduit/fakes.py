@@ -134,7 +134,7 @@ class FakeLiteLLMAdmin:
         self.writes += 1
         team_id = self._id("team")
         self.teams_by_id[team_id] = LiteLLMTeam(
-            team_id, alias, tuple(models), max_budget, budget_duration
+            team_id, alias, tuple(models), max_budget, budget_duration, managed=True
         )
         return team_id
 
@@ -144,7 +144,7 @@ class FakeLiteLLMAdmin:
         self.writes += 1
         old = self.teams_by_id[team_id]
         self.teams_by_id[team_id] = LiteLLMTeam(
-            team_id, old.alias, tuple(models), max_budget, budget_duration
+            team_id, old.alias, tuple(models), max_budget, budget_duration, managed=old.managed
         )
 
     async def delete_teams(self, team_ids: Sequence[str]) -> None:
@@ -152,8 +152,7 @@ class FakeLiteLLMAdmin:
         for team_id in team_ids:
             del self.teams_by_id[team_id]
 
-    async def create_key(self, team_id: str, alias: str, models: Sequence[str]) -> str:
-        del models
+    async def create_key(self, team_id: str, alias: str) -> str:
         self.writes += 1
         key = self._id("sk")
         self.keys[alias] = (team_id, key)
