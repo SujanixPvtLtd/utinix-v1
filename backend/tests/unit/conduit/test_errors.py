@@ -17,6 +17,8 @@ from utinix.conduit.errors import (
     Overloaded,
     PolicyUnavailable,
     RateLimited,
+    RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
@@ -36,10 +38,12 @@ WIRE: dict[type[GatewayError], tuple[str, int]] = {
     AliasNotAllowed: ("alias_not_allowed", 403),
     PolicyUnavailable: ("policy_unavailable", 503),
     RateLimited: ("rate_limited", 429),
+    RequestLimited: ("rate_limited", 429),  # same code: the chat shows the same "retry in N s"
     Overloaded: ("overloaded", 429),
     CircuitOpen: ("model_unavailable", 503),
     UpstreamTimeout: ("model_timeout", 504),
     UpstreamUnavailable: ("model_unavailable", 503),
+    RequestLogUnavailable: ("model_unavailable", 503),  # the chat shows "try again"
     UpstreamBadOutput: ("model_bad_output", 502),
     UpstreamError: ("model_error", 502),
 }

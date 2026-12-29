@@ -25,6 +25,8 @@ from utinix.api.chat import (
 )
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import (
+    _ANSWER_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert lane-specific prompt routing
+    _DRAFT_ADDENDUM,  # pyright: ignore[reportPrivateUsage] - assert draft-lane addendum wording
     _GENERAL_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the general-lane intent
     _LANE_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the draft-lane scope
     _STRIP_S_LABEL_RE,  # pyright: ignore[reportPrivateUsage] - pin #510 item 6 strip regex
@@ -44,6 +46,7 @@ from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
 from utinix.cortex.ports import (
+    CallTag,
     ChatAlias,
     ChatEvent,
     Finished,
@@ -104,13 +107,14 @@ class Sources:
         return {v: self.known[v] for v in version_ids if v in self.known}
 
 
-async def services(
+async def services(  # noqa: PLR0913 - keyword-only test knobs past the replies
     *replies: str,
     groups: frozenset[str] = frozenset({"billing"}),
     principal: bool = True,
     known: bool = True,
     messages: FakeConversations | None = None,
     events: FakeMessageEventBuffer | None = None,
+    page: int | None = None,
 ) -> ChatServices:
     embedder = FakeEmbedder()
     [vector] = await embedder.embed([TEXT], kind="document")
@@ -123,6 +127,8 @@ async def services(
         audience=frozenset({"billing"}),
         status="effective",
         valid_from=datetime.now(UTC) - timedelta(days=30),
+        page_start=page,
+        page_end=page,
     )
     return ChatServices(
         principal=Principal("user-1", ORG, groups) if principal else None,
@@ -178,6 +184,18 @@ async def test_a_grounded_answer_streams_text_then_a_verified_citation() -> None
     assert citation["document_version_id"] == str(VERSION)
     assert citation["quote"] in TEXT
     assert got[-1]["outcome"] == "answered"
+
+
+async def test_the_citation_carries_the_page_the_chunk_starts_on() -> None:
+    response = await post(await services(LANE, answer(), page=3), {"content": QUESTION})
+    citation = next(e for e in events(response) if e["type"] == "citation")
+    assert citation["page"] == 3
+
+
+async def test_an_unpaged_chunk_cites_no_page() -> None:
+    response = await post(await services(LANE, answer()), {"content": QUESTION})
+    citation = next(e for e in events(response) if e["type"] == "citation")
+    assert citation.get("page") is None  # the event omits an unknown page
 
 
 async def test_the_question_is_masked_before_any_model_sees_it() -> None:
@@ -535,10 +553,13 @@ class _BlockingModel(FakeChatModel):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
-        async for event in super().stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in super().stream(
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+        ):
             yield event
 
 
@@ -853,6 +874,80 @@ def test_draft_lane_is_scoped_to_the_utilitys_documents() -> None:
     assert "not based on the utility's documents" in _LANE_PROMPT
 
 
+def test_draft_addendum_covers_placeholder_drafting_and_asking_for_missing_text() -> None:
+    """#510 item 1: the draft addendum teaches two moves that stop the model refusing
+    not_found on EX-09/10/11/21. It must say to draft from the format with placeholders,
+    and to ask for text the user has not pasted instead of refusing."""
+    text = _DRAFT_ADDENDUM.lower()
+    # draft from the format with placeholders for facts the user has not given
+    assert "draft from it" in text
+    assert "{{placeholder_in_curly_braces}}" in _DRAFT_ADDENDUM
+    assert "has not given" in text
+    # the format itself is a valid base even when the specific case is not already in it
+    assert "do not refuse not_found" in text
+    # ask for text the user referred to but did not paste, in the question's language
+    assert "have not pasted" in text
+    assert "short polite request" in text
+    assert "question's language" in text
+    # I-4 still holds for anything the draft asserts
+    assert "every rule, figure or fact the draft states" in text
+
+
+async def test_generator_adds_draft_addendum_on_draft_lane() -> None:
+    """When the FSM routes a question to the draft lane, the generator's system block
+    carries the draft addendum. On the policy lane the addendum is not there."""
+    draft_lane = json.dumps({"lane": "draft", "as_of": None})
+    # A draft question that still overlaps the fixture chunk so retrieval is sufficient and
+    # the generator is called (see FakeRetrieval RRF on query terms).
+    draft_query = "Draft a departmental order about the penalty for meter tampering"
+    draft_reply = answer(body="Draft follows the departmental-order format [1]: {{case_no}}.")
+    chat = await services(draft_lane, draft_reply)
+    response = await post(chat, {"content": draft_query})
+    assert response.status_code == 200
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    reason_calls = [
+        messages for _, messages, _ in model.calls if any("Sources:" in m.content for m in messages)
+    ]
+    assert reason_calls, "the generator should have been called"
+    system = reason_calls[-1][0]
+    assert system.role == "system"
+    assert _DRAFT_ADDENDUM in system.content
+    # The base answer prompt is still there too.
+    assert _ANSWER_PROMPT in system.content
+
+
+async def test_generator_omits_draft_addendum_on_policy_lane() -> None:
+    """A policy question gets the base answer prompt only: the draft addendum would push
+    the model to invent placeholders in a policy look-up."""
+    chat = await services(LANE, answer())
+    response = await post(chat, {"content": QUESTION})
+    assert response.status_code == 200
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    reason_calls = [
+        messages for _, messages, _ in model.calls if any("Sources:" in m.content for m in messages)
+    ]
+    assert reason_calls, "the generator should have been called"
+    system = reason_calls[-1][0]
+    assert _DRAFT_ADDENDUM not in system.content
+    assert _ANSWER_PROMPT in system.content
+
+
+def test_policy_lane_covers_utility_operations_metrics_and_procurement() -> None:
+    """#510 item 4: utility questions such as AT&C loss, QCBS bid comparison and OCR
+    accuracy must land in ``policy``, not ``out_of_scope`` where general chat can state
+    a utility rule or formula without a citation (I-4 risk)."""
+    prompt = _LANE_PROMPT.lower()
+    # Explicit disambiguation for the EX cases Lourdu flagged:
+    assert "at&c" in prompt
+    assert "qcbs" in prompt
+    assert "ocr" in prompt
+    # The fail-closed clause: when the classifier is uncertain it picks policy, not
+    # out_of_scope, so general chat never gets a utility question by mistake.
+    assert "when unsure between policy and out_of_scope, choose policy" in prompt
+
+
 # ----- #510 item 6: strip internal (S<n>) source labels from the answer body ------------
 
 
@@ -980,7 +1075,9 @@ class _CountingModel(FakeChatModel):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
+        del max_tokens, tag
         self.calls.append((alias, tuple(messages), output))
         text = self._next()
         yield TextDelta(text)
@@ -1247,3 +1344,75 @@ def test_the_feedback_endpoint_is_in_the_contract() -> None:
     operation = spec["paths"]["/api/v1/messages/{mid}:feedback"]["post"]
     assert operation["operationId"] == "submitFeedback"
     assert set(operation["responses"]) == {"204", "400", "401", "404"}
+
+
+# ----------------------------------------------------------------------------- Claude (ADR 0030)
+
+
+async def _get_models(chat: ChatServices | None) -> httpx.Response:
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get("/api/v1/models")
+
+
+async def test_the_model_menu_lists_only_our_model_while_claude_is_off() -> None:
+    response = await _get_models(await services())
+    assert response.status_code == 200
+    assert [m["id"] for m in response.json()] == ["reason"]
+    assert response.json()[0]["external"] is False
+
+
+async def test_the_model_menu_lists_claude_as_external_when_switched_on() -> None:
+    chat = await services()
+    chat.claude_enabled = True
+    models = (await _get_models(chat)).json()
+    assert [m["id"] for m in models] == ["reason", "claude"]
+    assert models[1]["external"] is True
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    for model in models:
+        jsonschema.validate(model, spec["components"]["schemas"]["Model"])
+
+
+async def test_the_model_menu_needs_a_session() -> None:
+    response = await _get_models(await services(principal=False))
+    assert response.status_code == 401
+
+
+async def test_picking_claude_while_it_is_off_is_refused_and_never_answered_locally() -> None:
+    chat = await services(LANE, answer())
+    response = await post(chat, {"text": QUESTION, "modelId": "claude"})
+    assert response.status_code == 400
+    assert response.json()["code"] == "model_unavailable"
+    assert cast("FakeGateway", chat.gateway).calls == []  # no model was called at all
+
+
+async def test_picking_claude_writes_the_answer_with_claude_and_the_rest_stays_local() -> None:
+    chat = await services(LANE, answer())
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": "claude"}))
+    assert got[0]["model_alias"] == "claude"
+    assert got[-1]["outcome"] == "answered"
+    aliases = [alias for _user, alias in cast("FakeGateway", chat.gateway).calls]
+    # The lane is decided by our swift model; only the answer goes to Claude.
+    assert aliases == [ChatAlias.SWIFT, ChatAlias.CLAUDE]
+
+
+async def test_any_other_model_id_answers_with_our_model() -> None:
+    chat = await services(LANE, answer())
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": "vision"}))
+    assert got[0]["model_alias"] == "reason"
+    assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.REASON
+
+
+@pytest.mark.parametrize(
+    "picked", ["claude-haiku", "claude-fable", "claude-opus-5-5", "Claude-Sonnet"]
+)
+async def test_every_claude_pick_is_the_one_claude_alias(picked: str) -> None:
+    """A screen may list several Claude models; all of them are the Haiku-pinned alias."""
+    chat = await services(LANE, answer())
+    assert chat.answer_alias(picked) is None  # off: refused, whichever Claude was picked
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": picked}))
+    assert got[0]["model_alias"] == "claude"
+    assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.CLAUDE

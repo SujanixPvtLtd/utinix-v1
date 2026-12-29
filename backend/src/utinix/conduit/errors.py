@@ -80,6 +80,12 @@ class RateLimited(GatewayError):
     message = "Token limit reached; retry later."
 
 
+class RequestLimited(RateLimited):
+    """POL-GW-01: too many questions this minute. Same code and outcome as the token limit."""
+
+    message = "Request limit reached; retry later."
+
+
 class Overloaded(GatewayError):
     code = "overloaded"
     http_status = 429
@@ -106,6 +112,14 @@ class UpstreamUnavailable(GatewayError):
     http_status = 503
     outcome = "unavailable"
     message = "The model service is unavailable."
+
+
+class RequestLogUnavailable(UpstreamUnavailable):
+    """An outside model (Claude) is refused while the request log cannot be written: a question
+    that leaves the premises must leave a record (ADR 0030). Same wire code as the model being
+    unavailable, so the chat needs no change."""
+
+    message = "Outside models are paused while the request log cannot be written."
 
 
 class UpstreamBadOutput(GatewayError):

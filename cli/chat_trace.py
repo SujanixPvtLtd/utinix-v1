@@ -50,7 +50,7 @@ from utinix.conduit.config import GatewayConfig
 from utinix.conduit.ports import Caller, GatewayRequestRecord
 from utinix.contracts.text import MaskedText
 from utinix.cortex import ChatAlias, Message, OutputSchema
-from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ports import ChatEvent, ChatResult, RerankHit, Vector
 from utinix.shield.api import Shield, mask, mask_with_report
@@ -182,7 +182,7 @@ class TracedGateway:
         shape = f", output forced to the '{output.name}' JSON schema" if output else ""
         return self.rec.begin(
             "conduit",
-            f"Gateway → Cortex '{alias.value}'",
+            f"Gateway → {'LiteLLM → ' if dev_chat.litellm_on() else ''}Cortex '{alias.value}'",
             f"check caller, limits and tokens, then call the model{shape}",
         )
 
@@ -194,11 +194,17 @@ class TracedGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> ChatResult:
         started = self._begin(alias, output)
         try:
             result = await self.inner.complete(
-                caller, alias, messages, output=output, max_tokens=max_tokens
+                caller,
+                alias,
+                messages,
+                output=output,
+                max_tokens=max_tokens,
+                new_question=new_question,
             )
         except Exception as error:
             self.rec.end(started, f"denied or failed: {type(error).__name__}", ok=False,
@@ -216,12 +222,18 @@ class TracedGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> AsyncIterator[ChatEvent]:
         started = self._begin(alias, output)
         events = 0
         try:
             async for event in self.inner.stream(
-                caller, alias, messages, output=output, max_tokens=max_tokens
+                caller,
+                alias,
+                messages,
+                output=output,
+                max_tokens=max_tokens,
+                new_question=new_question,
             ):
                 events += 1
                 yield event
@@ -232,6 +244,19 @@ class TracedGateway:
         row = self.sink.last
         tokens = row.completion_tokens if row else events
         self.rec.end(started, f"streamed {tokens} tokens", items=self._row())
+
+
+def traced_engine(catalogue: Catalogue, rec: Recorder) -> None:
+    """Say which way generation goes (ADR 0027): via the LiteLLM proxy, or straight to vLLM.
+
+    Only the ``reason`` server goes through the proxy; embed, rerank and guard stay direct.
+    """
+    started = rec.begin("conduit", "Gateway engine", "how Cortex reaches the answer model")
+    reason = catalogue.base_url("reason")
+    if dev_chat.litellm_on():
+        rec.end(started, f"LiteLLM proxy at {reason} → vLLM 'reason' (embed, rerank, guard direct)")
+    else:
+        rec.end(started, f"direct to vLLM at {reason} (LiteLLM off)")
 
 
 class TracedCortex:
@@ -620,7 +645,8 @@ async def trace(question: str, emit: Emit, history: Sequence[Mapping[str, str]] 
 
     engine = create_engine(dev_chat.db_url(dev_chat.API_LOGIN, dev_chat.secret("db-api-password")))
     catalogue = load_catalogue(dev_chat.ROOT / "deploy/cortex/catalogue.yaml")
-    cortex = VLLMCortex(catalogue)
+    cortex = dev_chat.dev_cortex(catalogue)
+    traced_engine(catalogue, rec)
     key = secrets.token_bytes(32)
     policy = TracedPolicy(DevLimits())
     sink = TracedSink(create_gateway_request_repository(engine, principal.org_id))

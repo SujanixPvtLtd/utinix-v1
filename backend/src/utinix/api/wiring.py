@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
+from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
     ChatAlias,
@@ -192,7 +193,8 @@ _LANE_PROMPT = (
     "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT, and "
     "the date of a holiday or festival; a question that names a person (or shows a hidden "
     "[NAME]) is still policy when it asks a rule; asking to show an answer as a table or list "
-    "is policy; "
+    "is policy; loss figures (AT&C), bid comparisons (QCBS, L1), OCR or system-accuracy "
+    "numbers are policy, not general knowledge; "
     "draft = asks for a letter, note or message to be written from the utility's own "
     "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
     "the assistant itself: what it can do, how to use it, or an example question to ask; "
@@ -411,7 +413,7 @@ class VaultRetriever:
                     clause_id=str(hit.clause_id or hit.chunk_id),
                     title=source.title,
                     doc_id=str(source.document_id),
-                    page=None,  # Vault's search does not return pages yet
+                    page=hit.page_start,  # where the chunk starts; None for unpaged formats
                     score=rank.score,
                 )
             )
@@ -481,6 +483,35 @@ def answer_format_from_env(env: Mapping[str, str]) -> AnswerFormat:
     return "blocks" if env.get(ANSWER_FORMAT_ENV, "").strip().lower() == "blocks" else "string"
 
 
+# #510 item 1: draft requests are not policy look-ups. A draft reads a format from the sources
+# and produces text; a specific case (vendor name, amount, PO number, date) is often not in the
+# sources, and refusing not_found hides a usable format. This addendum, appended for the draft
+# lane only, teaches two moves: draft from the format with ``{{placeholder}}`` for every fact
+# the user has not given; and, when the user references text they have not pasted ("this office
+# order", "these notes"), ask for the text instead of refusing. I-4 still holds: every rule or
+# figure the draft states is cited from the sources.
+_DRAFT_ADDENDUM = (
+    "This is a draft request: the user wants a letter, note, reply, table, minutes or "
+    "message written from the utility's own formats and records.\n"
+    "If the sources contain a format, template, sample layout, departmental-order "
+    "layout, letter format, circular layout or MIS schema that fits the request, draft "
+    "from it. Keep the source's structure exactly (headers, numbering, salutation, "
+    "sign-off, column order). Fill in the facts the user has given, and for every "
+    "specific fact the user has NOT given (names, dates, amounts, PO numbers, MIS "
+    "figures) insert ``{{placeholder_in_curly_braces}}`` naming the fact (e.g. "
+    "``{{vendor_name}}``, ``{{po_number}}``, ``{{amount_in_rupees}}``). A format that "
+    "does not already carry the exact wording for this case is still a valid base: do "
+    "NOT refuse not_found when a usable format is in the sources.\n"
+    'If the user refers to text they have not pasted (phrases like "this office '
+    'order", "these notes", "the attached email", "the message below"), you '
+    "cannot read that text from the sources. Reply kind=answered with: a short polite "
+    "request for that text in the answer, written in the question's language; one "
+    "short quote from a source whose format you will apply (its heading, section label "
+    "or opening phrase); and refs=[1]. Do NOT refuse not_found in this case either.\n"
+    "Every rule, figure or fact the draft states must be supported by a quote and "
+    "cited with [n]: a statement that no quote supports is an error. Placeholders "
+    "themselves are not facts and need no citation."
+)
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
@@ -906,6 +937,8 @@ class GatewayGenerator:
     answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
+    # One instance serves one question: a regenerated answer is not a new question (POL-GW-01).
+    _asked: bool = False
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -918,7 +951,7 @@ class GatewayGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del lane, mode
+        del mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
         # #76: pin the schema's language and tell the model which language to use. English
         # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
@@ -935,7 +968,12 @@ class GatewayGenerator:
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
+        # Pick the base answer format (string vs blocks, ADR 0026), then append the
+        # #510 item 1 draft addendum when the lane is DRAFT so the model drafts from
+        # a format with ``{{placeholder}}``s instead of refusing not_found.
         prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
+        if lane == Lane.DRAFT:
+            prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
         messages = [
             Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
@@ -947,7 +985,10 @@ class GatewayGenerator:
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
     ) -> AsyncIterator[GenToken]:
-        async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
+        new_question, self._asked = not self._asked, True
+        async for event in self.gateway.stream(
+            self.caller, self.alias, messages, output=output, new_question=new_question
+        ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
             else:  # ChatEvent is exactly TextDelta | Finished
@@ -1119,6 +1160,23 @@ class ChatServices:
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
+    # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
+    claude_enabled: bool = False
+    # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
+    gateway_admin: GatewayAdmin | None = None
+
+    def answer_alias(self, model_id: str | None) -> ChatAlias | None:
+        """The alias that writes the answer for the model the user picked.
+
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
+        """
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
+            return ChatAlias.CLAUDE if self.claude_enabled else None
+        return ChatAlias.REASON
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1144,7 +1202,15 @@ class ChatServices:
 
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self,
+        principal: Principal,
+        *,
+        request_id: UUID,
+        answer_alias: ChatAlias = ChatAlias.REASON,
+    ) -> WeavePorts:
+        """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
+        general); the small steps (lane, rewrite) and the safety check stay on our models."""
         caller = self.caller_for(principal)
         audit_sink: AuditSink
         if self.audit is not None:
@@ -1171,12 +1237,16 @@ class ChatServices:
                 clock=self.clock,
             ),
             generator=GatewayGenerator(
-                self.gateway, caller, usage=usage, answer_format=self.answer_format
+                self.gateway,
+                caller,
+                alias=answer_alias,
+                usage=usage,
+                answer_format=self.answer_format,
             ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            general=GatewayGeneralResponder(self.gateway, caller, alias=answer_alias, usage=usage),
             rewriter=GatewayQueryRewriter(
                 self.gateway, caller, usage=usage, own_name=principal.display_name or None
             ),

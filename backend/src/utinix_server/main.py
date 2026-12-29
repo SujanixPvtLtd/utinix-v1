@@ -23,6 +23,7 @@ from pathlib import Path
 from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
+from utinix.api.gateway_admin import GatewayAdmin, ProxyPin
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
 from utinix.api.wiring import (
     ChatServices,
@@ -32,7 +33,7 @@ from utinix.api.wiring import (
     answer_format_from_env,
 )
 from utinix.conduit.api import Gateway
-from utinix.conduit.config import GatewayConfig
+from utinix.conduit.config import GatewayConfig, general_route
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
@@ -51,8 +52,10 @@ from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, ObjectStore
+from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
+from utinix_server.gateway_engine import apply_gateway_engine, claude_enabled, proxy_auth
 from utinix_server.lens_worker import default_object_root
+from utinix_server.litellm_config import pinned_settings
 
 _log = logging.getLogger("utinix.server")
 
@@ -153,6 +156,7 @@ class DevLimits:
             "user_burst_tokens": 200_000,
             "department_tokens_per_minute": 2_000_000,
             "department_burst_tokens": 2_000_000,
+            "user_requests_per_minute": 30,  # POL-GW-01's default
         }
 
 
@@ -286,15 +290,30 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
 
     engine = vault.create_engine(database_url)
     cat = load_catalogue(catalogue)
-    cortex = VLLMCortex(cat)
+    auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
+    claude = claude_enabled(env)  # ADR 0030: off unless UTINIX_CLAUDE=on, with the litellm engine
+    engine_name = apply_gateway_engine(env)  # ADR 0027: optionally route reason via the proxy
+    cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
+    gateway_config = GatewayConfig(
+        hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
+    )
+    policy = DevLimits()
     gateway = Gateway(
-        GatewayConfig(hmac_key=hmac_key),
+        gateway_config,
         model=cortex,
-        policy=DevLimits(),
+        policy=policy,
         sink=sink if sink is not None else _NoSink(),
+    )
+    gateway_admin = GatewayAdmin(
+        config=gateway_config,
+        catalogue=cat,
+        policy=policy,
+        engine=engine_name,
+        proxy=ProxyPin(*pinned_settings()) if engine_name == "litellm" else None,
+        requests=vault.create_gateway_request_reader(engine),
     )
     return ChatServices(
         principal=principal,
@@ -310,6 +329,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         shield_engine=_build_shield(cortex, cat),
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
+        claude_enabled=claude,
+        gateway_admin=gateway_admin,
     )
 
 
@@ -360,6 +381,39 @@ def ingestion_from_env(
     return deps, jobs_for
 
 
+def held_review_from_env(env: Mapping[str, str]) -> HeldReview | None:
+    """Vault's held documents, for the routes that list, accept and reject them (ADR 0032), or
+    None with no database. Every call takes the verified caller, and the database checks the
+    organisation and the role again, so one store serves every request."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_held_review(vault.create_engine(database_url))
+
+
+def knowledge_stores_from_env(
+    env: Mapping[str, str],
+) -> Callable[[Principal], ObjectStore] | None:
+    """Vault's object store for a caller, for POST /admin/v1/uploads, or None with no database.
+
+    The settings are the Lens and scan workers' (``UTINIX_S3_ENDPOINT`` or
+    ``UTINIX_OBJECT_ROOT``), so they read what the API stored. A half-set S3 configuration
+    stops start-up here, not at the first upload.
+    """
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    engine = vault.create_engine(database_url)
+    root = default_object_root(env)
+    vault.create_object_store_from_env(engine, uuid.UUID(int=0), env, root)  # validate once
+
+    def for_caller(caller: Principal) -> ObjectStore:
+        roles = tuple(sorted(caller.roles))
+        return vault.create_object_store_from_env(engine, caller.org_id, env, root, roles)
+
+    return for_caller
+
+
 class _NoSink:
     """No principal means no request can pass the gateway, so there is nothing to log."""
 
@@ -372,11 +426,15 @@ def main() -> None:
 
     configure(PulseSettings.from_env("utinix-api", __version__))
     ingestion, jobs_for = ingestion_from_env(os.environ)
+    services = chat_services_from_env(os.environ)
     app = create_app(
-        chat_services_from_env(os.environ),
+        services,
         ingestion,
         keystone=keystone_from_env(os.environ),
         jobs_for=jobs_for,
+        stores_for=knowledge_stores_from_env(os.environ),
+        held_review=held_review_from_env(os.environ),
+        gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
