@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,6 +34,7 @@ from utinix.api.wiring import (
     IST,
     ChatServices,
     GatewayGenerator,
+    GatewayLaneClassifier,
     InvalidAsOf,
     ManifestSources,
     Source,
@@ -881,9 +883,12 @@ def test_general_prompt_answers_meta_and_general_questions_but_guards_utility_ru
 def test_draft_lane_is_scoped_to_the_utilitys_documents() -> None:
     """A draft request is the grounded ``draft`` lane only when it is written from the
     utility's documents; general writing falls to out_of_scope (the general responder),
-    not retrieval where it would refuse not_found."""
+    not retrieval where it would refuse not_found. After the 29 Dec prompt rewrite the
+    out-of-scope line names creative writing explicitly rather than saying "not based on
+    the utility's documents"; the draft line keeps its "utility's own documents or
+    records" wording."""
     assert "from the utility's own documents or records" in _LANE_PROMPT
-    assert "not based on the utility's documents" in _LANE_PROMPT
+    assert "creative writing" in _LANE_PROMPT
 
 
 def test_draft_addendum_covers_placeholder_drafting_and_asking_for_missing_text() -> None:
@@ -949,15 +954,103 @@ async def test_generator_omits_draft_addendum_on_policy_lane() -> None:
 def test_policy_lane_covers_utility_operations_metrics_and_procurement() -> None:
     """#510 item 4: utility questions such as AT&C loss, QCBS bid comparison and OCR
     accuracy must land in ``policy``, not ``out_of_scope`` where general chat can state
-    a utility rule or formula without a citation (I-4 risk)."""
+    a utility rule or formula without a citation (I-4 risk). After the 29 Dec prompt
+    rewrite (#512 follow-up), the rule states policy by *what the answer depends on*
+    (the utility's own information: records, reports, figures, systems, incidents,
+    failures, losses, collections, bids). The keywords AT&C/QCBS/OCR are no longer
+    enumerated; the general rule covers them along with SAIFI, cable tenders, feeder
+    outages, billing runs and other utility operations."""
     prompt = _LANE_PROMPT.lower()
-    # Explicit disambiguation for the EX cases Lourdu flagged:
-    assert "at&c" in prompt
-    assert "qcbs" in prompt
-    assert "ocr" in prompt
+    # The general rule — what makes a question policy regardless of its topic.
+    assert "the utility's own information" in prompt
+    # The explicit operations clause that catches performance / incidents / losses.
+    assert "performance, incidents, failures, outages, losses" in prompt
+    # Procurement clause (QCBS / L1 → "bid or quotation comparisons").
+    assert "bid or quotation comparisons" in prompt
     # The fail-closed clause: when the classifier is uncertain it picks policy, not
     # out_of_scope, so general chat never gets a utility question by mistake.
     assert "when unsure between policy and out_of_scope, choose policy" in prompt
+
+
+def test_policy_lane_places_drafting_verbs_in_the_draft_lane() -> None:
+    """#512 follow-up: drafting verbs beyond "letter/note/message" (minutes, MIS,
+    "make this more formal") must route to the draft lane, not out_of_scope."""
+    prompt = _LANE_PROMPT.lower()
+    assert "minutes" in prompt
+    assert "make this more formal" in prompt
+    assert "mis in the usual format" in prompt
+
+
+def test_out_of_scope_lane_names_creative_writing_and_translation() -> None:
+    """#512 follow-up: creative writing (poems, stories) and news/weather/recipes land
+    in out_of_scope so they do not reach retrieval and refuse not_found."""
+    prompt = _LANE_PROMPT.lower()
+    assert "general knowledge" in prompt
+    assert "news" in prompt
+    assert "recipes" in prompt
+    assert "creative writing" in prompt
+
+
+# -------- #512 follow-up: classifier reads today's date so bare months anchor to now ---- #
+
+
+class _FixedWhenClock:
+    """Returns a fixed timestamp; stands in for ``UtcClock`` in the classifier tests below.
+    (Named apart from ``_FixedClock`` further down, which the event-pump tests build.)"""
+
+    def __init__(self, when: datetime) -> None:
+        self._when = when
+
+    def now(self) -> datetime:
+        return self._when
+
+
+async def test_classifier_system_message_carries_todays_date() -> None:
+    """A bare month without a year (e.g. "meter reading accuracy for December") used to
+    resolve as ``as_of = 2023-12-01`` on the live run, which went into retrieval as the
+    "in force on" date and refused on no evidence. The classifier now includes the real
+    today's date in its system message so the model anchors relative dates to now."""
+    model = FakeChatModel(script=['{"lane": "policy", "as_of": null}'])
+    gateway = FakeGateway(model=model)
+
+    class _Caller:
+        user_id = "user-1"
+        groups: frozenset[str] = frozenset()
+        department: str | None = None
+
+    clock = _FixedWhenClock(datetime(2026, 12, 29, 10, 0, tzinfo=UTC))
+    classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()), clock=cast("Any", clock))
+    await classifier.classify("meter reading accuracy for December")
+
+    assert model.calls, "the classifier should have called the model"
+    system = model.calls[-1][1][0]
+    assert system.role == "system"
+    # The system message = base prompt + today's date line (no user text leaked anywhere).
+    assert _LANE_PROMPT in system.content
+    assert "Today: 2026-12-29." in system.content
+    # I-1: user text does not travel in the system block; only the user turn carries it.
+    user_turn = model.calls[-1][1][1]
+    assert user_turn.role == "user"
+    assert user_turn.content == "meter reading accuracy for December"
+
+
+async def test_classifier_defaults_clock_to_utc_when_not_wired() -> None:
+    """A test that hands only ``gateway`` and ``caller`` must still work: the default
+    ``UtcClock`` means the production wiring is the only place that has to think about
+    clocks. We assert the presence of a well-formed ``Today:`` line, not its value."""
+    model = FakeChatModel(script=['{"lane": "policy", "as_of": null}'])
+    gateway = FakeGateway(model=model)
+
+    class _Caller:
+        user_id = "user-1"
+        groups: frozenset[str] = frozenset()
+        department: str | None = None
+
+    classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()))
+    await classifier.classify("a question")
+
+    system = model.calls[-1][1][0]
+    assert re.search(r"Today: \d{4}-\d{2}-\d{2}\.", system.content)
 
 
 # ----- #510 item 6: strip internal (S<n>) source labels from the answer body ------------
