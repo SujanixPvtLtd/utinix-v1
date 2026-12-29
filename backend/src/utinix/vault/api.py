@@ -24,7 +24,10 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
-from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
+from utinix.vault.internal.gateway_requests import (
+    PostgresGatewayRequestReader,
+    PostgresGatewayRequestRepository,
+)
 from utinix.vault.internal.held import PostgresHeldReview
 from utinix.vault.internal.identity import PostgresSessionStore
 from utinix.vault.internal.ingestion import (
@@ -43,6 +46,7 @@ from utinix.vault.ports import (
     ChatRepository,
     ChunkRepository,
     ConnectionStore,
+    GatewayRequestReader,
     GatewayRequestRepository,
     HeldReview,
     HeldVersions,
@@ -122,6 +126,12 @@ def create_gateway_request_repository(
 def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:
     """Read-only access to the org's current policy values (I-9). The `utinix_api` engine."""
     return PostgresPolicyValueReader(engine, org_id)
+
+
+def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
+    """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
+    each call takes the verified caller, and row-level security decides what it sees."""
+    return PostgresGatewayRequestReader(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
