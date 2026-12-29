@@ -19,28 +19,34 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 
-from utinix.conduit.config import GatewayConfig
+from utinix.conduit.config import EXTERNAL_ALIASES, GatewayConfig
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
+    DepartmentBudgetExceeded,
     GatewayError,
     InvalidRequest,
+    NoOutsideModelKey,
     Overloaded,
     RateLimited,
     RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
     UpstreamError,
     UpstreamTimeout,
     UpstreamUnavailable,
+    UserBudgetExceeded,
 )
 from utinix.conduit.internal.audit import REQUEST_EVENT, log_request, user_hmac, write_record
 from utinix.conduit.internal.circuit import CircuitBreaker
 from utinix.conduit.internal.clock import SystemClock
 from utinix.conduit.internal.concurrency import ConcurrencyLimiter, Permit
+from utinix.conduit.internal.keys import FileDepartmentKeys, KeyFileError
 from utinix.conduit.internal.limits import (
     LIMITS_KEY,
     GatewayLimits,
@@ -48,11 +54,13 @@ from utinix.conduit.internal.limits import (
     department_scope,
     parse_limits,
 )
+from utinix.conduit.internal.team_sync import KeyMap, TeamBudget, sync_department_teams
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
     AliasPricing,
     Caller,
     Clock,
+    DepartmentKeys,
     GatewayOutcome,
     GatewayPolicyPort,
     GatewayRequestRecord,
@@ -60,6 +68,7 @@ from utinix.conduit.ports import (
     PricingLookup,
 )
 from utinix.cortex.errors import (
+    BudgetExceeded,
     CortexError,
     InvalidModelOutput,
     ModelOverloaded,
@@ -67,6 +76,7 @@ from utinix.cortex.errors import (
     ModelUnavailable,
 )
 from utinix.cortex.ports import (
+    CallTag,
     ChatAlias,
     ChatEvent,
     ChatModelPort,
@@ -141,6 +151,8 @@ def _from_cortex(exc: CortexError, default_retry_s: int) -> GatewayError:
         return Overloaded(retry_after_s=retry)
     if isinstance(exc, InvalidModelOutput):
         return UpstreamBadOutput()
+    if isinstance(exc, BudgetExceeded):
+        return UserBudgetExceeded() if exc.scope == "user" else DepartmentBudgetExceeded()
     return UpstreamError()
 
 
@@ -152,7 +164,9 @@ class _Attempt:
     started_at: datetime
     user_hmac: str
     department: str | None
+    message_id: uuid.UUID | None = None
     alias: ChatAlias | None = None
+    tag: CallTag | None = None
     reservation: Reservation | None = None
     request_reservation: Reservation | None = None  # one question, POL-GW-01
     permit: Permit | None = None
@@ -221,11 +235,15 @@ class Gateway:
         policy: GatewayPolicyPort,
         sink: GatewayRequestSink,
         clock: Clock | None = None,
+        keys: DepartmentKeys | None = None,
         pricing: PricingLookup | None = None,
     ) -> None:
+        """``keys``: the departments' LiteLLM keys (#578). ``None`` (no key file) sends every
+        call with the proxy's default key, as before budgets existed."""
         self._config = config
         self._pricing = pricing
         self._model = model
+        self._keys = keys
         self._sink = sink
         self._clock: Clock = clock or SystemClock()
         self._limits = LimitsCache(
@@ -242,6 +260,8 @@ class Gateway:
             cooldown_s=config.circuit_cooldown_s,
         )
         self._pending: set[asyncio.Task[bool]] = set()
+        # The last request-log write failed: outside models wait until a row is written again.
+        self._log_down = False
 
     @property
     def in_flight(self) -> int:
@@ -252,7 +272,7 @@ class Gateway:
         if self._pending:
             await asyncio.gather(*self._pending, return_exceptions=True)
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -260,6 +280,8 @@ class Gateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: uuid.UUID | None = None,
     ) -> AsyncIterator[ChatEvent]:
         user_id = _verified_user(caller)
         if user_id is None:
@@ -270,14 +292,19 @@ class Gateway:
             started_at=self._clock.now(),
             user_hmac=user_hmac(self._config.hmac_key, user_id),
             department=caller.department,
+            message_id=message_id,
         )
         upstream: AsyncIterator[ChatEvent] | None = None
         try:
-            alias_ok, output_cap = await self._admit(attempt, alias, messages, max_tokens)
+            alias_ok, output_cap = await self._admit(
+                attempt, alias, messages, max_tokens, new_question=new_question
+            )
             if output is not None:
                 attempt.structured_text = []
             attempt.dispatched = True
-            upstream = self._model.stream(alias_ok, messages, output=output, max_tokens=output_cap)
+            upstream = self._model.stream(
+                alias_ok, messages, output=output, max_tokens=output_cap, tag=attempt.tag
+            )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.
             deadline = asyncio.get_running_loop().time() + self._config.generation_timeout_s
@@ -314,11 +341,12 @@ class Gateway:
                     self._sink, record, logger, timeout_s=self._config.request_log_timeout_s
                 )
             )
+            persist.add_done_callback(self._note_log_write)
             if isinstance(upstream, AsyncGenerator):
                 await _close_quietly(cast("AsyncGenerator[ChatEvent]", upstream))
             await asyncio.shield(persist)
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -326,11 +354,19 @@ class Gateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
+        message_id: uuid.UUID | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            caller, alias, messages, output=output, max_tokens=max_tokens
+            caller,
+            alias,
+            messages,
+            output=output,
+            max_tokens=max_tokens,
+            new_question=new_question,
+            message_id=message_id,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
@@ -346,17 +382,22 @@ class Gateway:
         alias: ChatAlias,
         messages: Sequence[Message],
         max_tokens: int | None,
+        *,
+        new_question: bool,
     ) -> tuple[ChatAlias, int]:
         """Run every admission check in order; return the alias and output cap to dispatch."""
         known = attempt.alias = _known_alias(alias)
         if known is None:
             raise InvalidRequest
+        if known in EXTERNAL_ALIASES:
+            self._check_log_up()
+        attempt.tag = self._tag(attempt, known)
         output_cap = attempt.output_cap = self._check_request(known, messages, max_tokens)
         attempt.prompt_estimate = estimate_prompt_tokens(messages)
         if attempt.prompt_estimate + output_cap > self._config.max_context_tokens:
             raise InvalidRequest  # vLLM would answer 400 and Cortex would surface a bare error
         limits = await self._limits.get(attempt.department)
-        if known in self._config.request_counted_aliases:
+        if new_question and known in self._config.request_counted_aliases:
             attempt.request_reservation = self._reserve_question(attempt, limits)
         attempt.reservation = self._reserve(attempt, limits, attempt.prompt_estimate + output_cap)
         attempt.permit = self._permits.try_acquire()
@@ -371,6 +412,34 @@ class Gateway:
         if wait is not None:
             raise CircuitOpen(retry_after_s=wait)
         return known, output_cap
+
+    def _check_log_up(self) -> None:
+        """Refuse an outside model while the request log is failing (ADR 0030, fail closed).
+
+        A refused call still writes its own row, so the pause ends with the first row that is
+        written. Only the call that finds the log down can leave without a row: the write
+        happens after the answer, and no earlier write had failed.
+        """
+        if self._log_down:
+            raise RequestLogUnavailable(retry_after_s=self._config.circuit_cooldown_s)
+
+    def _note_log_write(self, task: asyncio.Task[bool]) -> None:
+        """After each request-log write, whichever model it was for: down until one succeeds."""
+        self._log_down = task.cancelled() or task.exception() is not None or not task.result()
+
+    def _tag(self, attempt: _Attempt, alias: ChatAlias) -> CallTag:
+        """The user's HMAC and the department's key, for the proxy's budgets (#578, I-1/I-2).
+
+        Without a key for our own models the proxy's default key is used (budgets not yet set
+        up for that department); without one for outside models, Claude is refused.
+        """
+        key: str | None = None
+        if self._keys is not None:
+            external = alias in EXTERNAL_ALIASES
+            key = self._keys.key_for(attempt.department, external=external)
+            if key is None and external:
+                raise NoOutsideModelKey
+        return CallTag(user=attempt.user_hmac, key=key)
 
     def _observe(self, attempt: _Attempt, event: ChatEvent) -> None:
         if isinstance(event, TextDelta):
@@ -487,6 +556,7 @@ class Gateway:
             latency_ms=self._elapsed_ms(attempt),
             first_token_ms=attempt.first_token_ms,
             outcome=attempt.outcome,
+            message_id=attempt.message_id,
             provider=None if pricing is None else pricing.provider,
             cost_inr=None
             if pricing is None
@@ -548,4 +618,19 @@ async def _close_quietly(upstream: AsyncGenerator[ChatEvent]) -> None:
         logger.exception("conduit.upstream_close_failed", extra={"error.type": type(exc).__name__})
 
 
-__all__ = ["Gateway", "estimate_prompt_tokens", "estimate_text_tokens"]
+def department_keys_from_file(path: Path) -> DepartmentKeys:
+    """The departments' LiteLLM keys from the #577 key file (#578). Raises ``KeyFileError`` if
+    the file is malformed or readable by anyone but its owner, and ``OSError`` if missing."""
+    return FileDepartmentKeys(path)
+
+
+__all__ = [
+    "Gateway",
+    "KeyFileError",
+    "KeyMap",
+    "TeamBudget",
+    "department_keys_from_file",
+    "estimate_prompt_tokens",
+    "estimate_text_tokens",
+    "sync_department_teams",
+]
