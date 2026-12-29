@@ -29,6 +29,7 @@ from utinix.conduit.errors import (
     InvalidRequest,
     Overloaded,
     RateLimited,
+    RequestLimited,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
@@ -40,7 +41,13 @@ from utinix.conduit.internal.audit import REQUEST_EVENT, log_request, user_hmac,
 from utinix.conduit.internal.circuit import CircuitBreaker
 from utinix.conduit.internal.clock import SystemClock
 from utinix.conduit.internal.concurrency import ConcurrencyLimiter, Permit
-from utinix.conduit.internal.limits import GatewayLimits, LimitsCache, department_scope
+from utinix.conduit.internal.limits import (
+    LIMITS_KEY,
+    GatewayLimits,
+    LimitsCache,
+    department_scope,
+    parse_limits,
+)
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
     Caller,
@@ -145,7 +152,9 @@ class _Attempt:
     department: str | None
     alias: ChatAlias | None = None
     reservation: Reservation | None = None
+    request_reservation: Reservation | None = None  # one question, POL-GW-01
     permit: Permit | None = None
+    alias_permit: Permit | None = None  # an alias's own, tighter cap (Claude: 8)
     dispatched: bool = False
     output_cap: int = 0
     prompt_estimate: int = 0
@@ -174,6 +183,31 @@ class _Attempt:
         return 0, 0
 
 
+@dataclass(frozen=True, slots=True)
+class LimitsView:
+    """The per-minute limits as an admin reads them: whole numbers, never a refill rate."""
+
+    user_questions_per_minute: int
+    user_tokens_per_minute: int
+    user_burst_tokens: int
+    department_tokens_per_minute: int
+    department_burst_tokens: int
+
+
+async def read_limits(policy: GatewayPolicyPort, department: str | None = None) -> LimitsView:
+    """The limits Conduit enforces for ``department`` (the default when ``None``), read from
+    Policy and validated exactly as admission validates them. Raises ``ValueError`` on a broken
+    value and whatever the policy store raises on an outage."""
+    limits = parse_limits(await policy.get(LIMITS_KEY, department_scope(department)))
+    return LimitsView(
+        user_questions_per_minute=round(limits.user_requests.refill_per_s * 60),
+        user_tokens_per_minute=round(limits.user.refill_per_s * 60),
+        user_burst_tokens=limits.user.capacity,
+        department_tokens_per_minute=round(limits.department.refill_per_s * 60),
+        department_burst_tokens=limits.department.capacity,
+    )
+
+
 class Gateway:
     """Implements ``GatewayPort``: the single front door for chat generation."""
 
@@ -195,6 +229,9 @@ class Gateway:
         )
         self._buckets = TokenBuckets(self._clock)
         self._permits = ConcurrencyLimiter(config.max_concurrent_generations)
+        self._alias_permits = {
+            alias: ConcurrencyLimiter(cap) for alias, cap in config.alias_max_concurrent.items()
+        }
         self._breaker = CircuitBreaker(
             self._clock,
             failure_threshold=config.circuit_failure_threshold,
@@ -315,10 +352,17 @@ class Gateway:
         if attempt.prompt_estimate + output_cap > self._config.max_context_tokens:
             raise InvalidRequest  # vLLM would answer 400 and Cortex would surface a bare error
         limits = await self._limits.get(attempt.department)
+        if known in self._config.request_counted_aliases:
+            attempt.request_reservation = self._reserve_question(attempt, limits)
         attempt.reservation = self._reserve(attempt, limits, attempt.prompt_estimate + output_cap)
         attempt.permit = self._permits.try_acquire()
         if attempt.permit is None:
             raise Overloaded(retry_after_s=self._config.overload_retry_after_s)
+        alias_cap = self._alias_permits.get(known)
+        if alias_cap is not None:
+            attempt.alias_permit = alias_cap.try_acquire()
+            if attempt.alias_permit is None:
+                raise Overloaded(retry_after_s=self._config.overload_retry_after_s)
         wait = self._breaker.before_call(self._config.alias_server[known])
         if wait is not None:
             raise CircuitOpen(retry_after_s=wait)
@@ -385,10 +429,24 @@ class Gateway:
             raise RateLimited(retry_after_s=result.retry_after_s)
         return result
 
+    def _reserve_question(self, attempt: _Attempt, limits: GatewayLimits) -> Reservation:
+        """One question from the user's request bucket (POL-GW-01); refused at once if empty."""
+        result = self._buckets.try_reserve(
+            [(f"requests:user:{attempt.user_hmac}", limits.user_requests)], 1
+        )
+        if isinstance(result, Denied):
+            raise RequestLimited(retry_after_s=result.retry_after_s)
+        return result
+
     def _release(self, attempt: _Attempt) -> None:
         """Synchronous on purpose: with no ``await``, a second cancellation cannot skip it."""
+        if attempt.alias_permit is not None:
+            attempt.alias_permit.release()
         if attempt.permit is not None:
             attempt.permit.release()
+        if attempt.request_reservation is not None:
+            # A question counts once it is sent; one refused before that is given back.
+            self._buckets.settle(attempt.request_reservation, 1 if attempt.dispatched else 0)
         if attempt.reservation is not None:
             self._buckets.settle(attempt.reservation, sum(attempt.usage()))
         if attempt.dispatched and attempt.alias is not None:
