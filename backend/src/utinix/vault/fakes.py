@@ -130,7 +130,7 @@ class FakeChunk:
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
     bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
-    document_id: UUID | None = None  # with `title`, what search_chunks returns since 0026
+    document_id: UUID | None = None  # with `title`, what search_chunks returns since 0029
     title: str | None = None
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:

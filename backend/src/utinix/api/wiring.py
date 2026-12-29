@@ -142,7 +142,7 @@ class Source:
 
 class SourceLookup(Protocol):
     """Titles for document versions that Vault's search returned without one. Since migration
-    0026 `search_chunks` returns each chunk's document id and title, so this is a fallback."""
+    0029 `search_chunks` returns each chunk's document id and title, so this is a fallback."""
 
     async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]: ...
 
@@ -151,7 +151,7 @@ class SourceLookup(Protocol):
 class ManifestSources:
     """Dev-only ``SourceLookup``: the manifest ``scripts/dev_seed.py`` writes.
 
-    Only for chunks that come back without a title (a database before migration 0026, or a
+    Only for chunks that come back without a title (a database before migration 0029, or a
     fake). A chunk with neither a title from Vault nor a manifest entry has no provenance and is
     dropped (fail closed: nothing uncitable reaches the model).
     """

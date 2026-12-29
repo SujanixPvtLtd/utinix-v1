@@ -14,20 +14,20 @@ The function's owner, `utinix_retrieval_owner`, gains SELECT on two columns of
 `knowledge.document_version` (id, document_id) and two of `knowledge.document` (id, title), each
 behind a policy scoped to the organisation the function sets. Nothing else changes for any role.
 
-Revision number: after `0025_file_space` (#604), itself after #575's 0024.
+Revision number: after `0028_file_space` (#604), itself after #575's 0027.
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0026_search_titles"
-down_revision: str | None = "0025_file_space"
+revision: str = "0029_search_titles"
+down_revision: str | None = "0028_file_space"
 
 SIGNATURE = "retrieval.search_chunks(uuid, text[], text, vector, timestamptz, integer)"
 OWNER = "utinix_retrieval_owner"
 
-# 0021's text with 0023's query through `knowledge.lexical_text()` (#612); `{cols}` and
+# 0021's text with 0026's query through `knowledge.lexical_text()` (#612); `{cols}` and
 # `{select}` extend it.
 _HEAD = """
 CREATE FUNCTION retrieval.search_chunks(

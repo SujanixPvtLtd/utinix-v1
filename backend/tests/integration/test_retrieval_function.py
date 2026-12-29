@@ -197,7 +197,7 @@ def test_section_path_is_gone(conn: Connection) -> None:
 
 
 def test_search_chunks_names_each_chunks_document(conn: Connection) -> None:
-    """0026: each result carries its document's id and title, so an answer can cite it; a
+    """0029: each result carries its document's id and title, so an answer can cite it; a
     chunk outside the caller's groups or organisation brings no title with it."""
     leave = add_chunk(conn, "leave rules", ["HR-CO"], title="Leave Rules 2026")
     add_chunk(conn, "leave rules for field staff", ["FIELD"], title="Field Leave Annex")
