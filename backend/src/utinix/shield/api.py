@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
-from utinix.shield.internal.abuse_words import AbuseWordRail
+from utinix.shield.internal.abuse_words import AbuseWordRail, has_abuse_word
 from utinix.shield.internal.checks import (
     CHECKS,
     DECISION_LABEL,
@@ -133,6 +133,19 @@ def mask(text: str, own_name: str | None = None) -> MaskedText:
     and reverses no stored or masked value, so I-6 holds; any other name is still masked.
     """
     return mask_text(text, own_name=own_name).text
+
+
+def has_abusive_words(text: str) -> bool:
+    """True when ``text`` holds a word on Shield's reviewed abuse list (#534), read on the same
+    folded scan view (and hidden text) as the ``abuse_words`` rail.
+
+    No model and no I/O, so the API can ask it where no verdict exists yet: the chat title is
+    set before the first message is checked, and the history comes from stored rows. A match
+    keeps the text out of the title and the model's history; it never refuses the user. The
+    text is not stored or logged (I-1).
+    """
+    prepared = prepare(text)
+    return any(has_abuse_word(t) for t in (prepared.scan_text, *prepared.hidden))
 
 
 def mask_for_logs(text: str) -> MaskedText:
@@ -534,6 +547,7 @@ __all__ = [
     "UploadVerdict",
     "check_of",
     "explain",
+    "has_abusive_words",
     "india_pii_pack",
     "ingress_rows",
     "mask",
