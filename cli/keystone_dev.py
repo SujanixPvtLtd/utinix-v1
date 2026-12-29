@@ -194,9 +194,6 @@ def _realm(admin: Admin) -> None:
         "enabled": True,
         "displayName": "Utinix (dev)",
         "loginTheme": "utinix",  # deploy/keystone/themes; in containers made before it: down, up
-        "internationalizationEnabled": True,  # sets the page language, which screen readers need
-        "supportedLocales": ["en"],
-        "defaultLocale": "en",
         "loginWithEmailAllowed": False,
         "registrationAllowed": False,
         "resetPasswordAllowed": False,
