@@ -6,6 +6,12 @@ import Typography from "@mui/material/Typography";
 import { brand } from "config";
 import art from "../assets/sign-in-art.svg";
 
+/** The page's one button: a comfortable target, and a focus ring that is easy to see. */
+export const actionSx = {
+  minHeight: 44,
+  "&:focus-visible": { outline: "3px solid var(--color-text)", outlineOffset: "2px" },
+};
+
 const AuthLayout = ({ title, children }: { title: string; children: ReactNode }): JSX.Element => (
   <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: { xs: "column", md: "row" }, bgcolor: "var(--color-bg)" }}>
     <Box

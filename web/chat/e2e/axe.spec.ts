@@ -19,6 +19,12 @@ test("sign-in page has no serious axe violations", async ({ page }) => {
   expect(await seriousViolations(page)).toEqual([]);
 });
 
+test("signed-out page has no serious axe violations", async ({ page }) => {
+  await page.goto("/signed-out");
+  await expect(page.getByRole("link", { name: "Sign in again" })).toBeVisible();
+  expect(await seriousViolations(page)).toEqual([]);
+});
+
 for (const path of ["/", "/chats", "/settings"]) {
   test(`${path} has no serious axe violations`, async ({ page }) => {
     await signIn(page);

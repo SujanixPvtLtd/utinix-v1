@@ -1,18 +1,19 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import useSWR from "swr";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { Icon } from "@iconify/react";
-import AuthLayout from "layouts/AuthLayout";
+import AuthLayout, { actionSx } from "layouts/AuthLayout";
 import { axiosInstance } from "services/axios/client";
 import type { Workspace } from "services/api/types";
 
 const SignInPage = (): JSX.Element => {
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const navigate = useNavigate();
   const { data } = useSWR<Workspace[]>("/workspaces");
   const workspaces = data ?? [];
@@ -20,9 +21,12 @@ const SignInPage = (): JSX.Element => {
 
   const signIn = async (): Promise<void> => {
     setBusy(true);
+    setFailed(false);
     try {
       if (ws !== "") await axiosInstance.post(`/workspaces/${ws}:switch`);
       void navigate("/", { replace: true });
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -32,6 +36,7 @@ const SignInPage = (): JSX.Element => {
       <Typography sx={{ color: "text.secondary", mb: 4 }}>
         Use your office account. New here? Your Utinix administrator sets up your access.
       </Typography>
+      {failed && <Alert severity="error" sx={{ mb: 3 }}>That did not work. Please try again.</Alert>}
       {workspaces.length > 0 && (
         <TextField
           select
@@ -56,8 +61,7 @@ const SignInPage = (): JSX.Element => {
         fullWidth
         disabled={busy}
         onClick={() => void signIn()}
-        startIcon={<Icon icon="material-symbols:key-rounded" width={18} />}
-        sx={{ minHeight: 44 }}
+        sx={actionSx}
       >
         Continue with Workspace SSO
       </Button>
