@@ -18,11 +18,8 @@ the retrieval SQL, a breadcrumb-aware chunker (#564).
 The recall harness already exists. `backend/scripts/retrieval_recall.py` ingests the synthetic
 corpus into a throwaway Postgres (Testcontainers), runs the real search and rerank code as the
 chat lane does, and reports recall@1, recall@5 and recall@20 per language and per format, plus
-a control run with shifted questions and a permission-leak count. The latest baseline is in
-[docs/lens/retrieval-recall.md](../lens/retrieval-recall.md) (2026-12-28, 117 answerable cases):
-P0's recall@20 ≥ 0.90 gate is met on Markdown, DOCX and clean scans; Text PDF is at 0.895
-because Hindi pages are stored damaged; two open issues are recorded (the reranker drops 16
-right answers on text PDFs; Odia text PDFs are damaged like Hindi).
+a control run with shifted questions and a permission-leak count. The numbers from its latest
+run are in the next section; the source is [docs/lens/retrieval-recall.md](../lens/retrieval-recall.md).
 
 Forces:
 
@@ -33,6 +30,52 @@ Forces:
   has moved numbers in ways no paper predicted (breadcrumb-aware chunks, the OCR fallback).
 - The full 300-case golden set, the judge and a CI recall gate belong to issue #133. Until then
   the harness is a developer run, not a gate.
+
+## Baseline reference run
+
+Measured 2026-12-28 by Narasimha on a Windows PC with an RTX 5080 (not on Spark); 117
+answerable cases over 41 synthetic documents, embeddings from bge-m3, rerank by
+bge-reranker-v2-m3. Full report: [docs/lens/retrieval-recall.md](../lens/retrieval-recall.md).
+
+| Format | Passages | recall@1 | recall@5 | recall@20 | After rerank (6) |
+|---|---|---|---|---|---|
+| Markdown | 286 | 0.806 | 0.973 | **1.000** | 0.984 |
+| DOCX | 331 | 0.772 | 0.956 | **0.996** | 0.954 |
+| Text PDF | 608 | 0.530 | 0.819 | **0.895** | 0.785 |
+| Text PDF, broken Hindi pages read by OCR | 608 | 0.556 | 0.862 | **0.938** | 0.828 |
+| Scanned PDF, read by OCR | 616 | 0.556 | 0.871 | **0.946** | 0.828 |
+| Markdown, with 2,475 unrelated passages | 2,761 | 0.755 | 0.964 | **1.000** | 0.981 |
+| Text PDF, with 2,475 unrelated passages | 3,083 | 0.504 | 0.811 | **0.895** | 0.789 |
+
+By language, recall@20 on the Text PDF runs:
+
+| Language | Cases | Text PDF | Text PDF, Hindi via OCR |
+|---|---|---|---|
+| English | 101 | 0.962 | 0.962 |
+| Hindi | 8 | 0.250 | 0.875 |
+| Hindi-English | 4 | 0.875 | 0.875 |
+| Odia | 3 | 0.333 | 0.333 |
+| Bengali | 1 | 1.000 | 1.000 |
+
+- **P0 gate (recall@20 ≥ 0.90):** met for Markdown, DOCX, clean scans, and Text PDF with
+  the OCR fallback. Missed by Text PDF without the fallback (Hindi pages stored damaged)
+  and by Odia PDFs (same damage, no fallback yet).
+- **Control.** Each case scored on another case's question: recall@20 between 0.02 and
+  0.11 across the seven runs, so the score depends on the question.
+- **Permission leaks.** Zero across all 122 cases; 5 cases directly ask for a barred
+  document and it stays hidden; 12 are version traps.
+- **Known gaps the baseline names.** (a) The reranker drops 16 right answers in the
+  text-PDF run; they are found by search but not in the 6 passages the model sees.
+  (b) Odia text PDFs are stored damaged like Hindi, with no OCR fallback yet.
+- **Limits of this baseline.** Questions were drafted by an AI from the same documents
+  scored, and 22 reuse the clause's own wording; a second AI review corrected 41 cases
+  before the run, but no subject expert has signed off. The corpus is small (fewer than
+  200 passages an asker can see on the Markdown run). Real production questions will be
+  harder. The run is on one GPU, not Spark; the "6 after rerank" column moves by about
+  ±0.004 between runs of the same files.
+
+A proposed upgrade cites the same rows for the proposed state. A change that cannot beat
+the baseline on the formats and languages it already passes is a regression.
 
 ## Decision
 
