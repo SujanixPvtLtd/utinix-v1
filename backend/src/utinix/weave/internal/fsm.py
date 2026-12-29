@@ -26,6 +26,7 @@ State flow:
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import AsyncIterator, Sequence
 
@@ -62,6 +63,9 @@ from utinix.weave.ports import ArtifactCitationRef, GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
+
+_log = logging.getLogger("utinix.weave.fsm")
+_ARTIFACT_FAIL_NOTICE = "The answer couldn't be saved as an artifact."
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 
@@ -189,8 +193,17 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                                 citations=(),
                             )
                             yield emitter.block({"type": "art", "artifactId": str(artifact_id)})
-                        except (OSError, ConnectionError, LookupError, ValueError):
-                            pass
+                        except (OSError, ConnectionError, LookupError) as exc:
+                            # A store failure never interrupts the answer: the user sees the
+                            # chat reply, the art chip is missing, and a notice names the loss.
+                            # Codes only: no body, no title, no id (I-1). ValueError is kept
+                            # out of this catch: it means a programmer error (oversized body
+                            # against the port cap) and must fail loudly in tests.
+                            _log.warning(
+                                "artifact.store.failed artifact_type=Code reason=%s",
+                                type(exc).__name__,
+                            )
+                            yield emitter.notice(kind="info", text=_ARTIFACT_FAIL_NOTICE)
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
@@ -435,11 +448,17 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                             ),
                         )
                         yield emitter.block({"type": "art", "artifactId": str(artifact_id)})
-                    except (OSError, ConnectionError, LookupError, ValueError):
+                    except (OSError, ConnectionError, LookupError) as exc:
                         # A store failure never interrupts the answer: the user sees the
-                        # chat reply, the art chip is missing. Pulse already logs the port
-                        # exception through the audit sink's call context (I-1: no body).
-                        pass
+                        # chat reply, the art chip is missing, and a notice names the loss.
+                        # Codes only: no body, no title, no id (I-1). ValueError is kept
+                        # out of this catch: it means a programmer error (oversized body
+                        # against the port cap) and must fail loudly in tests.
+                        _log.warning(
+                            "artifact.store.failed artifact_type=Document reason=%s",
+                            type(exc).__name__,
+                        )
+                        yield emitter.notice(kind="info", text=_ARTIFACT_FAIL_NOTICE)
                 await ports.audit.record_answered(
                     chat_id=request.chat_id,
                     message_id=request.message_id,

@@ -54,6 +54,10 @@ def test_code_intent(query: str) -> None:
         "Write-up a summary",  # no "document" or "code" keyword
         "Draft the reply",  # ambiguous; artifacts need "as a document"
         "python is a snake",  # mentions python but not "write"
+        # Hyphenated words that read like a language. ``go`` and ``r`` are deliberately
+        # out of ``_CODE_LANGUAGES`` so these never match (Lourdu, #549 review).
+        "write a go-ahead for the deployment",
+        "write the r-value and the l-value",
     ],
 )
 def test_no_intent(query: str) -> None:

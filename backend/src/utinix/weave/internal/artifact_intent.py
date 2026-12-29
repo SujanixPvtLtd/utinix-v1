@@ -42,7 +42,6 @@ _CODE_LANGUAGES = (
     "python",
     "typescript",
     "javascript",
-    "go",
     "rust",
     "bash",
     "shell",
@@ -54,8 +53,11 @@ _CODE_LANGUAGES = (
     "java",
     "kotlin",
     "php",
-    "r",
 )
+# "go" and "r" are left out on purpose: a hyphen counts as a word boundary, so `go` would
+# match "write a go-ahead" and `r` would match "write the r-value". The negative tests in
+# ``test_weave_artifact_intent.py`` pin this. Add them back only behind a regex that
+# requires surrounding context (e.g. "golang", "r script") rather than the bare word.
 _CODE_LANG_RE = "|".join(_CODE_LANGUAGES)
 _CODE_RE = re.compile(
     r"\b("

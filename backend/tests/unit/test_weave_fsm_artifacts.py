@@ -130,11 +130,42 @@ async def test_store_failure_never_interrupts_the_answer() -> None:
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
-    # The answer still lands; the art chip is just missing.
+    # The answer still lands; the art chip is just missing; a notice names the loss
+    # (Lourdu, #549 review: no silent swallow, user sees that the save failed).
     completed = [e for e in events if isinstance(e, MessageCompleted)]
     assert completed
     assert completed[0].outcome == "answered"
     assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
+    notices = [e for e in events if isinstance(e, BlockEvent) and e.block_type == "notice"]
+    assert any(
+        n.block["kind"] == "info" and "artifact" in str(n.block["text"]).lower() for n in notices
+    )
+
+
+async def test_code_store_failure_emits_notice_and_keeps_the_answer() -> None:
+    """Lourdu, #549: the Code artifact path has the same no-silent-swallow contract."""
+    writer = FakeArtifactWriter(fail=ConnectionError("gateway reset"))
+    ports = make_ports(
+        classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+        generator=FakeGenerator(outputs=[good_output()]),
+    )
+    ports = dataclasses.replace(
+        ports,
+        artifact_writer=writer,
+        general=FakeGeneralResponder(parts=("print('hi')",)),
+    )
+    req = make_request(query="write some python for me")
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    completed = [e for e in events if isinstance(e, MessageCompleted)]
+    assert completed
+    assert completed[0].outcome == "answered"
+    assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
+    notices = [e for e in events if isinstance(e, BlockEvent) and e.block_type == "notice"]
+    assert any(
+        n.block["kind"] == "info" and "artifact" in str(n.block["text"]).lower() for n in notices
+    )
 
 
 async def test_code_intent_from_general_saves_and_emits() -> None:
