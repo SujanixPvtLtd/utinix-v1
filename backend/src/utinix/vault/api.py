@@ -10,7 +10,7 @@ import binascii
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -24,7 +24,11 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
-from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
+from utinix.vault.internal.gateway_requests import (
+    PostgresGatewayRequestReader,
+    PostgresGatewayRequestRepository,
+)
+from utinix.vault.internal.held import PostgresHeldReview
 from utinix.vault.internal.identity import PostgresSessionStore
 from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
@@ -43,7 +47,10 @@ from utinix.vault.ports import (
     ChatRepository,
     ChunkRepository,
     ConnectionStore,
+    GatewayRequestReader,
     GatewayRequestRepository,
+    HeldReview,
+    HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
     ManagedObjectStore,
@@ -51,6 +58,7 @@ from utinix.vault.ports import (
     MessageRepository,
     ObjectStore,
     RetrievalPort,
+    ScannerStore,
     SessionStore,
     ToolPolicyStore,
     VirusScanner,
@@ -96,11 +104,29 @@ def create_chunk_repository(engine: AsyncEngine) -> ChunkRepository:
     return PostgresChunkRepository(engine)
 
 
+def create_held_versions(engine: AsyncEngine) -> HeldVersions:
+    """Where the Lens worker keeps a document it must not publish (ADR 0032). The engine's
+    user must be in `utinix_worker`."""
+    return PostgresChunkRepository(engine)
+
+
+def create_held_review(engine: AsyncEngine) -> HeldReview:
+    """Held ingestions for the people who decide them (ADR 0032). The engine's user must be
+    in `utinix_api`; each call takes the verified caller, and the database checks the roles."""
+    return PostgresHeldReview(engine)
+
+
 def create_gateway_request_repository(
     engine: AsyncEngine, org_id: uuid.UUID
 ) -> GatewayRequestRepository:
     """Conduit's request-log sink. The engine's user must be in `utinix_api`."""
     return PostgresGatewayRequestRepository(engine, org_id)
+
+
+def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
+    """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
+    each call takes the verified caller, and row-level security decides what it sees."""
+    return PostgresGatewayRequestReader(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
@@ -175,6 +201,15 @@ def create_s3_object_store(  # noqa: PLR0913 - connection settings plus the call
     holds. They only work together with the database login that allows them."""
     client = s3_client(endpoint_url, access_key, secret_key)
     return S3ObjectStore(engine, org_id, client, roles)
+
+
+def create_scanner_store_from_env(
+    engine: AsyncEngine, org_id: uuid.UUID, env: Mapping[str, str], default_root: Path
+) -> ScannerStore:
+    """The scan job's store: `utinix_worker` with the `scanner` role. The only way to get a
+    store that may read an object before its scan verdict."""
+    store = create_object_store_from_env(engine, org_id, env, default_root, roles=("scanner",))
+    return cast("ScannerStore", store)
 
 
 def create_object_store_from_env(
@@ -255,7 +290,7 @@ def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:
 
 
 async def scan_uploads(
-    store: ManagedObjectStore, scanner: VirusScanner, limit: int = 50
+    store: ScannerStore, scanner: VirusScanner, limit: int = 50
 ) -> tuple[int, int]:
     """The scan job: verdicts for up to `limit` pending uploads; (clean, blocked). Run with a
     `utinix_worker` store built with `roles=("scanner",)`. A scanner outage raises

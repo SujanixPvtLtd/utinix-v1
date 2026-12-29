@@ -16,13 +16,14 @@ import json
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import httpx
 
-from utinix.cortex.catalogue import Alias, Catalogue, Server, ServerKind
+from utinix.cortex.catalogue import Alias, Catalogue, External, Server, ServerKind
 from utinix.cortex.errors import (
+    BudgetExceeded,
     CortexError,
     InvalidModelOutput,
     ModelOverloaded,
@@ -33,6 +34,7 @@ from utinix.cortex.errors import (
 from utinix.cortex.ports import (
     CallObserver,
     CallRecord,
+    CallTag,
     ChatAlias,
     ChatEvent,
     ChatResult,
@@ -90,6 +92,57 @@ def _raise_for_status(response: httpx.Response, server: str) -> None:
     raise CortexError(f"{server} answered HTTP {response.status_code}")
 
 
+def _budget_error(response: httpx.Response, server: str, tag: CallTag) -> BudgetExceeded | None:
+    """The proxy's spent-budget refusal (#578), or ``None`` for any other 422.
+
+    LiteLLM answers ``{"error": {"type": "budget_exceeded", "message": ...}}``. The message names
+    whose budget it was; only that is read, and none of it is kept (it names the user's tag).
+    """
+    try:
+        payload: object = response.json()
+    except ValueError:
+        return None
+    error = cast(dict[str, object], payload).get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return None
+    fields = cast(dict[str, object], error)
+    if fields.get("type") != "budget_exceeded":
+        return None
+    message = fields.get("message")
+    named_user = isinstance(message, str) and (tag.user in message or "End User" in message)
+    scope = "user" if named_user else "department"
+    return BudgetExceeded(f"{server}: the {scope} budget is spent", scope=scope)
+
+
+def _lost_upstream(error: object) -> bool:
+    """An in-band error from the LiteLLM proxy saying its connection to vLLM failed.
+
+    Measured on Spark A (LiteLLM 1.112.1): when vLLM drops mid-answer, the proxy sends
+    ``{"error": {"message": "litellm.APIConnectionError: ...", "code": "500"}}`` and then
+    ``[DONE]``, rather than breaking the connection the way vLLM does. Only the prefix is read.
+    """
+    message = cast(dict[str, object], error).get("message") if isinstance(error, dict) else None
+    return isinstance(message, str) and message.startswith("litellm.APIConnectionError")
+
+
+class _ProxyBearer(httpx.Auth):
+    """``Authorization: Bearer <key>`` on requests to one origin (scheme, host, port) only."""
+
+    def __init__(self, url: str, key: str) -> None:
+        self._origin = _origin(httpx.URL(url))
+        self._header = f"Bearer {key}"
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+        # A department's own key, set on the call (#578), wins over the default key.
+        if _origin(request.url) == self._origin and "Authorization" not in request.headers:
+            request.headers["Authorization"] = self._header
+        yield request
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    return (url.scheme, url.host, url.port or {"http": 80, "https": 443}.get(url.scheme))
+
+
 class VLLMCortex:
     """Implements ``ChatModelPort``, ``EmbedderPort`` and ``RerankerPort`` against Forge."""
 
@@ -99,12 +152,27 @@ class VLLMCortex:
         *,
         http: httpx.AsyncClient | None = None,
         observer: CallObserver | None = None,
+        proxy_auth: tuple[str, str] | None = None,
     ) -> None:
+        """``proxy_auth`` is ``(base URL, key)`` of the LiteLLM proxy (ADR 0027).
+
+        Requests to that origin carry ``Authorization: Bearer <key>``; no other server sees it.
+        """
         self._cat = catalogue
+        auth: httpx.Auth | None = None
+        self._proxy_origin: tuple[str, str, int | None] | None = None
+        if proxy_auth is not None:
+            url, key = proxy_auth
+            if not key:
+                raise ValueError("proxy_auth needs a non-empty key")
+            auth = _ProxyBearer(url, key)
+            self._proxy_origin = _origin(httpx.URL(url))
         self._http = http or httpx.AsyncClient(
             timeout=_connect_timeout(),
             limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
         )
+        if auth is not None:
+            self._http.auth = auth
         self._owns_http = http is None
         self._observer = observer or PulseObserver()
 
@@ -113,7 +181,7 @@ class VLLMCortex:
             await self._http.aclose()
 
     # ------------------------------------------------------------------ helpers
-    def _resolve(self, alias: str, kind: ServerKind) -> tuple[str, Server, Alias]:
+    def _resolve(self, alias: str, kind: ServerKind) -> tuple[str, Server | External, Alias]:
         try:
             name, server, cfg = self._cat.server_for(alias)
         except CortexError as exc:
@@ -137,6 +205,9 @@ class VLLMCortex:
         return out
 
     # ------------------------------------------------------------------ chat
+    def _via_proxy(self, url: str) -> bool:
+        return self._proxy_origin is not None and _origin(httpx.URL(url)) == self._proxy_origin
+
     def _chat_body(
         self,
         name: str,
@@ -150,8 +221,11 @@ class VLLMCortex:
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": True,
             "stream_options": {"include_usage": True},
-            "chat_template_kwargs": {"enable_thinking": cfg.thinking},
         }
+        if not self._cat.is_external(name):
+            # vLLM's own field; an external model through the proxy gets plain OpenAI fields only
+            # (the catalogue refuses a thinking alias on an external model).
+            body["chat_template_kwargs"] = {"enable_thinking": cfg.thinking}
         limit = max_tokens if max_tokens is not None else cfg.max_tokens
         if cfg.thinking and cfg.thinking_budget is not None:
             if limit is not None and limit <= cfg.thinking_budget:
@@ -181,17 +255,32 @@ class VLLMCortex:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
         url = f"{self._cat.base_url(name)}/v1/chat/completions"
         body = self._chat_body(name, cfg, messages, output, max_tokens)
+        # The tag goes to the LiteLLM proxy only (#578): its user field and the department key.
+        proxy_tag = tag if self._via_proxy(url) else None
+        headers: dict[str, str] = {}
+        if proxy_tag is not None:
+            body["user"] = proxy_tag.user
+            if proxy_tag.key:
+                headers["Authorization"] = f"Bearer {proxy_tag.key}"
         # httpx's read timeout bounds the wait for headers and any single silent gap;
         # _StreamState bounds first visible token and the whole answer.
         timeout = httpx.Timeout(connect=2.0, read=cfg.first_token_timeout_s, write=10.0, pool=5.0)
         state = _StreamState(name, cfg.first_token_timeout_s, cfg.total_timeout_s)
         outcome: Outcome = "error"
         try:
-            async with self._http.stream("POST", url, json=body, timeout=timeout) as response:
+            async with self._http.stream(
+                "POST", url, json=body, headers=headers, timeout=timeout
+            ) as response:
+                if response.status_code == 422 and proxy_tag is not None:
+                    await response.aread()
+                    budget = _budget_error(response, name, proxy_tag)
+                    if budget is not None:
+                        raise budget
                 _raise_for_status(response, name)
                 async for chunk in state.chunks(response.aiter_lines()):
                     for text in state.apply(chunk):
@@ -231,10 +320,13 @@ class VLLMCortex:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in self.stream(
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+        ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:
@@ -411,6 +503,10 @@ class _StreamState:
             chunk = _parse_chunk(data, self.server)
             if "error" in chunk:
                 # vLLM reports mid-stream failures in-band; the detail may echo input, so drop it.
+                if _lost_upstream(chunk["error"]):
+                    # The LiteLLM proxy (ADR 0027) reports a lost vLLM connection in-band. On the
+                    # direct path the same cut is a transport error, so surface it the same way.
+                    raise ModelUnavailable(f"{self.server}: upstream lost mid-stream")
                 raise CortexError(f"{self.server}: generation failed mid-stream")
             yield chunk
 
