@@ -40,6 +40,8 @@ Still to do, and what each waits for:
 | Full group paths, then the directory sync job (#83, ADR 0011 decisions 8-9) | Vault: the `sign_in` migration and `identity.sync_user` |
 | Discovered endpoints must match the issuer; JWKS signature check (#81) | Relay's agreement; for JWKS, also a lead's (new dependency) |
 | Per-address rate limit on `/auth/*` (threat model O3) | A decision with Bedrock: in the API or at the proxy |
+| Console sign-in with `app=console`, sign-out and the security-key step-up (#570) | Converse admin |
+| Browser storage check (I-3) for the admin console and a real sign-in (threat model O6) | Converse admin; the chat app's is done (#498) |
 | A physical security key, and sign-in on Postgres, tested on the Spark | Access to Spark A |
 
 ## Where you work

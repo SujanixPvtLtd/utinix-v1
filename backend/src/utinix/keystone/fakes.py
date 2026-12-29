@@ -34,6 +34,7 @@ class FakeOidcProvider:
     users: dict[str, dict[str, object]] = field(default_factory=lambda: {})
     next_user: str = ""
     _codes: dict[str, tuple[str, str, str, str]] = field(default_factory=lambda: {})
+    _issued: int = 0  # codes are numbered from it, so a used one is never given out again
     exchanged: list[str] = field(default_factory=lambda: [])
 
     async def authorization_endpoint(self) -> str:
@@ -48,7 +49,8 @@ class FakeOidcProvider:
         query = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
         if query.get("code_challenge_method") != "S256":
             raise ValueError("PKCE S256 is required")
-        code = f"code-{len(self._codes)}"
+        code = f"code-{self._issued}"
+        self._issued += 1
         self._codes[code] = (
             self.next_user,
             query["code_challenge"],

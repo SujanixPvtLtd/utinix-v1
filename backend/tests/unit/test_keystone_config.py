@@ -9,6 +9,7 @@ import pytest
 
 from utinix.keystone import ADMIN_ROLES, CONSOLE, WORKSPACE, AppPolicy, Level
 from utinix.keystone.fakes import FakeOidcProvider
+from utinix.keystone.internal.oidc import pkce_challenge
 from utinix_server.main import keystone_config_from_env, keystone_from_env
 
 ORG = UUID(int=7)
@@ -91,6 +92,11 @@ def test_keystone_needs_a_database_for_its_sessions() -> None:
 
 async def test_the_fake_provider_refuses_an_unknown_or_used_code_as_the_real_one_does() -> None:
     """`OidcClient` says `PermissionError`; the fake used to raise `KeyError` (#98)."""
-    provider = FakeOidcProvider(ENV["UTINIX_OIDC_ISSUER"], "utinix-api")
-    with pytest.raises(PermissionError):
-        await provider.exchange_code(code="unknown", verifier="v", redirect_uri="https://t/cb")
+    provider = FakeOidcProvider(ENV["UTINIX_OIDC_ISSUER"], "utinix-api", {"u": {}}, "u")
+    login = f"?code_challenge_method=S256&code_challenge={pkce_challenge('v')}&nonce=n&state=s"
+    used, _ = provider.authorize(f"{login}&redirect_uri=cb")
+    await provider.exchange_code(code=used, verifier="v", redirect_uri="cb")
+    assert provider.authorize(f"{login}&redirect_uri=cb")[0] != used  # not given out again
+    for code in (used, "unknown"):
+        with pytest.raises(PermissionError):
+            await provider.exchange_code(code=code, verifier="v", redirect_uri="cb")
