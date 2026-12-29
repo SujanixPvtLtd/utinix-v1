@@ -17,7 +17,8 @@ ZWNJ and ZWJ (U+200C, U+200D) are kept: they sit inside Indic and Urdu words.
 rebuilds its GIN index once. The function keeps its signature and result columns, so `CREATE OR
 REPLACE` is enough; owner and grants are unchanged.
 
-Revision number: chains from `0022_ingestion_held`, the head on `main` when this was written.
+Revision number: chains from `0023_gateway_request_message_id` (#568), the head on `main`;
+0024 and 0025 are taken by #546 and #251.
 """
 
 from __future__ import annotations
