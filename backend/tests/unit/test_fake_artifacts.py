@@ -14,6 +14,7 @@ import pytest
 from utinix.contracts.text import MaskedText
 from utinix.vault.fakes import FakeArtifactRepository
 from utinix.vault.ports import (
+    MAX_ARTIFACT_TITLE_CHARS,
     MAX_ARTIFACT_VERSION_BYTES,
     ArtifactCitation,
     NewArtifact,
@@ -227,3 +228,12 @@ def test_check_new_artifact_refuses_nul_which_postgres_text_cannot_hold() -> Non
         check_new_artifact(_code(chat, body="a\x00b"))
     with pytest.raises(ValueError, match="NUL"):
         check_new_artifact(replace(_code(chat), title=MaskedText("x\x00.py")))
+
+
+def test_check_new_artifact_refuses_a_title_over_the_column_cap() -> None:
+    chat = uuid.uuid4()
+    check_new_artifact(replace(_code(chat), title=MaskedText("t" * MAX_ARTIFACT_TITLE_CHARS)))
+    with pytest.raises(ValueError, match="title"):
+        check_new_artifact(
+            replace(_code(chat), title=MaskedText("t" * (MAX_ARTIFACT_TITLE_CHARS + 1)))
+        )
