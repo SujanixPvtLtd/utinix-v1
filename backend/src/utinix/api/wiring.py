@@ -62,6 +62,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     ArtifactRepository,
+    ArtifactStoreUnavailable,
     AuditEvent,
     AuditRepository,
     ChatRepository,
@@ -1145,9 +1146,14 @@ class VaultArtifactWriter:
 
     One call per emitted ``art`` block. The adapter parses the ids Weave carries as strings
     into Vault's ``UUID`` shape, wraps masked strings in ``MaskedText``, and delegates to
-    ``ArtifactRepository.create``. The port contract: errors raise so the FSM can decide
-    (ADR 0029 decision 4: never leave a partially-visible artifact); the FSM catches, logs
-    and skips the art block rather than interrupting the answer.
+    ``ArtifactRepository.create``.
+
+    Storage failures travel as ``PortFailure`` so the FSM speaks one language with every
+    other port: Vault's ``ArtifactStoreUnavailable`` (a DB outage) becomes
+    ``artifact_unavailable``; a malformed body or NUL (``ValueError`` from
+    ``check_new_artifact``) becomes ``artifact_invalid``. ``LookupError`` is left to bubble
+    so the FSM still distinguishes a missing chat from a storage outage. The FSM catches,
+    logs and skips the art block rather than interrupting the answer (ADR 0029 decision 4).
     """
 
     repo: ArtifactRepository
@@ -1168,23 +1174,37 @@ class VaultArtifactWriter:
         )
         from utinix.vault.ports import NewArtifact  # noqa: PLC0415
 
-        new = NewArtifact(
-            chat_id=chat_id,
-            message_id=message_id,
-            type=type,
-            title=MaskedText(title),
-            body=MaskedText(body),
-            citations=tuple(
-                VaultCitation(
-                    chunk_id=UUID(c.chunk_id),
-                    document_version_id=UUID(c.document_version_id),
-                    title=c.title,
-                    quote=MaskedText(c.quote),
-                )
-                for c in citations
-            ),
-        )
-        stored = await self.repo.create(self.requester, new)
+        try:
+            new = NewArtifact(
+                chat_id=chat_id,
+                message_id=message_id,
+                type=type,
+                title=MaskedText(title),
+                body=MaskedText(body),
+                citations=tuple(
+                    VaultCitation(
+                        chunk_id=UUID(c.chunk_id),
+                        document_version_id=UUID(c.document_version_id),
+                        title=c.title,
+                        quote=MaskedText(c.quote),
+                    )
+                    for c in citations
+                ),
+            )
+            stored = await self.repo.create(self.requester, new)
+        except ArtifactStoreUnavailable as exc:
+            raise PortFailure(
+                code="artifact_unavailable",
+                refusal_type=None,
+            ) from exc
+        except ValueError as exc:
+            # ``check_new_artifact`` raised: an empty body or a NUL from the model would
+            # otherwise kill the answer. Treat it as a bounded port failure so the FSM
+            # emits one notice and the user still sees the chat reply (#549 review).
+            raise PortFailure(
+                code="artifact_invalid",
+                refusal_type=None,
+            ) from exc
         return stored.id
 
 

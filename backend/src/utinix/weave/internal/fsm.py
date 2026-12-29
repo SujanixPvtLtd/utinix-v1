@@ -193,12 +193,13 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                                 citations=(),
                             )
                             yield emitter.block({"type": "art", "artifactId": str(artifact_id)})
-                        except (OSError, ConnectionError, LookupError) as exc:
+                        except (PortFailure, LookupError) as exc:
                             # A store failure never interrupts the answer: the user sees the
                             # chat reply, the art chip is missing, and a notice names the loss.
-                            # Codes only: no body, no title, no id (I-1). ValueError is kept
-                            # out of this catch: it means a programmer error (oversized body
-                            # against the port cap) and must fail loudly in tests.
+                            # Codes only: no body, no title, no id (I-1). The adapter already
+                            # translated DB and driver errors, and bad-body ``ValueError``s, to
+                            # ``PortFailure``; ``LookupError`` (missing chat row) stays
+                            # distinct so the operator can tell an outage from a bad request.
                             _log.warning(
                                 "artifact.store.failed artifact_type=Code reason=%s",
                                 type(exc).__name__,
@@ -448,12 +449,13 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                             ),
                         )
                         yield emitter.block({"type": "art", "artifactId": str(artifact_id)})
-                    except (OSError, ConnectionError, LookupError) as exc:
+                    except (PortFailure, LookupError) as exc:
                         # A store failure never interrupts the answer: the user sees the
                         # chat reply, the art chip is missing, and a notice names the loss.
-                        # Codes only: no body, no title, no id (I-1). ValueError is kept
-                        # out of this catch: it means a programmer error (oversized body
-                        # against the port cap) and must fail loudly in tests.
+                        # Codes only: no body, no title, no id (I-1). The adapter already
+                        # translated DB and driver errors, and bad-body ``ValueError``s, to
+                        # ``PortFailure``; ``LookupError`` (missing chat row) stays distinct
+                        # so the operator can tell an outage from a bad request.
                         _log.warning(
                             "artifact.store.failed artifact_type=Document reason=%s",
                             type(exc).__name__,

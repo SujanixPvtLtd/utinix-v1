@@ -13,6 +13,7 @@ import dataclasses
 import pytest
 
 from tests.unit._asserts import (
+    bad_output,
     good_chunk,
     good_output,
     make_ports,
@@ -31,6 +32,7 @@ from utinix.weave.fakes import (
 )
 from utinix.weave.internal.events import BlockEvent, MessageCompleted, TextDelta
 from utinix.weave.internal.fsm import run_chat_answer
+from utinix.weave.ports import PortFailure
 
 pytestmark = pytest.mark.asyncio
 
@@ -112,8 +114,12 @@ async def test_document_intent_without_writer_leaves_the_answer_alone() -> None:
     assert any(isinstance(e, TextDelta) for e in events)
 
 
-async def test_store_failure_never_interrupts_the_answer() -> None:
-    writer = FakeArtifactWriter(fail=OSError("db down"))
+async def test_document_store_failure_never_interrupts_the_answer() -> None:
+    """A storage outage (adapter raises ``PortFailure``) leaves the answer intact and
+    a notice on the message (Lourdu, #549 review: no silent swallow, user sees the loss)."""
+    writer = FakeArtifactWriter(
+        fail=PortFailure(code="artifact_unavailable", refusal_type=None),
+    )
     ports = make_ports(
         classifier=policy_classifier(),
         retriever=FakeRetriever(chunks=[good_chunk()]),
@@ -130,8 +136,34 @@ async def test_store_failure_never_interrupts_the_answer() -> None:
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
-    # The answer still lands; the art chip is just missing; a notice names the loss
-    # (Lourdu, #549 review: no silent swallow, user sees that the save failed).
+    completed = [e for e in events if isinstance(e, MessageCompleted)]
+    assert completed
+    assert completed[0].outcome == "answered"
+    assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
+    notices = [e for e in events if isinstance(e, BlockEvent) and e.block_type == "notice"]
+    assert any(
+        n.block["kind"] == "info" and "artifact" in str(n.block["text"]).lower() for n in notices
+    )
+
+
+async def test_document_store_failure_on_missing_chat_emits_notice() -> None:
+    """``LookupError`` (chat not this user's) stays distinct from ``PortFailure`` so the
+    operator can tell a bad request from an outage, but to the user both surface the same
+    notice and the answer still lands."""
+    writer = FakeArtifactWriter(fail=LookupError("chat not found for this user"))
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict": ...}')],
+            outputs=[good_output()],
+        ),
+    )
+    ports = dataclasses.replace(ports, artifact_writer=writer)
+    req = make_request(query="Save as document please.", lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
     completed = [e for e in events if isinstance(e, MessageCompleted)]
     assert completed
     assert completed[0].outcome == "answered"
@@ -144,7 +176,9 @@ async def test_store_failure_never_interrupts_the_answer() -> None:
 
 async def test_code_store_failure_emits_notice_and_keeps_the_answer() -> None:
     """Lourdu, #549: the Code artifact path has the same no-silent-swallow contract."""
-    writer = FakeArtifactWriter(fail=ConnectionError("gateway reset"))
+    writer = FakeArtifactWriter(
+        fail=PortFailure(code="artifact_unavailable", refusal_type=None),
+    )
     ports = make_ports(
         classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
         generator=FakeGenerator(outputs=[good_output()]),
@@ -166,6 +200,36 @@ async def test_code_store_failure_emits_notice_and_keeps_the_answer() -> None:
     assert any(
         n.block["kind"] == "info" and "artifact" in str(n.block["text"]).lower() for n in notices
     )
+
+
+async def test_document_quote_fails_verify_refuses_and_never_stores() -> None:
+    """When the Document's quote fails verification, the FSM regenerates once, then refuses
+    (NOT_FOUND) and the writer is never called — a partially-grounded artifact must never
+    reach storage (I-4, ADR 0029 decision 4). Missing from #536 per Lourdu's #549 review."""
+    writer = FakeArtifactWriter()
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        # Both attempts return a verdict whose quote is not in the chunk; verify fails;
+        # the FSM runs the ``_MAX_ATTEMPTS`` loop, then falls through to a refusal.
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict": ...}'), tokens_for('{"verdict": ...}')],
+            outputs=[bad_output(), bad_output()],
+        ),
+    )
+    ports = dataclasses.replace(ports, artifact_writer=writer)
+    req = make_request(
+        query="Summarise the maternity leave rule and save as a document.",
+        lane_override=Lane.POLICY,
+    )
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    completed = [e for e in events if isinstance(e, MessageCompleted)]
+    assert completed
+    assert completed[0].outcome == "refused"
+    assert writer.calls == []
+    assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
 
 
 async def test_code_intent_from_general_saves_and_emits() -> None:
