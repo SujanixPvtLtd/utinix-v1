@@ -11,7 +11,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "0025_chat_archive"
-down_revision: str | None = "0028_file_space"
+down_revision: str | None = "0034_collection_settings"
 branch_labels: str | None = None
 depends_on: str | None = None
 
