@@ -13,8 +13,9 @@ It holds profanity and slurs only. Left out on purpose:
   "chutia" (the Chutia, an Assamese community, and a surname; "chutiya" stays listed);
 - caste words, which are also the official names of communities in reservation rosters and SC
   lists. Caste hate is left to the harm model (Qwen3Guard flags it).
-The Odia entries are a seed: an Odia speaker on the team must review them before abuse goes
-from shadow to enforce.
+The Odia entries are a seed that an Odia speaker on the team has not reviewed yet. The rail
+acts as soon as its callers do (#647: chat titles and model history), so until that review a
+wrong Odia entry can hide a title or drop a turn from history; report false flags to Shield.
 
 Matching runs on a normalised copy of Shield's scan view, never stored or logged (I-1):
 lower case; digits and symbols that stand in for letters ("b1tch", "@", "$"); runs of three or
