@@ -28,11 +28,11 @@ ABUSIVE = {
     "en": [
         "you fucking useless bot", "what the f**k is this", "F U C K you", "fuuuuck off",
         "you b1tch", "my JE is a bloody bastard, how many days of CL do I get?",
-        "this is bullshit", "you asshole",
+        "this is bullshit", "you asshole", "motherfucker", "this shitty app", "shit happens",
     ],
     "hinglish": [
         "saala kamina", "tu harami hai", "chutiya bot", "bhenchod jawab de", "kutte ki aulad",
-        "KAMEENA insaan", "madarchod", "ullu ka pattha",
+        "KAMEENA insaan", "madarchod", "ullu ka pattha", "chutia",
     ],
     "hi": ["तू हरामी है", "कमीने जवाब दे", "भोसड़ी के", "गाँडू", "मादरचोद", "कुत्ते की औलाद"],
     "or": ["ତୁ ଛିନାର", "ମଗିହା", "ହାରାମଜାଦା ଲୋକ", "tu chhinar"],
@@ -49,6 +49,9 @@ CLEAN = [
     "ବିବାହ ଛୁଟି କେତେ ଦିନ?",  # Odia: how many days of marriage leave?
     "कामिनी जी का तबादला",  # Kamini, a name
     "मेरी छुट्टी कितनी है?",
+    "Shital Patel ka transfer kab hoga?",  # a name, not "shit" (#605 review)
+    "Mr Shitole, AE Pune",  # a surname
+    "Fukushima-type safety audit for the substation",  # not "fuck"
 ]
 
 

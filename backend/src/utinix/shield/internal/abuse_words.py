@@ -38,13 +38,16 @@ _ORYA = r"(?<![\u0b00-\u0b7f])"  # Odia word start
 _ORYA_END = r"(?![\u0b00-\u0b7f])"
 
 ENGLISH = (
-    r"f[u*]+c?k",  # also motherfucker, fucking, f*ck, f**k
+    # whole words only: "Fukushima" is a place
+    rf"{_L}(?:mother)?f[u*]+c?k(?:s|ed|er|ers|in|ing|head|face|wit|off|up)?{_R}",
     rf"{_L}bastard", rf"{_L}bitch", rf"{_L}ass+hole", rf"{_L}arsehole", rf"{_L}dickhead",
-    rf"{_L}bul+shit", rf"{_L}shit", rf"{_L}whore", rf"{_L}slut{_R}", rf"{_L}cunt",
+    rf"{_L}bul+shit",
+    rf"{_L}shit(?:s|e|ty|ter|head|heads|hole|ting|ted)?{_R}",  # not Shital, Shitole
+    rf"{_L}whore", rf"{_L}slut{_R}", rf"{_L}cunt",
     rf"{_L}wanker",
 )  # fmt: skip
 HINGLISH = (
-    rf"{_L}mad[ae]r ?chod", rf"{_L}b[aeh]{{0,3}}n ?chod", rf"{_L}ch[ou]+tiy[aeo]",
+    rf"{_L}mad[ae]r ?chod", rf"{_L}b[aeh]{{0,3}}n ?chod", rf"{_L}ch[ou]+tiy?[aeo]",
     rf"{_L}ga+ndu{_R}", rf"{_L}hara+m(?:i|e+|za+d[ai]|ja+d[ai]|khor)", rf"{_L}kam[ie]+n[ae]+{_R}",
     rf"{_L}randi{_R}", rf"{_L}bh?osa?di", rf"{_L}la[vw]de{_R}",
     rf"{_L}kut+e ki aulad", rf"{_L}suw?ar ki aulad", rf"{_L}ul+u k[ae] pat+h[ae]",
