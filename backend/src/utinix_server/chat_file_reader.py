@@ -114,6 +114,9 @@ async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  #
     except LookupError:
         await reader.attachments.mark_failed(reader.worker, file_id, error_code="file_missing")
         return "failed"
+    except ValueError:  # the bytes do not match their recorded sha256: never read them
+        await reader.attachments.mark_failed(reader.worker, file_id, error_code="file_corrupt")
+        return "failed"
     except (ScanPending, ConnectionError):  # ScanPending is a ConnectionError: try later
         await reader.files.release(reader.worker, file_id)
         return "released"
