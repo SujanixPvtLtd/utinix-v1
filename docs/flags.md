@@ -7,6 +7,7 @@ done, item 9). A flag is removed by its removal condition or by its expiry, whic
 |---|---|---|---|---|
 | `UTINIX_LENS_DOCLING` | off | Narasimha | 2027-03-31 | when OCR lands or by the expiry, whichever is first; on Spark A only after a budget-sheet entry |
 | `UTINIX_LENS_OCR` | off | Narasimha | 2027-03-31 | when the OCR models have a budget-sheet entry and run on Spark A, or by the expiry |
+| `UTINIX_WEAVE_SOURCE_FENCE` | off | Madhan | 2027-02-28 | when the fenced source material prompt beats main's prompt on the golden set (Proof run against #527 / #694 / #133), or by the expiry |
 
 `UTINIX_LENS_OCR` (`on` or `off`) makes the Lens worker read scanned pages and pictures through
 the OCR service at `UTINIX_OCR_URL` (required when on). Off, a scan is refused as `needs_ocr`. The
@@ -18,3 +19,11 @@ in a sandboxed child process. Turning it on also needs `UTINIX_DOCLING_ARTIFACTS
 model weights. The worker reads both once, at start-up; any value other than `on` or `off`
 stops it. See `backend/src/utinix_server/parser_registry.py` and
 [ADR 0031](adr/0031-docling-parser-licences.md).
+
+`UTINIX_WEAVE_SOURCE_FENCE` (`on` or `off`) wraps the generator's source block between
+`<<<BEGIN_SOURCE_MATERIAL>>>` / `<<<END_SOURCE_MATERIAL>>>` markers and inserts the fence rules
+into the answer prompt (derived from main's `_ANSWER_PROMPT` at import time, not a second copy).
+Retrieved chunks are stripped of both marker strings before the join so a hostile source cannot
+forge a close. Off, the generator sends main's prompt verbatim. See
+`backend/src/utinix/api/wiring.py::_ANSWER_PROMPT_FENCED` and
+[#527](https://github.com/SujanixPvtLtd/utinix-v1/issues/527).
