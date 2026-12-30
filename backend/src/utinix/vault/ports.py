@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Final, Literal, Protocol, cast, get_args
+from typing import BinaryIO, Final, Literal, Protocol, cast, get_args
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -882,7 +882,9 @@ class IngestionQueue(Protocol):
         ...
 
 
-OwnerKind = Literal["document_version", "message", "project", "artifact", "test_set", "export"]
+OwnerKind = Literal[
+    "document_version", "message", "project", "artifact", "test_set", "export", "user_space"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -911,12 +913,17 @@ class ObjectUsage:
     bytes: int
 
 
+# What `put` stores: bytes, or a seekable binary file read from its start in blocks, so a large
+# upload is never held in memory. The caller closes the file.
+Upload = bytes | BinaryIO
+
+
 class ObjectStore(Protocol):
     """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
 
     async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1135,6 +1142,132 @@ class HeldReview(Protocol):
         ...
 
 
+# Knowledge collections for the admin console (AD-KN-01/02/03): list, create and one in detail.
+
+COLLECTION_WRITERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin"})
+COLLECTION_READERS: frozenset[str] = COLLECTION_WRITERS | {"auditor"}
+COLLECTION_NAME_MAX: Final = 120
+COLLECTION_DESCRIPTION_MAX: Final = 500
+COLLECTION_GROUPS_MAX: Final = 64
+COLLECTION_DOCUMENTS_MAX: Final = 500  # rows in one collection's document list
+_GROUP_NAME = re.compile(r"^[^,]{1,120}$")  # identity.user_group's own CHECK
+# What a document row of a collection is. A published document is `live` (in force now),
+# `scheduled` (in force later) or `retired` (no version in force); an ingestion job not yet a
+# document is `processing`, `held` (ADR 0032), `quarantined` or `failed`.
+CollectionDocumentState = Literal[
+    "live", "scheduled", "retired", "processing", "held", "quarantined", "failed"
+]  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionSummary:
+    """One collection as the list shows it. `owner_name` is "" when the owner is unknown."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    owner_user_id: UUID | None
+    owner_name: str
+    documents: int  # documents with a published (not draft) version
+    last_activity: datetime  # the newest ingestion job's creation, else the collection's
+    reading: bool  # an ingestion job is queued or running
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDocumentRow:
+    """One row of a collection's documents: a published document or a job not yet one."""
+
+    name: str  # the document's title, or the upload's masked display name; "" if neither
+    source_ext: str | None
+    version_no: int | None
+    state: CollectionDocumentState
+    effective_from: date | None  # India's calendar day
+    page_count: int | None
+    failure_code: str | None  # the job's reason code when held, quarantined or failed
+    at: datetime  # when the version or the job was made; the list is newest first
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDetailRow:
+    summary: CollectionSummary
+    description: str
+    audience: tuple[str, ...]  # `default_audience`: the groups every chunk is published to
+    documents: tuple[CollectionDocumentRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NewCollection:
+    """A collection to create. The owner is the caller, never a field (I-2)."""
+
+    name: str
+    privacy_class: PrivacyClass
+    audience: tuple[str, ...]
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupInfo:
+    name: str
+    members: int
+
+
+class CollectionNameTakenError(Exception):
+    """Another collection of the organisation has this name, compared case-insensitively."""
+
+
+class UnknownGroupsError(ValueError):
+    """Audience groups that are not the organisation's. Carries a count, never the names (I-1)."""
+
+    def __init__(self, missing: int) -> None:
+        super().__init__(f"{missing} audience group(s) are not this organisation's")
+        self.missing = missing
+
+
+def check_new_collection(new: NewCollection) -> None:
+    """Shared by the Postgres adapter and its fake, so both refuse the same input."""
+    if new.name != new.name.strip() or not 1 <= len(new.name) <= COLLECTION_NAME_MAX:
+        raise ValueError(f"name must be 1 to {COLLECTION_NAME_MAX} characters, trimmed")
+    if new.description is not None and len(new.description) > COLLECTION_DESCRIPTION_MAX:
+        raise ValueError(f"description must be at most {COLLECTION_DESCRIPTION_MAX} characters")
+    if not 1 <= len(new.audience) <= COLLECTION_GROUPS_MAX:
+        # An empty audience would make every ingestion into the collection fail.
+        raise ValueError(f"audience must name 1 to {COLLECTION_GROUPS_MAX} groups")
+    if len(set(new.audience)) != len(new.audience):
+        raise ValueError("audience must not repeat a group")
+    if not all(_GROUP_NAME.fullmatch(group) for group in new.audience):
+        raise ValueError("an audience group name is 1 to 120 characters without a comma")
+
+
+class CollectionAdmin(Protocol):
+    """Knowledge collections for the admin console (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). Every call runs under its organisation and roles,
+    and row-level security decides (I-5): reading needs one of `COLLECTION_READERS`, and anyone
+    else sees nothing; creating needs one of `COLLECTION_WRITERS` and a user, and anyone else
+    gets `PermissionError`. Storage outages raise `ConnectionError`.
+    """
+
+    async def collections(self, caller: Caller) -> list[CollectionSummary]:
+        """The organisation's active collections, newest first."""
+        ...
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> CollectionDetailRow | None:
+        """One collection with its documents (at most `COLLECTION_DOCUMENTS_MAX`, newest
+        first); None when there is none or the caller may not see it."""
+        ...
+
+    async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
+        """Create an active collection owned by the caller, publishing to `new.audience`.
+        Raises `CollectionNameTakenError`, `UnknownGroupsError` (a group the organisation does
+        not have) or `PermissionError`. Leaves an `ops.outbox` audit row of ids and codes in
+        the same transaction, never the name."""
+        ...
+
+    async def groups(self, caller: Caller) -> list[GroupInfo]:
+        """The organisation's groups with their member counts, by name."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).
@@ -1265,6 +1398,113 @@ def check_new_attachment(new: NewAttachment) -> None:
         raise ValueError(f"size_bytes must be in (0, {MAX_ATTACHMENT_BYTES}]")
 
 
+# The Lens file flow (UTINIX_FILE_FLOW=lens, migration 0027): what Lens read from a chat file,
+# so the next answer in that chat can quote it. Only the chat's owner can search it (I-5).
+
+CHAT_FILE_SEARCH_MAX = 50  # the search function's own cap on k
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedFile:
+    """A file this person uploaded (`POST /api/v1/uploads`), as attaching it to a chat needs."""
+
+    object_id: UUID
+    sha256: str
+    size_bytes: int
+    mime: str
+    display_name: MaskedText  # masked at upload (I-6)
+    blocked: bool  # the scanner refused it: never attach it
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedChatFile:
+    """A chat file one worker now holds. No filename and no user: the worker needs neither."""
+
+    attachment_id: UUID
+    object_id: UUID
+    kind: AttachmentKind
+    mime: str
+    created_at: datetime  # when it was attached: the start of "time until usable"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileChunk:
+    """One chunk Lens read from a chat file. Its text and breadcrumb are already masked."""
+
+    ordinal: int
+    content: str
+    breadcrumb: tuple[str, ...]
+    page: int | None
+    embedding: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileHit:
+    """A chunk of the caller's own chat file that matched a question."""
+
+    chunk_id: UUID
+    attachment_id: UUID
+    filename: MaskedText
+    content: str
+    page: int | None
+    breadcrumb: tuple[str, ...]
+    score: float
+
+
+class ChatFileStore(Protocol):
+    """Chunks of chat files (migration 0027).
+
+    The API (`utinix_api`) finds a person's upload and searches their own chat's files; row
+    level security decides what it sees, so another person's chat gives `[]` (I-5). The Lens
+    worker (`utinix_worker`, one organisation) claims, stores, releases and reaps through
+    functions that check its claim; it never reads a chunk back.
+    """
+
+    async def uploaded_file(self, who: Requester, object_id: UUID) -> UploadedFile | None:
+        """The upload, if `who` made it in their organisation and it is not deleted."""
+        ...
+
+    async def search(
+        self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
+    ) -> list[ChatFileHit]:
+        """Keyword and vector search over the chat's ready files, best first."""
+        ...
+
+    async def claim_next(self, worker: str) -> ClaimedChatFile | None:
+        """The oldest pending file whose scan has a verdict, now `ingesting` for `worker`."""
+        ...
+
+    async def store_chunks(
+        self, worker: str, attachment_id: UUID, chunks: Sequence[ChatFileChunk]
+    ) -> bool:
+        """Replace the file's chunks. False: `worker` does not hold it any more."""
+        ...
+
+    async def release(self, worker: str, attachment_id: UUID) -> bool:
+        """Back to `pending`, chunks dropped (a service the read needs is down)."""
+        ...
+
+    async def reap(self, older_than: timedelta) -> int:
+        """Claims older than `older_than` go back to `pending`; how many did."""
+        ...
+
+
+MAX_CHAT_FILE_CHUNKS = 2000  # per chat file; a longer file is refused as too_large
+
+
+def check_chat_file_chunks(chunks: Sequence[ChatFileChunk]) -> None:
+    """Shared by the Postgres store and its fake, so both refuse the same input."""
+    if len(chunks) > MAX_CHAT_FILE_CHUNKS:
+        raise ValueError(f"a chat file has at most {MAX_CHAT_FILE_CHUNKS} chunks")
+    for chunk in chunks:
+        if chunk.ordinal < 0 or not chunk.content or len(chunk.content) > 20000:
+            raise ValueError("chunk ordinal or content out of range")
+        if len(chunk.embedding) != 1024:
+            raise ValueError("embedding must have 1024 dimensions")
+        if chunk.page is not None and chunk.page < 1:
+            raise ValueError("page starts at 1")
+
+
 # Sessions for Keystone: the server side of the BFF cookie (migration 0014).
 
 
@@ -1358,6 +1598,7 @@ class Caller:
     org_id: UUID
     user_id: UUID | None
     roles: frozenset[str] = frozenset()
+    groups: frozenset[str] = frozenset()  # directory groups in the session (file shares)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1604,6 +1845,177 @@ class WorkflowStepLog(Protocol):
 
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
+        ...
+
+
+# --- personal file space (web/files, Utinix Files) -------------------------------------------
+# Each user's own tree of folders and files; shared with people or directory groups, view or
+# edit. The bytes are stored objects owned by `user_space`/<owner>, scanned before download.
+
+FileAccess = Literal["owner", "edit", "view"]
+EntryKind = Literal["folder", "file"]
+ScanState = Literal["pending", "clean", "blocked"]
+# How far Lens has read the file into the caller's own chats (the lens file flow, ADR 0035):
+# `reading` while any attachment waits, `read` once one is ready, `failed` when none could be.
+ReadState = Literal["reading", "read", "failed"]
+DEFAULT_QUOTA_BYTES = 5 * 1024**3  # 5 GB a user unless a platform admin sets another limit
+TRASH_DAYS = 30
+
+
+class FileExistsInFolderError(Exception):
+    """Another live entry in this folder already has that name (case-insensitive)."""
+
+
+class QuotaExceededError(Exception):
+    """The upload would take the owner's space past their limit."""
+
+
+class FileNotReadyError(Exception):
+    """The file is still being scanned; it can be downloaded once it is clean."""
+
+
+@dataclass(frozen=True, slots=True)
+class FileEntry:
+    id: UUID
+    owner_id: UUID
+    parent_id: UUID | None
+    kind: EntryKind
+    name: MaskedText
+    access: FileAccess  # what the caller may do with it
+    created_at: datetime
+    updated_at: datetime
+    size_bytes: int | None = None  # files only
+    mime: str | None = None
+    scan: ScanState | None = None
+    trashed_at: datetime | None = None
+    shared: bool = False  # has at least one share (shown to the owner)
+    object_id: UUID | None = None  # the stored bytes; files only, never sent to a browser
+    reading: ReadState | None = None  # None: never attached to one of the caller's chats
+
+
+@dataclass(frozen=True, slots=True)
+class FileShare:
+    id: UUID
+    entry_id: UUID
+    access: Literal["view", "edit"]
+    created_at: datetime
+    user_id: UUID | None = None
+    group: str | None = None
+    user_name: str | None = None  # the person's directory name, when known
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceUsage:
+    files: int
+    bytes: int
+    trashed_bytes: int
+    bytes_limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class UserSpaceUsage:
+    """One person's totals for the admin page: counts and bytes, never file names (I-1)."""
+
+    user_id: UUID
+    files: int
+    bytes: int
+    trashed_bytes: int
+    bytes_limit: int
+    name: str | None = None  # the person's directory name, when known
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryMatch:
+    """Someone or a group to share with: a person's id and name, or a group's name."""
+
+    kind: Literal["person", "group"]
+    name: str
+    id: UUID | None = None  # people only
+
+
+class FileSpace(Protocol):
+    """A person's files. Every call is for one `Caller` (org, user, groups, roles)."""
+
+    async def children(self, who: Caller, parent: UUID | None) -> list[FileEntry]:
+        """Folders first, then files, by name. `parent=None` is the caller's own top level.
+        `LookupError` when the folder is not one the caller can see."""
+        ...
+
+    async def get(self, who: Caller, entry_id: UUID) -> FileEntry | None: ...
+
+    async def path(self, who: Caller, entry_id: UUID) -> list[FileEntry]:
+        """The visible folders from the top down to `entry_id`, for breadcrumbs."""
+        ...
+
+    async def create_folder(self, who: Caller, parent: UUID | None, name: MaskedText) -> UUID: ...
+
+    async def add_file(
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
+    ) -> UUID:
+        """Stores the bytes (quarantined until scanned) and adds the entry. Into a folder shared
+        with `edit`, the new file belongs to the folder's owner and counts against their quota.
+        `mime` comes from the bytes, never from the client. `ValueError` for a bad name or
+        `mime`; `LookupError` when the folder is gone, or it or a folder above it is in the
+        trash."""
+        ...
+
+    async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
+        """`FileNotReadyError` while scanning, `PermissionError` when blocked."""
+        ...
+
+    async def rename(self, who: Caller, entry_id: UUID, name: MaskedText) -> bool: ...
+
+    async def move(self, who: Caller, entry_id: UUID, parent: UUID | None) -> bool:
+        """Owner only, within their own space."""
+        ...
+
+    async def trash(self, who: Caller, entry_id: UUID) -> bool: ...
+
+    async def restore(self, who: Caller, entry_id: UUID) -> bool:
+        """Back where it was, or to the top level when any folder above it is in the trash.
+        `FileExistsInFolderError` if the name is taken there now."""
+        ...
+
+    async def trashed(self, who: Caller) -> list[FileEntry]: ...
+
+    async def share(
+        self,
+        who: Caller,
+        entry_id: UUID,
+        access: Literal["view", "edit"],
+        *,
+        user_id: UUID | None = None,
+        group: str | None = None,
+    ) -> UUID:
+        """Owner only. Sharing again with the same person or group changes the access."""
+        ...
+
+    async def unshare(self, who: Caller, share_id: UUID) -> bool: ...
+
+    async def shares(self, who: Caller, entry_id: UUID) -> list[FileShare]: ...
+
+    async def shared_with_me(self, who: Caller) -> list[FileEntry]:
+        """Entries shared directly with the caller or their groups, not their own."""
+        ...
+
+    async def directory(self, who: Caller, query: str, limit: int = 10) -> list[DirectoryMatch]:
+        """Active people (by name or email) and groups (by name) in the caller's organisation
+        whose name contains `query`, for the share dialog. Never the caller."""
+        ...
+
+    async def usage(self, who: Caller) -> SpaceUsage: ...
+
+    async def usage_by_user(self, who: Caller) -> list[UserSpaceUsage]:
+        """`platform_admin` and `auditor` only; everyone else gets an empty list."""
+        ...
+
+    async def set_quota(self, who: Caller, user_id: UUID, bytes_limit: int) -> None:
+        """`platform_admin` only (`PermissionError` otherwise)."""
+        ...
+
+    async def purge_trash(self, now: datetime, limit: int = 100) -> int:
+        """Worker: delete entries trashed more than `TRASH_DAYS` ago and release bytes no
+        entry uses any more. Returns how many trashed entries were purged."""
         ...
 
 
