@@ -334,7 +334,15 @@ def reply_from(
     An answer is written from the utility's documents, so it is masked as one: identifiers
     (Aadhaar, phone, consumer numbers) go, a document's names stay ("Dr B R Ambedkar Jayanti",
     an officer). The user's own text was masked at ingress, so no name of theirs reaches it.
+
+    A ``partial`` outcome (helpful "closest clause" on a below-threshold retrieval) is stored
+    as ``refused`` with ``refusal_reason="not_found"`` and the closest-clause citation kept, so
+    answer-rate metrics counting ``status="answered"`` do not inflate (#513, Lourdu's point 1).
+    The wire-level ``outcome="partial"`` still rides on ``MessageCompleted``.
     """
+    if completed.outcome == "partial":
+        body = shield.mask_document(text).text if text else None
+        return AssistantReply("refused", body, refusal_reason="not_found", citations=citations)
     if completed.outcome != "refused":
         body = shield.mask_document(text).text if text else None
         return AssistantReply("answered", body, citations=citations)
