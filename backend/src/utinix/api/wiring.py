@@ -238,7 +238,11 @@ class GatewayLaneClassifier:
     message_id: UUID | None = None
 
     async def classify(self, query: str) -> LaneDecision:
-        today = self.clock.now().date().isoformat()
+        # The clock is ``UtcClock`` by default; between 00:00 and 05:30 IST a UTC date would
+        # be yesterday in India, and on the 1st of a month the UTC "today" is still in last
+        # month. The utility works in IST, so anchor "today" to IST before it reaches the
+        # model.
+        today = self.clock.now().astimezone(IST).date().isoformat()
         result = await self.gateway.complete(
             self.caller,
             ChatAlias.SWIFT,

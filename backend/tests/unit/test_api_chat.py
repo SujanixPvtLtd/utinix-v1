@@ -1034,6 +1034,30 @@ async def test_classifier_system_message_carries_todays_date() -> None:
     assert user_turn.content == "meter reading accuracy for December"
 
 
+async def test_classifier_system_message_anchors_today_to_ist_not_utc() -> None:
+    """Regression for #656 Lourdu re-review: between 00:00 and 05:30 IST the UTC date is
+    yesterday in India, and on the 1st of a month the UTC "today" is still last month. The
+    utility works in IST, so the classifier must anchor "today" to IST before it reaches
+    the model — otherwise a bare "December" at 03:30 IST on 1 January would resolve into
+    December instead of January."""
+    model = FakeChatModel(script=['{"lane": "policy", "as_of": null}'])
+    gateway = FakeGateway(model=model)
+
+    class _Caller:
+        user_id = "user-1"
+        groups: frozenset[str] = frozenset()
+        department: str | None = None
+
+    # 22:00 UTC on 2026-12-29 is 03:30 IST on 2026-12-30 — UTC date and IST date disagree.
+    clock = _FixedWhenClock(datetime(2026, 12, 29, 22, 0, tzinfo=UTC))
+    classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()), clock=cast("Any", clock))
+    await classifier.classify("a question")
+
+    system = model.calls[-1][1][0]
+    assert "Today: 2026-12-30." in system.content
+    assert "Today: 2026-12-29." not in system.content
+
+
 async def test_classifier_defaults_clock_to_utc_when_not_wired() -> None:
     """A test that hands only ``gateway`` and ``caller`` must still work: the default
     ``UtcClock`` means the production wiring is the only place that has to think about
