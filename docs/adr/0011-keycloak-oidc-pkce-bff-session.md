@@ -55,15 +55,19 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    A Keystone directory sync job (`keystone/directory.py`) looks up everyone with a live session
    in Keycloak at each interval, through Vault SECURITY DEFINER functions: it replaces their
    directory groups, and ends the sessions of anyone disabled or gone. It never writes
-   `app_user.status`, which would keep them out after Keycloak enables them again. An unreadable
-   or duplicate record is passed over; five failures in a row end the run. While LDAP is down
-   Keycloak calls uncached people disabled, so if more than three people and more than a fifth of
-   those read look gone, nobody is signed out and a warning is logged; fewer than that are still
-   signed out. Keycloak's user cache must expire within the interval, or a change in AD arrives
-   later. The job must stay off until `external_id` holds full paths, or everyone loses their
-   directory groups. It reads the Admin API (`relay/keycloak_directory.py`) as a service account
-   that holds only `view-users`, with `kc-admin-api` as a default client scope (Keycloak 26.8.2
-   and later refuse it otherwise). Until the job runs, the rows change only at sign-in.
+   `app_user.status`, which would keep them out after Keycloak enables them again. A change in AD
+   arrives within the interval plus the lifetime of Keycloak's user cache. An unreadable or
+   duplicate record is passed over; five failures in a row end the run and sign nobody out. With
+   LDAP down Keycloak may call people disabled or leave out their groups, so an LDAP person's
+   answer counts only if their `credentials` can be read too: that is a 500 while LDAP is down,
+   which Keycloak does not document, so check it at each upgrade and once on the real AD. If more
+   than three people and more than a fifth of those read look gone, nobody is signed out and
+   `held` is logged. This guards against a wrong setting, but also keeps real leavers in until
+   their session ends (up to 8 h): check the settings, then end those sessions by hand. The job
+   must stay off until `external_id` holds full paths, or everyone loses their directory groups.
+   It reads the Admin API (`relay/keycloak_directory.py`) as a service account that holds only
+   `view-users`, with `kc-admin-api` as a default client scope (Keycloak 26.8.2 and later refuse
+   it otherwise). Until the job runs, the rows change only at sign-in.
 10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
     (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
     asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the

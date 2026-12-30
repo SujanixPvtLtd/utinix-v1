@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from tests.unit.test_keystone import CONFIG, client, setup, sign_in
-from utinix.keystone import (
+from utinix.keystone.directory import (
     SyncReport,
     group_paths,
     run_directory_sync,
@@ -72,26 +72,12 @@ async def test_someone_disabled_or_gone_is_signed_out_and_can_return() -> None:
     assert report == SyncReport(synced=0, signed_out=1, unclear=0, complete=True)
 
 
-async def test_a_directory_outage_changes_nothing() -> None:
-    provider, sessions, keystone = setup()
-    store = FakeDirectorySyncStore(sessions, PATHS)
-    async with client(keystone) as http:
-        await sign_in(http, provider, "hr-staff")
-        report = await sync_directory(ORG, FakeDirectory(errors={HR: ConnectionError()}), store)
-        assert await groups_of(http) == ["all-staff", "hr"]
-    assert report == SyncReport(synced=0, signed_out=0, unclear=0, complete=False)
-
-
 async def test_only_people_with_a_live_session_in_this_organisation_are_looked_up() -> None:
-    provider, sessions, keystone = setup()
-    store = FakeDirectorySyncStore(sessions, PATHS)
-    assert await sync_directory(ORG, FakeDirectory(), store) == SyncReport(0, 0, 0, True)
-    async with client(keystone) as http:
-        await sign_in(http, provider, "hr-staff")
+    store = await signed_in(HR)
     assert await store.live_subjects(uuid.uuid4()) == frozenset()
     assert await store.live_subjects(ORG) == {HR}
-    sessions.now += timedelta(hours=9)
-    assert await store.live_subjects(ORG) == frozenset()
+    store.sessions.now += timedelta(hours=9)
+    assert await sync_directory(ORG, FakeDirectory(), store) == SyncReport(0, 0, 0, True)
 
 
 def test_groups_with_the_same_last_name_stay_apart() -> None:
@@ -111,46 +97,65 @@ async def test_the_logs_carry_counts_and_nobody(caplog: pytest.LogCaptureFixture
     assert HR not in repr([vars(r) for r in caplog.records])
 
 
-class Flaky(FakeDirectory):
-    """Raises each of `raises` in turn, then finds nobody and tells the job to stop."""
-
-    raises: list[Exception]
-    stop: asyncio.Event
-
-    async def groups_of(self, subject: str) -> frozenset[str] | None:
-        if self.raises:
-            raise self.raises.pop(0)
-        self.stop.set()
-        return None
-
-
-async def test_the_job_survives_an_outage_and_an_unexpected_error_and_stops_when_told(
-    caplog: pytest.LogCaptureFixture,
+async def test_the_job_survives_unexpected_errors_and_stops_when_told(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store, directory = await signed_in(HR), Flaky()
-    directory.raises, directory.stop = [ConnectionError(), RuntimeError(HR)], asyncio.Event()
+    store, stop, errors = await signed_in(HR), asyncio.Event(), [ConnectionError(), KeyError(HR)]
+
+    async def live_subjects(_: uuid.UUID) -> frozenset[str]:
+        if errors:
+            raise errors.pop(0)
+        stop.set()
+        return frozenset({HR})
+
+    monkeypatch.setattr(store, "live_subjects", live_subjects)
+    every = timedelta(milliseconds=1)
     async with asyncio.timeout(5):
-        await run_directory_sync(
-            ORG, directory, store, interval=timedelta(milliseconds=1), stop=directory.stop
-        )
-    assert await store.live_subjects(ORG) == frozenset()
+        await run_directory_sync(ORG, FakeDirectory(), store, interval=every, stop=stop)
+    assert not store.sessions.sessions
     failed = [r for r in caplog.records if r.getMessage() == "keystone.directory_sync.failed"]
-    assert [clean(vars(r)) for r in failed] == [{"error.type": "RuntimeError"}]
+    assert [clean(vars(r))["error.type"] for r in failed] == ["ConnectionError", "KeyError"]
     assert HR not in caplog.text
 
 
 @pytest.mark.parametrize(
-    ("error", "broken", "left", "unclear"),
-    [(LookupError(), 6, 6, 6), (ConnectionError(), 4, 4, 0), (ConnectionError(), 5, 6, 0)],
+    ("error", "bad", "report"),
+    [
+        (LookupError(), "abcdef", SyncReport(3, 2, 6, True)),
+        (ConnectionError(), "abcd", SyncReport(5, 2, 0, False)),
+        (RuntimeError(), "abcdfghi", SyncReport(1, 2, 0, False)),  # never five in a row
+        (ConnectionError(), "abcde", SyncReport(0, 0, 0, False)),
+    ],
 )
 async def test_bad_lookups_hold_back_nobody_else_until_they_look_like_an_outage(
-    error: Exception, broken: int, left: int, unclear: int
+    error: Exception, bad: str, report: SyncReport
 ) -> None:
-    bad = [f"a{n}" for n in range(broken)]  # looked up before `z`, who is gone
-    store = await signed_in(*bad, "z")
-    report = await sync_directory(ORG, FakeDirectory(errors=dict.fromkeys(bad, error)), store)
-    assert len(await store.live_subjects(ORG)) == left
-    assert report == SyncReport(0, broken + 1 - left, unclear, complete=unclear > 0)
+    store = await signed_in(*"0abcdefghiz")  # 0 and z are gone
+    there = dict.fromkeys("abcdefghi", frozenset({"/all-staff", "/hr"}))
+    directory = FakeDirectory(there, dict.fromkeys(bad, error))
+    before = dict(store.sessions.sessions)
+    assert await sync_directory(ORG, directory, store) == report
+    assert len(before) - len(store.sessions.sessions) == report.signed_out
+    assert store.sessions.sessions.items() <= before.items()
+
+
+@pytest.mark.parametrize("call", ["sync_groups", "end_user_sessions"])
+async def test_a_failed_write_for_one_person_holds_back_nobody_else(
+    call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = await signed_in("a", "b", "c")
+    real = getattr(store, call)
+
+    async def fail_for_a(org_id: uuid.UUID, subject: str, *rest: object) -> object:
+        if subject == "a":
+            raise KeyError(subject)
+        return await real(org_id, subject, *rest)
+
+    monkeypatch.setattr(store, call, fail_for_a)
+    there = {"a": frozenset[str]()} if call == "sync_groups" else {}
+    report = await sync_directory(ORG, FakeDirectory(there), store)
+    assert report == SyncReport(synced=0, signed_out=2, unclear=0, complete=False)
+    assert await store.live_subjects(ORG) == {"a"}
 
 
 @pytest.mark.parametrize(("here", "gone", "held"), [(0, 3, 0), (0, 4, 4), (20, 5, 0), (20, 6, 6)])
@@ -165,8 +170,6 @@ async def test_nobody_is_signed_out_when_too_many_look_gone_at_once(
 
 
 async def test_the_interval_must_be_positive() -> None:
+    store, stop = await signed_in(), asyncio.Event()
     with pytest.raises(ValueError, match="positive"):
-        await run_directory_sync(
-            ORG, FakeDirectory(), FakeDirectorySyncStore(setup()[1]),
-            interval=timedelta(0), stop=asyncio.Event(),
-        )  # fmt: skip
+        await run_directory_sync(ORG, FakeDirectory(), store, interval=timedelta(0), stop=stop)
