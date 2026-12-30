@@ -93,16 +93,41 @@ async def test_totals_and_groups_count_questions_people_and_ratings(world: World
     world.answer(ravi, days_ago=20)  # outside the window
     admin = world.who("platform_admin")
     assert await world.store.usage(admin, *WEEK) == UsageTotals(3, 2, 2, 3, 1, 1)
-    departments = await world.store.usage_by(admin, *WEEK, "department")
-    assert [(g.name, g.questions, g.people, g.up, g.down) for g in departments] == [
-        ("Billing", 2, 1, 1, 1),
-        (None, 1, 1, 0, 0),
-    ]
+    assert await world.store.usage_by(admin, *WEEK, "department") == []  # two people in all
     assistants = await world.store.usage_by(admin, *WEEK, "assistant")
     assert {(g.name, g.questions, g.up) for g in assistants} == {("HR Policy", 1, 1), (None, 2, 0)}
     days = await world.store.usage_by(admin, *WEEK, "day")
     assert [d.questions for d in days] == [1, 2]
     assert [d.key for d in days] == sorted(str(d.key) for d in days)
+
+
+DEPARTMENTS: list[tuple[dict[str | None, int], set[tuple[str | None, int]]]] = [
+    # At 5 a department stands alone, and so does the row for no department.
+    ({"Billing": 5, None: 6}, {("Billing", 5), (None, 6)}),
+    # One small department would be the total minus the rest: the next smallest joins it.
+    ({"Billing": 1, "HR": 6, None: 7}, {("Other departments", 7), (None, 7)}),
+    # Small ones that reach 5 together leave the others alone.
+    ({"Billing": 4, "HR": 3, None: 5}, {("Other departments", 7), (None, 5)}),
+    ({"Billing": 1, "HR": 6}, {("Other departments", 7)}),
+    ({"Billing": 1, "HR": 2}, set()),
+]
+
+
+@pytest.mark.parametrize(("people", "shown"), DEPARTMENTS)
+async def test_a_small_department_is_never_shown_or_left_to_subtraction(
+    world: World, people: dict[str | None, int], shown: set[tuple[str | None, int]]
+) -> None:
+    hr = uuid.uuid4()
+    with world.root.begin() as c:
+        c.execute(text("INSERT INTO identity.department (id, org_id, code, name) "
+                       "VALUES (:d, :o, 'HR', 'HR')"), {"d": hr, "o": world.org})  # fmt: skip
+    ids = {"Billing": world.billing, "HR": hr, None: None}
+    for name, count in people.items():
+        for i in range(count):
+            world.answer(world.person(f"P{i}", ids[name]), rating="up")
+    rows = await world.store.usage_by(world.who("auditor"), *WEEK, "department")
+    assert {(g.name, g.people) for g in rows} == shown
+    assert all(g.questions == g.people == g.up for g in rows)
 
 
 async def test_a_member_or_another_organisation_sees_nothing(world: World) -> None:
