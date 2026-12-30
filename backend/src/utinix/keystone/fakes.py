@@ -85,18 +85,14 @@ class FakeOidcProvider:
 
 @dataclass
 class FakeDirectory:
-    """A `Directory` in memory: each enabled person's group paths. `down` plays an outage,
-    `unclear` the people it has two records for."""
+    """A `Directory` in memory: each enabled person's group paths, and whose lookup fails."""
 
     people: dict[str, frozenset[str]] = field(default_factory=lambda: {})
-    down: bool = False
-    unclear: frozenset[str] = frozenset()
+    errors: dict[str, Exception] = field(default_factory=lambda: {})
 
     async def groups_of(self, subject: str) -> frozenset[str] | None:
-        if self.down:
-            raise ConnectionError("the directory is down")
-        if subject in self.unclear:
-            raise LookupError("the directory has no single answer")
+        if subject in self.errors:
+            raise self.errors[subject]
         return self.people.get(subject)
 
 

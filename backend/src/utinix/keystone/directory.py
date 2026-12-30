@@ -12,9 +12,9 @@ It never writes `app_user.status`. The provider already refuses a disabled user 
 status written here would keep them out after the directory enables them again, because a user
 without a session is never looked at.
 
-If the directory cannot be reached the run stops and changes nothing more: an outage is not a
-removal. If it answers but cannot say who one person is, only that person is passed over, so one
-bad record does not hold back everyone else's removals.
+An outage is not a removal: a person who cannot be read keeps what they have, and a few failures in
+a row stop the run. Keycloak calls people disabled while its LDAP server is down, so when too many
+look gone at once nobody is signed out. One bad record never holds back other people's removals.
 
 Owner: Keystone (Rajesh).
 """
@@ -34,6 +34,8 @@ _log = logging.getLogger("utinix.keystone.directory")
 
 # identity.user_group.external_id holds at most 255 characters.
 _PATH: Final = re.compile(r"^(?=.{2,255}$)(/[^/\x00-\x1f]+)+$")
+_OUTAGE: Final = 5  # failures in a row that end a run
+_FEW: Final = 3  # a run signs out this many people, or a fifth of those it read if that is more
 
 
 def group_paths(raw: Iterable[object]) -> frozenset[str]:
@@ -76,35 +78,43 @@ class SyncReport:
     synced: int
     signed_out: int  # people, not sessions
     unclear: int  # passed over and left as they were: someone has to fix their directory record
-    complete: bool  # False: the directory or the store failed part of the way
+    complete: bool  # False: someone could not be read or written, or too many looked gone
 
 
 async def sync_directory(
     org_id: UUID, directory: Directory, store: DirectorySyncStore
 ) -> SyncReport:
-    """One run over everyone who is signed in. Logs counts only, never who (I-1)."""
-    synced = signed_out = unclear = 0
-    complete = True
-    try:
-        for subject in sorted(await store.live_subjects(org_id)):
-            try:
-                groups = await directory.groups_of(subject)
-            except LookupError:
-                unclear += 1
-                continue
+    """One run over everyone who is signed in. Logs counts only, never who (I-1). An outage of the
+    store may leave as its `ConnectionError`; the next run does what this one could not."""
+    synced = signed_out = unclear = held = in_a_row = 0
+    complete, gone = True, list[str]()
+    for subject in sorted(await store.live_subjects(org_id)):
+        try:
+            groups = await directory.groups_of(subject)
             if groups is None:
-                await store.end_user_sessions(org_id, subject)
-                signed_out += 1
+                gone.append(subject)
             else:
                 await store.sync_groups(org_id, subject, group_paths(groups))
                 synced += 1
-    except ConnectionError:
-        complete = False
+        except LookupError:
+            unclear += 1
+        except ConnectionError:
+            complete, in_a_row = False, in_a_row + 1
+            if in_a_row == _OUTAGE:
+                break
+            continue
+        in_a_row = 0
+    if len(gone) > max(_FEW, (synced + len(gone)) // 5):
+        complete, held, gone = False, len(gone), []
+    for subject in gone:
+        await store.end_user_sessions(org_id, subject)
+        signed_out += 1
     # One event per count: Pulse keeps only the fields on its allowlist.
-    for outcome, people in (("synced", synced), ("signed_out", signed_out), ("unclear", unclear)):
+    good, bad = {"synced": synced, "signed_out": signed_out}, {"unclear": unclear, "held": held}
+    for outcome, people in (good | bad).items():
         if people:
             extra = {"utinix.outcome": outcome, "utinix.items": people}
-            level = logging.WARNING if outcome == "unclear" else logging.INFO
+            level = logging.WARNING if outcome in bad else logging.INFO
             _log.log(level, "keystone.directory_sync.people", extra=extra)
     if complete:
         _log.info("keystone.directory_sync.completed")
@@ -125,18 +135,12 @@ async def run_directory_sync(
     if interval <= timedelta(0):
         raise ValueError("the sync interval must be positive")
     while not stop.is_set():
-        await sync_directory(org_id, directory, store)
+        try:
+            await sync_directory(org_id, directory, store)
+        except Exception as error:  # noqa: BLE001 - logged and tried again: it must not end the job
+            extra = {"error.type": type(error).__name__}
+            _log.error("keystone.directory_sync.failed", extra=extra)
         try:
             await asyncio.wait_for(stop.wait(), interval.total_seconds())
         except TimeoutError:
             continue
-
-
-__all__ = [
-    "Directory",
-    "DirectorySyncStore",
-    "SyncReport",
-    "group_paths",
-    "run_directory_sync",
-    "sync_directory",
-]

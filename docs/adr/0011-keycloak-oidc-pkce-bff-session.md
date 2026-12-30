@@ -55,13 +55,15 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    A Keystone directory sync job (`keystone/directory.py`) looks up everyone with a live session
    in Keycloak at each interval, through Vault SECURITY DEFINER functions: it replaces their
    directory groups, and ends the sessions of anyone disabled or gone. It never writes
-   `app_user.status`: a user kept out by a status this job set would stay out after Keycloak
-   enables them again, since sign-in refuses them and the job looks only at live sessions. When
-   Keycloak cannot be reached the job changes nothing. Someone Keycloak has two records for is
-   passed over and logged as a count, so one bad record does not hold back everyone else's
-   removals. It reads Keycloak's Admin API (`relay/keycloak_directory.py`) as a service account
-   of its own that holds only `view-users`, with `kc-admin-api` as a default client scope
-   (Keycloak 26.8.2 and later refuse it otherwise). Until the job runs, the rows change only at sign-in.
+   `app_user.status`, which would keep them out after Keycloak enables them again. An unreadable
+   or duplicate record is passed over; five failures in a row end the run. While LDAP is down
+   Keycloak calls uncached people disabled, so if more than three people and more than a fifth of
+   those read look gone, nobody is signed out and a warning is logged; fewer than that are still
+   signed out. Keycloak's user cache must expire within the interval, or a change in AD arrives
+   later. The job must stay off until `external_id` holds full paths, or everyone loses their
+   directory groups. It reads the Admin API (`relay/keycloak_directory.py`) as a service account
+   that holds only `view-users`, with `kc-admin-api` as a default client scope (Keycloak 26.8.2
+   and later refuse it otherwise). Until the job runs, the rows change only at sign-in.
 10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
     (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
     asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the
