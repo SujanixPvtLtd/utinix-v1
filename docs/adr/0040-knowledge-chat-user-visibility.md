@@ -38,15 +38,16 @@ Forces:
 
 Seven routes, grouped by role and by ADR scope:
 
-- **Read, every signed-in chat user (this ADR):**
-  - `GET /api/v1/knowledge` → every collection whose `default_audience` overlaps the session
-    `groups`. The `role` field in the response is derived from the session: `owner` when the
-    user is the collection's `knowledge.collection.owner_user_id` (migration 0006), `editor`
-    when they hold the `knowledge_editor` grant for that collection (the collection-scoped
-    grant table, migration 0006), `reader` when they only have an audience match, and the
-    collection is never listed as `none` — a collection the user has no audience match to
-    simply does not appear here (listing it would leak existence to a cross-group probe,
-    I-5). `usedBy`, `sources`, `reviewCount` and `mySuggestions` come from Vault aggregates
+- **Read, every signed-in chat user (this ADR, implemented in #709):**
+  - `GET /api/v1/knowledge` → every collection the caller can read. #709 landed this with a
+    `KnowledgeReader` port that resolves `role` to `owner | reader` only: `owner` when the
+    user is the collection's `knowledge.collection.owner_user_id` (migration 0006, a global
+    role via `ops.has_role`), `reader` when they have an audience match. A collection the
+    user has neither owns nor matches is never listed — listing it would leak existence to a
+    cross-group probe (I-5). **No `editor` role in P0**: migration 0006 has no
+    collection-scoped `knowledge_editor` grant table; a per-collection editor needs a new
+    `knowledge.collection_editor` table in a follow-up migration and is out of scope here.
+    `usedBy`, `sources`, `reviewCount` and `mySuggestions` come from Vault aggregates
     described below.
   - `GET /api/v1/knowledge/{id}` → the same view for one collection. 404 when the collection
     exists but has no audience match, so cross-group probes look identical to misses (I-5).
@@ -55,14 +56,15 @@ Seven routes, grouped by role and by ADR scope:
     does the rerank). Returns breadcrumb + snippet + document id + version id.
 - **Read, same scope, but filtered:**
   - `GET /api/v1/knowledge/{id}/docs` → documents visible to the caller. For a `reader`:
-    every effective version. For an `editor` and `owner`: effective + draft/held versions
-    they may act on (ADR 0032).
+    every effective version. For an `owner`: effective + draft/held versions they may act
+    on (ADR 0032).
 - **Writes, deferred to follow-up PRs (listed here so one ADR covers the screen):**
   - `POST /api/v1/knowledge/{id}/docs:suggest` — chat user uploads a file as a suggestion
-    (Lens ingests, parks under `suggested`, the Knowledge owner decides). `knowledge_reader`
-    only; refuses when the user is already an editor (they upload directly).
-  - `POST /api/v1/knowledge/{id}/review/{did}` — owner/editor decides on a suggestion.
-    `knowledge_owner` only; `self_approval` applies (I-8 four-eyes).
+    (Lens ingests, parks under `suggested`, the Knowledge owner decides). `reader` only;
+    refuses when the user is already the owner (they upload directly).
+  - `POST /api/v1/knowledge/{id}/review/{did}` — owner decides on a suggestion.
+    `knowledge_owner` only; `self_approval` applies (I-9 four-eyes — changing what a
+    knowledge library holds is a policy change, not an action).
   - `POST /api/v1/knowledge/{id}:requestAccess` — opens an `ActionRequest` (ADR 0024) for the
     collection owner. **The route still runs an audience-existence check**: the caller
     must be able to name the collection by a token they obtained out of band (an invite
@@ -76,17 +78,17 @@ Seven routes, grouped by role and by ADR scope:
     knowledge owner's I-9 approval). The route exists in the contract and the admin
     console uses it.
 
-- **Vault ports.** One new port `KnowledgeRepository` in `utinix.vault.ports`:
-  `list_collections(requester)`, `get_collection(requester, id)`, `list_docs(requester, id)`,
-  `suggest_doc(requester, id, object_id, reason)`, `review_doc(requester, id, did, decision)`,
-  `request_access(requester, id, reason)`. `search` reuses `retrieval.search_chunks()`
+- **Vault ports.** The read half (`list_collections`, `get_collection`) lives on the
+  `KnowledgeReader` port in `utinix.vault.ports` added by #709. The write half
+  (`list_docs`, `suggest_doc`, `review_doc`, `request_access`) lands on a follow-up
+  `KnowledgeWriter` port in PRs 2 and 3; `search` reuses `retrieval.search_chunks()`
   directly through the existing `RetrievalPort`.
-- **Role derivation.** `KnowledgeRole = owner | editor | reader`; computed by a
-  `SECURITY DEFINER` function `knowledge.caller_role(collection_id)` that reads the session's
-  `utinix.app_user` and `utinix.groups` GUCs plus `knowledge.collection.owner_user_id` and
-  the collection-scoped `knowledge_editor` grants (migration 0006). Returns `reader` on a
-  pure `default_audience` overlap. The function is used by every read; no code path
-  recomputes the role in Python.
+- **Role derivation.** `KnowledgeRole = owner | reader`; resolved in SQL against
+  `knowledge.collection.owner_user_id` (migration 0006, `knowledge_owner` is a global
+  role via `ops.has_role`) and a `default_audience × session groups` overlap. No
+  collection-scoped editor grant exists in P0. The role is resolved inside the read SQL
+  (same discipline as `retrieval.search_chunks()`, ADR 0006); no code path recomputes it
+  in Python.
 - **`mySuggestions` and `reviewCount`.** Aggregates on a new `knowledge.suggestion` row
   (document version with status `suggested`): `mySuggestions` is ids of suggestions I filed,
   `reviewCount` is the number pending review for collections I own.

@@ -26,8 +26,8 @@ Forces:
   connectors the org has enabled. Another user's link never appears.
 - I-10: the OAuth state nonce is ≥128 bits, stored hashed with its TTL, matching the
   share-token pattern.
-- 400-line cap: read routes + `GET /capabilities` entry + state table migration in one PR;
-  OAuth connect/disconnect/reconnect in a second; per-tool policy in a third.
+- 400-line cap: read routes + `GET /capabilities` entry in one PR; OAuth
+  connect/disconnect/reconnect in a second; per-tool policy in a third.
 - Custom connectors (`POST /connectors`) are an admin flow (an org owner adds a tenant-scoped
   OAuth app). Chat users never create them; the route 403s for a non-admin.
 
@@ -45,12 +45,13 @@ Seven routes, grouped by scope:
   Both routes 403 the whole response when the org has disabled connectors.
 - **Write, every signed-in user, OAuth:**
   - `POST /api/v1/connectors/{id}:connect` → starts a PKCE flow. The server mints a
-    `state` nonce (≥128 bits, hashed, ADR 0025 pattern), stores `(user_id, connector_id,
-    state_hash, created_at)` with a 10-minute TTL, and returns `redirectUrl` (the provider's
-    consent URL with the PKCE challenge) plus `state`. The browser navigates there; the
-    callback lands at `/api/v1/connectors/callback` (the one new unversioned-at-this-layer
-    route) which exchanges the code via Conduit, stores the refresh and access tokens in
-    Vault (ADR 0025), and redirects back to `/connectors/{id}`.
+    `state` nonce (≥128 bits) and keeps it in an opaque, server-side signed session cookie
+    (same signing material as the BFF session cookie) with a 10-minute TTL — no new table —
+    and returns `redirectUrl` (the provider's consent URL with the PKCE challenge) plus
+    `state`. The browser navigates there; the callback lands at
+    `/api/v1/connectors/callback` which verifies the cookie's `state_hash` against the
+    query `state`, exchanges the code via Conduit, stores the refresh and access tokens
+    in Vault (ADR 0025), and redirects back to `/connectors/{id}`.
   - `POST /api/v1/connectors/{id}:disconnect` → revokes tokens at the provider (best effort)
     and transitions `integration.connection.status` to `revoked`. ADR 0025's CHECK
     constraint clears the sealed `access_token` and `refresh_token` on that transition, and
@@ -62,10 +63,13 @@ Seven routes, grouped by scope:
   - `PATCH /api/v1/connectors/{id}/tools/{toolKey}` with `{ policy: always | ask | blocked }`
     writes `integration.tool_policy(org_id, connector_id, tool, owner_user_id, policy,
     set_by)` with `owner_user_id = <caller>` (migration 0018). Default when no row exists:
-    `ask`. `blockedByAdmin` is reserved for org-wide rows an admin sets and is never written
-    through this chat-user route. **Per-tool `always` never skips the I-8 ActionRequest
-    gate for write-capable tools (ADR 0031): the Weave `effect_class` tagging still runs
-    and a write tool opens an ActionRequest regardless of the user's `always` choice.**
+    **deny** (fail closed — migration 0018 is explicit that no row means the gate denies).
+    The UI shows the state as "ask" and prompts on first use; "ask" is written as an
+    explicit row the first time the user is prompted. `blockedByAdmin` is reserved for
+    org-wide rows an admin sets and is never written through this chat-user route.
+    **Per-tool `always` never skips the I-8 ActionRequest gate for write-capable tools
+    (ADR 0024): the Weave `effect_class` tagging still runs and a write tool opens an
+    ActionRequest regardless of the user's `always` choice.**
 - **Write, admin-only:**
   - `POST /api/v1/connectors` → `createCustomConnector` for an org owner only; writes a new
     `integration.connector` row (kind `oauth_api`) with an org-provided client id and the
@@ -96,10 +100,9 @@ Seven routes, grouped by scope:
 
 | Option | Why not |
 |---|---|
-| One table joining user, connector type and tokens | Tokens live in Keystone/Vault per ADR 0025 for a reason: they are the most sensitive row in the DB and have a different backup/access profile. Splitting state (here) from tokens (there) matches that boundary. |
 | Hand the browser a short-lived code to exchange for a token client-side | Breaks I-3. The browser never holds a provider token. |
 | Omit `state` from the connect response and track it server-side only | The screen uses the state nonce to correlate the redirect-back; returning it is standard OAuth PKCE and does not reveal more than the provider already does in its callback URL. |
-| Let each connector type own its tables | More tables, same constraints repeated. One state table is enough until a connector needs a unique column (e.g. per-provider cursor). |
+| A new `integration.oauth_state(user_id, connector_id, state_hash, created_at)` table | One more table with a TTL and a nightly sweep for a value that only needs to survive the redirect round-trip. A signed, short-TTL session cookie carries the same guarantee with no schema. |
 | Open `createCustomConnector` to any user | The client secret belongs to the org, and a custom connector's scopes bind every user it serves. This has to go through an admin and is already carved out as 403 above. |
 
 ## Switch trigger
@@ -126,9 +129,9 @@ Revisit when:
   refuses the revoke still transitions `integration.connection.status` to `revoked` for the
   user, which clears the sealed tokens per ADR 0025's CHECK constraints. Audit records both
   the attempt and the outcome (the `revoked_by` / `revoked_at` columns are the anchor).
-- The OAuth state table needs a retention sweep (`state_hash` rows past TTL are expunged
-  nightly). The sweep job joins Pulse's maintenance cron, not this ADR's scope.
+- No OAuth state table and no retention sweep: the `state` nonce rides in a signed
+  session cookie with a 10-minute TTL, verified against the callback's query value.
 - Per-tool policy writes do not need four-eyes (the user is choosing what the agent may do
   on their own behalf, not changing an org policy). But `always` is a convenience on the
   consent prompt, not a bypass: a tool whose `effect_class` is a write still opens an I-8
-  ActionRequest (ADR 0031) and waits for approval, whatever the user's per-tool policy says.
+  ActionRequest (ADR 0024) and waits for approval, whatever the user's per-tool policy says.
