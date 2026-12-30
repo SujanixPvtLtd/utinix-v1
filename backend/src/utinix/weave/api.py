@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         QuoteVerifier,
         Retriever,
         SafetyGate,
+        UserFiles,
     )
 
 
@@ -41,6 +42,9 @@ class RefusalType(StrEnum):
     NOT_FOUND = "not_found"
     NOT_PERMITTED = "not_permitted"
     OUT_OF_SCOPE = "out_of_scope"
+
+
+EvidenceSource = Literal["document", "user_file"]
 
 
 class Lane(StrEnum):
@@ -86,6 +90,10 @@ class EvidenceChunk:
     doc_id: str
     page: int | None = None
     score: float | None = None
+    # Where the passage comes from (I-4, ADR 0035): ``document`` is one of the utility's own
+    # documents; ``user_file`` is a file the user attached to this chat. The FSM never lets a
+    # user file back a policy answer, and its citation tells the reader it is their own file.
+    source: EvidenceSource = "document"
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,6 +463,10 @@ class WeavePorts:
     usage: UsageTracker = field(default_factory=UsageTracker)
     # ADR 0026's server switch: free-text replies (general chat) go out as blocks too.
     rich_answers: bool = False
+    # The Lens file flow (ADR 0035): this chat's own attached files. A general or small-talk
+    # question in a chat with a ready file is answered from that file, only with verified
+    # quotes cited as the user's file. ``None``: never tried (the ``normal`` flow).
+    user_files: UserFiles | None = None
 
 
 def verify_citations(
