@@ -13,10 +13,16 @@ const meWith = (flags: Partial<MeFlags>): Me => ({
 const render = async (adminUrl?: string): Promise<string> => {
   vi.resetModules();
   if (adminUrl !== undefined) vi.stubEnv("VITE_ADMIN_URL", adminUrl);
-  // Import the renderer after the reset too, so it and MUI share one React.
+  // Import the renderer and MenuList after the reset too, so they share one React and MUI with it.
   const { renderToStaticMarkup } = await import("react-dom/server");
+  const { default: MenuList } = await import("@mui/material/MenuList");
   const { default: AdminConsoleMenuItem } = await import("./AdminConsoleMenuItem");
-  return renderToStaticMarkup(<AdminConsoleMenuItem label="Admin console" icon="material-symbols:shield-outline-rounded" />);
+  const html = renderToStaticMarkup(
+    <MenuList>
+      <AdminConsoleMenuItem label="Admin console" icon="material-symbols:shield-outline-rounded" />
+    </MenuList>,
+  );
+  return html.includes("<a") ? html : "";
 };
 
 afterEach(() => {
