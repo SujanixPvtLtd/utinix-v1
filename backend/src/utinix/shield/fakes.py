@@ -90,6 +90,24 @@ class FakeTextScorer:
 
 
 @dataclass
+class FakeTextEmbedder:
+    """Implements ``TextEmbedder``: one dimension per ``vocabulary`` word, 1 when the text has it.
+
+    ``unavailable`` makes it raise ``RailUnavailable``; ``calls`` counts texts embedded.
+    """
+
+    vocabulary: Sequence[str] = ()
+    unavailable: bool = False
+    calls: int = 0
+
+    async def embed(self, texts: Sequence[str]) -> list[Sequence[float]]:
+        if self.unavailable:
+            raise RailUnavailable("embedder down")
+        self.calls += len(texts)
+        return [[float(w in t.lower()) for w in self.vocabulary] for t in texts]
+
+
+@dataclass
 class FakeTopicJudge:
     """Implements ``TopicJudge``: the first rule whose phrase is in the question, else unclear.
 

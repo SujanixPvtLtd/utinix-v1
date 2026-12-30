@@ -5,17 +5,29 @@ version, builds the judge instructions and swaps it in, so the next request uses
 already running keep the version they read. This is a later-phase feature: the rail is OFF
 until policy turns it on.
 
+With an embedder (bge-m3, already served for search) a question is first compared with each
+topic's label, description and examples; the judge (the reason model) is asked only when no
+topic is close enough (ADR 0020 amendment). Without a judge, "not close enough" is unclear.
+
 Owner: Shield + Proof (Kartick).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from utinix.shield.internal.prepare import PreparedInput
 from utinix.shield.internal.tier0 import mask_text
-from utinix.shield.ports import Outcome, RailMode, RailResult, TopicJudge
+from utinix.shield.ports import (
+    Outcome,
+    RailMode,
+    RailResult,
+    TextEmbedder,
+    TopicJudge,
+    TopicJudgement,
+)
 
 MAX_TOPICS = 40
 MAX_LABEL = 80
@@ -126,11 +138,16 @@ class TopicRailRegistry:
 @dataclass(frozen=True, slots=True)
 class TopicRail:
     registry: TopicRailRegistry
-    judge: TopicJudge
+    judge: TopicJudge | None = None
+    embedder: TextEmbedder | None = None
+    similarity: float = 0.6  # bge-m3 cosine; to be set from the golden set before enforcing
     name: str = "topic"
-    version: str = "v1.0"
+    version: str = "v1.1"
     default_mode: RailMode = RailMode.OFF
     fail_closed: bool = False
+    _vectors: dict[tuple[str, int], list[tuple[str, bool, Sequence[float]]]] = field(
+        default_factory=dict[tuple[str, int], list[tuple[str, bool, Sequence[float]]]]
+    )
 
     async def check(self, request: PreparedInput) -> RailResult:
         compiled = self.registry.get(request.request.context.assistant_id)
@@ -138,7 +155,7 @@ class TopicRail:
             return RailResult(self.name, self.version, Outcome.PASS, "no_rails")
         rule = f"rails_v{compiled.rails.version}"
         question = request.request.text.value
-        result = await self.judge.judge(compiled.instructions, question, compiled.topic_ids)
+        result = await self._judge(compiled, question)
         topic = result.topic_id if result.topic_id in compiled.topic_ids else None
         if result.verdict == "allowed" or (
             result.verdict == "unclear" and not compiled.rails.unclear_blocks
@@ -148,3 +165,54 @@ class TopicRail:
         message = refusal.get(request.language.code.split("-")[0], refusal["en"])
         reason = f"{result.verdict}:{topic}"
         return RailResult(self.name, rule, Outcome.BLOCK, reason, refusal=message)
+
+    async def _judge(self, compiled: CompiledRails, question: str) -> TopicJudgement:
+        if self.embedder is not None:
+            near = await self._nearest(self.embedder, compiled, question)
+            if near is not None:
+                return near
+        if self.judge is not None:
+            return await self.judge.judge(compiled.instructions, question, compiled.topic_ids)
+        return TopicJudgement("unclear")
+
+    async def _nearest(
+        self, embedder: TextEmbedder, compiled: CompiledRails, question: str
+    ) -> TopicJudgement | None:
+        """A blocked topic close enough wins, then an allowed one; None when neither is."""
+        topics = await self._topic_vectors(embedder, compiled)
+        (asked,) = await embedder.embed([question])
+        best: dict[bool, tuple[float, str]] = {}
+        for topic_id, allowed, vector in topics:
+            score = _cosine(asked, vector)
+            if score > best.get(allowed, (-1.0, ""))[0]:
+                best[allowed] = (score, topic_id)
+        blocked, allowed = best.get(False, (-1.0, "")), best.get(True, (-1.0, ""))
+        if blocked[0] >= self.similarity:
+            return TopicJudgement("blocked", blocked[1])
+        if allowed[0] >= self.similarity:
+            return TopicJudgement("allowed", allowed[1])
+        return None
+
+    async def _topic_vectors(
+        self, embedder: TextEmbedder, compiled: CompiledRails
+    ) -> list[tuple[str, bool, Sequence[float]]]:
+        """One vector per label (with description) and per example, cached per rails version."""
+        key = (compiled.rails.assistant_id, compiled.rails.version)
+        if key not in self._vectors:
+            rows = [
+                (t.id, allowed, text)
+                for allowed, specs in (
+                    (True, compiled.rails.allowed),
+                    (False, compiled.rails.blocked),
+                )
+                for t in specs
+                for text in (f"{t.label}. {t.description}".strip(" ."), *t.examples)
+            ]
+            vectors = await embedder.embed([text for _, _, text in rows])
+            self._vectors[key] = [(i, a, v) for (i, a, _), v in zip(rows, vectors, strict=True)]
+        return self._vectors[key]
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0
