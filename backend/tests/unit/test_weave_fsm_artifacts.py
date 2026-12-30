@@ -332,7 +332,7 @@ async def test_document_title_and_body_come_from_shields_masked_text() -> None:
         safety=FakeSafetyGate(answer_mask=lambda s: s.replace("180", "XXX")),
     )
     req = make_request(
-        query="Save the maternity leave rule as a document.", lane_override=Lane.POLICY
+        query="Summarise the maternity leave rule and save as a document.", lane_override=Lane.POLICY
     )
 
     _ = [e async for e in run_chat_answer(request=req, ports=ports)]
