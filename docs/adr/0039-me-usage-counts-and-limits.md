@@ -41,16 +41,22 @@ Four open questions, settled:
    the count SQL changes from `WHERE FALSE` to `WHERE lane = 'research'` at that point and the
    ADR amends with the switch date.
 2. **What counts as `files.used`.** Chat attachments uploaded by the user this period, from
-   `conversation.chat_attachment` (migration 0020). Knowledge-ingestion uploads belong to the
+   `conversation.attachment` (migration 0020). Knowledge-ingestion uploads belong to the
    Knowledge collection owner and are counted on the admin Knowledge screen (ADR 0040), not
    here.
 3. **Where limits live.** One row of a new `ops.user_usage_policy` table, admin-only (seeded
    from a migration default; changes need the four-eyes `ChangeRequest` of ADR 0024). Columns:
-   `messages_per_month, research_per_month, files_per_month`, each a `bigint` where `-1` means
-   no limit. Not a per-user table. When per-user plans arrive they get their own ADR.
-4. **Time window.** Calendar month in Asia/Kolkata (`IST`, matching
-   `conversation.chat.created_local_date`). Resets at the 1st of each month. Not a rolling 30
-   days (reset dates are easier to reason about and to show on the screen).
+   `messages_per_month, research_per_month, files_per_month`, each a nullable `bigint`
+   where `NULL` means no limit (the `UsageCell = { used: integer, limit: integer }` shape
+   has no `-1` sentinel — a cell whose `limit` field is omitted on the wire reads as "no
+   limit" on the screen). Not a per-user table. When per-user plans arrive they get their
+   own ADR.
+4. **Time window.** Calendar month in Asia/Kolkata (`IST`). The SQL casts
+   `conversation.message.created_at AT TIME ZONE 'Asia/Kolkata'` and compares its `date`
+   against the period boundary — `conversation.chat` has no `created_local_date` column and
+   none is added, since the cast is pushed into the index-scanning query and deterministic
+   under RLS. Resets at the 1st of each month. Not a rolling 30 days (reset dates are
+   easier to reason about and to show on the screen).
 5. **`topAssistantId`.** SQL aggregate over `conversation.message` rows the user wrote in the
    period, grouped by `conversation.chat.assistant_id`, ordered by count desc then
    `MAX(created_at)` desc. Omitted when there are no messages in the period.
@@ -62,9 +68,10 @@ Implementation layout:
   subqueries (three counts + the top assistant), under RLS so a wrong user reads nothing. The
   `limit` fields come from the policy row, read by the same function.
 - **Migration.** One new migration chained after whatever the head is at merge time (likely
-  `0023_artifact` if ADR 0029 lands first, else `0022_ingestion_held`): creates
-  `ops.user_usage_policy` as a single-row table with the three columns plus an
-  `updated_at`/`updated_by` audit pair, and seeds the row with `-1` values (no limit).
+  `0024_artifact` if ADR 0029 lands first, else `0022_ingestion_held`): creates
+  `ops.user_usage_policy` as a single-row table with the three nullable-`bigint` columns
+  plus an `updated_at`/`updated_by` audit pair, and seeds the row with `NULL` values (no
+  limit). The API omits the `limit` field on cells whose policy value is `NULL`.
 - **API.** A new `backend/src/utinix/api/me.py` with the single route; wires
   `UsageRepository`; returns the `Usage` struct, omitting `topAssistantId` when empty.
 - **Tests.** Unit tests for the SQL on a Testcontainers Postgres (fixtures: two users, a

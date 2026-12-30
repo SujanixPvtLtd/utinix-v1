@@ -37,10 +37,10 @@ Seven routes, grouped by scope:
 
 - **Read, every signed-in user:**
   - `GET /api/v1/connectors[?category=<str>]` → the connector catalogue: the connectors the
-    org has enabled (`conduit.connector_type` table seeded from a YAML of built-in
-    connectors + any `createCustomConnector` rows), joined with the caller's own link state
-    (`connected` | `disconnected` | `needs_reconnect` | `never_connected`). Each entry
-    carries its tool list with per-tool policy for the caller.
+    org has enabled (`integration.connector` rows with `enabled = true`, migration 0017),
+    joined with the caller's own link state (`connected` | `expired` | `error` |
+    `never_connected`, mapped from `integration.connection.status`). Each entry carries its
+    tool list with per-tool policy for the caller.
   - `GET /api/v1/connectors/{id}` → one connector's detail with the same join.
   Both routes 403 the whole response when the org has disabled connectors.
 - **Write, every signed-in user, OAuth:**
@@ -52,29 +52,42 @@ Seven routes, grouped by scope:
     route) which exchanges the code via Conduit, stores the refresh and access tokens in
     Vault (ADR 0025), and redirects back to `/connectors/{id}`.
   - `POST /api/v1/connectors/{id}:disconnect` → revokes tokens at the provider (best effort)
-    and marks the link `disconnected`. Tokens stay in Vault for the audit retention window
-    (I-11), then purge.
+    and transitions `integration.connection.status` to `revoked`. ADR 0025's CHECK
+    constraint clears the sealed `access_token` and `refresh_token` on that transition, and
+    the `revoked_at` / `revoked_by` columns carry the audit anchor — no separate retention
+    window keeps tokens past the revoke, aligning with ADR 0025.
   - `POST /api/v1/connectors/{id}:reconnect` → same as `connect` but keeps the per-tool
     policy rows across the OAuth cycle.
 - **Write, every signed-in user, per-tool:**
   - `PATCH /api/v1/connectors/{id}/tools/{toolKey}` with `{ policy: always | ask | blocked }`
-    writes `conduit.user_tool_policy(user_id, connector_id, tool_key, policy)`. Default when
-    a row is missing: `ask`.
+    writes `integration.tool_policy(org_id, connector_id, tool, owner_user_id, policy,
+    set_by)` with `owner_user_id = <caller>` (migration 0018). Default when no row exists:
+    `ask`. `blockedByAdmin` is reserved for org-wide rows an admin sets and is never written
+    through this chat-user route. **Per-tool `always` never skips the I-8 ActionRequest
+    gate for write-capable tools (ADR 0031): the Weave `effect_class` tagging still runs
+    and a write tool opens an ActionRequest regardless of the user's `always` choice.**
 - **Write, admin-only:**
   - `POST /api/v1/connectors` → `createCustomConnector` for an org owner only; writes a new
-    `conduit.connector_type` row with an org-provided client id and the secret path in
-    Keystone's vault, never in Postgres. 403 for any other caller.
+    `integration.connector` row (kind `oauth_api`) with an org-provided client id and the
+    secret path in Keystone's vault, never in Postgres. 403 for any other caller.
 
 - **Capability flag.** `connectors` in `GET /api/v1/capabilities`. Off, the rail item hides
   and routes redirect (same pattern as `artifacts`, ADR 0029).
-- **Where state lives.** Three new tables in `conduit` schema:
-  - `conduit.connector_type(id, category, display_name, tool_schema, client_id_secret_path,
-    scopes[], auth_kind, enabled)` — row per connector the org serves.
-  - `conduit.user_connector(user_id, connector_type_id, state, provider_account_sub,
-    linked_at, last_refresh_at)` with RLS so a user sees only their own rows.
-  - `conduit.user_tool_policy(user_id, connector_type_id, tool_key, policy)` same RLS.
-  Token rows live in Vault per ADR 0025 and are not duplicated here; `conduit.user_connector`
-  carries the display state only.
+- **Where state lives.** Reuses the `integration.*` tables from migrations 0017 and 0018 —
+  no new schema:
+  - `integration.connector(id, org_id, slug, display_name, kind, enabled, …)` — row per
+    connector the org serves (migration 0017).
+  - `integration.connection(id, org_id, connector_id, owner_user_id, status, token_epoch,
+    access_token, refresh_token, scopes[], connected_at, revoked_at, …)` with RLS so a
+    user sees only their own rows (migration 0017). The chat-user screen reads the
+    caller's own row; its `status` maps to the UI's four states, and the sealed tokens
+    live here per ADR 0025.
+  - `integration.tool_policy(id, org_id, connector_id, tool, owner_user_id, policy,
+    set_by, …)` with RLS (migration 0018). Chat-user rows have `owner_user_id = <caller>`
+    and policy `always | ask | blocked`.
+  Catalogue metadata the chat-user screen needs beyond `integration.connector`'s columns
+  (per-connector tool schema, OAuth scopes list, auth kind, category) is read from the
+  connector-registry YAML Conduit already holds in config, not a new table.
 - **Logs.** Counts per route, the connector's `id`, the state transition
   (`connected → disconnected`); never the OAuth `state`, the code, the tokens, the provider's
   subject, the email, or the scopes the user granted (I-1).
@@ -93,24 +106,29 @@ Seven routes, grouped by scope:
 
 Revisit when:
 
-- An org-level, admin-provisioned shared connector arrives (separate ADR; new owner field on
-  `user_connector`, separate `org_connector` table, different token owner).
+- An org-level, admin-provisioned shared connector arrives (separate ADR; the existing
+  `integration.connection.owner_user_id` becomes NULL for org-wide rows and token access
+  takes a different RLS predicate).
 - A non-OAuth auth kind lands (API key, mTLS). The connect flow then branches on
-  `connector_type.auth_kind`.
+  `integration.connector.kind` (already `mcp | oauth_api | portal`).
 - A connector needs provider-side session state the chat user must act on (e.g. a webhook
   subscription that only the provider can revoke).
 
 ## Consequences
 
-- Three PRs land the screen: read + capability + schema; OAuth connect/disconnect/reconnect;
-  per-tool policy. The migration adds all three tables in PR 1 with the write routes landing
-  in PR 2 and 3. Read-only PR 1 keeps the screen functional even without any linked account.
+- Three PRs land the screen: read + capability; OAuth connect/disconnect/reconnect;
+  per-tool policy. No migration is needed — `integration.connector`, `integration.connection`
+  and `integration.tool_policy` (migrations 0017 and 0018) already exist on main. Read-only
+  PR 1 keeps the screen functional even without any linked account.
 - Custom-connector creation goes through the admin console; the admin flow is its own PR and
   its own route surface beyond this ADR.
 - A disconnected user's tokens are revoked at the provider on best-effort; a provider that
-  refuses the revoke still marks the link `disconnected` for the user, and audit records
-  both the attempt and the outcome. Tokens then follow the retention rule in ADR 0025.
+  refuses the revoke still transitions `integration.connection.status` to `revoked` for the
+  user, which clears the sealed tokens per ADR 0025's CHECK constraints. Audit records both
+  the attempt and the outcome (the `revoked_by` / `revoked_at` columns are the anchor).
 - The OAuth state table needs a retention sweep (`state_hash` rows past TTL are expunged
   nightly). The sweep job joins Pulse's maintenance cron, not this ADR's scope.
 - Per-tool policy writes do not need four-eyes (the user is choosing what the agent may do
-  on their own behalf, not changing an org policy).
+  on their own behalf, not changing an org policy). But `always` is a convenience on the
+  consent prompt, not a bypass: a tool whose `effect_class` is a write still opens an I-8
+  ActionRequest (ADR 0031) and waits for approval, whatever the user's per-tool policy says.

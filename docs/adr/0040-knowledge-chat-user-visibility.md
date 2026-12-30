@@ -40,12 +40,14 @@ Seven routes, grouped by role and by ADR scope:
 
 - **Read, every signed-in chat user (this ADR):**
   - `GET /api/v1/knowledge` → every collection whose `default_audience` overlaps the session
-    `groups`. The `role` field in the response is derived from the session roles:
-    `owner` when the user holds `knowledge_owner` for the collection's `owner_group`,
-    `editor` when they hold `knowledge_editor`, `reader` when they only have an audience
-    match, and the collection is never listed as `none` (a `none` collection does not appear
-    in the list; it only appears on a `requestAccess` lookup). `usedBy`, `sources`,
-    `reviewCount` and `mySuggestions` come from Vault aggregates described below.
+    `groups`. The `role` field in the response is derived from the session: `owner` when the
+    user is the collection's `knowledge.collection.owner_user_id` (migration 0006), `editor`
+    when they hold the `knowledge_editor` grant for that collection (the collection-scoped
+    grant table, migration 0006), `reader` when they only have an audience match, and the
+    collection is never listed as `none` — a collection the user has no audience match to
+    simply does not appear here (listing it would leak existence to a cross-group probe,
+    I-5). `usedBy`, `sources`, `reviewCount` and `mySuggestions` come from Vault aggregates
+    described below.
   - `GET /api/v1/knowledge/{id}` → the same view for one collection. 404 when the collection
     exists but has no audience match, so cross-group probes look identical to misses (I-5).
   - `GET /api/v1/knowledge/{id}/search?q=...` → calls `retrieval.search_chunks()` under the
@@ -62,9 +64,17 @@ Seven routes, grouped by role and by ADR scope:
   - `POST /api/v1/knowledge/{id}/review/{did}` — owner/editor decides on a suggestion.
     `knowledge_owner` only; `self_approval` applies (I-8 four-eyes).
   - `POST /api/v1/knowledge/{id}:requestAccess` — opens an `ActionRequest` (ADR 0024) for the
-    collection owner; any signed-in user, no audience match required.
-  - `POST /api/v1/knowledge/{id}/docs` (full upload) — stays admin-only in P0; the chat-user
-    equivalent is `:suggest`. The route exists in the contract and the admin console uses it.
+    collection owner. **The route still runs an audience-existence check**: the caller
+    must be able to name the collection by a token they obtained out of band (an invite
+    link or a direct URL someone shared); the response is a uniform `202 Accepted` whether
+    the collection exists or not, so the route can't be used to enumerate which collections
+    the org holds. Without this check, `requestAccess` would be a probe for collection ids
+    (I-5 leak).
+  - `POST /api/v1/knowledge/{id}/docs` (full upload) — admin-only in P0 (I-9 four-eyes:
+    changing what a knowledge library holds is a four-eyes policy change, as ADR 0028
+    treats library-add; the chat-user equivalent is `:suggest`, which routes through the
+    knowledge owner's I-9 approval). The route exists in the contract and the admin
+    console uses it.
 
 - **Vault ports.** One new port `KnowledgeRepository` in `utinix.vault.ports`:
   `list_collections(requester)`, `get_collection(requester, id)`, `list_docs(requester, id)`,
@@ -73,8 +83,10 @@ Seven routes, grouped by role and by ADR scope:
   directly through the existing `RetrievalPort`.
 - **Role derivation.** `KnowledgeRole = owner | editor | reader`; computed by a
   `SECURITY DEFINER` function `knowledge.caller_role(collection_id)` that reads the session's
-  `utinix.groups` GUC and the fixed role grants, and returns `reader` on a pure audience
-  match. The function is used by every read; no code path recomputes the role in Python.
+  `utinix.app_user` and `utinix.groups` GUCs plus `knowledge.collection.owner_user_id` and
+  the collection-scoped `knowledge_editor` grants (migration 0006). Returns `reader` on a
+  pure `default_audience` overlap. The function is used by every read; no code path
+  recomputes the role in Python.
 - **`mySuggestions` and `reviewCount`.** Aggregates on a new `knowledge.suggestion` row
   (document version with status `suggested`): `mySuggestions` is ids of suggestions I filed,
   `reviewCount` is the number pending review for collections I own.
