@@ -82,20 +82,24 @@ the reason model breaks ties where a check does not cover the language
 | translate (new) | none | ai4bharat IndicTrans2 indic-en distilled 200M | native text | ~0.8 GB | MIT |
 | `safety`, question | Qwen3Guard-Gen-0.6B | Qwen3Guard-Gen-4B FP8 | native text | ~4.5 GiB | Apache-2.0 |
 | `safety`, answer | Qwen3Guard-Gen-0.6B | Qwen3Guard-Stream-0.6B | answer tokens | ~1.2 GiB | Apache-2.0 |
-| `abuse` | allInOne-MuRIL (not served) | unchanged + #605 word list; reason model for Telugu and Odia | native text | ~0.95 GB | AFL-3.0 |
+| `abuse` | allInOne-MuRIL (not served) | CobuildX-AI/cbx-indic-profanity-detector-58M (mmBERT-small, v0.1) + #605 word list; blocks on profanity, insult and sexual, `hate` only flags | raw and native text | ~0.23 GB | Apache-2.0 |
 | `injection` | Prompt Guard 2 86M | an mmBERT-small injection classifier (candidate: Horizon-Labs prompt-injection-guard-small), plus Qwen3Guard's Jailbreak category | English copy + native | ~0.3 GB | Apache-2.0 (card to confirm) |
 | `indirect_injection` | Prompt Guard 2 86M | same classifier; second opinion from the reason model, disagreement only flags | English copy | shared | as above |
 | `claim_verifier` | mDeBERTa-v3 XNLI | unchanged, run on English copies of claim and source (covers Telugu and Kannada) | English copy | ~0.56 GB | MIT |
 | `entities` | Presidio + IndicNER + spaCy | unchanged, run on native text | native text | ~1 GB, CPU | MIT |
 | `topic` | reason model | bge-m3 against `topic_seeds.py` in both scripts; reason model for borderline only | native text | 0 (served) | MIT |
 
-- GPU about 8.3 GiB (72% of Shield's 0.095 share, ~11.6 GiB); CPU about 2.1 GB. Qwen3Guard KV
+- GPU about 7.6 GiB (65% of Shield's 0.095 share, ~11.6 GiB); CPU about 2.1 GB. Qwen3Guard KV
   cache is sized by Cortex + Forge in `make forge-check`.
 - Abuse and harm always read the native text: translation can soften a slur or an attack.
   Injection reads both.
 - The original text is what the decision log refers to; normalised and translated copies are never
   logged (I-1) and are made after masking (I-6).
-- Prompt Guard 2 leaves the plan, so it no longer waits for counsel; AFL-3.0 still does.
+- Prompt Guard 2 and allInOne-MuRIL leave the plan, so neither waits for counsel. The abuse
+  model covers 12 Indian languages and English, native, English letters and code-mixed (card:
+  offensive F1 0.85-0.97 per language, 3.5% clean texts flagged, up to 11% for Odia, labels
+  LLM-made). Its `hate` label is weak (F1 0.49), so it never blocks alone. Counsel checks one
+  training set, MACD, which has no licence file.
 - Every slot starts in shadow. The switch trigger above applies **per language**: Hindi, Bengali,
   Tamil, Telugu, Kannada and English, native and English letters, each measured on its own.
 
@@ -107,6 +111,7 @@ the reason model breaks ties where a check does not cover the language
 | Keep the current set | English-letter text passes most checks |
 | IndicGuard 4B, OpenGuardrails | Gemma terms (counsel) / no Indian-language scores yet; bake-off candidates |
 | GLiNER multi-PII, GLiNER2-PII | No Indian-language evaluation / seven European languages only |
+| allInOne-MuRIL for abuse | AFL-3.0 needs counsel; no Telugu or Odia; 0.95 GB |
 | DART-Prompt for passages | 1.1 GB for what the English copy and the reason model already cover |
 
 ### Consequences
