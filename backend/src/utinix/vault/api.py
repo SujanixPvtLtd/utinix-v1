@@ -15,6 +15,7 @@ from typing import Final, cast
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
@@ -24,7 +25,10 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
-from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
+from utinix.vault.internal.gateway_requests import (
+    PostgresGatewayRequestReader,
+    PostgresGatewayRequestRepository,
+)
 from utinix.vault.internal.held import PostgresHeldReview
 from utinix.vault.internal.identity import PostgresSessionStore
 from utinix.vault.internal.ingestion import (
@@ -37,11 +41,13 @@ from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
+    ArtifactRepository,
     AttachmentRepository,
     AuditRepository,
     ChatRepository,
     ChunkRepository,
     ConnectionStore,
+    GatewayRequestReader,
     GatewayRequestRepository,
     HeldReview,
     HeldVersions,
@@ -115,6 +121,12 @@ def create_gateway_request_repository(
 ) -> GatewayRequestRepository:
     """Conduit's request-log sink. The engine's user must be in `utinix_api`."""
     return PostgresGatewayRequestRepository(engine, org_id)
+
+
+def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
+    """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
+    each call takes the verified caller, and row-level security decides what it sees."""
+    return PostgresGatewayRequestReader(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
@@ -249,6 +261,12 @@ def create_attachment_repository(engine: AsyncEngine) -> AttachmentRepository:
     Lens worker, pass a `utinix_worker` engine. The adapter is one class; the role decides
     which methods make sense to call."""
     return PostgresAttachmentRepository(engine)
+
+
+def create_artifact_repository(engine: AsyncEngine) -> ArtifactRepository:
+    """Document and Code artifacts (ADR 0029). `utinix_api` engine; bodies are stored in
+    Postgres with their version row. Matches ``FakeArtifactRepository`` behaviour-for-behaviour."""
+    return PostgresArtifactRepository(engine)
 
 
 def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:

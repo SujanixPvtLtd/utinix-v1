@@ -9,12 +9,17 @@ import pytest
 import yaml
 
 from utinix.conduit.config import (
+    ALIAS_MAX_CONCURRENT,
     CATALOGUE_CONTEXT_TOKENS,
     CATALOGUE_MAX_TOKENS,
     CATALOGUE_SERVER,
     CATALOGUE_THINKING_BUDGET,
+    EXTERNAL_ALIASES,
+    EXTERNAL_MAX_CONCURRENT,
     HMAC_KEY_ENV,
+    QUESTION_ALIASES,
     GatewayConfig,
+    general_route,
 )
 from utinix.conduit.ports import Route
 from utinix.cortex.ports import ChatAlias
@@ -64,7 +69,32 @@ def test_servers_and_context_window_match_the_cortex_catalogue() -> None:
     for alias, server in CATALOGUE_SERVER.items():
         assert cat["aliases"][alias.value]["server"] == server, alias
     for server in set(CATALOGUE_SERVER.values()):
-        assert cat["servers"][server]["max_model_len"] == CATALOGUE_CONTEXT_TOKENS
+        if server in cat.get("external", {}):
+            # An outside model's window is its own; the gateway's limit must fit inside it.
+            assert cat["external"][server]["max_model_len"] >= CATALOGUE_CONTEXT_TOKENS
+        else:
+            assert cat["servers"][server]["max_model_len"] == CATALOGUE_CONTEXT_TOKENS
+
+
+def test_external_aliases_are_exactly_the_catalogue_external_models() -> None:
+    cat = _catalogue()
+    external = {a for a, spec in cat["aliases"].items() if spec["server"] in cat["external"]}
+
+    assert {a.value for a in EXTERNAL_ALIASES} == external == {"claude"}
+
+
+def test_claude_is_off_the_route_unless_the_deployment_allows_it() -> None:
+    # ADR 0030: the default route is our own models only.
+    assert ChatAlias.CLAUDE not in GatewayConfig(hmac_key=KEY).route.aliases
+    # An external alias on the route without the explicit switch fails at startup.
+    with pytest.raises(ValueError, match="external_models"):
+        GatewayConfig(hmac_key=KEY, route=general_route(external=True))
+    on = GatewayConfig(hmac_key=KEY, route=general_route(external=True), external_models=True)
+    assert on.route.aliases == frozenset(
+        {ChatAlias.REASON, ChatAlias.DRAFT, ChatAlias.SWIFT, ChatAlias.CLAUDE}
+    )
+    assert on.alias_server[ChatAlias.CLAUDE] == "claude"  # its own circuit breaker
+    assert ChatAlias.GUARD not in on.route.aliases
 
 
 def test_cortex_limits_are_cross_checked_at_startup() -> None:
@@ -147,3 +177,19 @@ def test_from_env_refuses_a_missing_or_short_key(env: dict[str, str]) -> None:
 def test_from_env_refuses_a_non_hex_key() -> None:
     with pytest.raises(ValueError, match="must be hex"):
         GatewayConfig.from_env({HMAC_KEY_ENV: "not-hex" * 10})
+
+
+def test_outside_models_have_their_own_tighter_cap() -> None:
+    assert ALIAS_MAX_CONCURRENT == {ChatAlias.CLAUDE: EXTERNAL_MAX_CONCURRENT}
+    assert EXTERNAL_MAX_CONCURRENT == 8
+    assert GatewayConfig(hmac_key=KEY).alias_max_concurrent == ALIAS_MAX_CONCURRENT
+    with pytest.raises(ValueError, match="alias cap"):
+        GatewayConfig(hmac_key=KEY, alias_max_concurrent={ChatAlias.CLAUDE: 0})
+    with pytest.raises(ValueError, match="alias cap"):  # above the global 32 it would never bind
+        GatewayConfig(hmac_key=KEY, alias_max_concurrent={ChatAlias.CLAUDE: 33})
+
+
+def test_only_answer_calls_count_as_questions() -> None:
+    """POL-GW-01 counts questions: the sorting and rewrite call (swift) is not a second one."""
+    assert GatewayConfig(hmac_key=KEY).request_counted_aliases == QUESTION_ALIASES
+    assert {ChatAlias.REASON, ChatAlias.DRAFT, ChatAlias.CLAUDE} == QUESTION_ALIASES

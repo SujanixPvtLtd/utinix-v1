@@ -116,6 +116,18 @@ def litellm_on() -> bool:
     return os.environ.get(gateway_engine.ENGINE_ENV, "vllm") == "litellm"
 
 
+# `utinix litellm claude on|off` writes the Claude mode here (ADR 0030).
+CLAUDE_FILE = RUNTIME / "claude"
+
+
+def claude_on() -> bool:
+    """True when Claude is in the model menu; ``UTINIX_CLAUDE`` wins over the saved mode."""
+    if gateway_engine.CLAUDE_ENV not in os.environ and CLAUDE_FILE.exists():
+        saved = CLAUDE_FILE.read_text(encoding="utf-8").strip()
+        os.environ[gateway_engine.CLAUDE_ENV] = saved or "off"
+    return os.environ.get(gateway_engine.CLAUDE_ENV, "off") == "on"
+
+
 def local_cortex() -> None:
     """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does.
 
@@ -124,6 +136,7 @@ def local_cortex() -> None:
     unless set: ``cli/utinix litellm up`` starts the proxy with the same key.
     """
     raw = yaml.safe_load((ROOT / "deploy/cortex/catalogue.yaml").read_text(encoding="utf-8"))
+    claude_on()  # copies the saved mode into the environment; the API checks it at start-up
     if litellm_on():
         os.environ.setdefault(gateway_engine.KEY_ENV, secret("litellm-master-key"))
     for name, spec in raw["servers"].items():
@@ -343,6 +356,7 @@ async def _lens_add(  # noqa: PLR0913 - keyword-only after the file
 ) -> None:
     """Store FILE as the dev user, then queue it through the real admin endpoint."""
     # Imported here: the worker module pulls in the Cortex client this command does not need.
+    from utinix.lens.api import PIPELINE_VERSION  # noqa: PLC0415
     from utinix_server.lens_worker import default_object_root  # noqa: PLC0415
 
     mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -356,8 +370,10 @@ async def _lens_add(  # noqa: PLR0913 - keyword-only after the file
                             "filename": name}  # fmt: skip
     if family:
         body["doc_family_id"] = family
-    # Same file, collection and family: same key, so re-running `lens add` never duplicates.
-    key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:40]
+    # Same file, collection and family: same key, so re-running `lens add` returns the first job.
+    # A new pipeline version is a new key: the job runs again and refreshes the stored passages.
+    asked = json.dumps([PIPELINE_VERSION, body], sort_keys=True)
+    key = hashlib.sha256(asked.encode()).hexdigest()[:40]
     auth = _auth(user, mutating=True)
     async with httpx.AsyncClient(base_url=API_URL, timeout=30, headers=auth) as client:
         response = await client.post(

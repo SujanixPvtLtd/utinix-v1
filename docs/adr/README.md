@@ -37,6 +37,9 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0026](0026-structured-answers.md) | Structured answers: P0 block set, inline marks, capability flag | Proposed | Weave (Madhan); Converse chat (Ajith) |
 | [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM as a Docker proxy (supersedes 0012) | Accepted | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
 | [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |
-| [0030](0030-claude-interim-via-litellm.md) | Claude as an interim chat model, through the LiteLLM proxy | Proposed | Cortex/Forge (Lourdu Raju) + Conduit (Dasharatha) |
+| [0030](0030-claude-interim-via-litellm.md) | Claude as an interim model in the chat's model menu, through the LiteLLM proxy | Proposed | Cortex/Forge (Lourdu Raju) + Conduit (Dasharatha) |
 | [0031](0031-docling-parser-licences.md) | Docling parser stack: licences, pinned weights, one importer | Proposed (counsel review pending) | Lens (Narasimha) |
 | [0032](0032-held-ingestions.md) | Held ingestions: a draft version an owner accepts or rejects | Proposed | Lens (Narasimha) + Vault (Indra) |
+| [0033](0033-litellm-database-conduit-control-plane.md) | The AI gateway for production: LiteLLM with its own database, Conduit as the control plane | Proposed | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
+| [0034](0034-indian-languages-in-every-layer.md) | The 22 scheduled languages and English in every layer | Proposed | Shield + Proof (Kartick) |
+| [0038](0038-retrieval-upgrades-through-the-recall-harness.md) | Retrieval upgrades land through the recall harness | Proposed | Vault (Indra) + Lens (Narasimha) |

@@ -13,9 +13,11 @@ from prometheus_client.openmetrics import exposition
 from utinix.pulse.attributes import label
 from utinix.pulse.tracing import current_ids
 
-ALIASES = frozenset({"reason", "draft", "swift", "embed", "rerank", "ocr", "ocr_lite"})
+# claude: answers written by an outside model (ADR 0030); counted under its own name so Grafana
+# shows exactly how many calls and tokens left the premises.
+ALIASES = frozenset({"reason", "draft", "swift", "claude", "embed", "rerank", "ocr", "ocr_lite"})
 OUTCOMES = frozenset(
-    {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"}
+    {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "refused", "error"}
 )
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "refused", "error"})

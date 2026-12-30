@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -30,6 +31,8 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
+    ArtifactPage,
+    ArtifactVersion,
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
@@ -43,6 +46,10 @@ from utinix.vault.ports import (
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
+    GatewayRequestEntry,
+    GatewayRequestGroup,
+    GatewayRequestGroupBy,
+    GatewayRequestQuery,
     GatewayRequestRow,
     HeldFinding,
     IdempotencyKeyReusedError,
@@ -51,6 +58,7 @@ from utinix.vault.ports import (
     JobCompletion,
     JobHold,
     MessageRef,
+    NewArtifact,
     NewAttachment,
     NewChunk,
     NewIngestionJob,
@@ -71,14 +79,17 @@ from utinix.vault.ports import (
     SessionRecord,
     ShareView,
     SignIn,
+    StoredArtifact,
     StoredAttachment,
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
     check_event,
     check_held_findings,
+    check_new_artifact,
     check_new_attachment,
     check_new_job,
     check_step,
@@ -201,6 +212,21 @@ class FakeChunkRepository:
         ends = current[2]
         return current[0] if ends is None or ends > self.clock() else None
 
+    def version_with_content(self, document_id: UUID, sha256: str) -> UUID | None:
+        """The earliest published version of this text whose period is not over."""
+        for version in self._written.get(document_id, []):
+            if self.version_sha256.get(version) == sha256 and self._period(version) is not None:
+                return version
+        return None
+
+    def _period(self, version: UUID) -> tuple[datetime, datetime | None] | None:
+        """A published version's start and end, from its chunks; None once it is over."""
+        for c in self.retrieval.chunks:
+            if c.document_version_id == version and c.status == "effective":
+                over = c.valid_to is not None and c.valid_to <= self.clock()
+                return None if over else (c.valid_from, c.valid_to)
+        return None
+
     async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: UUID,
@@ -240,6 +266,43 @@ class FakeChunkRepository:
             )
         return version
 
+    async def replace_chunks(
+        self,
+        org_id: UUID,
+        version_id: UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        sha256: str,
+        complete: JobCompletion,
+    ) -> None:
+        document_id, period = self.version_document.get(version_id), self._period(version_id)
+        if (
+            document_id is None
+            or period is None
+            or self.documents.get(document_id) != org_id
+            or self.version_sha256.get(version_id) != sha256
+        ):
+            raise VersionChangedError("the version has ended or holds another text")
+        start, end = period
+        validate_new_chunks(chunks, start)
+        if self.queue is None:
+            raise TypeError("a completion needs the fake to be given its queue")
+        if not await self.queue.complete(
+            complete.job_id,
+            complete.worker,
+            chunk_count=complete.chunk_count,
+            document_id=document_id,
+            version_id=version_id,
+        ):
+            raise ClaimLostError("the job is no longer held by this worker")
+        self.retrieval.chunks = [
+            replace(c, status="superseded")
+            if c.document_version_id == version_id and c.status == "effective"
+            else c
+            for c in self.retrieval.chunks
+        ]
+        self._write_chunks(org_id, version_id, chunks, status="effective", start=start, end=end)
+
     def _close_current(self, document_id: UUID, at: datetime) -> None:
         """End the version in force at `at`; refuse a start that is not after its own."""
         current = self._current.get(document_id)
@@ -268,6 +331,21 @@ class FakeChunkRepository:
         end: datetime | None,
     ) -> UUID:
         version = uuid.uuid4()
+        self._write_chunks(org_id, version, chunks, status=status, start=start, end=end)
+        self.version_document[version] = document_id
+        self._written.setdefault(document_id, []).append(version)
+        return version
+
+    def _write_chunks(  # noqa: PLR0913 - one version: whose, which, its status and its period
+        self,
+        org_id: UUID,
+        version: UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        status: Status,
+        start: datetime,
+        end: datetime | None,
+    ) -> None:
         self.retrieval.chunks += [
             FakeChunk(
                 chunk_id=uuid.uuid4(),
@@ -286,9 +364,6 @@ class FakeChunkRepository:
             )
             for c in chunks
         ]
-        self.version_document[version] = document_id
-        self._written.setdefault(document_id, []).append(version)
-        return version
 
     async def hold_version(  # noqa: PLR0913 - mirrors the port
         self,
@@ -388,6 +463,99 @@ class FakeGatewayRequestRepository:
         self.rows.append(record)
 
 
+# The roles migration 0010's read policy lets see the request log.
+_GATEWAY_LOG_READERS: Final = frozenset({"platform_admin", "budget_owner", "auditor"})
+_INDIA: Final = timedelta(hours=5, minutes=30)
+
+
+def _percentile(values: list[int], fraction: float) -> int | None:
+    """Postgres's `percentile_disc`: the first value whose position reaches the fraction."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
+
+
+def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
+    if by in {"day", "hour"}:
+        local = row.started_at.astimezone(UTC) + _INDIA
+        return local.strftime("%Y-%m-%d" if by == "day" else "%Y-%m-%dT%H")
+    return cast("str | None", getattr(row, by))
+
+
+@dataclass
+class FakeGatewayRequestReader:
+    """Implements `GatewayRequestReader` over a `FakeGatewayRequestRepository`'s rows, with the
+    same visibility as the table's row-level security. Set `broken = True` for an outage."""
+
+    log: FakeGatewayRequestRepository
+    broken: bool = False
+
+    def _visible(self, caller: Caller) -> list[GatewayRequestRow]:
+        if self.broken:
+            raise ConnectionError("request log store down")
+        return list(self.log.rows) if caller.roles & _GATEWAY_LOG_READERS else []
+
+    async def page(self, caller: Caller, query: GatewayRequestQuery) -> list[GatewayRequestEntry]:
+        rows = [
+            r
+            for r in self._visible(caller)
+            if query.since <= r.started_at < query.until
+            and query.alias in (None, r.alias)
+            and query.outcome in (None, r.outcome)
+            and query.department in (None, r.department)
+            and (query.after is None or (r.started_at, r.request_id) < query.after)
+        ]
+        rows.sort(key=lambda r: (r.started_at, r.request_id), reverse=True)
+        return [
+            GatewayRequestEntry(
+                request_id=r.request_id,
+                started_at=r.started_at,
+                route=r.route,
+                alias=r.alias,
+                model=r.model,
+                user_hmac=r.user_hmac,
+                department=r.department,
+                reserved_tokens=r.reserved_tokens,
+                prompt_tokens=r.prompt_tokens,
+                completion_tokens=r.completion_tokens,
+                latency_ms=r.latency_ms,
+                first_token_ms=r.first_token_ms,
+                outcome=r.outcome,
+            )
+            for r in rows[: query.limit]
+        ]
+
+    async def totals(
+        self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
+    ) -> list[GatewayRequestGroup]:
+        require_aware(since)
+        require_aware(until)
+        groups: dict[tuple[str | None, str], list[GatewayRequestRow]] = {}
+        for r in self._visible(caller):
+            if since <= r.started_at < until:
+                groups.setdefault((_group_key(r, by), r.alias), []).append(r)
+        ordered = sorted(
+            groups.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or "", kv[0][1])
+        )
+        return [
+            GatewayRequestGroup(
+                key=key,
+                alias=alias,
+                requests=len(rows),
+                prompt_tokens=sum(r.prompt_tokens for r in rows),
+                completion_tokens=sum(r.completion_tokens for r in rows),
+                p50_latency_ms=_percentile([r.latency_ms for r in rows], 0.5),
+                p95_latency_ms=_percentile([r.latency_ms for r in rows], 0.95),
+                p95_first_token_ms=_percentile(
+                    [r.first_token_ms for r in rows if r.first_token_ms is not None], 0.95
+                ),
+                last_started_at=max(r.started_at for r in rows),
+            )
+            for (key, alias), rows in ordered
+        ]
+
+
 @dataclass
 class FakeAuditRepository:
     """Implements `AuditRepository`. Validation lives in `AuditEvent` and `ToolCall`, so the
@@ -425,6 +593,7 @@ class FakeConversations:
 
     chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
     ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
+    reply_requests: dict[UUID, UUID] = field(default_factory=dict[UUID, UUID])  # run id -> row id
 
     def require_chat(self, who: Requester, chat_id: UUID) -> None:
         """Raise ``LookupError`` unless ``who`` can see ``chat_id`` (the RLS owner check)."""
@@ -485,6 +654,8 @@ class FakeConversations:
     ) -> MessageRef:
         stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
                                reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+        if request_id is not None:
+            self.reply_requests[request_id] = stored.ref.id  # the run id the stream carried
         return self._append(who, chat_id, stored)
 
     async def history(self, who: Requester, chat_id: UUID, limit: int = 200) -> list[StoredMessage]:
@@ -499,11 +670,12 @@ class FakeConversations:
         Mirrors RLS: a message in another user's chat behaves as missing, so the route can
         answer 404 without leaking whether the id exists.
         """
+        row_id = self.reply_requests.get(message_id, message_id)  # a reply's run id, as Vault
         for chat in self.chats.values():
             if chat.owner != who:
                 continue
             for message in chat.messages:
-                if message.ref.id == message_id:
+                if message.ref.id in (message_id, row_id):
                     return message
         return None
 
@@ -517,6 +689,8 @@ class FakeConversations:
     ) -> None:
         if comment is not None:
             require_masked(comment, "feedback comment")
+        if reason is not None and not re.match(r"^[a-z][a-z_]{0,39}$", reason):
+            raise ValueError("feedback reason must be a code from the fixed list")  # as Vault does
         mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
         if message not in mine:
             raise LookupError("message not found for this user")
@@ -1239,14 +1413,28 @@ class FakeKnowledgeIntake:
         self.titles[document_id] = title
         return document_id
 
-    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
-        if not SHA256.fullmatch(sha256):
-            return False
+    async def version_with_content(
+        self, collection_id: UUID, family: str, sha256: str
+    ) -> UUID | None:
         document_id = self.families.get((collection_id, family))
         if document_id is None:
-            return False
-        version = self.chunks.current_version(document_id)
-        return version is not None and self.chunks.version_sha256.get(version) == sha256
+            return None
+        return self.chunks.version_with_content(document_id, sha256)
+
+    async def stored_chunks(self, version_id: UUID) -> list[NewChunk]:
+        return [
+            NewChunk(
+                content=c.content,
+                embedding=(),
+                audience=c.audience,
+                page_start=c.page_start,
+                page_end=c.page_end,
+                breadcrumb=c.breadcrumb,
+                bboxes=c.bboxes,
+            )
+            for c in self.chunks.retrieval.chunks
+            if (c.org_id, c.document_version_id, c.status) == (self.org_id, version_id, "effective")
+        ]
 
     async def object_exists(self, object_id: UUID) -> bool:
         return object_id in self.objects
@@ -1590,3 +1778,123 @@ class FakeVirusScanner:
         if EICAR in data:
             return ScanResult(clean=False, engine="fake:1", reason="malware")
         return ScanResult(clean=True, engine="fake:1")
+
+
+# --------------------------------------------------------------- ADR 0029 artifacts
+
+
+@dataclass
+class _FakeArtifactRow:
+    """One row in the fake artifact store: the metadata + the body of every version it has
+    had. The real Postgres adapter keeps the body in object storage; the fake inlines it
+    so tests do not need an object-store fake alongside."""
+
+    meta: StoredArtifact
+    owner: Requester
+    versions: dict[int, ArtifactVersion]  # version -> row, with body loaded
+
+
+@dataclass(slots=True)
+class FakeArtifactRepository:
+    """``ArtifactRepository`` in memory, with the Postgres adapter's rules (ADR 0029):
+
+    - owner-only reads and writes (I-5): a stranger sees ``None`` or ``[]``, never a row;
+    - every ``NewArtifact`` runs through ``check_new_artifact`` so the fake refuses the
+      same bad input the Postgres CHECK constraints would (I-6 ``MaskedText`` on body and
+      title, non-empty, ≤ 64 KiB);
+    - versions are 1, 2, 3, … per artifact; the fake increments ``current_version`` on
+      every ``create_version`` (follow-on PR in step 2b adds the method; step 2a has
+      version 1 only from the initial ``create``);
+    - ``list_mine`` pages newest-first with an opaque cursor (the fake uses the artifact
+      id of the last item on the page; the Postgres adapter will use a ``(updated_at, id)``
+      keyset).
+    """
+
+    artifacts: dict[UUID, _FakeArtifactRow] = field(default_factory=dict[UUID, "_FakeArtifactRow"])
+    _own_chat: Callable[[Requester, UUID], bool] | None = None
+
+    async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
+        check_new_artifact(new)
+        if self._own_chat is not None and not self._own_chat(who, new.chat_id):
+            raise LookupError("chat not found for this user")
+        now = datetime.now(UTC)
+        artifact_id = uuid.uuid4()
+        meta = StoredArtifact(
+            id=artifact_id,
+            chat_id=new.chat_id,
+            message_id=new.message_id,
+            type=new.type,
+            title=new.title,
+            current_version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        version = ArtifactVersion(
+            artifact_id=artifact_id,
+            version=1,
+            size_bytes=len(new.body.value.encode("utf-8")),
+            citations=new.citations,
+            created_at=now,
+            created_by=who.user_id,
+            body=new.body,
+        )
+        self.artifacts[artifact_id] = _FakeArtifactRow(meta=meta, owner=who, versions={1: version})
+        return meta
+
+    async def get(
+        self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None
+    ) -> StoredArtifact | None:
+        del with_body_version  # the body is fetched via get_version; kept for API symmetry
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return None
+        return row.meta
+
+    async def get_version(
+        self,
+        who: Requester,
+        artifact_id: UUID,
+        version: int,
+        *,
+        with_body: bool = False,
+    ) -> ArtifactVersion | None:
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return None
+        v = row.versions.get(version)
+        if v is None:
+            return None
+        return v if with_body else replace(v, body=None)
+
+    async def list_versions(self, who: Requester, artifact_id: UUID) -> list[ArtifactVersion]:
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return []
+        # Bodies are not loaded on a list call; the single-version route loads them.
+        return [
+            replace(row.versions[v], body=None) for v in sorted(row.versions.keys(), reverse=True)
+        ]
+
+    async def list_mine(
+        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+    ) -> ArtifactPage:
+        clamped = max(1, min(limit, 200))
+        mine = [r for r in self.artifacts.values() if r.owner == who]
+        mine.sort(key=lambda r: (r.meta.updated_at, r.meta.id), reverse=True)
+        if cursor is not None:
+            try:
+                after = UUID(cursor)
+            except ValueError as exc:
+                raise ValueError("cursor is not a well-formed uuid") from exc
+            # Drop rows up to and including the cursor row.
+            kept: list[_FakeArtifactRow] = []
+            seen = False
+            for r in mine:
+                if seen:
+                    kept.append(r)
+                elif r.meta.id == after:
+                    seen = True
+            mine = kept
+        page = mine[:clamped]
+        next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
+        return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)

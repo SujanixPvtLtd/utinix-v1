@@ -52,7 +52,11 @@ from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_p
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
 from utinix.weave.internal.language import detect_language
-from utinix.weave.internal.verification import fold_char, normalize_for_verify
+from utinix.weave.internal.verification import (
+    fold_char,
+    normalize_for_verify,
+    repair_elided_citations,
+)
 from utinix.weave.ports import GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
@@ -97,6 +101,28 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 async for event in _stopped_by_shield(request, ports, emitter, prompt_gate):
                     yield event
                 return
+
+            # I-4 fail-closed guard (#510 item 4): a utility question the classifier
+            # mis-routed to OUT_OF_SCOPE would be answered by general chat with no
+            # citations, which can leak a utility rule or formula (EX-14, EX-24, EX-33).
+            # If a policy retrieval finds evidence above the sufficiency threshold, take
+            # over as the grounded lane — verify-or-refuse keeps I-4 safe. CHIT_CHAT is
+            # excluded: greetings do not retrieve.
+            evidence_from_guard: tuple[EvidenceChunk, ...] | None = None
+            if lane == Lane.OUT_OF_SCOPE:
+                trial = tuple(
+                    await ports.retriever.retrieve(
+                        query=query,
+                        lane=Lane.POLICY,
+                        as_of=as_of,
+                        user_hash=request.user_hash,
+                        groups=request.groups,
+                        collections=request.collections,
+                    )
+                )
+                if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
+                    lane = Lane.POLICY
+                    evidence_from_guard = trial
 
             if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
                 # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
@@ -155,7 +181,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
-            evidence = tuple(
+            evidence = evidence_from_guard or tuple(
                 await ports.retriever.retrieve(
                     query=query,
                     lane=lane,
@@ -259,6 +285,11 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     regenerate_hint = "refs_quotes_mismatch"
                     continue
                 citations, answer_text, remap = resolved
+                # #418: repair quotes the model shortened with ``...`` by splicing them back
+                # to the chunk's own span. The replacement is word for word from the source,
+                # so I-4 still holds; a quote whose fragments are out of order or missing is
+                # passed through unchanged for the verifier to refuse.
+                citations = repair_elided_citations(citations, evidence)
 
                 verify_result = await ports.verifier.verify(citations, evidence)
                 if not verify_result.ok:
@@ -366,14 +397,22 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
         except Exception as exc:
             # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
             # one error event, then completed{refused}. Anything else is a bug: re-raise.
+            # #561: every path that ends without answered or refused writes one
+            # ``chat.answer.failed`` row so Pulse's trace lookup (#539) can tell a
+            # failure from a run still in flight.
             if isinstance(exc, PortFailure):
                 refusal: RefusalType | None = exc.refusal_type
+                error_code: str = exc.code
             elif isinstance(exc, GatewayFailure):
                 refusal = None  # the gateway was busy or down; the error code says which
+                error_code = exc.code
             else:
+                await _record_failed(request, ports, error_code="internal")
                 raise
             if refusal is not None:
                 await _record_refused(request, ports, refusal)
+            else:
+                await _record_failed(request, ports, error_code=error_code)
             yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
             yield emitter.message_completed(
                 outcome="refused", refusal_type=refusal, usage=ports.usage.totals
@@ -399,6 +438,22 @@ async def _record_refused(
         message_id=request.message_id,
         actor_hmac=request.actor_hmac,
         refusal_type=refusal_type,
+    )
+
+
+async def _record_failed(request: ChatAnswerRequest, ports: WeavePorts, *, error_code: str) -> None:
+    """Ship one ``failed`` audit row when a run ends without answered or refused.
+
+    Called from the error-handling branches that emit ``error`` + ``completed``
+    but have no typed refusal to pin the outcome on (#561; GatewayFailure, an
+    untyped PortFailure, or an unexpected exception). ``error_code`` is a
+    constant code string, never exception text (I-1).
+    """
+    await ports.audit.record_failed(
+        chat_id=request.chat_id,
+        message_id=request.message_id,
+        actor_hmac=request.actor_hmac,
+        error_code=error_code,
     )
 
 
