@@ -505,6 +505,7 @@ class AuditFeed(Protocol):
 
     The cursor only moves forward, and the database refuses to drop a month that still holds
     rows past an org's cursor, so whatever `read_after` returns stays until it is acknowledged.
+    `positions` starts an org after the rows retention removed before it had a cursor.
     """
 
     async def positions(self) -> Sequence[ChainPosition]: ...

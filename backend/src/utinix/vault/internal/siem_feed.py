@@ -29,6 +29,10 @@ _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _HEADS = text("SELECT org_id, seq FROM audit.chain_head ORDER BY org_id")
 _CURSOR = text("SELECT seq FROM audit.siem_cursor WHERE org_id = :o")
 _START = text("INSERT INTO audit.siem_cursor (org_id) VALUES (:o) ON CONFLICT (org_id) DO NOTHING")
+_SKIP_REMOVED = text(
+    "UPDATE audit.siem_cursor c SET seq = a.seq FROM audit.chain_anchor a "
+    "WHERE c.org_id = :o AND a.org_id = c.org_id AND c.seq < a.seq"
+)
 _ROWS = text(
     "SELECT org_id, seq, at, actor_kind, actor_hmac, action, object_type, object_id, outcome, "
     "request_id, details, prev_hash, hash FROM audit.audit_event "
@@ -56,13 +60,18 @@ class PostgresAuditFeed:
 
     async def positions(self) -> Sequence[ChainPosition]:
         """Every org with a chain. An org seen for the first time gets a cursor at 0, so from
-        then on retention keeps its rows until they are sent."""
+        then on retention keeps its rows until they are sent.
+
+        Rows retention removed before that are gone, so the cursor starts after the last of them
+        (`chain_anchor`). Only the anchor may move it past unsent rows: rows missing for any
+        other reason stay counted as behind, and the alert fires."""
         async with self._engine.begin() as conn:
             heads = [(cast(UUID, r[0]), cast(int, r[1])) for r in await conn.execute(_HEADS)]
             out: list[ChainPosition] = []
             for org_id, head in heads:
                 await _as_org(conn, org_id)
                 await conn.execute(_START, {"o": org_id})
+                await conn.execute(_SKIP_REMOVED, {"o": org_id})
                 sent = (await conn.execute(_CURSOR, {"o": org_id})).scalar_one()
                 out.append(ChainPosition(org_id=org_id, head=head, sent=cast(int, sent)))
             return out

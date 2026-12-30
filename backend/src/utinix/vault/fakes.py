@@ -585,9 +585,13 @@ class FakeAuditRepository:
 @dataclass
 class FakeAuditFeed:
     """Implements `AuditFeed` over a list of records; the cursor only moves forward, like the
-    database's trigger. `broken` makes every call raise, as a lost database connection does."""
+    database's trigger. `broken` makes every call raise, as a lost database connection does.
+    `heads` sets a chain head beyond the records kept, and `removed` the last seq retention
+    dropped, as `chain_head` and `chain_anchor` do."""
 
     records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    heads: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    removed: dict[UUID, int] = field(default_factory=dict[UUID, int])
     sent: dict[UUID, int] = field(default_factory=dict[UUID, int])
     failures: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
     broken: bool = False
@@ -598,11 +602,11 @@ class FakeAuditFeed:
 
     async def positions(self) -> Sequence[ChainPosition]:
         self._check()
-        heads: dict[UUID, int] = {}
+        heads = dict(self.heads)
         for r in self.records:
             heads[r.org_id] = max(heads.get(r.org_id, 0), r.seq)
         for org in heads:
-            self.sent.setdefault(org, 0)
+            self.sent[org] = max(self.sent.get(org, 0), self.removed.get(org, 0))
         return [ChainPosition(o, h, self.sent[o]) for o, h in sorted(heads.items())]
 
     async def read_after(self, org_id: UUID, seq: int, limit: int) -> Sequence[AuditRecord]:

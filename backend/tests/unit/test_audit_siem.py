@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from collections.abc import Sequence
@@ -20,6 +21,7 @@ from utinix.audit.siem import (
 from utinix.pulse import Metrics
 from utinix.vault.fakes import FakeAuditFeed
 from utinix.vault.ports import AuditOutcome, AuditRecord
+from utinix_server import siem_shipper
 
 AT = datetime(2026, 12, 24, 9, 30, 15, 123000, tzinfo=UTC)
 CONFIG = ShipConfig(version="0.1.0", hostname="app-node-1", batch=2)
@@ -177,3 +179,36 @@ async def test_the_fake_cursor_only_moves_forward() -> None:
     feed = FakeAuditFeed(sent={org: 5})
     with pytest.raises(ValueError, match="forward"):
         await feed.acknowledge(org, 4)
+
+
+# ------------------------------------------------------------------------ rows retention removed
+
+
+async def test_rows_retention_removed_are_not_counted_as_behind() -> None:
+    org = uuid.uuid4()
+    feed = FakeAuditFeed(heads={org: 9}, removed={org: 9})
+    metrics = Metrics()
+    result = await ship_once(feed, FakeSender(), CONFIG, metrics=metrics)
+    assert (result.sent, result.behind) == (0, 0)
+    assert feed.sent[org] == 9
+    assert metrics.siem_lag_rows._value.get() == 0  # pyright: ignore[reportPrivateUsage] - reading the gauge
+
+
+async def test_rows_missing_for_another_reason_stay_behind_and_the_loop_pauses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    org = uuid.uuid4()
+    feed = FakeAuditFeed(heads={org: 9})  # nothing readable, and retention removed nothing
+    stop = asyncio.Event()
+    pauses: list[float] = []
+
+    async def pause(event: asyncio.Event, seconds: float) -> None:
+        pauses.append(seconds)
+        event.set()
+
+    monkeypatch.setattr(siem_shipper, "_pause", pause)
+    await asyncio.wait_for(
+        siem_shipper.work(feed, FakeSender(), stop, hostname="app-node-1"), timeout=5
+    )
+    assert pauses == [siem_shipper.IDLE_SECONDS]
+    assert feed.sent[org] == 0, "unsent evidence is never skipped"

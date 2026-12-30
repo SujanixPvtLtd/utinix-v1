@@ -209,6 +209,28 @@ async def test_a_siem_with_an_untrusted_certificate_gets_nothing(
     assert _cursor(audit_engine, org) == (0, "siem_tls")
 
 
+async def test_an_org_starts_after_the_rows_retention_removed(
+    engines: dict[str, AsyncEngine],
+    audit_engine: Engine,  # noqa: F811 - pytest fixture injection
+) -> None:
+    """Every row aged out before the SIEM was set up: nothing is behind. An org whose rows are
+    missing with no anchor to explain it stays behind, so the alert fires."""
+    removed, partly, missing = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with audit_engine.begin() as c:
+        for org in (removed, partly, missing):
+            c.execute(text("INSERT INTO audit.chain_head (org_id, seq, hash) "
+                           "VALUES (:o, 4, repeat('a', 64))"), {"o": org})  # fmt: skip
+        for org, seq in ((removed, 4), (partly, 3)):
+            c.execute(text("INSERT INTO audit.chain_anchor (org_id, seq, hash, dropped_through) "
+                           "VALUES (:o, :s, repeat('a', 64), current_date - 365)"),
+                      {"o": org, "s": seq})  # fmt: skip
+    feed = vault.create_audit_feed(engines["shipper"])
+    for _ in range(2):  # the second call must not move anything again
+        behind = {p.org_id: p.behind for p in await feed.positions()}
+        assert (behind[removed], behind[partly], behind[missing]) == (0, 1, 4)
+    assert [_cursor(audit_engine, o)[0] for o in (removed, partly, missing)] == [4, 3, 0]
+
+
 # -------------------------------------------------------------------------------- database rules
 
 
