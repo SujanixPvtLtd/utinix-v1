@@ -423,8 +423,25 @@ class VaultRetriever:
         return evidence
 
 
+# #694: source-fence ships off by default until the Proof gate (#133) measures it. Env
+# ``UTINIX_WEAVE_SOURCE_FENCE=on`` turns the fence lines on in the prompt and wraps the
+# source block with the markers below; anything else keeps main's pre-#527 wording.
+SOURCE_FENCE_ENV: Final = "UTINIX_WEAVE_SOURCE_FENCE"
+
 _SOURCE_FENCE_OPEN = "<<<BEGIN_SOURCE_MATERIAL>>>"
 _SOURCE_FENCE_CLOSE = "<<<END_SOURCE_MATERIAL>>>"
+
+
+def source_fence_from_env(env: Mapping[str, str]) -> bool:
+    """#694: off-by-default switch for the source-fence prompt + wrap (#527 strand B).
+
+    ``on`` turns the fence prompt rules on and wraps the sources block with the
+    ``<<<BEGIN_SOURCE_MATERIAL>>>`` / ``<<<END_SOURCE_MATERIAL>>>`` markers so a
+    hostile source cannot pretend to be a system-level instruction. Anything else
+    (unset included) keeps main's pre-#527 prompt with no fence.
+    """
+    return env.get(SOURCE_FENCE_ENV, "").strip().lower() == "on"
+
 
 _ANSWER_PROMPT = (
     "You answer questions from staff of an Indian electricity distribution utility.\n"
@@ -484,6 +501,44 @@ _ANSWER_PROMPT_BLOCKS = _ANSWER_PROMPT.replace(
     "- answer: a short answer that cites with [1], [2], written in the language named below;\n",
     _BLOCKS_LINES,
 )
+
+# Legacy variant kept until the Proof gate (#133) measures the source-fence prompt and
+# wrap. Matches main's pre-#527 wording verbatim so the flag-off path does not drift.
+_ANSWER_PROMPT_LEGACY = (
+    "You answer questions from staff of an Indian electricity distribution utility.\n"
+    "The numbered sources below are the utility's own documents and are authoritative. "
+    "Use ONLY them; never use outside knowledge.\n"
+    "The question may be in Hindi or another Indian language while the sources are in English: "
+    "match them by meaning.\n"
+    "A source addresses the question when it states the fact asked for, even inside a table, "
+    "list, heading or footnote, and even in another unit or wording than the question uses "
+    "(months when asked for days). When the sources give different answers for different cases, "
+    "that IS an answer: reply kind=answered and give each case with its own quote. If any "
+    "source states the answer, you MUST reply kind=answered; refusing when the answer is in "
+    "the sources is an error. Refuse only when no source addresses the question at all.\n"
+    "If the sources answer the question, reply kind=answered with:\n"
+    "- quotes: the exact text that supports the answer, copied character for character from "
+    "one source each with that source's label as chunk_id. Keep its words, numbers, "
+    "punctuation and symbols (table cells and '|' included) exactly; do not rephrase, "
+    "translate, round a number or turn a table into prose. Pick the shortest exact run that "
+    "proves the point; never shorten a quote with '...' and never join pieces;\n"
+    "- refs: the citation number of each quote, 1 for the first quote, 2 for the second;\n"
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n"
+    "- language: the same language code named below, exactly.\n"
+    "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
+    "reason. "
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'. A question about one person (named or hidden) is answered by the "
+    "rule the sources give for people in that position: the sources never name staff, so "
+    "never refuse because a person is not named in them.\n"
+    "Reply with JSON only."
+)
+_ANSWER_PROMPT_BLOCKS_LEGACY = _ANSWER_PROMPT_LEGACY.replace(
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n",
+    _BLOCKS_LINES,
+)
+
 AnswerFormat = Literal["string", "blocks"]
 ANSWER_FORMAT_ENV: Final = "UTINIX_WEAVE_ANSWER_SCHEMA"
 
@@ -994,15 +1049,28 @@ class GatewayGenerator:
         # Pick the base answer format (string vs blocks, ADR 0026), then append the
         # #510 item 1 draft addendum when the lane is DRAFT so the model drafts from
         # a format with ``{{placeholder}}``s instead of refusing not_found.
-        prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
+        # #694: source-fence prompt + wrap is off by default; env ``UTINIX_WEAVE_SOURCE_FENCE=on``
+        # turns it on. Off, the generator uses the legacy prompts and no fence markers.
+        fence_on = source_fence_from_env(os.environ)
+        if fence_on:
+            prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
+        else:
+            prompt = (
+                _ANSWER_PROMPT_BLOCKS_LEGACY
+                if self.answer_format == "blocks"
+                else _ANSWER_PROMPT_LEGACY
+            )
         if lane == Lane.DRAFT:
             prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
-        # Sources sit between hardcoded fence markers so a hostile source cannot pretend to
-        # be a system-level instruction. The _ANSWER_PROMPT tells the model the fence
-        # contents are data, not instructions. ADR 0028 decision 3 (prompt-injection).
-        fenced = f"{_SOURCE_FENCE_OPEN}\n{sources}\n{_SOURCE_FENCE_CLOSE}"
+        # When ``fence_on``, sources sit between hardcoded fence markers so a hostile source
+        # cannot pretend to be a system-level instruction and the _ANSWER_PROMPT tells the
+        # model the fence contents are data, not instructions (ADR 0028 decision 3,
+        # prompt-injection). When off, the sources block is inlined verbatim as on main.
+        source_block = (
+            f"{_SOURCE_FENCE_OPEN}\n{sources}\n{_SOURCE_FENCE_CLOSE}" if fence_on else sources
+        )
         messages = [
-            Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{fenced}"),
+            Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{source_block}"),
             *prior,
             Message("user", question),
         ]
