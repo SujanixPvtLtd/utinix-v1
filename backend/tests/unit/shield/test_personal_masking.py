@@ -42,6 +42,7 @@ K = IdentifierKind
         ("Flat 4B, 27 Rash Behari Avenue", "Flat 4B, [ADDRESS]", {K.ADDRESS: 1}),
         ("shifted to Howrah - 711101", "shifted to [ADDRESS]", {K.ADDRESS: 1}),
         ("ঠিকানা: ১২ লেক রোড, কলকাতা", "ঠিকানা: [ADDRESS]", {K.ADDRESS: 1}),
+        ("முகவரி - 12 ஏரி சாலை, சென்னை", "முகவரி - [ADDRESS]", {K.ADDRESS: 1}),
     ],
 )
 def test_personal_data_is_masked(text: str, expected: str, counts: dict[K, int]) -> None:
@@ -60,6 +61,12 @@ def test_personal_data_is_masked(text: str, expected: str, counts: dict[K, int])
         "mujhe pata nahi kab bill aayega",
         "Total - 125000 for the quarter",
         "the email address: is not on my bill",
+        "ঠিকানা কীভাবে বদলাব?",
+        "முகவரி மாற்றுவது எப்படி?",
+        "చిరునామా ఎలా మార్చాలి?",
+        "ವಿಳಾಸ ಬದಲಾಯಿಸುವುದು ಹೇಗೆ?",
+        "thikana kivabe bodlabo?",
+        "mukavari epdi maathuradhu?",
     ],
 )
 def test_ordinary_text_is_not_masked(text: str) -> None:

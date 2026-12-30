@@ -66,36 +66,38 @@ _NAME_INTRO = re.compile(
     r"(?i:\b(?:i am|i'm|this is)\s+)"
     rf"(?P<name>{_INTRO_WORD}(?:[ ]+{_INTRO_WORD}){{0,2}})(?![A-Za-z'])"
 )
+# A possessive cue ("my address", "আমার ঠিকানা") needs nothing after it; the bare word needs a colon
+# or dash, as a form label does, so a question about an address ("ঠিকানা কীভাবে বদলাব?") is kept.
 _ADDRESS_CUES: Mapping[str, tuple[str, ...]] = {
     "en": ("my address(?: is)?", r"(?<!mail )address\s*(?:is|[:\-])"),
     "hi": ("मेरा पता", r"पता\s*[:\-]", "mera pata", "mera address"),
-    "bn": ("আমার ঠিকানা", r"ঠিকানা\s*[:\-]?", "amar thikana", r"thikana\s*[:\-]"),
+    "bn": ("আমার ঠিকানা", r"ঠিকানা\s*[:\-]", "amar thikana", r"thikana\s*[:\-]"),
     "ta": (
         "எனது முகவரி",
-        r"முகவரி\s*[:\-]?",
+        r"முகவரி\s*[:\-]",
         "en mukavari",
         "en mugavari",
-        r"mukavari\s*[:\-]?",
+        r"mukavari\s*[:\-]",
     ),
-    "te": ("నా చిరునామా", r"చిరునామా\s*[:\-]?", "na chirunama", r"chirunama\s*[:\-]?"),
-    "kn": ("ನನ್ನ ವಿಳಾಸ", r"ವಿಳಾಸ\s*[:\-]?", "nanna vilasa", r"vilasa\s*[:\-]?"),
-    "ml": ("എന്റെ വിലാസം", r"വിലാസം\s*[:\-]?", "ente vilasam", r"vilasam\s*[:\-]?"),
-    "pa": ("ਮੇਰਾ ਪਤਾ", r"ਪਤਾ\s*[:\-]?", "mera pata", r"pata\s*[:\-]"),
-    "gu": ("મારું સરનામું", r"સરનામું\s*[:\-]?", "maru sarname", r"sarname\s*[:\-]?"),
-    "or": ("ମୋ ଠିକଣା", r"ଠିକଣା\s*[:\-]?", "mo thikana", r"thikana\s*[:\-]"),
-    "as": ("মোৰ ঠিকনা", r"ঠিকনা\s*[:\-]?", "mor thikana", r"thikana\s*[:\-]"),
-    "mr": ("माझा पत्ता", r"पत्ता\s*[:\-]?", "maja patta", r"patta\s*[:\-]?"),
-    "ne": ("मेरो ठेगाना", r"ठेगाना\s*[:\-]?", "mero thegana", r"thegana\s*[:\-]?"),
-    "sa": ("मम आवासः", r"आवास\s*[:\-]?", "mama avasah", r"avasa\s*[:\-]?"),
-    "sd": ("منهنجو پتو", r"پتو\s*[:\-]?", "manhjo pata", r"pata\s*[:\-]"),
-    "ur": ("میرا پتہ", r"پتہ\s*[:\-]?", "mera pata", r"pata\s*[:\-]"),
+    "te": ("నా చిరునామా", r"చిరునామా\s*[:\-]", "na chirunama", r"chirunama\s*[:\-]"),
+    "kn": ("ನನ್ನ ವಿಳಾಸ", r"ವಿಳಾಸ\s*[:\-]", "nanna vilasa", r"vilasa\s*[:\-]"),
+    "ml": ("എന്റെ വിലാസം", r"വിലാസം\s*[:\-]", "ente vilasam", r"vilasam\s*[:\-]"),
+    "pa": ("ਮੇਰਾ ਪਤਾ", r"ਪਤਾ\s*[:\-]", "mera pata", r"pata\s*[:\-]"),
+    "gu": ("મારું સરનામું", r"સરનામું\s*[:\-]", "maru sarname", r"sarname\s*[:\-]"),
+    "or": ("ମୋ ଠିକଣା", r"ଠିକଣା\s*[:\-]", "mo thikana", r"thikana\s*[:\-]"),
+    "as": ("মোৰ ঠিকনা", r"ঠিকনা\s*[:\-]", "mor thikana", r"thikana\s*[:\-]"),
+    "mr": ("माझा पत्ता", r"पत्ता\s*[:\-]", "maja patta", r"patta\s*[:\-]"),
+    "ne": ("मेरो ठेगाना", r"ठेगाना\s*[:\-]", "mero thegana", r"thegana\s*[:\-]"),
+    "sa": ("मम आवासः", r"आवास\s*[:\-]", "mama avasah", r"avasa\s*[:\-]"),
+    "sd": ("منهنجو پتو", r"پتو\s*[:\-]", "manhjo pata", r"pata\s*[:\-]"),
+    "ur": ("میرا پتہ", r"پتہ\s*[:\-]", "mera pata", r"pata\s*[:\-]"),
     "brx": ("मेरा पता", r"पता\s*[:\-]", "mera pata"),
     "doi": ("मेरा पता", r"पता\s*[:\-]", "mera pata"),
-    "ks": ("میر پتہ", r"پتہ\s*[:\-]?", "mera pata"),
-    "kok": ("मांय पत्तो", r"पत्तो\s*[:\-]?", "maiy patto", r"patto\s*[:\-]?"),
+    "ks": ("میر پتہ", r"پتہ\s*[:\-]", "mera pata"),
+    "kok": ("मांय पत्तो", r"पत्तो\s*[:\-]", "maiy patto", r"patto\s*[:\-]"),
     "mai": ("हमार पता", r"पता\s*[:\-]", "hamar pata"),
-    "mni": ("অইথিবা ঠিকানা", r"ঠিকানা\s*[:\-]?", "eithiba thikana", r"thikana\s*[:\-]"),
-    "sat": ("ᱤᱧᱟᱜ ᱴᱷᱤᱠᱟᱱᱟ", r"ᱴᱷᱤᱠᱟᱱᱟ\s*[:\-]?", "ijag thikana", r"thikana\s*[:\-]"),
+    "mni": ("অইথিবা ঠিকানা", r"ঠিকানা\s*[:\-]", "eithiba thikana", r"thikana\s*[:\-]"),
+    "sat": ("ᱤᱧᱟᱜ ᱴᱷᱤᱠᱟᱱᱟ", r"ᱴᱷᱤᱠᱟᱱᱟ\s*[:\-]", "ijag thikana", r"thikana\s*[:\-]"),
 }
 _ADDRESS_CUE = re.compile(
     r"(?i:\b(?:" + "|".join(cue for cues in _ADDRESS_CUES.values() for cue in cues) + r")\s*)"
