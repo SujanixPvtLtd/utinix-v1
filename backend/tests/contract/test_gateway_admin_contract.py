@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from utinix.api import gateway_admin as g
 from utinix.api.app import create_app
 from utinix.conduit.config import GatewayConfig, general_route
-from utinix.conduit.fakes import FakePolicy
+from utinix.conduit.fakes import FakeDepartmentKeys, FakePolicy
 from utinix.conduit.ports import GatewayOutcome, GatewayRequestRecord
 from utinix.cortex.catalogue import load_catalogue
 from utinix.keystone import Principal
@@ -32,7 +32,10 @@ PATHS = {
     "/admin/v1/gateway/requests": "GatewayRequestPage",
     "/admin/v1/gateway/overview": "GatewayOverview",
     "/admin/v1/gateway/usage": "GatewayUsage",
+    "/admin/v1/gateway/budgets": "GatewayBudgets",
+    "/admin/v1/gateway/keys": "GatewayKeys",
 }
+DETAIL = "/admin/v1/gateway/requests/{request_id}"
 
 
 def _spec() -> dict[str, Any]:
@@ -61,6 +64,10 @@ def _errors(schema_name: str, body: object) -> list[str]:
         ("AliasStats", g.AliasStats),
         ("GatewayUsage", g.GatewayUsage),
         ("UsageRow", g.UsageRow),
+        ("GatewayBudgets", g.GatewayBudgets),
+        ("GatewayBudgetRow", g.GatewayBudgetRow),
+        ("GatewayKeys", g.GatewayKeys),
+        ("GatewayKeyRow", g.GatewayKeyRow),
     ],
 )
 def test_every_hand_written_model_matches_the_contract_schema(
@@ -73,7 +80,7 @@ def test_every_hand_written_model_matches_the_contract_schema(
 
 def test_the_gateway_paths_are_in_the_contract_and_read_only() -> None:
     paths = _spec()["paths"]
-    for path in PATHS:
+    for path in [*PATHS, DETAIL]:
         assert set(paths[path]) == {"get"}, path
         assert {"200", "401", "403", "503"} <= set(paths[path]["get"]["responses"]), path
 
@@ -82,7 +89,7 @@ def test_the_router_serves_exactly_the_contract_operations() -> None:
     routes = {
         (r.path, r.operation_id) for r in g.build_router(None).routes if isinstance(r, APIRoute)
     }
-    declared = {(p, _spec()["paths"][p]["get"]["operationId"]) for p in PATHS}
+    declared = {(p, _spec()["paths"][p]["get"]["operationId"]) for p in [*PATHS, DETAIL]}
     assert routes == declared
 
 
@@ -94,7 +101,7 @@ def test_no_gateway_schema_carries_a_full_user_hash_or_text() -> None:
     assert "user_hmac" not in schemas["GatewayRequestItem"]["properties"]
 
 
-@pytest.mark.parametrize("path", list(PATHS))
+@pytest.mark.parametrize("path", [*PATHS, DETAIL])
 async def test_every_answer_validates_against_its_schema(path: str) -> None:
     now = datetime.now(UTC)
     samples: list[tuple[int, str, GatewayOutcome]] = [
@@ -131,6 +138,7 @@ async def test_every_answer_validates_against_its_schema(path: str) -> None:
         engine="litellm",
         proxy=g.ProxyPin(360, 0, cooldowns=False, background_health_checks=False),
         requests=FakeGatewayRequestReader(log),
+        keys=FakeDepartmentKeys({("billing", False): "sk-test-billing"}),
     )
     app = create_app(gateway_admin=deps)
     app.state.dev_principal = Principal(
@@ -140,10 +148,11 @@ async def test_every_answer_validates_against_its_schema(path: str) -> None:
         roles=frozenset({"platform_admin"}),
     )
     transport = httpx.ASGITransport(app=app)
+    url = path.replace("{request_id}", str(rows[0].request_id))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.get(path)
+        response = await client.get(url)
     assert response.status_code == 200, response.text
-    assert _errors(PATHS[path], response.json()) == []
+    assert _errors(PATHS.get(path, "GatewayRequestItem"), response.json()) == []
 
 
 async def test_a_problem_answer_validates_against_problem() -> None:
