@@ -38,6 +38,9 @@ class RetrievedChunk:
     page_start: int | None = None
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
+    # The source document, so an answer can name it (0029). ORG data, never a person.
+    document_id: UUID | None = None
+    title: str | None = None
 
 
 class RetrievalPort(Protocol):
@@ -295,6 +298,13 @@ class GatewayRequestRow(Protocol):
     def outcome(self) -> str: ...
     @property
     def message_id(self) -> UUID | None: ...
+    # ADR 0033 (#579): who served it, its cost at the catalogue price, LiteLLM's call id.
+    @property
+    def provider(self) -> str | None: ...
+    @property
+    def cost_inr(self) -> float | None: ...
+    @property
+    def litellm_call_id(self) -> str | None: ...
 
 
 class GatewayRequestRepository(Protocol):
@@ -305,6 +315,66 @@ class GatewayRequestRepository(Protocol):
     """
 
     async def write(self, record: GatewayRequestRow) -> None: ...
+
+
+class ShieldLogRow(Protocol):
+    """What Vault stores per guardrail decision (AD-SF-11): codes, a score and ids; no content.
+
+    Structural, so `shield.api.DecisionLogRow` fits without Vault importing Shield (Vault sits
+    below Shield). `request_id` is the chat message id as text; the table keeps it as a uuid.
+    """
+
+    @property
+    def at(self) -> datetime: ...
+    @property
+    def request_id(self) -> str: ...
+    @property
+    def stage(self) -> str: ...
+    @property
+    def rule(self) -> str: ...
+    @property
+    def action(self) -> str: ...
+    @property
+    def mode(self) -> str: ...
+    @property
+    def score(self) -> float | None: ...
+    @property
+    def rule_version(self) -> str: ...
+
+
+class ShieldDecisionRepository(Protocol):
+    """Shield's decision log (`governance.shield_decision`, I-11 keeps it 180 days in India).
+
+    Runs as `utinix_api`. One call writes one stage's rows in one transaction: all or none.
+    Rows are append-only. A naive `at` or a `request_id` that is not a uuid raises `ValueError`
+    before any query; storage errors raise, and the caller decides what to do.
+    """
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None: ...
+
+
+def check_decision_rows(rows: Sequence[ShieldLogRow]) -> list[UUID]:
+    """The request ids as uuids, after the checks both the adapter and the fake run."""
+    ids: list[UUID] = []
+    for row in rows:
+        require_aware(row.at)
+        try:
+            ids.append(UUID(row.request_id))
+        except ValueError:
+            raise ValueError("decision request_id must be a uuid") from None
+    return ids
+
+
+class PolicyValueReader(Protocol):
+    """Reads `governance.policy_value` for one org (migration 0009). Read only, by design.
+
+    Only `governance.apply_change_request()` writes a policy value, after four-eyes approval
+    (I-9), so this port has no write method. `read` returns the stored JSON value, or None when
+    no ChangeRequest has set this key for this scope (a stored JSON `null` reads the same).
+    Storage failures raise (`ConnectionError` for an outage); the caller denies.
+    """
+
+    async def read(self, key: str, scope: str) -> object | None: ...
 
 
 GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day", "hour"]
@@ -1609,6 +1679,85 @@ class KnowledgeReader(Protocol):
     ) -> list[PublishedDocument] | None:
         """The collection's documents with a version in force now, newest first (at most
         `KNOWLEDGE_DOCUMENTS_MAX`); None when the caller may not read the collection."""
+
+
+UsageGroupBy = Literal["day", "department", "assistant"]
+
+
+@dataclass(frozen=True, slots=True)
+class UsageTotals:
+    """Counts for one window. `weekly_people` are active staff who asked in its last 7 days."""
+
+    questions: int = 0
+    people: int = 0
+    weekly_people: int = 0
+    staff: int = 0
+    up: int = 0
+    down: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class UsageGroup:
+    """Counts for one day (`key` YYYY-MM-DD, India time), department or assistant. `key` is None
+    for people with no department and for chats with no assistant, and `other` for the departments
+    too small to show on their own."""
+
+    key: str | None
+    name: str | None
+    questions: int
+    people: int
+    up: int
+    down: int
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackTotals:
+    up: int = 0
+    down: int = 0
+    open: int = 0
+    median_close_seconds: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackReview:
+    """A thumbs-down to review. `comment` was masked when it was given (I-6)."""
+
+    message_id: UUID
+    assistant: str | None
+    reason: str | None
+    comment: str | None
+    person: str | None
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class MonitoringStore(Protocol):
+    """Usage totals and feedback review for Monitoring & audit (runs as `utinix_api`).
+
+    Every call runs under the caller's organisation and roles, and the database checks them
+    (I-5). Totals are for the roles that view dashboards; anyone else gets zeros and no groups.
+    Feedback is for platform admins, and for an assistant's owner about that assistant; anyone
+    else sees none. Storage outages raise `ConnectionError`.
+    """
+
+    async def usage(self, caller: Caller, since: datetime, until: datetime) -> UsageTotals: ...
+
+    async def usage_by(
+        self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
+    ) -> list[UsageGroup]:
+        """Days in order; departments and assistants by most questions first. Departments where
+        fewer than 5 people asked are added up as one row, or left out if that is under 5 too."""
+        ...
+
+    async def feedback(
+        self, caller: Caller, since: datetime, limit: int = 100
+    ) -> tuple[FeedbackTotals, list[FeedbackReview]]:
+        """Ratings since `since`; every open review first, then those closed since then."""
+        ...
+
+    async def close_feedback(self, caller: Caller, message_id: UUID) -> bool:
+        """Close the review of the rating on this message. False when there is none the caller
+        may close; closing twice is fine. A new rating by the person opens it again."""
         ...
 
 
@@ -1909,10 +2058,14 @@ class SessionRecord:
 
 
 class SessionStore(Protocol):
-    """Sessions in `identity.session`, only through migration 0014's functions (`utinix_api`)."""
+    """Sessions in `identity.session`, only through the functions of migrations 0014, 0031 and 0032
+    (`utinix_api`). The last three are what Keystone's directory sync job needs (#83)."""
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
-        """Sync the user and their directory groups, open a session. None: user not active."""
+        """Sync the user and their directory groups, open a session. None: user not active.
+
+        A group starting with `/` is a full path and matches `external_id`; a bare one matches
+        the group's name, until Keystone sends paths. Unknown groups map to nothing."""
         ...
 
     async def resolve(self, session_hash: bytes) -> SessionRecord | None:
@@ -1920,6 +2073,19 @@ class SessionStore(Protocol):
         ...
 
     async def end(self, session_hash: bytes) -> bool: ...
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        """Subjects with at least one session that has not expired or gone idle."""
+        ...
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        """Make the user's directory groups exactly `groups`, by full path. Unknown paths and
+        bare names map to nothing; an unknown user is ignored; local groups stay."""
+        ...
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        """End every session of this user, and say how many. Their status is not changed."""
+        ...
 
 
 # Connector connections and their OAuth tokens (migrations 0016 and 0017, issue #178).
