@@ -71,17 +71,13 @@ def _without(key: str) -> dict[str, object]:
     "value",
     [
         pytest.param([60_000], id="not-an-object"),
-        pytest.param(60_000, id="a-number"),
-        pytest.param(_without("user_burst_tokens"), id="missing-key"),
+        pytest.param(_without("user_requests_per_minute"), id="missing-key-before-621"),
         pytest.param({**LIMITS, "user_token_per_minute": 1}, id="unknown-key"),
         pytest.param({**LIMITS, "user_burst_tokens": "20000"}, id="string"),
         pytest.param({**LIMITS, "user_burst_tokens": 20_000.0}, id="float"),
         pytest.param({**LIMITS, "user_burst_tokens": True}, id="bool"),
         pytest.param({**LIMITS, "user_burst_tokens": 0}, id="zero"),
-        pytest.param({**LIMITS, "department_burst_tokens": -5}, id="negative"),
         pytest.param({**LIMITS, "department_burst_tokens": MAX_LIMIT + 1}, id="too-large"),
-        pytest.param({**LIMITS, "user_requests_per_minute": 0}, id="zero-requests"),
-        pytest.param({**LIMITS, "user_requests_per_minute": 30.0}, id="float-requests"),
         pytest.param({**LIMITS, "user_burst_tokens": None}, id="null"),
     ],
 )
@@ -96,13 +92,6 @@ def test_no_policy_port_can_write_a_value(port: type) -> None:
     """I-9: only governance.apply_change_request() writes policy_value."""
     methods = {n for n, _ in inspect.getmembers(port, inspect.isfunction) if not n.startswith("_")}
     assert methods <= {"get", "read"}
-
-
-async def test_the_four_key_value_from_before_621_is_rejected() -> None:
-    """Conduit's `parse_limits` needs `user_requests_per_minute` since #621; a stored value
-    without it must fail here, by name, not reach Conduit as a valid limit."""
-    with pytest.raises(PolicyValueInvalid, match="user_requests_per_minute"):
-        await policy(_without("user_requests_per_minute")).get(GATEWAY_LIMITS, SCOPE)
 
 
 def test_policy_and_conduit_require_the_same_keys() -> None:

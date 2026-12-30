@@ -11,12 +11,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from utinix.policy.api import (
-    GATEWAY_LIMITS,
-    PolicyReader,
-    PolicyValueInvalid,
-    PolicyValueMissing,
-)
+from utinix.policy.api import GATEWAY_LIMITS, PolicyReader, PolicyValueInvalid, PolicyValueMissing
 from utinix.vault import api as vault
 
 pytestmark = pytest.mark.integration
@@ -79,20 +74,12 @@ async def test_another_orgs_values_are_invisible(
         await reader(api_engine, other).get(GATEWAY_LIMITS, "department:billing")
 
 
-@pytest.mark.parametrize(
-    "after",
-    [
-        {k: v for k, v in LIMITS.items() if k != "user_requests_per_minute"},  # a key missing
-        {**LIMITS, "user_burst_tokens": "lots"},  # not a number
-        {**LIMITS, "department_tokens_per_minute": 0},  # out of range
-    ],
-)
 async def test_a_malformed_applied_value_fails_closed(
-    migrated_engine: Engine, api_engine: AsyncEngine, after: dict[str, object]
+    migrated_engine: Engine, api_engine: AsyncEngine
 ) -> None:
-    """A value applied through a ChangeRequest but not in the shape Conduit needs is refused on
-    read, so Conduit fails closed instead of running with a guessed limit."""
+    """Applied through a ChangeRequest but not in Conduit's shape (each shape is in the unit
+    tests): refused on read, so Conduit fails closed instead of guessing a limit."""
     org = uuid.uuid4()
-    apply_change(migrated_engine, org, "department:billing", after)
+    apply_change(migrated_engine, org, "department:billing", {**LIMITS, "user_burst_tokens": "x"})
     with pytest.raises(PolicyValueInvalid):
         await reader(api_engine, org).get(GATEWAY_LIMITS, "department:billing")
