@@ -21,8 +21,10 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Final, Protocol
+from typing import Final
 from uuid import UUID
+
+from utinix.keystone.ports import Directory, DirectorySyncStore
 
 _log = logging.getLogger("utinix.keystone.directory")
 
@@ -35,36 +37,6 @@ _FEW: Final = 3  # a run signs out this many people, or a fifth of those it read
 def group_paths(raw: Iterable[object]) -> frozenset[str]:
     """The full directory paths in `raw` (`/north/billing`); anything else maps to nothing."""
     return frozenset(g for g in raw if isinstance(g, str) and _PATH.fullmatch(g))
-
-
-class Directory(Protocol):
-    """The organisation's directory, read over a back channel."""
-
-    async def groups_of(self, subject: str) -> frozenset[str] | None:
-        """The full group paths of this person now, or None if they are disabled or not there.
-
-        None signs the person out, so it needs a clear answer: `ConnectionError` when the
-        directory cannot be reached, refuses this client or answers nonsense; `LookupError` when
-        it works but has no single answer for this person (two people with one employee id).
-        """
-        ...
-
-
-class DirectorySyncStore(Protocol):
-    """What the job needs from Vault. Each call is one organisation's, and safe to repeat."""
-
-    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
-        """Subjects with at least one session that has not ended."""
-        ...
-
-    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
-        """Make the user's directory groups exactly `groups` (full paths, matched on
-        `external_id`; unknown ones map to nothing). Local groups stay."""
-        ...
-
-    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
-        """End every session of this user; how many there were."""
-        ...
 
 
 @dataclass(frozen=True, slots=True)
