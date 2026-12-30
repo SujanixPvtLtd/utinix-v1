@@ -79,12 +79,12 @@ export default function GatewayRoutingPage() {
                   { label: "", width: "10%", align: "right", render: (x) => (canWrite(api.updateRoute) ? <Button size="small" variant="outlined" onClick={() => { setOpen(x.id); }}>Edit</Button> : null) },
                 ]}
               />
-              <Panel title="Routing rules" outlined>
+              {d.rules ? <Panel title="Routing rules" outlined>
                 <SettingRow label="Fall back to Swift when Reason queue is long" note="When p95 wait exceeds 20 s"><SettingSwitch {...p} field="fallbackOnQueue" label="Fallback" value={d.rules.fallbackOnQueue} /></SettingRow>
                 <SettingRow label="Retry on server error" note="Up to 2 times, then fall back"><SettingSwitch {...p} field="retryOnError" label="Retry" value={d.rules.retryOnError} /></SettingRow>
                 <SettingRow label="Route long documents to the long-context profile" note="Above 60K tokens"><SettingSwitch {...p} field="longContext" label="Long context" value={d.rules.longContext} /></SettingRow>
                 <SettingRow label="Cache identical questions for 10 minutes" note="Within the same permission scope only"><SettingSwitch {...p} field="cacheIdentical" label="Cache" value={d.rules.cacheIdentical} /></SettingRow>
-              </Panel>
+              </Panel> : null}
               {r ? <RoutePanel key={r.id} r={r} view={d} onClose={() => { setOpen(null); }} /> : null}
               {adding ? <NewRoute models={d.models} onClose={() => { setAdding(false); }} /> : null}
             </>

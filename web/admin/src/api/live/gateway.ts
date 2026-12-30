@@ -48,11 +48,6 @@ const inr = (n: number | null) => (n === null ? "Not priced" : `₹ ${n.toLocale
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 const ist = (iso: string, opts: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...opts });
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
-/** 00:00 on the 1st of this month, India time (the utility's billing month). */
-const monthStart = () => {
-  const now = new Date(Date.now() + 330 * 60_000);
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) - 330 * 60_000).toISOString();
-};
 /** The India-time hour of an instant, as the usage route keys it: `YYYY-MM-DDTHH`. */
 const hourKey = (t: number) => new Date(t + 330 * 60_000).toISOString().slice(0, 13);
 const SLOW_MS = 3000;
@@ -62,7 +57,7 @@ async function overview(): Promise<GatewayOverview> {
   const [o, hours, depts, routing] = await Promise.all([
     get<Overview>("overview", { hours: 24 }),
     get<Usage>("usage", { group_by: "hour", since: ago(24) }),
-    get<Usage>("usage", { group_by: "department", since: monthStart() }),
+    get<Usage>("usage", { group_by: "department", since: ago(24) }),
     get<Routing>("routing"),
   ]);
   const inTok = o.by_alias.reduce((n, a) => n + a.prompt_tokens, 0);
@@ -108,12 +103,11 @@ async function routes(): Promise<RoutesView> {
       id: a.alias,
       name: a.alias,
       primary: a.model,
-      fallback: "None",
+      fallback: "—",
       usedFor: a.outside ? `${a.purpose} · outside provider` : a.purpose,
       traffic: pct(calls.get(a.alias) ?? 0, o.requests),
       canary: 0,
     })),
-    rules: { fallbackOnQueue: false, retryOnError: (r.proxy?.retries ?? 0) > 0, longContext: false, cacheIdentical: false },
     models: r.aliases.map((a) => a.model),
   };
 }
@@ -126,31 +120,31 @@ async function policies(): Promise<GatewayPolicies> {
     maxTokens: p.max_context_tokens,
     storePrompts: p.stores_prompt_text ? "Masked" : "Metadata only",
     retention: `${String(p.request_log_retention_days)} days`,
-    blockUnknownApps: true,
-    ipAllowlist: "Not configured",
     maxRequestSize: `${count(p.max_input_chars)} characters`,
-    defaultProfile: "Standard (staff)",
     outsideModels: p.outside_models,
   };
 }
 
-// ---- Request log ----
-const STATUS: Record<string, [number, string]> = {
-  ok: [200, "Answered"],
-  invalid_request: [400, "Refused: the request was not valid"],
-  unauthenticated: [401, "Refused: not signed in"],
-  forbidden: [403, "Refused: not allowed"],
-  request_too_large: [413, "Refused: the request was too large"],
-  rate_limited: [429, "Refused: a rate limit or budget was reached"],
-  cancelled: [499, "Cancelled by the caller"],
-  error: [500, "Failed: gateway error"],
-  bad_output: [502, "Failed: the model returned an unusable answer"],
-  policy_unavailable: [503, "Refused: the policy service was unavailable"],
-  overloaded: [503, "Failed: the model server was overloaded"],
-  circuit_open: [503, "Failed: the model server was paused after errors"],
-  unavailable: [503, "Failed: the model server was unavailable"],
-  timeout: [504, "Failed: the model did not answer in time"],
+// ---- Request log: the gateway records an outcome, not an HTTP code, so the page shows the outcome ----
+type Kind = "OK" | "Refused" | "Failed" | "Cancelled";
+const TONE: Record<Kind, NonNullable<RequestRow["statusTone"]>> = { OK: "ok", Refused: "warn", Failed: "err", Cancelled: "mut" };
+const STATUS: Record<string, [Kind, string]> = {
+  ok: ["OK", "Answered"],
+  invalid_request: ["Refused", "Refused: the request was not valid"],
+  unauthenticated: ["Refused", "Refused: not signed in"],
+  forbidden: ["Refused", "Refused: not allowed"],
+  request_too_large: ["Refused", "Refused: the request was too large"],
+  rate_limited: ["Refused", "Refused: a rate limit or budget was reached"],
+  policy_unavailable: ["Refused", "Refused: the policy service was unavailable"],
+  cancelled: ["Cancelled", "Cancelled by the caller"],
+  error: ["Failed", "Failed: gateway error"],
+  bad_output: ["Failed", "Failed: the model returned an unusable answer"],
+  overloaded: ["Failed", "Failed: the model server was overloaded"],
+  circuit_open: ["Failed", "Failed: the model server was paused after errors"],
+  unavailable: ["Failed", "Failed: the model server was unavailable"],
+  timeout: ["Failed", "Failed: the model did not answer in time"],
 };
+const kind = (outcome: string): Kind => STATUS[outcome]?.[0] ?? "Failed";
 const row = (i: Item): RequestRow => ({
   id: i.request_id,
   time: ist(i.started_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
@@ -160,11 +154,13 @@ const row = (i: Item): RequestRow => ({
   tokensIn: i.prompt_tokens,
   tokensOut: i.completion_tokens,
   latency: Math.round(i.latency_ms / 100) / 10,
-  status: STATUS[i.outcome]?.[0] ?? 500,
+  status: kind(i.outcome),
+  statusTone: TONE[kind(i.outcome)],
   cost: i.cost_inr ?? 0,
 });
 
-/** The newest 200 calls; the search box filters them here, as the API has no free-text filter. */
+/** The newest 200 calls of the last 24 hours (the API's default window); the search box filters
+ *  them here, as the API has no free-text filter. */
 async function requests({ query }: Args): Promise<ListResponse<RequestRow>> {
   const page = await get<{ items: Item[] }>("requests", { limit: 200 });
   const q = String(query.q ?? "").trim().toLowerCase();
@@ -177,7 +173,7 @@ async function request({ params }: Args): Promise<RequestDetail> {
   return {
     request: row(i),
     statusNote: STATUS[i.outcome]?.[1] ?? i.outcome,
-    prompt: "Not stored. The gateway log keeps counts, timings and cost only, never prompt text (I-1).",
+    prompt: null,
   };
 }
 
@@ -192,7 +188,7 @@ async function budgets(): Promise<BudgetsView> {
       { label: "Monthly budgets", value: b.enabled ? "Enforced" : "Not set yet", tone: "mut" },
     ],
     items: b.rows.map((r) => ({
-      id: r.department ?? "none",
+      id: r.department ?? "(no department)",
       department: r.department ?? "No department",
       owner: "",
       monthly: r.limit_inr,
@@ -214,14 +210,14 @@ async function keyRows(): Promise<{ rows: KeyRow[]; keyFile: boolean }> {
   const rows = k.rows.map((r): KeyRow => ({
     id: r.department,
     app: `${r.department} department`,
-    key: "Never shown",
-    routes: r.internal_key && r.external_key ? "Our models, outside models" : r.internal_key ? "Our models" : "None",
+    key: "Hidden",
+    routes: [r.internal_key ? "Our models" : "", r.external_key ? "Outside models" : ""].filter(Boolean).join(", ") || "None",
     rateLimit: rate,
     chargedTo: r.department,
     lastUsed: r.last_request_at === null ? "Not in 30 days" : ist(r.last_request_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
-    status: r.internal_key ? "Active" : "Not issued",
-    profile: "Standard (staff)",
-    expires: "Never",
+    status: r.internal_key || r.external_key ? "Active" : "Not issued",
+    profile: "—",
+    expires: "—",
   }));
   return { rows, keyFile: k.key_file };
 }
@@ -232,8 +228,8 @@ async function keys(): Promise<KeysView> {
     items: rows,
     routes: [],
     departments: rows.map((r) => r.chargedTo),
-    profiles: ["Standard (staff)"],
-    expiries: ["Never"],
+    profiles: [],
+    expiries: [],
     ...(keyFile ? {} : { note: "No department keys yet: every call uses the gateway's default key, so spend is not split by department at the proxy." }),
   };
 }
@@ -242,7 +238,9 @@ async function key({ params }: Args): Promise<KeyDetail> {
   const [{ rows }, day] = await Promise.all([keyRows(), get<Usage>("usage", { group_by: "department", since: ago(24) })]);
   const k = rows.find((r) => r.id === params.keyId);
   if (!k) throw new Error("No key for this department.");
-  return { key: k, createdBy: "Department sync job", requests24h: day.rows.find((r) => r.key === k.id)?.requests ?? 0 };
+  // The log keeps a department as the directory spells it; the key file lower-cases it.
+  const same = (a: string | null) => (a ?? "").toLowerCase() === k.id.toLowerCase();
+  return { key: k, createdBy: "Department sync job", requests24h: day.rows.filter((r) => same(r.key)).reduce((n, r) => n + r.requests, 0) };
 }
 
 interface Args { params: Record<string, string>; query: QueryParams }

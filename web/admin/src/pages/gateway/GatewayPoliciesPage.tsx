@@ -23,10 +23,10 @@ export default function GatewayPoliciesPage() {
             <SettingRow label="Maximum tokens per request"><SettingInput {...p} field="maxTokens" label="Maximum tokens" value={String(d.maxTokens)} /></SettingRow>
             <SettingRow label="Store prompts in the request log" note="Masked by Shield before storage"><SettingSelect {...p} field="storePrompts" label="Store prompts" value={d.storePrompts} options={["Masked", "Metadata only", "Off"]} /></SettingRow>
             <SettingRow label="Keep request log for" note="CERT-In requires at least 180 days"><SettingSelect {...p} field="retention" label="Retention" value={d.retention} options={["180 days", "1 year", "2 years"]} /></SettingRow>
-            <SettingRow label="Block requests from unknown apps" note="Only apps with a key may call the gateway"><SettingSwitch {...p} field="blockUnknownApps" label="Block unknown apps" value={d.blockUnknownApps} /></SettingRow>
-            <SettingRow label="IP allowlist" note="Only these internal ranges may reach the gateway"><SettingInput {...p} field="ipAllowlist" label="IP allowlist" value={d.ipAllowlist} /></SettingRow>
+            {d.blockUnknownApps === undefined ? null : <SettingRow label="Block requests from unknown apps" note="Only apps with a key may call the gateway"><SettingSwitch {...p} field="blockUnknownApps" label="Block unknown apps" value={d.blockUnknownApps} /></SettingRow>}
+            {d.ipAllowlist === undefined ? null : <SettingRow label="IP allowlist" note="Only these internal ranges may reach the gateway"><SettingInput {...p} field="ipAllowlist" label="IP allowlist" value={d.ipAllowlist} /></SettingRow>}
             <SettingRow label="Maximum request size" note="Protects the gateway from runaway payloads"><SettingSelect {...p} field="maxRequestSize" label="Maximum request size" value={d.maxRequestSize} options={["10 MB", "25 MB", "50 MB"]} /></SettingRow>
-            <SettingRow label="Default guardrail profile for API apps" note="Apps can be given a stricter profile on their key"><SettingSelect {...p} field="defaultProfile" label="Default profile" value={d.defaultProfile} options={["Standard (staff)", "Strict (consumer-facing)"]} /></SettingRow>
+            {d.defaultProfile === undefined ? null : <SettingRow label="Default guardrail profile for API apps" note="Apps can be given a stricter profile on their key"><SettingSelect {...p} field="defaultProfile" label="Default profile" value={d.defaultProfile} options={["Standard (staff)", "Strict (consumer-facing)"]} /></SettingRow>}
           </Panel>
         )}
       </Loadable>

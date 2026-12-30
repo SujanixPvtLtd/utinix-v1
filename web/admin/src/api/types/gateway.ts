@@ -31,7 +31,8 @@ export interface RoutingRules {
 
 export interface RoutesView {
   items: RouteRow[];
-  rules: RoutingRules;
+  /** Absent where the backend does not serve the routing rules: the panel is hidden. */
+  rules?: RoutingRules;
   models: string[];
 }
 
@@ -158,14 +159,18 @@ export interface RequestRow {
   tokensIn: number;
   tokensOut: number;
   latency: number;
-  status: number;
+  /** An HTTP code in the mock; the gateway's own outcome label on the real log. */
+  status: number | string;
+  /** Chip colour; without it, 200 is ok and anything else an error. */
+  statusTone?: "ok" | "warn" | "err" | "mut";
   cost: number;
 }
 
 export interface RequestDetail {
   request: RequestRow;
   statusNote: string;
-  prompt: string;
+  /** Null where prompts are not stored (the real log keeps no text, I-1). */
+  prompt: string | null;
 }
 
 export interface GatewayPolicies {
@@ -173,10 +178,11 @@ export interface GatewayPolicies {
   maxTokens: number;
   storePrompts: string;
   retention: string;
-  blockUnknownApps: boolean;
-  ipAllowlist: string;
+  /** The next three are absent where the backend has no such setting: their rows are hidden. */
+  blockUnknownApps?: boolean;
+  ipAllowlist?: string;
   maxRequestSize: string;
-  defaultProfile: string;
+  defaultProfile?: string;
   /** Outside models allowed (ADR 0030); absent in the mock, where sovereign mode is locked on. */
   outsideModels?: string[];
 }
