@@ -12,11 +12,14 @@ import pytest
 
 from utinix.shield import api
 from utinix.shield.api import (
+    ApprovedPatternChange,
     CustomPattern,
     CustomPatternRegistry,
     CustomPatternSet,
     Shield,
     ShieldPorts,
+    apply_pattern_change,
+    live_patterns,
     mask,
     mask_for_logs,
 )
@@ -32,9 +35,13 @@ QUESTION = "my staff number is EMP123456, why is my bill high?"
 @pytest.fixture(autouse=True)
 def _no_live_patterns() -> Iterator[None]:
     """The process-wide list starts and ends empty, so no test leaks a pattern into another."""
-    api.CUSTOM_PATTERNS.live = None
+    api._LIVE_PATTERNS.live = None  # pyright: ignore[reportPrivateUsage]  # reset between tests
     yield
-    api.CUSTOM_PATTERNS.live = None
+    api._LIVE_PATTERNS.live = None  # pyright: ignore[reportPrivateUsage]  # reset between tests
+
+
+def _approved(after: CustomPatternSet, approver: str = "hmac-b") -> ApprovedPatternChange:
+    return ApprovedPatternChange("cr-1", "hmac-a", approver, after)
 
 
 def _answer(text: str) -> OutputRequest:
@@ -43,12 +50,40 @@ def _answer(text: str) -> OutputRequest:
 
 def test_an_added_pattern_masks_the_question_and_a_removed_one_stops() -> None:
     assert mask(QUESTION).value == QUESTION  # not in the list: left as typed
-    assert api.CUSTOM_PATTERNS.publish(CustomPatternSet(1, (EMP,))) == []
+    assert apply_pattern_change(_approved(CustomPatternSet(1, (EMP,)))) == []
     assert mask(QUESTION).value == "my staff number is [EMP_NO], why is my bill high?"
     assert mask_for_logs(QUESTION).value.startswith("my staff number is [EMP_NO]")
-    assert api.CUSTOM_PATTERNS.remove("emp") == []
+    assert live_patterns() == CustomPatternSet(1, (EMP,))
+    assert apply_pattern_change(_approved(CustomPatternSet(2))) == []  # removed: a set without it
     assert mask(QUESTION).value == QUESTION
-    assert api.CUSTOM_PATTERNS.remove("emp") == ["emp:not_live"]
+
+
+@pytest.mark.parametrize(
+    ("requester", "approver"), [("hmac-a", "hmac-a"), ("hmac-a", ""), ("", "x")]
+)
+def test_the_live_list_changes_only_with_two_different_people(
+    requester: str, approver: str
+) -> None:
+    """I-9: the requester can't approve their own pattern, and nothing changes when refused."""
+    change = ApprovedPatternChange("cr-1", requester, approver, CustomPatternSet(1, (EMP,)))
+    assert apply_pattern_change(change) == ["change:not_four_eyes"]
+    assert live_patterns() is None
+    assert mask(QUESTION).value == QUESTION
+
+
+def test_the_live_list_is_not_exported() -> None:
+    """No writable registry is public: only ``apply_pattern_change`` changes the live list."""
+    assert "CUSTOM_PATTERNS" not in api.__all__
+    assert not any(isinstance(getattr(api, n), CustomPatternRegistry) for n in api.__all__)
+    assert not hasattr(Shield(ShieldPorts(FakeDecisionSink(), FakeClock())), "custom_patterns")
+
+
+@pytest.mark.parametrize("bad_id", ["9876543210", "Ravi", "emp no", "e", "x" * 41])
+def test_a_pattern_id_is_a_slug_and_a_bad_one_is_never_echoed(bad_id: str) -> None:
+    """I-1: ids reach rail reasons and the decision log, so a bad id is named by position."""
+    errors = validate(CustomPatternSet(1, (EMP, replace(EMP, id=bad_id))))
+    assert errors == ["#2:bad_id"]
+    assert all(bad_id not in e for e in errors)
 
 
 @pytest.mark.parametrize("answer_action", [PiiAction.MASK, PiiAction.BLOCK, PiiAction.ALLOW])
@@ -62,6 +97,7 @@ async def test_the_answer_follows_the_pattern_action(answer_action: PiiAction) -
     if answer_action is PiiAction.BLOCK:
         assert verdict.blocked
         assert verdict.text is None
+        assert verdict.refusal == "I can't share those details in an answer."  # not "bank account"
         assert shield.mask_answer(answer).value == "Your staff number [EMP_NO] is on the bill."
     elif answer_action is PiiAction.MASK:
         assert verdict.text == "Your staff number [EMP_NO] is on the bill."

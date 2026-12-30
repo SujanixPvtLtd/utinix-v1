@@ -37,7 +37,11 @@ class PiiOutRail:
         custom = [f"custom:{i}" for i in request.custom_blocked]
         if blocked := [*request.masked.blocked, *custom]:
             reason = "blocked:" + ",".join(blocked)
-            refusal = "I can't share bank account or similar details in an answer."
+            refusal = (
+                "I can't share bank account or similar details in an answer."
+                if request.masked.blocked
+                else "I can't share those details in an answer."  # an admin's custom pattern
+            )
             return RailResult(self.name, self.version, Outcome.BLOCK, reason, refusal=refusal)
         masked = [*counts, *(f"custom:{i}" for i in request.custom_masked)]
         if not masked:

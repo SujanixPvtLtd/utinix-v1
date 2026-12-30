@@ -34,6 +34,7 @@ from utinix.shield.internal.console import (
 from utinix.shield.internal.console import check_rows as build_check_rows
 from utinix.shield.internal.custom_patterns import (
     INDIA_PII_PACK,
+    ApprovedPatternChange,
     CustomPattern,
     CustomPatternRegistry,
     CustomPatternSet,
@@ -118,12 +119,27 @@ from utinix.shield.ports import (
     Verdict,
 )
 
-CUSTOM_PATTERNS = CustomPatternRegistry()
-"""The live custom patterns (AD-SF-06) the admin console's Personal data page adds and removes.
+_LIVE_PATTERNS = CustomPatternRegistry()
+# The live custom patterns (AD-SF-06) the admin console's Personal data page adds and removes.
+# Every mask in this module and every ``Shield`` built without its own registry reads this one,
+# so a pattern masks (or blocks) from the next message on, and a removed one stops. It is not
+# exported: it changes only through ``apply_pattern_change`` with an approved four-eyes
+# ChangeRequest (I-9). With no pattern live, masking is the built-in rules alone.
 
-Every mask in this module and every ``Shield`` built without its own registry reads this one,
-so a pattern an admin adds masks (or blocks) from the next message on, and a removed one stops.
-With no pattern live, masking is the built-in rules alone."""
+
+def apply_pattern_change(change: ApprovedPatternChange) -> list[str]:
+    """Apply an approved four-eyes ChangeRequest to the live custom patterns (I-9).
+
+    The only way to change them. Refused, and nothing changes, when the requester and approver
+    are the same person or either is missing, or when the new set is invalid or not newer.
+    Errors carry codes and pattern ids only (I-1).
+    """
+    return change.errors() or _LIVE_PATTERNS.publish(change.after)
+
+
+def live_patterns() -> CustomPatternSet | None:
+    """The live set, read-only: the base for the next ChangeRequest's ``after``."""
+    return _LIVE_PATTERNS.live.patterns if _LIVE_PATTERNS.live else None
 
 
 def mask(text: str, own_name: str | None = None) -> MaskedText:
@@ -139,19 +155,19 @@ def mask(text: str, own_name: str | None = None) -> MaskedText:
     and reverses no stored or masked value, so I-6 holds; any other name is still masked.
     """
     masked = mask_text(text, own_name=own_name).text.value
-    return MaskedText(CUSTOM_PATTERNS.mask(masked, "prompt"))
+    return MaskedText(_LIVE_PATTERNS.mask(masked, "prompt"))
 
 
 def mask_for_logs(text: str) -> MaskedText:
     """Mask every kind, IFSC and meter serials included, for a free-text field that must be
     logged (I-1). Logs normally carry no user text at all."""
-    return MaskedText(CUSTOM_PATTERNS.mask(mask_text(text, LOG).text.value, "log"))
+    return MaskedText(_LIVE_PATTERNS.mask(mask_text(text, LOG).text.value, "log"))
 
 
 def mask_with_report(text: str) -> MaskReport:
     """Like ``mask``, plus per-kind counts for the decision log. Counts carry no content (I-1)."""
     report = mask_text(text)
-    return replace(report, text=MaskedText(CUSTOM_PATTERNS.mask(report.text.value, "prompt")))
+    return replace(report, text=MaskedText(_LIVE_PATTERNS.mask(report.text.value, "prompt")))
 
 
 # A published document's names, addresses and emails are its content (an officer, an office,
@@ -370,8 +386,9 @@ class Shield:
         self._ports = ports
         self._modes = dict(modes or {})
         self.topic_rails = TopicRailRegistry()  # admins publish versions here (AD-SF-07)
-        # admins add and remove custom patterns here (AD-SF-06); the process-wide list by default
-        self.custom_patterns = CUSTOM_PATTERNS if patterns is None else patterns
+        # the live custom patterns (AD-SF-06) by default; tests pass their own registry. Private:
+        # the live list changes only through ``apply_pattern_change`` (I-9).
+        self._patterns = _LIVE_PATTERNS if patterns is None else patterns
 
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
@@ -384,14 +401,14 @@ class Shield:
         """Text shown to the user (an answer's quote, say), masked by the answers policy, as
         ``check_output`` masks the answer itself."""
         masked = mask_text(text, self._view("answer", permitted=permitted)).text.value
-        return MaskedText(self.custom_patterns.mask(masked, "answer"))
+        return MaskedText(self._patterns.mask(masked, "answer"))
 
     async def mask_message(self, text: str) -> MaskReport:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
         this where the caller can await; ``mask()`` is the rules alone. If the detector is
         down, the rules' result is returned with ``complete=False`` (count it; do not block)."""
         report = mask_text(text, self._view("prompt"))
-        custom = self.custom_patterns.mask(report.text.value, "prompt")
+        custom = self._patterns.mask(report.text.value, "prompt")
         report = replace(report, text=MaskedText(custom))
         detector = self._ports.entities
         if detector is None:
@@ -473,8 +490,8 @@ class Shield:
         view = self._view("answer", permitted=request.may_see_personal)
         masked = mask_text(request.answer, view)  # per the Personal data policy for answers
         # then the admin's custom patterns: a match set to block refuses the answer (pii_out)
-        blocked = self.custom_patterns.blocked(masked.text.value, "answer")
-        custom, counts = self.custom_patterns.apply(masked.text.value, "answer")
+        blocked = self._patterns.blocked(masked.text.value, "answer")
+        custom, counts = self._patterns.apply(masked.text.value, "answer")
         masked = replace(masked, text=MaskedText(custom))
         item = PreparedOutput(request, masked, blocked, tuple(sorted(counts)))
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
@@ -522,7 +539,6 @@ class Shield:
 
 __all__ = [
     "CHECKS",
-    "CUSTOM_PATTERNS",
     "DECISION_LABEL",
     "DEFAULT_POLICY",
     "MATURITY_CRITERIA",
@@ -530,6 +546,7 @@ __all__ = [
     "MODE_LABEL",
     "PII_ACTION_LABEL",
     "TOPIC_RAIL_SEEDS",
+    "ApprovedPatternChange",
     "CheckId",
     "CheckInfo",
     "CheckRow",
@@ -554,10 +571,12 @@ __all__ = [
     "Tier0Masker",
     "UploadBlockReason",
     "UploadVerdict",
+    "apply_pattern_change",
     "check_of",
     "explain",
     "india_pii_pack",
     "ingress_rows",
+    "live_patterns",
     "mask",
     "mask_document",
     "mask_document_blocks",

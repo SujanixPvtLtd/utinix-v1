@@ -34,6 +34,9 @@ MAX_PATTERNS = 50
 MAX_REGEX = 200
 KEEP_VERSIONS = 5
 _LABEL = re.compile(r"[A-Z][A-Z0-9_]{1,19}")
+# Ids go into rail reasons (``custom:<id>``) and so into the decision log: a slug only, so an
+# id can never carry a number or a name (I-1).
+_ID = re.compile(r"[a-z][a-z0-9_-]{1,39}")
 _NESTED = re.compile(r"\((?:[^()\\]|\\.)*[+*}]\)[+*{]")
 _BACKREFERENCE = re.compile(r"\\[1-9]|\(\?P=")
 
@@ -96,8 +99,15 @@ def _pattern_errors(p: CustomPattern) -> list[str]:
 
 
 def validate(patterns: CustomPatternSet) -> list[str]:
-    """Errors as ``"<pattern id>:<code>"``; empty means the set can go live."""
-    errors = [f"{p.id}:{e}" for p in patterns.patterns for e in _pattern_errors(p)]
+    """Errors as ``"<pattern id>:<code>"``; empty means the set can go live. A pattern whose
+    id is not a slug is named by its position instead (``#2:bad_id``), so the id itself is
+    never echoed (I-1)."""
+    errors: list[str] = []
+    for n, p in enumerate(patterns.patterns, start=1):
+        if not _ID.fullmatch(p.id):
+            errors.append(f"#{n}:bad_id")
+            continue
+        errors += [f"{p.id}:{e}" for e in _pattern_errors(p)]
     if len(patterns.patterns) > MAX_PATTERNS:
         errors.append("set:too_many")
     if len({p.id for p in patterns.patterns}) != len(patterns.patterns):
@@ -141,6 +151,25 @@ def compile_set(patterns: CustomPatternSet) -> CompiledPatterns:
     return CompiledPatterns(
         patterns.version, tuple((p, re.compile(p.regex)) for p in patterns.patterns)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovedPatternChange:
+    """An approved four-eyes ChangeRequest (I-9) for the live custom patterns: ``after`` is the
+    whole new set (a removal is the set without that pattern). Built by the ChangeRequest
+    applier once a second admin approved; the hmacs are codes, never names (I-1)."""
+
+    request_id: str
+    requester_hmac: str
+    approver_hmac: str
+    after: CustomPatternSet
+
+    def errors(self) -> list[str]:
+        """Empty when the change has two different, non-empty people behind it."""
+        people = (self.requester_hmac, self.approver_hmac)
+        if not all(people) or self.requester_hmac == self.approver_hmac:
+            return ["change:not_four_eyes"]
+        return []
 
 
 @dataclass
