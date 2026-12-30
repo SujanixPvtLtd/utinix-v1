@@ -71,6 +71,26 @@ class FakeLanguageIdentifier:
 
 
 @dataclass
+class FakeLabelScorer:
+    """Implements ``LabelScorer``: label scores of every rule whose phrase is in the text, max
+    per label. ``unavailable`` makes it raise ``RailUnavailable`` like a down model server.
+    """
+
+    rules: Mapping[str, Mapping[str, float]] = field(default_factory=dict[str, Mapping[str, float]])
+    unavailable: bool = False
+
+    async def scores(self, text: str) -> Mapping[str, float]:
+        if self.unavailable:
+            raise RailUnavailable("fake label scorer is down")
+        out: dict[str, float] = {}
+        for phrase, labels in self.rules.items():
+            if phrase in text.lower():
+                for label, score in labels.items():
+                    out[label] = max(out.get(label, 0.0), score)
+        return out
+
+
+@dataclass
 class FakeTextScorer:
     """Implements ``TextScorer``: the highest score among rules whose phrase is in the text.
 

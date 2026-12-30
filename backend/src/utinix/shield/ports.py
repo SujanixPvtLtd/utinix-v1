@@ -198,6 +198,17 @@ class LanguageIdentifier(Protocol):
     async def identify(self, text: str) -> LanguageGuess: ...
 
 
+class LabelScorer(Protocol):
+    """Scores text 0-1 per label, served by Cortex: the Indic profanity detector gives
+    ``profanity``, ``insult``, ``hate``, ``sexual`` and ``offensive`` (12 Indian languages and
+    English, native script, English letters and code-mixed; ADR 0020 amendment).
+
+    Raises ``RailUnavailable`` when the model cannot answer.
+    """
+
+    async def scores(self, text: str) -> Mapping[str, float]: ...
+
+
 class TextScorer(Protocol):
     """Scores text 0-1 for one risk (Prompt Guard 2, Indic abusive MuRIL), served by Cortex.
 

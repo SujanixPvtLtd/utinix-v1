@@ -56,6 +56,7 @@ from utinix.shield.internal.entities import apply_spans
 from utinix.shield.internal.grounding import GroundingRail
 from utinix.shield.internal.harm_rails import PromptHarmRail, ResponseHarmRail
 from utinix.shield.internal.input_rails import (
+    AbuseLabelRail,
     HiddenTextRail,
     InjectionRail,
     ScoreRail,
@@ -99,6 +100,7 @@ from utinix.shield.ports import (
     EntityDetector,
     IdentifierKind,
     InputRequest,
+    LabelScorer,
     LanguageGuess,
     LanguageIdentifier,
     MalwareScanner,
@@ -331,6 +333,7 @@ class ShieldPorts:
     entity_threshold: float = 0.6
     internal_domains: frozenset[str] = frozenset()  # the utility's own email domains
     pii_policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY  # edited only via I-9
+    abuse_labels: LabelScorer | None = None  # Indic profanity detector 58M, five labels
 
 
 def _check_mode(check: CheckInfo, states: Mapping[str, tuple[RailMode, str]]) -> RailMode:
@@ -415,7 +418,9 @@ class Shield:
         ports = self._ports
         rails: list[Rail[PreparedInput]] = [HiddenTextRail(), HandoverRail(ports.conversation)]
         rails.append(InjectionRail(ports.injection))  # patterns only until a scorer is wired
-        if ports.abuse:
+        if ports.abuse_labels:
+            rails.append(AbuseLabelRail(ports.abuse_labels))  # replaces the single-score model
+        elif ports.abuse:
             rails.append(ScoreRail(ports.abuse, "abuse"))
         if ports.safety:
             rails.append(PromptHarmRail(ports.safety))

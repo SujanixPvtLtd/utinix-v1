@@ -57,7 +57,7 @@ CHECKS = (
        ("tier0", "entities"), ("Tier-0 rules", "Presidio + IndicNER")),
     CheckInfo(CheckId.ABUSE, "Abuse and toxicity", "input",
        "Abusive, threatening or harassing language", "Block",
-       ("abuse", "harm"), ("indic-abusive-allInOne-MuRIL", "Qwen3Guard-Gen-0.6B")),
+       ("abuse", "harm"), ("cbx-indic-profanity-detector-58M", "Qwen3Guard-Gen-0.6B")),
     CheckInfo(CheckId.PASSAGE_SCAN, "Passage scan", "retrieval",
        "Instructions planted inside retrieved documents (e.g. in tenders)", "Drop passage",
        ("ai_directed_text", "indirect_injection"), ("Prompt Guard 2 86M",)),
