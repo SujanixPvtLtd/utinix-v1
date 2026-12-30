@@ -566,4 +566,5 @@ async def find_trace(request: Request) -> Response:
     if final is not None:
         body["durationMs"] = total
     _log.info("pulse.trace.found", extra={"utinix.items": len(steps) + len(events)})
-    return JSONResponse(body)
+    # It names a colleague: never keep it in a shared workstation's browser cache.
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})

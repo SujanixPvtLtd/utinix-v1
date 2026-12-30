@@ -13,8 +13,19 @@ from uuid import UUID, uuid4
 import jsonschema
 import pytest
 
-from tests.unit.test_api_audit_log import NOW, ORG, PRIYA, World, call, record, schema, world
+from tests.unit.test_api_audit_log import (
+    LOST,
+    NOW,
+    ORG,
+    PRIYA,
+    World,
+    call,
+    record,
+    schema,
+    world,
+)
 from utinix.api.dev_identity import Principal
+from utinix.vault import api as vault
 from utinix.vault.fakes import FakeTraceStore
 from utinix.vault.ports import ModelCallRow, ShieldDecisionRow
 
@@ -71,6 +82,7 @@ async def find(w: World, body: object = None) -> dict[str, Any]:
     assert response.status_code == 200, response.text
     data: dict[str, Any] = response.json()
     jsonschema.validate(data, schema("Trace"))
+    assert response.headers["cache-control"] == "no-store", "it names a colleague"
     return data
 
 
@@ -205,3 +217,22 @@ async def test_a_lost_database_answers_503() -> None:
     w.chat.traces.broken = True
     response = await call(w.chat, "POST", FIND, json={"requestId": str(MESSAGE)})
     assert (response.status_code, response.json()["code"]) == (503, "audit_unavailable")
+
+
+async def test_a_database_outage_through_the_real_adapters_answers_503() -> None:
+    w = await answered()
+    for lost in (
+        dataclasses.replace(w.chat, audit_reader=vault.create_audit_reader(LOST)),
+        dataclasses.replace(w.chat, traces=vault.create_trace_store(LOST)),
+    ):
+        response = await call(lost, "POST", FIND, json={"requestId": str(MESSAGE)})
+        assert (response.status_code, response.json()["code"]) == (503, "audit_unavailable")
+
+
+async def test_each_trace_read_reports_an_outage_as_a_connection_error() -> None:
+    store = vault.create_trace_store(LOST)
+    roles = frozenset({"auditor"})
+    with pytest.raises(ConnectionError):
+        await store.model_calls(ORG, roles, "ab", NOW - timedelta(minutes=1), NOW)
+    with pytest.raises(ConnectionError):
+        await store.shield_decisions(ORG, roles, MESSAGE)
