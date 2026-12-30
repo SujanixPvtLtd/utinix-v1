@@ -12,7 +12,7 @@ interface AliasStats extends Totals { alias: string; p95_latency_ms: number | nu
 interface Overview { requests: number; refused: number; failed: number; outside_requests: number; cost_inr: number | null; by_alias: AliasStats[] }
 interface Usage { priced: boolean; rows: (Totals & { key: string | null })[] }
 interface Alias { alias: string; purpose: string; server: string; model: string; outside: boolean }
-interface Routing { claude_enabled: boolean; proxy: { retries: number } | null; aliases: Alias[] }
+interface Routing { claude_enabled: boolean; aliases: Alias[] }
 interface Policies {
   limits: { user_questions_per_minute: number; department_tokens_per_minute: number };
   max_context_tokens: number;
@@ -23,18 +23,8 @@ interface Policies {
 }
 interface Budgets { enabled: boolean; priced: boolean; rows: (Totals & { department: string | null; limit_inr: number | null; used_pct: number | null })[]; total: Totals }
 interface Keys { key_file: boolean; rows: { department: string; internal_key: boolean; external_key: boolean; requests_30d: number; last_request_at: string | null }[] }
-interface Item {
-  request_id: string;
-  started_at: string;
-  alias: string;
-  model: string | null;
-  outside: boolean;
-  department: string | null;
-  prompt_tokens: number;
-  completion_tokens: number;
-  latency_ms: number;
-  outcome: string;
-  cost_inr: number | null;
+interface Item extends Omit<Totals, "requests"> {
+  request_id: string; started_at: string; alias: string; model: string | null; outside: boolean; department: string | null; latency_ms: number; outcome: string;
 }
 
 const get = <T>(path: string, query?: QueryParams) => apiFetch<T>("GET", `/admin/v1/gateway/${path}`, query ? { query } : {});
