@@ -19,7 +19,7 @@ open it.
 | **Shape** | One async generator, `run_chat_answer(request, ports) -> AsyncIterator[WeaveEvent]`. Ports: `LaneClassifier`, `Retriever`, `Generator`, `QuoteVerifier`, `Clock`. State machine: CLASSIFY → RETRIEVE → SUFFICIENCY (POL-KN-04, 0.45) → GENERATE → PARSE → VERIFY → one REGENERATE on verify fail → FINAL. |
 | **Events** | 12-event SSE union, authored in `contracts/sse/events.schema.json`: `message.started/completed/stopped`, `error`, `thinking.delta`, `text.delta`, `block`, `citation`, `tool.started/finished`, `research.step`, `heartbeat`. Citations are buffered until `verify.ok`; dropped on fail (I-4). |
 | **Code** | WK1 (#37), dev chat path (#55), G1 audit (#63), real chat-SPA body (#72), audit sink wired in the real server (#73/#145), SSE clean on mid-stream port failure (#74/#190), marker-vs-ref check (#78/#181), G2 chats stored and reopened (#200, CH-17/18/19/35), prior-turn context to the Generator (#197), general chat without refusal (#204, ADR 0021), follow-up memory (#227, ADR 0022) and its uncited-rewrite fix (#232). 1187 unit tests passing locally on Windows. |
-| **Status** | Weave CH-32 live on Spark A: SPA on the real `POST /messages` behind `VITE_REAL_CHAT` (#189), citations open the quoted span (#210), chats persist and reopen (#200), prior turns feed the Generator (#197), general chat answers rather than refuses (#204, ADR 0021), follow-ups are rewritten into standalone form with the uncited-rewrite trap closed (#227 / #232, ADR 0022). **All five hygiene PRs merged (#286–#290).** **23 Dec wave:** attachment-ingestion stack #293–#297, four-eyes services #416, share-chat #417/#425, Shield helpline/redact fix #478. **23–29 Dec wave (see Stage 5G):** #510's eight Lourdu follow-ups shipped end to end (#512 lane guard, #515 draft-lane prompt, #514 verifier table-rows, #532 strip S1 labels, #544 repair elided quotes), rename/star chats via PATCH (#636, closes #161), starter questions scaffolding (#542 / #543), Conduit's LiteLLM departments ride on the gateway (#577 / #632, #578 / #630, #640), and #512 follow-ups (#656 lane prompt + `Today:` date, #657 / #658 tracking issues). **Indian languages (22 scheduled + English, #610):** #649 widens Weave's `Lang` to 23 codes (open, mine); #655 pipes AC 4 end to end (`GateVerdict.language`, `Generator.stream(language=…)`), on hold for #649 + #617 (Shield registry widening). **Open:** #251 archive/restore (rebased 29 Dec, awaiting owner approve), #541 / #546 / #547 / #549 artifact stack, #492 `[NAME_n]`, #647 abuse → no title/history. Next: G3 collections, Spark-A live-check of the G1 three-row audit write, Stage 5E Phase 2 reads once #468 / #469 clear, Phase 3 admin writes (unblocked by #416). |
+| **Status** | Weave CH-32 live on Spark A: SPA on the real `POST /messages` behind `VITE_REAL_CHAT` (#189), citations open the quoted span (#210), chats persist and reopen (#200), prior turns feed the Generator (#197), general chat answers rather than refuses (#204, ADR 0021), follow-ups are rewritten into standalone form with the uncited-rewrite trap closed (#227 / #232, ADR 0022). **All five hygiene PRs merged (#286–#290).** **23 Dec wave:** attachment-ingestion stack #293–#297, four-eyes services #416, share-chat #417/#425, Shield helpline/redact fix #478. **23–29 Dec wave (see Stage 5G):** #510's eight Lourdu follow-up items — 1, 3, 4 and 6 merged (#515 draft-lane prompt, #514 verifier table-rows, #512 lane guard, #532 strip S1 labels); items 2, 5, 7 and 8 still open (#656 lane prompt + `Today:` date, #513 partial-path closest-clause, #533 refusal seed fixes, and #649 the language widening). #418's elided-quote fix shipped as #544. Rename/star chats via PATCH (#636, closes #161), starter questions scaffolding (#542 / #543), Conduit's LiteLLM departments ride on the gateway (#577 / #632, #578 / #630, #640), tracking issues #657 / #658. **Indian languages (22 scheduled + English, #610):** #649 widens Weave's `Lang` to 23 codes (open, mine); #655 pipes AC 4 end to end (`GateVerdict.language`, `Generator.stream(language=…)`), on hold for #649 + #617 (Shield registry widening). **Open:** #251 archive/restore (rebased 29 Dec, awaiting owner approve), #549 artifact stack step 4 (#541 / #546 / #547 merged), #492 `[NAME_n]`, #647 abuse → no title/history. Next: G3 collections, Spark-A live-check of the G1 three-row audit write, Stage 5E Phase 2 reads, Phase 3 admin writes (unblocked by #416). |
 
 ## Who waits on me, and who I wait on
 
@@ -212,25 +212,27 @@ Queued behind the [#455](https://github.com/SujanixPvtLtd/utinix-v1/issues/455) 
 Still pending outside this wave:
 
 - **#163 step 3** (Postgres migration + adapter for `ShareRepository`): Indra.
-- **#468** `Problem.request_id` drift and **#469** `AuditRow.actor` I-2 regression on #355: Lourdu Raju — block the admin-contracts stack #351–#355.
 
 ## Stage 5G · 23–29 Dec merge wave · the `#510` follow-ups, chat lifecycle, ADR 0034 languages
 
-Lourdu Raju's eight review items against #512 are covered by five merged PRs on main
-(some PRs resolve more than one item). The chat lifecycle (rename/star + starter
-questions) shipped, Conduit completed its LiteLLM departments integration, and Weave's
-language layer is being widened to 23 ISO codes (feature issue #610, shipping through
-#649 — still open — and #655 held for #617).
+Lourdu Raju's eight review items against #512: items 1, 3, 4 and 6 merged (four PRs),
+items 2, 5 and 7 still open (#656, #513, #533), item 8 is the language widening #649
+(open). #418's elided-quote fix shipped as #544. The chat lifecycle (rename/star +
+starter questions) shipped, Conduit completed its LiteLLM departments integration, and
+Weave's language layer is being widened to 23 ISO codes (feature issue #610, shipping
+through #649 — still open — and #655 held for #617).
 
-**`#510` follow-ups (five PRs, eight items, all merged):**
+**`#510` follow-ups (items 1, 3, 4 and 6 merged; 5 and 7 open as #513 and #533):**
 
-| PR | What | Commit |
+| PR | What | Commit / state |
 |---|---|---|
-| [#512](https://github.com/SujanixPvtLtd/utinix-v1/pull/512) | I-4 fail-closed lane guard — misrouted utility questions go to policy (item 4) | `17c5c40` |
-| [#514](https://github.com/SujanixPvtLtd/utinix-v1/pull/514) | verify accepts table-row quotes, strips markdown backslash escapes (item 3) | `7a140c1` |
-| [#515](https://github.com/SujanixPvtLtd/utinix-v1/pull/515) | draft-lane prompt drafts from format and asks for missing text (item 1) | `576dc22` |
-| [#532](https://github.com/SujanixPvtLtd/utinix-v1/pull/532) | strip internal (S1) source labels from answer body (item 6) | `a814f88` |
-| [#544](https://github.com/SujanixPvtLtd/utinix-v1/pull/544) | repair elided quotes before the verifier (#418) | `aaa63c1` |
+| [#512](https://github.com/SujanixPvtLtd/utinix-v1/pull/512) | I-4 fail-closed lane guard — misrouted utility questions go to policy (item 4) | merged `17c5c40` |
+| [#514](https://github.com/SujanixPvtLtd/utinix-v1/pull/514) | verify accepts table-row quotes, strips markdown backslash escapes (item 3) | merged `7a140c1` |
+| [#515](https://github.com/SujanixPvtLtd/utinix-v1/pull/515) | draft-lane prompt drafts from format and asks for missing text (item 1) | merged `576dc22` |
+| [#532](https://github.com/SujanixPvtLtd/utinix-v1/pull/532) | strip internal (S1) source labels from answer body (item 6) | merged `a814f88` |
+| [#513](https://github.com/SujanixPvtLtd/utinix-v1/pull/513) | partial-path sufficiency: nearest-clause refusal (item 5) | open |
+| [#533](https://github.com/SujanixPvtLtd/utinix-v1/pull/533) | refusal-ladder seed fixes for examples 25 and 34 (item 7) | open |
+| [#544](https://github.com/SujanixPvtLtd/utinix-v1/pull/544) | repair elided quotes before the verifier (#418, not a #510 item) | merged `aaa63c1` |
 
 **Chat lifecycle + scope:**
 
@@ -273,14 +275,14 @@ language layer is being widened to 23 ISO codes (feature issue #610, shipping th
 
 | PR | Branch | What | Hold |
 |---|---|---|---|
-| [#251](https://github.com/SujanixPvtLtd/utinix-v1/pull/251) | `feat/weave-...-archive-chats` | archive / restore / bulk chat endpoints (Phase 4) | rebased onto `76ee188` today (#636 auto-resolved); migration `0025_chat_archive` collides with #546's `0024_artifact`. Awaiting code-owner approve. |
-| [#541](https://github.com/SujanixPvtLtd/utinix-v1/pull/541) / [#546](https://github.com/SujanixPvtLtd/utinix-v1/pull/546) / [#547](https://github.com/SujanixPvtLtd/utinix-v1/pull/547) / [#549](https://github.com/SujanixPvtLtd/utinix-v1/pull/549) | artifact stack | step 1–4: Document + Code artifacts, verify, Shield masking, PortFailure code mapping | #541 approved; #546 / #547 / #549 awaiting non-author, non-Lourdu code-owner. #549's two Lourdu blockers resolved in `1ab7246`. |
+| [#251](https://github.com/SujanixPvtLtd/utinix-v1/pull/251) | `feat/weave-...-archive-chats` | archive / restore / bulk chat endpoints (Phase 4) | rebased onto `76ee188`; migration `0025_chat_archive` now chains off `0034_collection_settings`. Awaiting code-owner approve. |
+| [#549](https://github.com/SujanixPvtLtd/utinix-v1/pull/549) | artifact stack step 4 | PortFailure code mapping (#541 / #546 / #547 merged 30 Dec) | awaiting non-author, non-Lourdu code-owner. #549's two Lourdu blockers resolved in `1ab7246`. |
 | [#655](https://github.com/SujanixPvtLtd/utinix-v1/pull/655) | `feat/weave-610-ac4-gate-language` | ADR 0034 AC 4 plumbing | wait for #617 |
 | [#656](https://github.com/SujanixPvtLtd/utinix-v1/pull/656) | `fix/weave-512-lane-prompt-and-as-of` | lane prompt rewrite + `Today:` date | awaiting review |
 
 **ADRs added this wave:**
 
-- **ADR 0028 chat-scoped uploads** — never landed. #524 was closed on 30 Dec as superseded by Lourdu's [#575](https://github.com/SujanixPvtLtd/utinix-v1/pull/575) (two file flows behind `UTINIX_FILE_FLOW`), which is still open. The injection-hardening half of the original ADR 0028 scope moved to [#698](https://github.com/SujanixPvtLtd/utinix-v1/pull/698) (strand B of #527).
+- **ADR 0028 chat-scoped uploads** — never landed. #524 was closed on 30 Dec as superseded by Indra Sena Reddy's [#575](https://github.com/SujanixPvtLtd/utinix-v1/pull/575) (two file flows behind `UTINIX_FILE_FLOW`), merged `94424ca8` on 30 Dec. The injection-hardening half of the original ADR 0028 scope moved to [#698](https://github.com/SujanixPvtLtd/utinix-v1/pull/698) (strand B of #527).
 - **ADR 0034 Indian languages (22 scheduled + English)** — on main as of [#608](https://github.com/SujanixPvtLtd/utinix-v1/pull/608) (merged `1a007f4`, 30 Dec). Implementation PRs #649 (open, widening) and #655 (held on #617) reference this ADR.
 
 ## Stage 5E · Admin Weave backend (#229, 92 endpoints) · PLANNED (22 Dec)
@@ -302,8 +304,8 @@ Scope split from `web/admin/src/api/endpoints/*.ts` and confirmed in [#229](http
 
 | Prereq | Issue | Owner | Status (23 Dec) |
 |---|---|---|---|
-| Admin API contracts foundation — reads only | **#135** | me | **Still blocked on #468 / #469 (29 Dec).** Five stacked PRs #351–#355 still red on `backend`: the `Problem.request_id` drift ([#468](https://github.com/SujanixPvtLtd/utinix-v1/issues/468)) and the `AuditRow.actor` I-2 regression on #355 ([#469](https://github.com/SujanixPvtLtd/utinix-v1/issues/469)) have been open 6 days. Raise with Lourdu Raju. |
-| Admin API contracts — writes | **#135** (same issue, later steps) | me | **Unblocked by #416 (23 Dec).** Per-resource write endpoints (`actions/*`, PATCH) can each land as one stacked PR. Starts once #351–#355 clear #468 / #469. |
+| Admin API contracts foundation — reads only | **#135** | me | **#351–#355 closed 23 Dec; #468 / #469 closed as not planned 24 Dec.** Read contracts can start fresh against the current admin OpenAPI. |
+| Admin API contracts — writes | **#135** (same issue, later steps) | me | **Unblocked by #416 (23 Dec).** Per-resource write endpoints (`actions/*`, PATCH) can each land as one stacked PR. |
 | Vault write primitives (`weave_message_event`, `weave_workflow_step`) | **#306** | Indra | In flight |
 | Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **#326** | me | **Done (23 Dec)** — [#416](https://github.com/SujanixPvtLtd/utinix-v1/pull/416) merged `a3d10b8`. Service + port + fake + 12 unit tests. ADR [0024](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0024-four-eyes-action-and-change-requests.md). Wire into #230 / #231 / #233 writes when the write contracts land. |
 
