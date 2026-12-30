@@ -2304,7 +2304,8 @@ class ArtifactPage:
 
 
 class ArtifactStoreUnavailable(Exception):
-    """The artifact storage was unavailable (DB timeout, connection drop, driver error).
+    """Any database failure from the artifact storage — outage, connection drop, driver
+    error, constraint violation, or permission denial.
 
     The Postgres repository raises this instead of letting ``SQLAlchemyError`` escape, so
     callers outside Vault (and the wall contract ``vault-owns-the-driver``) never see a

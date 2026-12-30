@@ -1328,9 +1328,10 @@ class VaultArtifactWriter:
     ``ArtifactRepository.create``.
 
     Storage failures travel as ``PortFailure`` so the FSM speaks one language with every
-    other port: Vault's ``ArtifactStoreUnavailable`` (a DB outage) becomes
-    ``artifact_unavailable``; a malformed body or NUL (``ValueError`` from
-    ``check_new_artifact``) becomes ``artifact_invalid``. ``LookupError`` is left to bubble
+    other port: Vault's ``ArtifactStoreUnavailable`` (any database failure — outage,
+    constraint, permission) becomes ``artifact_unavailable``; a malformed body or NUL
+    (``ValueError`` from ``check_new_artifact``) becomes ``artifact_invalid``.
+    ``LookupError`` is left to bubble
     so the FSM still distinguishes a missing chat from a storage outage. The FSM catches,
     logs and skips the art block rather than interrupting the answer (ADR 0029 decision 4).
     """
