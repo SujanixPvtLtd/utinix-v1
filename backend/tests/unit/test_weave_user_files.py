@@ -36,6 +36,7 @@ from utinix.weave.api import (
     LaneDecision,
     ModelOutput,
     Quote,
+    Refused,
     WeavePorts,
 )
 from utinix.weave.fakes import (
@@ -43,6 +44,7 @@ from utinix.weave.fakes import (
     FakeGenerator,
     FakeLaneClassifier,
     FakeRetriever,
+    FakeSafetyGate,
     FakeUserFiles,
 )
 from utinix.weave.internal.events import BlockEvent, CitationEvent, TextDelta, WeaveEvent
@@ -241,8 +243,8 @@ async def test_small_talk_in_a_chat_with_a_ready_file_is_answered_from_the_file(
     assert general.queries == [], "general chat never saw it"
 
 
-async def test_a_file_answer_whose_quote_fails_verify_is_refused_after_one_retry() -> None:
-    made_up = ModelOutput(
+def _made_up() -> ModelOutput:
+    return ModelOutput(
         verdict=Answered(
             kind="answered",
             quotes=[Quote(chunk_id="u1", text="2 rupees per unit")],
@@ -250,9 +252,12 @@ async def test_a_file_answer_whose_quote_fails_verify_is_refused_after_one_retry
             refs=[1],
         )
     )
-    ports = _ports(Lane.CHIT_CHAT, [_user_file()], [made_up, made_up])
 
-    events = await _run(ports, "Summarise this file")
+
+async def test_a_file_answer_whose_quote_fails_verify_is_refused_after_one_retry() -> None:
+    ports = _ports(Lane.OUT_OF_SCOPE, [_user_file()], [_made_up(), _made_up()])
+
+    events = await _run(ports, "Explain this file")
 
     assert_refused(events, "not_found")
     assert not _citations(events)
@@ -260,6 +265,39 @@ async def test_a_file_answer_whose_quote_fails_verify_is_refused_after_one_retry
     generator = ports.generator
     assert isinstance(generator, FakeGenerator)
     assert generator.stream_calls == 2
+
+
+async def test_small_talk_the_file_does_not_answer_gets_the_general_reply() -> None:
+    """ "Thanks" in a chat with a ready file: the model refuses from the file, so general chat
+    replies as it would without the file, still behind Shield's output rails. Never a refusal."""
+    general = FakeGeneralResponder()
+    refused = ModelOutput(
+        verdict=Refused(kind="refused", refusal_type="not_found", reason="nothing to answer")
+    )
+    safety = FakeSafetyGate()
+    ports = dataclasses.replace(
+        _ports(Lane.CHIT_CHAT, [_user_file()], [refused], general=general), safety=safety
+    )
+
+    events = await _run(ports, "Thanks!")
+
+    assert_answered(events)
+    assert not _citations(events)
+    assert not _notices(events)
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Hello! How can I help?"
+    assert general.queries == ["Thanks!"]
+    assert safety.response_calls, "the general reply passed Shield's output rails (I-4)"
+
+
+async def test_small_talk_whose_file_quote_fails_verify_gets_the_general_reply() -> None:
+    general = FakeGeneralResponder()
+    ports = _ports(Lane.CHIT_CHAT, [_user_file()], [_made_up(), _made_up()], general=general)
+
+    events = await _run(ports, "Thanks, that helps")
+
+    assert_answered(events)
+    assert not _citations(events)
+    assert general.queries == ["Thanks, that helps"]
 
 
 async def test_a_policy_question_never_asks_for_the_chats_files() -> None:

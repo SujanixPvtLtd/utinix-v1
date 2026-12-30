@@ -10,7 +10,8 @@ State flow:
     START → CLASSIFY → (out_of_scope? policy guard; then, for out_of_scope
                          or chit_chat, the chat's ready files if
                          ``ports.user_files`` has any; else general chat
-                         or REFUSE out_of_scope)
+                         or REFUSE out_of_scope. chit_chat the file does
+                         not answer goes to general chat, never a refusal)
          → RETRIEVE  → (empty?        REFUSE not_found)
          → SUFFICIENCY → (no score or below? REFUSE not_found; skipped for
                           the user's files, which the verifier alone judges)
@@ -151,52 +152,18 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             from_user_files = lane in OUT_OF_SCOPE_LANES and evidence_from_guard is not None
 
             if lane in OUT_OF_SCOPE_LANES and not from_user_files and ports.general is not None:
-                # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
-                # The reply is buffered until Shield's output rails pass (I-4: unverified text
-                # never reaches the wire; here "verified" means the harm rail is content).
-                reply: list[str] = []
-                async for tok in ports.general.stream(query=request.query, history=request.history):
-                    if tok.kind == "done":
-                        break
-                    if tok.kind == "text" and tok.delta:
-                        reply.append(tok.delta)
-                if reply:
-                    response_gate = await _check_response(
-                        request=request, ports=ports, answer="".join(reply)
-                    )
-                    if response_gate.outcome != "allow":
-                        async for event in _stopped_by_shield(
-                            request, ports, emitter, response_gate
-                        ):
-                            yield event
-                        return
-                    # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
-                    said = without_placeholders(
-                        response_gate.text if response_gate.text is not None else "".join(reply)
-                    )
-                    general_blocks = text_blocks(said) if ports.rich_answers else []
-                    if general_blocks:
-                        # ADR 0026: the chat renders blocks, so the model's markdown ("*"
-                        # bullets, "1." steps) becomes list and paragraph blocks; the stored
-                        # text keeps no marks.
-                        for block in general_blocks:
-                            yield emitter.block(block)
-                        yield emitter.text_delta(blocks_markdown(general_blocks))
-                    elif said:
-                        yield emitter.text_delta(said)
-                    await ports.audit.record_answered(
-                        chat_id=request.chat_id,
-                        message_id=request.message_id,
-                        actor_hmac=request.actor_hmac,
-                        quote_count=0,
-                        output_tokens=ports.usage.output_tokens,
-                    )
-                    yield emitter.message_completed(
-                        outcome="answered",
-                        refusal_type=None,
-                        usage=ports.usage.totals,
-                    )
+                replied = False
+                async for event in _general_chat(request, ports, emitter):
+                    replied = True
+                    yield event
+                if replied:
                     return
+
+            # Small talk ("thanks") in a chat with a ready file is tried against the file first;
+            # if that ends in a refusal, general chat replies as it would without the file.
+            small_talk_fallback = (
+                lane == Lane.CHIT_CHAT and from_user_files and ports.general is not None
+            )
 
             if lane in OUT_OF_SCOPE_LANES and not from_user_files:
                 await _record_refused(request, ports, RefusalType.OUT_OF_SCOPE)
@@ -283,6 +250,8 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         # refusal stands.
                         regenerate_hint = retry
                         continue
+                    if small_talk_fallback:
+                        break  # general chat replies below, as without the file
                     refusal = RefusalType(verdict.refusal_type)
                     await _record_refused(request, ports, refusal)
                     yield emitter.message_completed(
@@ -416,7 +385,14 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
-            # Both attempts failed verify / parse.
+            # Both attempts failed verify / parse, or small talk the file did not answer.
+            if small_talk_fallback:
+                replied = False
+                async for event in _general_chat(request, ports, emitter):
+                    replied = True
+                    yield event
+                if replied:
+                    return
             await _record_refused(request, ports, RefusalType.NOT_FOUND)
             yield emitter.message_completed(
                 outcome="refused",
@@ -451,6 +427,58 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
         # caller may never send another __anext__. api.chat is responsible
         # for emitting message.stopped{user} to the SSE client.
         raise
+
+
+async def _general_chat(
+    request: ChatAnswerRequest, ports: WeavePorts, emitter: EventEmitter
+) -> AsyncIterator[WeaveEvent]:
+    """General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
+
+    The reply is buffered until Shield's output rails pass (I-4: unverified text never reaches
+    the wire; here "verified" means the harm rail is content). Yields nothing when the model
+    said nothing, so the caller refuses instead.
+    """
+    if ports.general is None:
+        return
+    reply: list[str] = []
+    async for tok in ports.general.stream(query=request.query, history=request.history):
+        if tok.kind == "done":
+            break
+        if tok.kind == "text" and tok.delta:
+            reply.append(tok.delta)
+    if not reply:
+        return
+    response_gate = await _check_response(request=request, ports=ports, answer="".join(reply))
+    if response_gate.outcome != "allow":
+        async for event in _stopped_by_shield(request, ports, emitter, response_gate):
+            yield event
+        return
+    # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
+    said = without_placeholders(
+        response_gate.text if response_gate.text is not None else "".join(reply)
+    )
+    general_blocks = text_blocks(said) if ports.rich_answers else []
+    if general_blocks:
+        # ADR 0026: the chat renders blocks, so the model's markdown ("*"
+        # bullets, "1." steps) becomes list and paragraph blocks; the stored
+        # text keeps no marks.
+        for block in general_blocks:
+            yield emitter.block(block)
+        yield emitter.text_delta(blocks_markdown(general_blocks))
+    elif said:
+        yield emitter.text_delta(said)
+    await ports.audit.record_answered(
+        chat_id=request.chat_id,
+        message_id=request.message_id,
+        actor_hmac=request.actor_hmac,
+        quote_count=0,
+        output_tokens=ports.usage.output_tokens,
+    )
+    yield emitter.message_completed(
+        outcome="answered",
+        refusal_type=None,
+        usage=ports.usage.totals,
+    )
 
 
 async def _record_refused(

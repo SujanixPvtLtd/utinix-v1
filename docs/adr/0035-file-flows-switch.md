@@ -99,4 +99,7 @@ above ("if they answer the question ... otherwise general chat") is replaced:
   `ChatFileStore.outline`, which reads as the owner under row-level security (I-5).
 - The quote verifier still decides (I-4): a failed verify regenerates once, then refuses
   `not_found`. Without a ready file nothing changes.
+- `chit_chat` never ends in a refusal: if the file answer is refused (by the model, or after a
+  second failed verify), general chat replies as it would without the file, behind Shield's
+  output rails.
 - Policy answers still never use chat files.
