@@ -64,7 +64,7 @@ class ScriptedModel:
     closed: int = 0
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -97,7 +97,7 @@ class ScriptedModel:
         if self.fail is not None and index == self.fail_at:
             raise self.fail
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
