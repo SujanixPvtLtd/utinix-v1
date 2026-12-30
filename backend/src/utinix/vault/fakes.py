@@ -28,6 +28,7 @@ from utinix.vault.ports import (
     DECIDERS,
     DEFAULT_QUOTA_BYTES,
     HELD_READERS,
+    KNOWLEDGE_DOCUMENTS_MAX,
     LINK_SECONDS_MAX,
     MIME,
     REPLAY_WINDOW,
@@ -54,12 +55,15 @@ from utinix.vault.ports import (
     CleanBucket,
     CollectionDetailRow,
     CollectionDocumentRow,
+    CollectionIntake,
     CollectionNameTakenError,
     CollectionRef,
+    CollectionSettings,
     CollectionSummary,
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
+    DepartmentInfo,
     DirectoryMatch,
     FileAccess,
     FileEntry,
@@ -76,6 +80,7 @@ from utinix.vault.ports import (
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
+    InvalidOwnerError,
     JobCompletion,
     JobHold,
     MessageRef,
@@ -87,10 +92,13 @@ from utinix.vault.ports import (
     OAuthTokens,
     ObjectOwner,
     ObjectUsage,
+    OwnerInfo,
     PendingObject,
     PersonalToolPolicy,
     PrivacyClass,
+    PublishedDocument,
     QuotaExceededError,
+    ReadableCollection,
     ReadState,
     Requester,
     RetrievalScope,
@@ -110,6 +118,7 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    UnknownDepartmentError,
     UnknownGroupsError,
     Upload,
     UploadedFile,
@@ -119,7 +128,7 @@ from utinix.vault.ports import (
     WorkflowStepType,
     check_chat_file_chunks,
     check_event,
-    check_held_findings,
+    check_job_hold,
     check_new_artifact,
     check_new_attachment,
     check_new_collection,
@@ -413,7 +422,7 @@ class FakeChunkRepository:
         validate_window(effective_from, effective_to)
         if sha256 is not None and not SHA256.fullmatch(sha256):
             raise ValueError("sha256 must be a hex digest")
-        check_held_findings(hold.findings)
+        check_job_hold(hold)
         if self.queue is None:
             raise TypeError("a hold needs the fake to be given its queue")
         if not await self.queue.heartbeat(hold.job_id, hold.worker):
@@ -435,6 +444,7 @@ class FakeChunkRepository:
             document_id=document_id,
             version_id=version,
             findings=tuple(hold.findings),
+            personal_data=hold.personal_data,
         )
         return version
 
@@ -1344,8 +1354,10 @@ class FakeIngestionQueue:
         document_id: UUID,
         version_id: UUID,
         findings: tuple[HeldFinding, ...],
+        personal_data: bool = False,
     ) -> bool:
-        """`hold_ingestion_job`: the claimed job becomes `held`, with its draft and findings."""
+        """`hold_ingestion_job`: the claimed job becomes `held`, with its draft and findings,
+        or with none for personal data (migration 0034)."""
         job = self._held(job_id, worker)
         if job is None:
             return False
@@ -1356,8 +1368,8 @@ class FakeIngestionQueue:
             document_id=document_id,
             document_version_id=version_id,
             findings=findings,
-            error_code="low_quality",
-            failure_detail="digit_mismatch",
+            error_code="personal_data" if personal_data else "low_quality",
+            failure_detail="personal_data_review" if personal_data else "digit_mismatch",
             failure_retryable=False,
         )
         self._release(held, terminal=True)
@@ -1462,6 +1474,19 @@ class _FakeCollection:
     created_at: datetime
     active: bool = True
     documents: list[CollectionDocumentRow] = field(default_factory=lambda: [])
+    settings: CollectionSettings = field(default_factory=CollectionSettings)
+    sources: list[str] = field(default_factory=lambda: ["upload"])  # source kinds
+    # SHA-256 of the objects of jobs that did not end in a refusal (`intake`'s duplicates).
+    contents: set[str] = field(default_factory=set[str])
+
+
+@dataclass(frozen=True, slots=True)
+class FakeStoredObject:
+    """What `FakeCollectionAdmin.intake` reads of a stored object."""
+
+    size_bytes: int
+    media_type: str
+    sha256: str
 
 
 @dataclass
@@ -1476,6 +1501,14 @@ class FakeCollectionAdmin:
     rows: dict[UUID, _FakeCollection] = field(default_factory=lambda: {})
     outbox: list[tuple[str, dict[str, object]]] = field(default_factory=lambda: [])
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    departments_by_id: dict[UUID, str] = field(default_factory=lambda: {})  # id -> name
+    # Users who may own a collection (active, a writer's role), with their department's name.
+    writers: dict[UUID, str] = field(default_factory=lambda: {})
+    objects: dict[UUID, FakeStoredObject] = field(default_factory=lambda: {})
+
+    def add_content(self, collection_id: UUID, sha256: str) -> None:
+        """A job holding an object with these bytes is in the collection (tests)."""
+        self.rows[collection_id].contents.add(sha256)
 
     def _reads(self, caller: Caller) -> bool:
         return caller.org_id == self.org_id and bool(caller.roles & COLLECTION_READERS)
@@ -1515,6 +1548,7 @@ class FakeCollectionAdmin:
             description=found.description,
             audience=found.audience,
             documents=tuple(documents[:COLLECTION_DOCUMENTS_MAX]),
+            settings=found.settings,
         )
 
     async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
@@ -1530,20 +1564,31 @@ class FakeCollectionAdmin:
             missing = len(new.audience)  # another organisation's groups are not visible
         if missing:
             raise UnknownGroupsError(missing)
+        if new.department_id is not None and new.department_id not in self.departments_by_id:
+            raise UnknownDepartmentError("not this organisation's department")
+        owner = new.owner_user_id or caller.user_id
+        if owner != caller.user_id and owner not in self.writers:
+            raise InvalidOwnerError("not an active knowledge owner or platform admin")
         if caller.org_id != self.org_id or not caller.roles & COLLECTION_WRITERS:
             raise PermissionError("creating a collection needs a writer's role")
         now = self.clock()
+        department = new.department_id
         summary = CollectionSummary(
             id=uuid.uuid4(),
             name=new.name,
             privacy_class=new.privacy_class,
-            owner_user_id=caller.user_id,
-            owner_name=self.users.get(caller.user_id, ""),
+            owner_user_id=owner,
+            owner_name=self.users.get(owner, ""),
             documents=0,
             last_activity=now,
             reading=False,
+            department_id=department,
+            department_name="" if department is None else self.departments_by_id[department],
         )
-        self.rows[summary.id] = _FakeCollection(summary, new.description or "", new.audience, now)
+        self.rows[summary.id] = _FakeCollection(
+            summary, new.description or "", new.audience, now, settings=new.settings
+        )
+        settings = new.settings
         self.outbox.append(
             (
                 "audit.collection_created",
@@ -1552,6 +1597,13 @@ class FakeCollectionAdmin:
                     "privacy_class": new.privacy_class,
                     "group_count": len(new.audience),
                     "actor_id": str(caller.user_id),
+                    "owner_id": str(owner),
+                    "department_id": None if department is None else str(department),
+                    "personal_data": settings.personal_data,
+                    "effective_from_rule": settings.effective_from_rule,
+                    "skip_duplicates": settings.skip_duplicates,
+                    "extension_count": len(settings.include_extensions),
+                    "pattern_count": len(settings.exclude_patterns),
                 },
             )
         )
@@ -1561,6 +1613,103 @@ class FakeCollectionAdmin:
         if caller.org_id != self.org_id:
             return []
         return [GroupInfo(name, members) for name, members in sorted(self.groups_by_name.items())]
+
+    async def departments(self, caller: Caller) -> list[DepartmentInfo]:
+        if caller.org_id != self.org_id:
+            return []
+        found = [DepartmentInfo(key, name) for key, name in self.departments_by_id.items()]
+        return sorted(found, key=lambda d: (d.name.lower(), d.id))
+
+    async def owners(self, caller: Caller) -> list[OwnerInfo]:
+        if caller.org_id != self.org_id:
+            return []
+        found = [
+            OwnerInfo(key, self.users.get(key, ""), department)
+            for key, department in self.writers.items()
+        ]
+        return sorted(found, key=lambda o: (o.name.lower(), o.id))
+
+    async def intake(
+        self, caller: Caller, collection_ref: str, object_id: UUID
+    ) -> CollectionIntake | None:
+        if not self._reads(caller):
+            return None
+        stored = self.objects.get(object_id)
+        found = next(
+            (
+                row
+                for row in self.rows.values()
+                if row.active
+                and (str(row.summary.id) == collection_ref or row.summary.name == collection_ref)
+            ),
+            None,
+        )
+        if found is None or stored is None:
+            return None
+        return CollectionIntake(
+            collection_id=found.summary.id,
+            settings=found.settings,
+            size_bytes=stored.size_bytes,
+            media_type=stored.media_type,
+            duplicate=stored.sha256 in found.contents,
+        )
+
+
+@dataclass
+class _FakeShelf:
+    collection: ReadableCollection
+    audience: frozenset[str]
+    active: bool = True
+    documents: list[PublishedDocument] = field(default_factory=lambda: [])
+
+
+@dataclass
+class FakeKnowledgeReader:
+    """`KnowledgeReader` for one organisation, with the policies' rules: a collection is
+    readable when it is active and its audience overlaps the caller's groups; roles give no
+    extra reach, and a caller without groups sees nothing. Only published documents are added
+    (`add_document`), as only versions in force reach the real list."""
+
+    org_id: UUID
+    rows: dict[UUID, _FakeShelf] = field(default_factory=lambda: {})
+
+    def add_collection(
+        self, collection: ReadableCollection, audience: frozenset[str], *, active: bool = True
+    ) -> None:
+        self.rows[collection.id] = _FakeShelf(collection, audience, active)
+
+    def add_document(self, collection_id: UUID, document: PublishedDocument) -> None:
+        shelf = self.rows[collection_id]
+        shelf.documents.append(document)
+        shelf.collection = replace(
+            shelf.collection,
+            documents=len(shelf.documents),
+            updated_at=max(shelf.collection.updated_at, document.published_at),
+        )
+
+    def _readable(self, caller: Caller, collection_id: UUID) -> _FakeShelf | None:
+        shelf = self.rows.get(collection_id)
+        if shelf is None or caller.org_id != self.org_id or not shelf.active:
+            return None
+        return shelf if shelf.audience & caller.groups else None
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        found = [self._readable(caller, key) for key in self.rows]
+        shelves = [shelf.collection for shelf in found if shelf is not None]
+        return sorted(shelves, key=lambda row: (row.name.lower(), row.id))
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> ReadableCollection | None:
+        shelf = self._readable(caller, collection_id)
+        return None if shelf is None else shelf.collection
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID
+    ) -> list[PublishedDocument] | None:
+        shelf = self._readable(caller, collection_id)
+        if shelf is None:
+            return None
+        newest = sorted(shelf.documents, key=lambda d: (d.published_at, d.id), reverse=True)
+        return newest[:KNOWLEDGE_DOCUMENTS_MAX]
 
 
 @dataclass

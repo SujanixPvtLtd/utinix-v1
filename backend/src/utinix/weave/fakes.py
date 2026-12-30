@@ -129,6 +129,7 @@ class FakeGenerator:
     # #510 item 7: one entry per ``stream`` call; ``None`` on the first attempt, then
     # the retry's ``Sampling``. Tests use it to pin retry temperature and seed.
     sampling_calls: list[Sampling | None] = field(default_factory=list["Sampling | None"])
+    lanes_seen: list[Lane] = field(default_factory=list[Lane])  # one per stream() call
 
     def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
@@ -142,7 +143,8 @@ class FakeGenerator:
         history: Sequence[PriorTurn] = (),
         sampling: Sampling | None = None,
     ) -> AsyncIterator[GenToken]:
-        del lane, as_of, mode
+        del as_of, mode
+        self.lanes_seen.append(lane)
         self.query_seen = query
         self.evidence_seen = tuple(evidence)
         self.history_seen = tuple(history)
