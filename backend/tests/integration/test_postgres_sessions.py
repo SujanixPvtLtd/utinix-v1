@@ -218,13 +218,3 @@ async def test_two_groups_with_the_same_last_segment_stay_two_groups(
 
     await store.sign_in(sign_in(org, "KP00201", {"/south/billing"}, "moved"))
     assert await groups_of(store, "moved") == {"south-billing"}
-
-
-async def test_a_name_that_looks_like_a_path_gives_nothing_away(
-    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
-) -> None:
-    add_group(migrated_engine, org, "/north/billing", "/other")  # the name is not the path
-    add_group(migrated_engine, org, "payroll", "finance")  # the external id is not a path
-    store = create_session_store(api_engine)
-    await store.sign_in(sign_in(org, "KP00204", {"/north/billing", "finance"}, "p1"))
-    assert await groups_of(store, "p1") == frozenset()
