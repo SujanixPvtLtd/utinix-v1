@@ -25,7 +25,6 @@ from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
 from utinix.api.gateway_admin import GatewayAdmin, ProxyPin
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
-from utinix.api.shield_adapters import VaultDecisionSink
 from utinix.api.wiring import (
     ChatServices,
     CortexSafetyClassifier,
@@ -51,7 +50,7 @@ from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
-from utinix.shield.ports import DecisionRecord, DecisionSink, RailMode
+from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
 from utinix_server.gateway_engine import (
@@ -248,15 +247,14 @@ def _org_id(env: Mapping[str, str], principal: Principal | None) -> uuid.UUID | 
 
 
 class _NullDecisionSink:
-    """Drops Shield decision records when no org is known, so no log row could pass RLS."""
+    """Drops Shield decision records. Content-free by construction (I-1); persisting them to
+    Vault's ``shield_decision`` log (AD-SF-11, I-11) is a follow-up."""
 
     async def record(self, records: Sequence[DecisionRecord]) -> None:
         return None
 
 
-def _build_shield(
-    cortex: VLLMCortex, catalogue: Catalogue, decisions: DecisionSink | None = None
-) -> shield.Shield | None:
+def _build_shield(cortex: VLLMCortex, catalogue: Catalogue) -> shield.Shield | None:
     """A Shield whose only wired model is the Qwen3Guard-Gen safety classifier, served through
     Cortex's ``guard`` alias. Returns ``None`` when the catalogue has no ``guard`` alias, so the
     chat FSM's gate stays a no-op until the guard model is served (the #358 seam).
@@ -264,14 +262,11 @@ def _build_shield(
     The input harm rail enforces — a genuinely unsafe question is refused before any model call.
     The output harm rail keeps its shadow default (log-only in P0, plan 03 s.10.4); Weave's own
     grounding and quote verification already constrain answers (I-4). Injection (Prompt Guard 2)
-    and abuse (MuRIL) stay unwired until those models are served.
-
-    Every decision goes to ``decisions``, Vault's ``shield_decision`` log (AD-SF-11, I-11),
-    when the caller has an org to write it under."""
+    and abuse (MuRIL) stay unwired until those models are served."""
     if "guard" not in catalogue.aliases:
         return None
     ports = shield.ShieldPorts(
-        sink=decisions if decisions is not None else _NullDecisionSink(),
+        sink=_NullDecisionSink(),
         clock=UtcClock(),
         safety=CortexSafetyClassifier(cortex),
     )
@@ -307,11 +302,6 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
-    decisions = (
-        VaultDecisionSink(vault.create_shield_decision_repository(engine, org_id))
-        if org_id is not None
-        else None
-    )
     gateway_config = GatewayConfig(
         hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
     )
@@ -347,7 +337,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
-        shield_engine=_build_shield(cortex, cat, decisions),
+        shield_engine=_build_shield(cortex, cat),
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
         claude_enabled=claude,
