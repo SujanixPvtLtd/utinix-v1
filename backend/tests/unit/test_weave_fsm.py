@@ -1351,27 +1351,10 @@ async def test_fsm_without_a_safety_gate_runs_unchanged() -> None:
 # ---- #510 item 7: retry uses a higher-temperature deterministic-seed sampling ----
 
 
-async def test_fsm_first_attempt_uses_alias_default_sampling() -> None:
-    """The first generator call passes ``sampling=None`` — the alias's defaults win."""
-    generator = FakeGenerator(
-        token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
-    )
-    ports = make_ports(
-        classifier=policy_classifier(),
-        retriever=FakeRetriever(chunks=[good_chunk()]),
-        generator=generator,
-    )
-    events = [
-        e
-        async for e in run_chat_answer(request=make_request(lane_override=Lane.POLICY), ports=ports)
-    ]
-    assert_answered(events)
-    assert generator.sampling_calls == [None]
-
-
-async def test_fsm_retry_bumps_temperature_and_pins_a_seed() -> None:
-    """After a ``verify_failed``, the second generator call carries the retry sampling:
-    temperature 0.4 and a non-None deterministic seed (#510 item 7)."""
+async def test_fsm_first_call_is_alias_default_retry_bumps_temperature_and_pins_seed() -> None:
+    """First generator call passes ``sampling=None`` (alias defaults win). After a
+    ``verify_failed`` the retry carries ``Sampling`` with temperature 0.4 and a non-None
+    deterministic seed (#510 item 7)."""
     generator = FakeGenerator(
         token_batches=[tokens_for("first"), tokens_for("second")],
         outputs=[bad_output(), good_output()],

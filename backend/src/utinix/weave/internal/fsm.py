@@ -95,26 +95,16 @@ USER_FILE_PART_NOTICE = (
 )
 
 _MAX_ATTEMPTS = 2
-# #510 item 7: on a regenerate attempt only, bump temperature and pin a deterministic
-# seed from (message_id, attempt). Non-zero temperature lets the model explore an
-# alternative; the deterministic seed makes a single-request eval rerun repeatable.
-#
-# This value assumes the generator alias is ``reason`` (temperature 0.1 in the catalogue),
-# so the retry is a measurable step up without going wild. If the generator ever moves
-# to ``draft`` (0.5), 0.4 would be a *decrease* and would need to be re-tuned, so update
-# this constant alongside the alias.
+# #510 item 7: 0.4 is a measurable bump over the ``reason`` alias default (0.1 in the
+# catalogue). If the generator alias moves to ``draft`` (0.5) this becomes a *decrease*
+# and must be re-tuned alongside the alias.
 _RETRY_TEMPERATURE = 0.4
 
 
 def _retry_sampling(message_id: UUID, attempt: int) -> Sampling:
-    """The ``Sampling`` for a retry attempt. Deterministic in ``(message_id, attempt)``.
-
-    blake2b -> 4 bytes -> big-endian int fits vLLM's ``seed`` (uint32 in practice).
-    Same (message_id, attempt) always yields the same seed; different message_ids on
-    the same attempt yield different seeds. vLLM's batching and prefix caching can still
-    nudge logits across concurrent requests, so this is "more repeatable", not strictly
-    reproducible — exact under single-request eval reruns.
-    """
+    """Deterministic retry ``Sampling`` — blake2b(message_id.bytes || attempt) → uint32
+    seed. Eval reruns of a single request stay repeatable; batching/prefix-cache effects
+    across concurrent requests may still nudge logits."""
     digest = hashlib.blake2b(
         message_id.bytes + str(attempt).encode("ascii"), digest_size=4
     ).digest()
@@ -252,9 +242,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             regenerate_hint: str | None = None
             for _attempt in range(_MAX_ATTEMPTS):
                 text_buf: list[str] = []
-                # #510 item 7: first attempt uses the alias defaults; every retry nudges
-                # the sampler out of the groove with a higher temperature and a fresh
-                # deterministic seed.
+                # #510 item 7: retries nudge the sampler with a higher temperature + seed.
                 sampling = _retry_sampling(request.message_id, _attempt) if _attempt > 0 else None
                 async for tok in ports.generator.stream(
                     query=query,
