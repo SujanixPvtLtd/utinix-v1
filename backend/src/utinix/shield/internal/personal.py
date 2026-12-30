@@ -52,11 +52,11 @@ _NAME_END = r"\s,।!?\u060c\u061f\u06d4"
 
 
 def _indic_name(cues: str, stops: str) -> re.Pattern[str]:
-    """A "my name is" cue and up to three name words. The first word is always the name; a later
-    word ends it only if it is a whole stop word ("आरिफ", Arif, is not "आर", and)."""
-    word = rf"[^{_NAME_END}0-9]+"
-    later = rf"(?!(?:{stops})(?:[{_NAME_END}]|$)){word}"
-    return re.compile(rf"(?:{cues})\s*(?P<name>{word}(?:\s+{later}){{0,2}})")
+    """A "my name is" cue and up to three name words. No word may be a whole stop word, the first
+    included: "আমার নাম আর ঠিকানা" (my name and address) names no one. A word that only starts
+    like one still counts ("আরিফ", Arif, is not "আর", and)."""
+    word = rf"(?!(?:{stops})(?:[{_NAME_END}]|$))[^{_NAME_END}0-9]+"
+    return re.compile(rf"(?:{cues})\s*(?P<name>{word}(?:\s+{word}){{0,2}})")
 
 
 # "My name is" in Hindi, Bengali, Odia, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi,

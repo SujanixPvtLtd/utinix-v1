@@ -106,3 +106,18 @@ def test_my_name_is_masks_the_name_in_more_languages(text: str, masked: str) -> 
 )
 def test_a_stop_word_stops_a_name_only_as_a_whole_word(text: str, masked: str) -> None:
     assert _mask(text) == masked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "আমার নাম আর ঠিকানা কীভাবে বদলাব?",  # bn: how do I change my name and address?
+        "ମୋ ନାମ ଏବଂ ଠିକଣା କିପରି ବଦଳାଇବି?",  # or
+        "என் பெயர் மற்றும் முகவரியை எப்படி மாற்றுவது?",  # ta
+        "నా పేరు మరియు చిరునామా ఎలా మార్చాలి?",  # te
+        "ನನ್ನ ಹೆಸರು ಮತ್ತು ವಿಳಾಸ ಬದಲಾಯಿಸುವುದು ಹೇಗೆ?",  # kn
+    ],
+)
+def test_a_cue_followed_by_and_names_no_one(text: str) -> None:
+    """#619 review: a stop word right after the cue is not a name, as on main."""
+    assert "[NAME]" not in _mask(text)
