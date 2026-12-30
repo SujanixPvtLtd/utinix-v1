@@ -281,15 +281,17 @@ class VLLMCortex:
             async with self._http.stream(
                 "POST", url, json=body, headers=headers, timeout=timeout
             ) as response:
+                # Read before any status check: a refused or failed proxy reply (429, 502,
+                # a spent budget) is still in LiteLLM's spend log under this id (#579, #584).
+                call_id = _call_id(response.headers)
+                if call_id is not None and on_call_id is not None:
+                    on_call_id(call_id)  # before any text: a cut stream still keeps it
                 if response.status_code == 422 and proxy_tag is not None:
                     await response.aread()
                     budget = _budget_error(response, name, proxy_tag)
                     if budget is not None:
                         raise budget
                 _raise_for_status(response, name)
-                call_id = _call_id(response.headers)
-                if call_id is not None and on_call_id is not None:
-                    on_call_id(call_id)  # before any text: a cut stream still keeps it (#579)
                 async for chunk in state.chunks(response.aiter_lines()):
                     for text in state.apply(chunk):
                         yield TextDelta(text)

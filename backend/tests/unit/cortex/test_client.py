@@ -625,6 +625,30 @@ async def test_the_call_id_is_reported_before_any_text_and_kept_when_the_stream_
     assert order == ["id", "text"]
 
 
+@pytest.mark.parametrize(
+    ("status", "error"), [(429, ModelOverloaded), (502, CortexError), (503, ModelOverloaded)]
+)
+async def test_the_call_id_is_reported_even_when_the_proxy_refuses(
+    catalogue: Catalogue, status: int, error: type[Exception]
+) -> None:
+    """#579 review: a non-2xx proxy reply still carries an id LiteLLM's spend log knows."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status, json={"error": "x"}, headers={"x-litellm-call-id": "chatcmpl-9e1d"}
+        )
+
+    seen: list[str] = []
+    with pytest.raises(error):
+        _ = [
+            e
+            async for e in make(catalogue, handler).stream(
+                ChatAlias.REASON, MSGS, on_call_id=seen.append
+            )
+        ]
+    assert seen == ["chatcmpl-9e1d"]
+
+
 async def test_no_call_id_header_means_no_callback(catalogue: Catalogue) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
