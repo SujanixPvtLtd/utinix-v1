@@ -216,11 +216,13 @@ Still pending outside this wave:
 
 ## Stage 5G · 23–29 Dec merge wave · the `#510` follow-ups, chat lifecycle, ADR 0034 languages
 
-Lourdu Raju's eight review items against #512 all landed as separate fixes on main. The
-chat lifecycle (rename/star + starter questions) shipped, Conduit completed its LiteLLM
-departments integration, and Weave's language layer was widened from 10 to 23 ISO codes.
+Lourdu Raju's eight review items against #512 are covered by five merged PRs on main
+(some PRs resolve more than one item). The chat lifecycle (rename/star + starter
+questions) shipped, Conduit completed its LiteLLM departments integration, and Weave's
+language layer is being widened to 23 ISO codes (feature issue #610, shipping through
+#649 — still open — and #655 held for #617).
 
-**`#510` follow-ups (all merged):**
+**`#510` follow-ups (five PRs, eight items, all merged):**
 
 | PR | What | Commit |
 |---|---|---|
@@ -252,12 +254,14 @@ departments integration, and Weave's language layer was widened from 10 to 23 IS
 - **[#655](https://github.com/SujanixPvtLtd/utinix-v1/pull/655) (open, feat/weave-610-ac4-gate-language):** AC 4 plumbing. `GateVerdict.language`, `Generator.stream(language=…)`, `FSM` resolves `answer_language = prompt_gate.language or detect_language(query)` and uses it twice (generator + body-mismatch check). `ShieldSafetyGate._as_lang` normalises BCP 47 tags and drops unknowns; FakeGenerator records `languages_seen`. 8 files, +217 LoC, 2483 local tests pass.
   - **Hard merge-order:** #655 waits on both **#649** (my own Weave widening) and **#617** (Karthick's Shield language-registry widening). On main today Shield already populates `verdict.language` from its script-only `guess_language`, which is coarser than Weave's new 23-code `detect_language` for shared-script languages (mr→hi, as→bn, sd→ur). Merging #655 before #617 widens its registry would regress those three. Order is **#617 → #649 → #655**.
 
-**Other merged on main (23–29 Dec):**
+**Other open and merged (23–30 Dec):**
 
-| PR | What | Commit |
+| PR | What | State |
 |---|---|---|
-| [#656](https://github.com/SujanixPvtLtd/utinix-v1/pull/656) | `#512` follow-ups 1 + 2: lane prompt rewrite (what the answer depends on, not keywords) + `Today: YYYY-MM-DD.` in classifier system message via a `Clock` port | (open, 2 files + 145 LoC, pending owner review) |
-| [#654](https://github.com/SujanixPvtLtd/utinix-v1/pull/654) | converse-admin: match the 22 Dec mockup + menu sheet (AD-SH-03) | `76ee188` |
+| [#656](https://github.com/SujanixPvtLtd/utinix-v1/pull/656) | `#512` follow-ups 1 + 2: lane prompt rewrite (what the answer depends on, not keywords) + `Today: YYYY-MM-DD.` in classifier system message via a `Clock` port | **open**, awaiting owner approve |
+| [#654](https://github.com/SujanixPvtLtd/utinix-v1/pull/654) | converse-admin: match the 22 Dec mockup + menu sheet (AD-SH-03) | merged `76ee188` |
+| [#546](https://github.com/SujanixPvtLtd/utinix-v1/pull/546) | vault: artifact Postgres adapter and migration (ADR 0029 step 2b) | merged `2519bee`, 30 Dec |
+| [#608](https://github.com/SujanixPvtLtd/utinix-v1/pull/608) | shield: ADR 0034, 22 scheduled languages + English in every layer | merged `1a007f4`, 30 Dec |
 | [#598](https://github.com/SujanixPvtLtd/utinix-v1/pull/598) | lens: refresh stored passages when a document is uploaded again (KN-06) | `f1d71a2` |
 
 **Tracking issues opened (from the `#512` follow-up scan):**
@@ -276,8 +280,8 @@ departments integration, and Weave's language layer was widened from 10 to 23 IS
 
 **ADRs added this wave:**
 
-- [ADR 0028](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0028-chat-scoped-uploads.md) chat-scoped uploads and prompt-injection hardening (originally numbered 0027, renumbered → 0028 in `dc6b346` on `feat/weave-162-archive-chats`).
-- **ADR for Indian languages (22 scheduled + English):** not yet on main; the implementation PRs (#649 widening, #655 AC 4) carry the policy by reference to the feature issue [#610](https://github.com/SujanixPvtLtd/utinix-v1/issues/610). Open to write the ADR after #617 + #655 land.
+- **ADR 0028 chat-scoped uploads** — never landed. #524 was closed on 30 Dec as superseded by Lourdu's [#575](https://github.com/SujanixPvtLtd/utinix-v1/pull/575) (two file flows behind `UTINIX_FILE_FLOW`), which is still open. The injection-hardening half of the original ADR 0028 scope moved to [#698](https://github.com/SujanixPvtLtd/utinix-v1/pull/698) (strand B of #527).
+- **ADR 0034 Indian languages (22 scheduled + English)** — on main as of [#608](https://github.com/SujanixPvtLtd/utinix-v1/pull/608) (merged `1a007f4`, 30 Dec). Implementation PRs #649 (open, widening) and #655 (held on #617) reference this ADR.
 
 ## Stage 5E · Admin Weave backend (#229, 92 endpoints) · PLANNED (22 Dec)
 
@@ -516,7 +520,8 @@ Render this playbook to PDF (needs `markdown` and Chrome):
 | **Open #549** artifact stack step 4 | https://github.com/SujanixPvtLtd/utinix-v1/pull/549 |
 | **Open #655** ADR 0034 AC 4 gate language (hold for #617) | https://github.com/SujanixPvtLtd/utinix-v1/pull/655 |
 | **Open #656** lane prompt + `Today:` date | https://github.com/SujanixPvtLtd/utinix-v1/pull/656 |
-| ADR 0028 chat-scoped uploads | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0028-chat-scoped-uploads.md |
+| ADR 0028 chat-scoped uploads (never landed; superseded by #575) | https://github.com/SujanixPvtLtd/utinix-v1/pull/575 |
+| ADR 0034 Indian languages (22 scheduled + English) | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0034-indian-languages-in-every-layer.md |
 | #610 Indian languages feature issue | https://github.com/SujanixPvtLtd/utinix-v1/issues/610 |
 | Admin follow-ups issue | https://github.com/SujanixPvtLtd/utinix-v1/issues/54 |
 | This playbook | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/madhan-weave-playbook.md |
