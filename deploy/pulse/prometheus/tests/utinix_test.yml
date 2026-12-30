@@ -153,3 +153,15 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Chat files keep waiting: Lens gives every one back and reads none", runbook: "deploy/pulse/README.md#chat-files-not-read"}
+
+  - name: an audit copy older than three hours warns; an hourly one is quiet
+    interval: 1m
+    input_series:
+      - {series: 'utinix_audit_backup_last_success_timestamp_seconds', values: '0x60 3600x400'}
+    alert_rule_test:
+      - {eval_time: 2h, alertname: AuditBackupTooOld, exp_alerts: []}
+      - eval_time: 5h
+        alertname: AuditBackupTooOld
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "No audit log copy on the second machine for 4h 0m 0s", runbook: "deploy/pulse/README.md#audit-backup"}

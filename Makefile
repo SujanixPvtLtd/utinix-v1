@@ -154,7 +154,8 @@ pulse-check: ## Validate Prometheus config, alert rules (unit-tested) and the co
 
 .PHONY: pulse-up
 pulse-up: pulse-alerting ## Start the Pulse stack; Grafana read-only for the office on port 13000
-	mkdir -p $(UTINIX_LOG_DIR) $(UTINIX_STATE_DIR)/otelcol $(UTINIX_STATE_DIR)/alertmanager
+	mkdir -p $(UTINIX_LOG_DIR) $(UTINIX_STATE_DIR)/otelcol $(UTINIX_STATE_DIR)/alertmanager \
+	  $(UTINIX_STATE_DIR)/textfile
 	UTINIX_UID=$$(id -u) UTINIX_GID=$$(id -g) $(PULSE) up -d --wait
 	@curl -sf -X POST 127.0.0.1:19093/-/reload >/dev/null || { echo "alertmanager reload failed" >&2; exit 1; }
 

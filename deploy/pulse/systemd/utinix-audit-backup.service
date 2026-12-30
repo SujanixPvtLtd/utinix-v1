@@ -1,0 +1,8 @@
+[Unit]
+Description=Encrypted copy of the Utinix audit database on a second machine
+
+[Service]
+Type=oneshot
+# %h/utinix-v1 is the checkout; change it if yours is elsewhere.
+ExecStart=%h/utinix-v1/deploy/pulse/audit-backup.sh run
+TimeoutStartSec=30min
