@@ -77,14 +77,27 @@ async def test_a_disabled_or_missing_person_is_none() -> None:
     assert await directory(Keycloak(users=[{"id": "kc-9"}])).groups_of("KP1") is None
 
 
-async def test_a_near_match_is_not_the_person() -> None:
-    other = {**PERSON, "attributes": {"employee_id": ["KP10"]}}
-    assert await directory(Keycloak(users=[other])).groups_of("KP1") is None
+@pytest.mark.parametrize("held", [{"employee_id": ["KP10"]}, {"employee_id": ["KP1", "KP2"]}, {}])
+async def test_a_near_match_is_unclear_not_gone(held: dict[str, list[str]]) -> None:
+    other = {**PERSON, "attributes": held, "username": "KP1"}
+    with pytest.raises(LookupError):
+        await directory(Keycloak(users=[other])).groups_of("KP1")
 
 
-async def test_an_account_that_sees_nobody_is_an_error_not_everyone_gone() -> None:
+@pytest.mark.parametrize("subject", ['KP1" x:"y', "KP1\\"])
+async def test_a_subject_that_would_change_the_search_is_never_sent(subject: str) -> None:
+    keycloak = Keycloak()
+    with pytest.raises(LookupError):
+        await directory(keycloak).groups_of(subject)
+    assert not keycloak.seen
+
+
+@pytest.mark.parametrize("attribute", ["employee_id", None])
+async def test_an_account_that_sees_nobody_is_an_error_not_everyone_gone(
+    attribute: str | None,
+) -> None:
     with pytest.raises(ConnectionError):
-        await directory(Keycloak(users=[])).groups_of("KP1")
+        await directory(Keycloak(users=[]), attribute).groups_of("KP1")
 
 
 async def test_two_people_with_one_employee_id_is_unclear_not_an_outage() -> None:
@@ -122,7 +135,17 @@ def unreachable(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
 
 
-@pytest.mark.parametrize("where", ["/token", USERS, "/groups"])
+@pytest.mark.parametrize(
+    ("where", "attribute"),
+    [
+        ("/token", "employee_id"),
+        (USERS, "employee_id"),
+        ("/groups", "employee_id"),
+        ("/token", None),
+        ("/kc-1", None),
+        ("/groups", None),
+    ],
+)
 @pytest.mark.parametrize(
     "answer",
     [
@@ -130,20 +153,25 @@ def unreachable(request: httpx.Request) -> httpx.Response:
         answers(403),
         answers(500),
         answers(404),
+        answers(404, b"<html>"),
         answers(200, b"<html>"),
         answers(200, b"[7]"),
     ],
-    ids=["unreachable", "403", "500", "404", "not-json", "odd"],
+    ids=["unreachable", "403", "500", "404", "404-html", "not-json", "odd"],
 )
 async def test_any_unclear_answer_is_an_error_and_logs_nobody(
-    where: str, answer: Callable[[httpx.Request], httpx.Response], caplog: pytest.LogCaptureFixture
+    where: str,
+    attribute: str | None,
+    answer: Callable[[httpx.Request], httpx.Response],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     keycloak = Keycloak(answer=lambda r: answer(r) if r.url.path.endswith(where) else None)
     with caplog.at_level(logging.DEBUG, logger="utinix"), pytest.raises(ConnectionError):
-        await directory(keycloak).groups_of("KP1")
+        await directory(keycloak, attribute).groups_of("KP1" if attribute else "kc-1")
     logged = " ".join(repr(vars(record)) for record in caplog.records)
     assert "relay.directory.failed" in logged
     assert "KP1" not in logged
+    assert "kc-1" not in logged
     assert "not-a-real-one" not in logged
 
 

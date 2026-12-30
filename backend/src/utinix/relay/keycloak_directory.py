@@ -7,8 +7,12 @@ or a response body (I-1).
 
 `ConnectionError` means "could not find out", so the sync changes nothing. `None` means Keycloak
 answered that the person is disabled or not there, and the sync then ends their sessions; so
-every answer that is not clearly one or the other is an error. `LookupError` is the one doubt
-about a single person, two users with the same subject: the sync passes over them and goes on.
+every answer that is not clearly one or the other is an error. A 404 counts only in Keycloak's own
+words, since a proxy that hides the Admin API says 404 too. `LookupError` is a doubt about a single
+person, such as two users with the same subject: the sync passes over them and goes on.
+
+Keycloak also answers `enabled: false` for anyone not in its cache while its LDAP server is down.
+One answer cannot show that, so the sync signs nobody out when too many look gone at once.
 
 Owner: Relay (Joel), for Keystone (Rajesh).
 """
@@ -71,9 +75,17 @@ class KeycloakDirectory:
 
     async def _by_id(self, subject: str) -> Mapping[str, object] | None:
         response = await self._get(f"{self._users}/{quote(subject, safe='')}")
-        return None if response.status_code == _NOT_FOUND else self._object(response)
+        if response.status_code != _NOT_FOUND:
+            return self._object(response)
+        body = self._json(response)
+        said = cast("dict[str, object]", body).get("error") if isinstance(body, dict) else None
+        if said != "User not found" or not await self._sees_anyone():
+            raise self._odd("not_found", _NOT_FOUND)
+        return None
 
     async def _by_attribute(self, subject: str) -> Mapping[str, object] | None:
+        if '"' in subject or "\\" in subject:
+            raise LookupError("this subject cannot be searched for")
         params = {"q": f'{self._attribute}:"{subject}"', "max": _PAGE, "exact": "true"}
         users = self._list(await self._get(self._users, params))
         # Keycloak's match is by its own rules (case, quoting); only an equal value is this person.
@@ -81,6 +93,9 @@ class KeycloakDirectory:
         if len(same) > 1:
             _log.warning("relay.directory.failed", extra={"error.type": "duplicate_subject"})
             raise LookupError("the directory has more than one user for this subject")
+        if users and not same:  # another case, two values, or the attribute is hidden from us
+            _log.warning("relay.directory.failed", extra={"error.type": "no_clean_match"})
+            raise LookupError("the directory has no clear match for this subject")
         if not same and not await self._sees_anyone():
             raise self._odd("no_users_visible")
         return same[0] if same else None
