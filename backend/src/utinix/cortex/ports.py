@@ -136,7 +136,7 @@ class CallTag:
 
 @runtime_checkable
 class ChatModelPort(Protocol):
-    def stream(
+    def stream(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -148,12 +148,15 @@ class ChatModelPort(Protocol):
     ) -> AsyncIterator[ChatEvent]:
         """Yield visible text as it is generated, then exactly one ``Finished``.
 
-        ``sampling`` overrides the alias defaults for one call; ``None`` keeps them
-        (#510 item 7, Weave's retry pass is the only producer today).
+        ``sampling`` is already a single frozen dataclass (``temperature``, ``seed``)
+        passed as one argument; the four kw-only options here are each independent
+        concerns (structured output, tokens cap, LiteLLM tag, sampling override), so
+        bundling them into a shared container would obscure that. The signature
+        mirrors ``GatewayPort`` in ``conduit/ports.py``, which carries the same noqa.
         """
         ...
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
         self,
         alias: ChatAlias,
         messages: Sequence[Message],

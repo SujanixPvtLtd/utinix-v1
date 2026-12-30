@@ -43,7 +43,7 @@ class FakeChatModel:
     def _next(self) -> str:
         return self.script.pop(0) if self.script else self.default
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -69,7 +69,7 @@ class FakeChatModel:
             model=f"fake-{alias.value}",
         )
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
         self,
         alias: ChatAlias,
         messages: Sequence[Message],

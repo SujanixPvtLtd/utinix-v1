@@ -209,7 +209,7 @@ class VLLMCortex:
     def _via_proxy(self, url: str) -> bool:
         return self._proxy_origin is not None and _origin(httpx.URL(url)) == self._proxy_origin
 
-    def _chat_body(  # noqa: PLR0913, PLR0917 - sampling kwarg added for #510 item 7
+    def _chat_body(  # noqa: PLR0913, PLR0917 - private helper carries ChatModelPort's options
         self,
         name: str,
         cfg: Alias,
@@ -259,7 +259,7 @@ class VLLMCortex:
             }
         return body
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -325,7 +325,7 @@ class VLLMCortex:
                 completion_tokens=state.usage.completion_tokens,
             )
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
