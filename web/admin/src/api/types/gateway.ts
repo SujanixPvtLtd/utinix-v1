@@ -163,7 +163,8 @@ export interface RequestRow {
   status: number | string;
   /** Chip colour; without it, 200 is ok and anything else an error. */
   statusTone?: "ok" | "warn" | "err" | "mut";
-  cost: number;
+  /** Rupees; null when no price is set or the stream was cut (the API never guesses). */
+  cost: number | null;
 }
 
 export interface RequestDetail {

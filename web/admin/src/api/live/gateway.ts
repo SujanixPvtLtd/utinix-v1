@@ -146,7 +146,7 @@ const row = (i: Item): RequestRow => ({
   latency: Math.round(i.latency_ms / 100) / 10,
   status: kind(i.outcome),
   statusTone: TONE[kind(i.outcome)],
-  cost: i.cost_inr ?? 0,
+  cost: i.cost_inr,
 });
 
 /** The newest 200 calls of the last 24 hours (the API's default window); the search box filters
@@ -182,7 +182,8 @@ async function budgets(): Promise<BudgetsView> {
       department: r.department ?? "No department",
       owner: "",
       monthly: r.limit_inr,
-      usedPct: Math.round(r.used_pct ?? 0),
+      // No bar without a budget: the page shows "No budget set" while limit_inr is null.
+      usedPct: r.limit_inr === null ? 0 : Math.round(r.used_pct ?? 0),
       alertAt: null,
       hardLimit: b.enabled && r.limit_inr !== null,
       extra: `Spent ${inr(r.cost_inr)} · ${count(r.requests)} requests`,
