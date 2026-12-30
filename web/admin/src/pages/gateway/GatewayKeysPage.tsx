@@ -56,13 +56,13 @@ function KeyPanel({ k, view, onClose }: { k: KeyRow; view: KeysView; onClose: ()
           <>
             <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><StatusChip label={k.status} /><Text muted>Last used {k.lastUsed}</Text></Box>
             <KeyValues items={[{ label: "Routes", value: k.routes }, { label: "Rate limit", value: k.rateLimit }, { label: "Charged to", value: k.chargedTo }, { label: "Created by", value: d.createdBy }, { label: "Requests (24 h)", value: d.requests24h.toLocaleString("en-IN") }]} />
-            {active ? (
+            {active && mocksOn ? (
               <>
                 <Field label="Guardrail profile"><SettingSelect {...p} field="profile" label="Guardrail profile" value={k.profile} options={view.profiles} /></Field>
                 <Field label="Expires"><SettingSelect {...p} field="expires" label="Expires" value={k.expires} options={view.expiries} /></Field>
               </>
             ) : null}
-            <Callout>The full key is shown only once, when it is created. It is stored in your own secrets vault.</Callout>
+            {mocksOn ? <Callout>The full key is shown only once, when it is created. It is stored in your own secrets vault.</Callout> : null}
           </>
         )}
       </Loadable>
@@ -117,7 +117,7 @@ function ApiBox({ view }: { view: KeysView }) {
         <TextField select size="small" label="Calling as" value={k?.id ?? ""} onChange={(e) => { setKeyId(e.target.value); setOut(null); }} sx={{ minWidth: 200 }}>{live.map((x) => <MenuItem key={x.id} value={x.id}>{x.app}</MenuItem>)}</TextField>
       </Box>
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v: ApiBoxMode | null) => { if (v) { setMode(v); setOut(null); } }} aria-label="What to call">{MODES.filter(([v]) => mocksOn || v !== "embed").map(([v, l]) => <ToggleButton key={v} value={v}>{l}</ToggleButton>)}</ToggleButtonGroup>
+        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v: ApiBoxMode | null) => { if (v) { setMode(v); setOut(null); } }} aria-label="What to call">{MODES.map(([v, l]) => <ToggleButton key={v} value={v}>{l}</ToggleButton>)}</ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
         {mode !== "embed" ? <ToggleButtonGroup size="small" exclusive value={lang} onChange={(_, v: ApiLang | null) => { if (v) setLang(v); }} aria-label="Language">{LANGS.map(([v, l]) => <ToggleButton key={v} value={v}>{l}</ToggleButton>)}</ToggleButtonGroup> : null}
       </Box>
@@ -125,7 +125,7 @@ function ApiBox({ view }: { view: KeysView }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.75, bgcolor: "action.selected", borderRadius: "12px 12px 0 0", fontSize: 12 }}>
           <span>{sn.lang}</span><Box sx={{ flex: 1 }} />
           <Button size="small" startIcon={<Icon name="copy" sx={{ fontSize: 14 }} />} onClick={() => { void navigator.clipboard.writeText(sn.code).then(() => { notify("Copied"); }); }}>Copy</Button>
-          {mode === "embed" || canWrite(api.tryApi) ? <Button size="small" variant="contained" startIcon={<Icon name="play" sx={{ fontSize: 14 }} />} loading={send.pending} onClick={() => { if (mode === "embed") setOut("embed"); else if (k) send.send({ mode, keyId: k.id }, { then: setOut }); }}>{mode === "embed" ? "Preview" : "Send request"}</Button> : null}
+          <Button size="small" variant="contained" startIcon={<Icon name="play" sx={{ fontSize: 14 }} />} loading={send.pending} onClick={() => { if (mode === "embed") setOut("embed"); else if (k) send.send({ mode, keyId: k.id }, { then: setOut }); }}>{mode === "embed" ? "Preview" : "Send request"}</Button>
         </Box>
         <CodeBlock>{sn.code}</CodeBlock>
       </Box>
@@ -189,7 +189,7 @@ export default function GatewayKeysPage() {
                   { label: "Status", width: "10%", render: (x) => <StatusChip label={x.status} /> },
                 ]}
               />
-              <ApiBox view={d} />
+              {mocksOn ? <ApiBox view={d} /> : null}
               {k ? <KeyPanel key={k.id} k={k} view={d} onClose={() => { setOpen(null); }} /> : null}
               {adding ? <NewKey view={d} onClose={() => { setAdding(false); }} /> : null}
             </>

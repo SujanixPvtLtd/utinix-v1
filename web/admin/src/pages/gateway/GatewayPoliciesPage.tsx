@@ -15,7 +15,7 @@ export default function GatewayPoliciesPage() {
         {(d) => (
           <Panel outlined>
             {d.outsideModels?.length ? (
-              <SettingRow label="Sovereign mode" note={`Off: outside models allowed (${d.outsideModels.join(", ")}), ADR 0030. Changing this needs two security admins.`}><StatusChip label="Off" tone="warn" /></SettingRow>
+              <SettingRow label="Sovereign mode" note={`Off: outside models allowed (${d.outsideModels.join(", ")}) for the interim, ADR 0030. Switched by the lead on the server.`}><StatusChip label="Off" tone="warn" /></SettingRow>
             ) : (
               <SettingRow label="Sovereign mode" note="External AI providers are disabled. Changing this needs two security admins."><StatusChip label="Locked on" tone="sec" /></SettingRow>
             )}

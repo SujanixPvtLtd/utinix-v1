@@ -230,7 +230,7 @@ async function key({ params }: Args): Promise<KeyDetail> {
   if (!k) throw new Error("No key for this department.");
   // The log keeps a department as the directory spells it; the key file lower-cases it.
   const same = (a: string | null) => (a ?? "").toLowerCase() === k.id.toLowerCase();
-  return { key: k, createdBy: "Department sync job", requests24h: day.rows.filter((r) => same(r.key)).reduce((n, r) => n + r.requests, 0) };
+  return { key: k, createdBy: k.status === "Not issued" ? "—" : "Department sync job", requests24h: day.rows.filter((r) => same(r.key)).reduce((n, r) => n + r.requests, 0) };
 }
 
 interface Args { params: Record<string, string>; query: QueryParams }

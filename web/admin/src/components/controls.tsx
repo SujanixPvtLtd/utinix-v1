@@ -86,12 +86,14 @@ function ReadOnly({ value }: { value: string }) {
 
 export function SettingSwitch({ ep, params, field, value, label }: SettingProps<boolean>) {
   const send = useSend(ep, params);
-  return <Switch size="small" checked={value ?? false} disabled={send.isPending || !canWrite(ep)} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
+  if (!canWrite(ep)) return <ReadOnly value={value ? "On" : "Off"} />;
+  return <Switch size="small" checked={value ?? false} disabled={send.isPending} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
 }
 
 export function SettingCheck({ ep, params, field, value, label }: SettingProps<boolean>) {
   const send = useSend(ep, params);
-  return <Checkbox size="small" checked={value ?? false} disabled={send.isPending || !canWrite(ep)} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
+  if (!canWrite(ep)) return <ReadOnly value={value ? "Yes" : "No"} />;
+  return <Checkbox size="small" checked={value ?? false} disabled={send.isPending} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
 }
 
 export function SettingSelect({ ep, params, field, value, label, options }: SettingProps<string> & { options: string[] }) {
@@ -127,7 +129,8 @@ export function SettingInput({ ep, params, field, value, label, placeholder, mul
 
 export function SettingSlider({ ep, params, field, value, label, min = 0, max = 100 }: SettingProps<number> & { min?: number; max?: number }) {
   const send = useSend(ep, params);
-  return <Slider size="small" disabled={!canWrite(ep)} value={value ?? min} min={min} max={max} valueLabelDisplay="auto" onChangeCommitted={(_, v) => { send.mutate({ [field]: v }); }} aria-label={label} sx={{ maxWidth: 360 }} />;
+  if (!canWrite(ep)) return <ReadOnly value={String(value ?? min)} />;
+  return <Slider size="small" value={value ?? min} min={min} max={max} valueLabelDisplay="auto" onChangeCommitted={(_, v) => { send.mutate({ [field]: v }); }} aria-label={label} sx={{ maxWidth: 360 }} />;
 }
 
 /** A labelled setting: title, optional note, and its control. */
