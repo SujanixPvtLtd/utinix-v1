@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 import pytest
 
-from utinix.shield.api import Shield, ShieldPorts, mask
+from utinix.shield.api import LanguageIdentifierAdapter, Shield, ShieldPorts, mask
 from utinix.shield.fakes import (
     FakeClock,
     FakeDecisionSink,
@@ -156,7 +156,24 @@ async def test_every_language_the_model_covers_is_scored(code: str) -> None:
     assert record.reason == "abuse_score"
 
 
+async def test_english_as_indiclid_labels_it_is_scored() -> None:
+    """#653 review: IndicLID says ``eng_Latn``, which the adapter makes ``en-Latn``; English
+    must still be scored, or the shadow data for the enforce decision has no English."""
+
+    async def indiclid(_text: str) -> str:
+        return "eng_Latn"
+
+    sink = FakeDecisionSink()
+    scorer = FakeTextScorer({"idiot": 0.95})
+    ports = ShieldPorts(sink, FakeClock(), LanguageIdentifierAdapter(indiclid), abuse=scorer)
+    request = InputRequest(CheckContext("r", "hr_policy"), mask("you idiot bot, answer me"))
+    await Shield(ports).check_input(request)
+    [record] = [r for r in sink.records if r.rail == "abuse"]
+    assert scorer.calls == 1
+    assert (record.outcome, record.reason) == (Outcome.BLOCK, "abuse_score")
+
+
 def test_the_covered_languages_are_the_ones_adr_0020_lists() -> None:
-    assert {"en", "bn", "hi", "mr", "ur"} <= ABUSE_LANGUAGES
+    assert {"en", "en-Latn", "bn", "hi", "mr", "ur"} <= ABUSE_LANGUAGES
     assert {"hi-Latn", "kn-Latn", "ml-Latn", "ta-Latn", "ur-Latn"} <= ABUSE_LANGUAGES
     assert not ABUSE_LANGUAGES & {"ta", "te", "kn", "ml", "or", "gu", "pa", "as"}

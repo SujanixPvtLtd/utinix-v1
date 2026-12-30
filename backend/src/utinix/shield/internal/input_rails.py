@@ -87,8 +87,9 @@ class InjectionRail:
 # What indic-abusive-allInOne-MuRIL was trained on (ADR 0020, #362): Bengali, Hindi, Marathi, Urdu
 # and English, and Hindi, Kannada, Malayalam, Tamil and Urdu typed in Latin letters. In any other
 # language its score means nothing, so the rail records "language_not_covered" instead of a guess.
+# "en-Latn" is English as IndicLID labels it ("eng_Latn"), so English is scored either way.
 ABUSE_LANGUAGES = frozenset(
-    {"en", "bn", "hi", "mr", "ur", "hi-Latn", "kn-Latn", "ml-Latn", "ta-Latn", "ur-Latn"}
+    {"en", "en-Latn", "bn", "hi", "mr", "ur", "hi-Latn", "kn-Latn", "ml-Latn", "ta-Latn", "ur-Latn"}
 )
 
 
