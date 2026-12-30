@@ -1176,6 +1176,132 @@ class HeldReview(Protocol):
         ...
 
 
+# Knowledge collections for the admin console (AD-KN-01/02/03): list, create and one in detail.
+
+COLLECTION_WRITERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin"})
+COLLECTION_READERS: frozenset[str] = COLLECTION_WRITERS | {"auditor"}
+COLLECTION_NAME_MAX: Final = 120
+COLLECTION_DESCRIPTION_MAX: Final = 500
+COLLECTION_GROUPS_MAX: Final = 64
+COLLECTION_DOCUMENTS_MAX: Final = 500  # rows in one collection's document list
+_GROUP_NAME = re.compile(r"^[^,]{1,120}$")  # identity.user_group's own CHECK
+# What a document row of a collection is. A published document is `live` (in force now),
+# `scheduled` (in force later) or `retired` (no version in force); an ingestion job not yet a
+# document is `processing`, `held` (ADR 0032), `quarantined` or `failed`.
+CollectionDocumentState = Literal[
+    "live", "scheduled", "retired", "processing", "held", "quarantined", "failed"
+]  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionSummary:
+    """One collection as the list shows it. `owner_name` is "" when the owner is unknown."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    owner_user_id: UUID | None
+    owner_name: str
+    documents: int  # documents with a published (not draft) version
+    last_activity: datetime  # the newest ingestion job's creation, else the collection's
+    reading: bool  # an ingestion job is queued or running
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDocumentRow:
+    """One row of a collection's documents: a published document or a job not yet one."""
+
+    name: str  # the document's title, or the upload's masked display name; "" if neither
+    source_ext: str | None
+    version_no: int | None
+    state: CollectionDocumentState
+    effective_from: date | None  # India's calendar day
+    page_count: int | None
+    failure_code: str | None  # the job's reason code when held, quarantined or failed
+    at: datetime  # when the version or the job was made; the list is newest first
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDetailRow:
+    summary: CollectionSummary
+    description: str
+    audience: tuple[str, ...]  # `default_audience`: the groups every chunk is published to
+    documents: tuple[CollectionDocumentRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NewCollection:
+    """A collection to create. The owner is the caller, never a field (I-2)."""
+
+    name: str
+    privacy_class: PrivacyClass
+    audience: tuple[str, ...]
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupInfo:
+    name: str
+    members: int
+
+
+class CollectionNameTakenError(Exception):
+    """Another collection of the organisation has this name, compared case-insensitively."""
+
+
+class UnknownGroupsError(ValueError):
+    """Audience groups that are not the organisation's. Carries a count, never the names (I-1)."""
+
+    def __init__(self, missing: int) -> None:
+        super().__init__(f"{missing} audience group(s) are not this organisation's")
+        self.missing = missing
+
+
+def check_new_collection(new: NewCollection) -> None:
+    """Shared by the Postgres adapter and its fake, so both refuse the same input."""
+    if new.name != new.name.strip() or not 1 <= len(new.name) <= COLLECTION_NAME_MAX:
+        raise ValueError(f"name must be 1 to {COLLECTION_NAME_MAX} characters, trimmed")
+    if new.description is not None and len(new.description) > COLLECTION_DESCRIPTION_MAX:
+        raise ValueError(f"description must be at most {COLLECTION_DESCRIPTION_MAX} characters")
+    if not 1 <= len(new.audience) <= COLLECTION_GROUPS_MAX:
+        # An empty audience would make every ingestion into the collection fail.
+        raise ValueError(f"audience must name 1 to {COLLECTION_GROUPS_MAX} groups")
+    if len(set(new.audience)) != len(new.audience):
+        raise ValueError("audience must not repeat a group")
+    if not all(_GROUP_NAME.fullmatch(group) for group in new.audience):
+        raise ValueError("an audience group name is 1 to 120 characters without a comma")
+
+
+class CollectionAdmin(Protocol):
+    """Knowledge collections for the admin console (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). Every call runs under its organisation and roles,
+    and row-level security decides (I-5): reading needs one of `COLLECTION_READERS`, and anyone
+    else sees nothing; creating needs one of `COLLECTION_WRITERS` and a user, and anyone else
+    gets `PermissionError`. Storage outages raise `ConnectionError`.
+    """
+
+    async def collections(self, caller: Caller) -> list[CollectionSummary]:
+        """The organisation's active collections, newest first."""
+        ...
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> CollectionDetailRow | None:
+        """One collection with its documents (at most `COLLECTION_DOCUMENTS_MAX`, newest
+        first); None when there is none or the caller may not see it."""
+        ...
+
+    async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
+        """Create an active collection owned by the caller, publishing to `new.audience`.
+        Raises `CollectionNameTakenError`, `UnknownGroupsError` (a group the organisation does
+        not have) or `PermissionError`. Leaves an `ops.outbox` audit row of ids and codes in
+        the same transaction, never the name."""
+        ...
+
+    async def groups(self, caller: Caller) -> list[GroupInfo]:
+        """The organisation's groups with their member counts, by name."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).
@@ -1304,6 +1430,113 @@ def check_new_attachment(new: NewAttachment) -> None:
         raise ValueError("sha256 must be a sha256 hex digest")
     if not 0 < new.size_bytes <= MAX_ATTACHMENT_BYTES:
         raise ValueError(f"size_bytes must be in (0, {MAX_ATTACHMENT_BYTES}]")
+
+
+# The Lens file flow (UTINIX_FILE_FLOW=lens, migration 0027): what Lens read from a chat file,
+# so the next answer in that chat can quote it. Only the chat's owner can search it (I-5).
+
+CHAT_FILE_SEARCH_MAX = 50  # the search function's own cap on k
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedFile:
+    """A file this person uploaded (`POST /api/v1/uploads`), as attaching it to a chat needs."""
+
+    object_id: UUID
+    sha256: str
+    size_bytes: int
+    mime: str
+    display_name: MaskedText  # masked at upload (I-6)
+    blocked: bool  # the scanner refused it: never attach it
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedChatFile:
+    """A chat file one worker now holds. No filename and no user: the worker needs neither."""
+
+    attachment_id: UUID
+    object_id: UUID
+    kind: AttachmentKind
+    mime: str
+    created_at: datetime  # when it was attached: the start of "time until usable"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileChunk:
+    """One chunk Lens read from a chat file. Its text and breadcrumb are already masked."""
+
+    ordinal: int
+    content: str
+    breadcrumb: tuple[str, ...]
+    page: int | None
+    embedding: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileHit:
+    """A chunk of the caller's own chat file that matched a question."""
+
+    chunk_id: UUID
+    attachment_id: UUID
+    filename: MaskedText
+    content: str
+    page: int | None
+    breadcrumb: tuple[str, ...]
+    score: float
+
+
+class ChatFileStore(Protocol):
+    """Chunks of chat files (migration 0027).
+
+    The API (`utinix_api`) finds a person's upload and searches their own chat's files; row
+    level security decides what it sees, so another person's chat gives `[]` (I-5). The Lens
+    worker (`utinix_worker`, one organisation) claims, stores, releases and reaps through
+    functions that check its claim; it never reads a chunk back.
+    """
+
+    async def uploaded_file(self, who: Requester, object_id: UUID) -> UploadedFile | None:
+        """The upload, if `who` made it in their organisation and it is not deleted."""
+        ...
+
+    async def search(
+        self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
+    ) -> list[ChatFileHit]:
+        """Keyword and vector search over the chat's ready files, best first."""
+        ...
+
+    async def claim_next(self, worker: str) -> ClaimedChatFile | None:
+        """The oldest pending file whose scan has a verdict, now `ingesting` for `worker`."""
+        ...
+
+    async def store_chunks(
+        self, worker: str, attachment_id: UUID, chunks: Sequence[ChatFileChunk]
+    ) -> bool:
+        """Replace the file's chunks. False: `worker` does not hold it any more."""
+        ...
+
+    async def release(self, worker: str, attachment_id: UUID) -> bool:
+        """Back to `pending`, chunks dropped (a service the read needs is down)."""
+        ...
+
+    async def reap(self, older_than: timedelta) -> int:
+        """Claims older than `older_than` go back to `pending`; how many did."""
+        ...
+
+
+MAX_CHAT_FILE_CHUNKS = 2000  # per chat file; a longer file is refused as too_large
+
+
+def check_chat_file_chunks(chunks: Sequence[ChatFileChunk]) -> None:
+    """Shared by the Postgres store and its fake, so both refuse the same input."""
+    if len(chunks) > MAX_CHAT_FILE_CHUNKS:
+        raise ValueError(f"a chat file has at most {MAX_CHAT_FILE_CHUNKS} chunks")
+    for chunk in chunks:
+        if chunk.ordinal < 0 or not chunk.content or len(chunk.content) > 20000:
+            raise ValueError("chunk ordinal or content out of range")
+        if len(chunk.embedding) != 1024:
+            raise ValueError("embedding must have 1024 dimensions")
+        if chunk.page is not None and chunk.page < 1:
+            raise ValueError("page starts at 1")
 
 
 # Sessions for Keystone: the server side of the BFF cookie (migration 0014).
