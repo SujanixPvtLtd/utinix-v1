@@ -10,7 +10,7 @@ import binascii
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -23,13 +23,16 @@ from utinix.vault.internal.audit_reader import (
     PostgresStaffDirectory,
     PostgresTraceStore,
 )
+from utinix.vault.internal.chat_files import PostgresChatFileStore
 from utinix.vault.internal.chunks import PostgresChunkRepository
+from utinix.vault.internal.collections import PostgresCollectionAdmin
 from utinix.vault.internal.connections import PostgresConnectionStore
 from utinix.vault.internal.conversations import (
     PostgresChatRepository,
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
     PostgresGatewayRequestRepository,
@@ -52,9 +55,12 @@ from utinix.vault.ports import (
     AuditFeed,
     AuditReader,
     AuditRepository,
+    ChatFileStore,
     ChatRepository,
     ChunkRepository,
+    CollectionAdmin,
     ConnectionStore,
+    FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
     HeldReview,
@@ -124,6 +130,12 @@ def create_held_review(engine: AsyncEngine) -> HeldReview:
     """Held ingestions for the people who decide them (ADR 0032). The engine's user must be
     in `utinix_api`; each call takes the verified caller, and the database checks the roles."""
     return PostgresHeldReview(engine)
+
+
+def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
+    """Knowledge collections for the admin console (AD-KN-01/02/03). The engine's user must be
+    in `utinix_api`; each call takes the verified caller, and row-level security decides."""
+    return PostgresCollectionAdmin(engine)
 
 
 def create_gateway_request_repository(
@@ -237,6 +249,33 @@ def create_scanner_store_from_env(
     return cast("ScannerStore", store)
 
 
+OBJECT_STORE_ENV: Final = "UTINIX_OBJECT_STORE"
+ObjectStoreKind = Literal["seaweedfs", "local"]
+OBJECT_STORE_KINDS: Final[frozenset[str]] = frozenset({"seaweedfs", "local"})
+
+
+def object_store_kind(env: Mapping[str, str]) -> ObjectStoreKind:
+    """Where uploads are kept: `UTINIX_OBJECT_STORE` is `seaweedfs` or `local`.
+
+    Unset, the old rule still holds (SeaweedFS when `UTINIX_S3_ENDPOINT` is set, otherwise
+    the local folder), so a deployment that predates the setting keeps working. Any other
+    value is an error, never a guess. `seaweedfs` needs `UTINIX_S3_ENDPOINT`,
+    `UTINIX_S3_ACCESS_KEY` and `UTINIX_S3_SECRET_KEY`; a half-set S3 config is an error,
+    never a silent fall back to local disk."""
+    chosen = env.get(OBJECT_STORE_ENV, "").strip().lower()
+    if chosen and chosen not in OBJECT_STORE_KINDS:
+        raise ValueError(f"{OBJECT_STORE_ENV} must be seaweedfs or local")
+    if not chosen:
+        chosen = "seaweedfs" if env.get("UTINIX_S3_ENDPOINT", "") else "local"
+    if chosen == "seaweedfs":
+        if not env.get("UTINIX_S3_ENDPOINT", ""):
+            raise ValueError(f"{OBJECT_STORE_ENV}=seaweedfs: set UTINIX_S3_ENDPOINT")
+        if not env.get("UTINIX_S3_ACCESS_KEY", "") or not env.get("UTINIX_S3_SECRET_KEY", ""):
+            raise ValueError("SeaweedFS: set UTINIX_S3_ACCESS_KEY and UTINIX_S3_SECRET_KEY")
+        return "seaweedfs"
+    return "local"
+
+
 def create_object_store_from_env(
     engine: AsyncEngine,
     org_id: uuid.UUID,
@@ -244,17 +283,17 @@ def create_object_store_from_env(
     default_root: Path,
     roles: Sequence[str] = (),
 ) -> ManagedObjectStore:
-    """SeaweedFS when `UTINIX_S3_ENDPOINT` is set (with `UTINIX_S3_ACCESS_KEY` and
-    `UTINIX_S3_SECRET_KEY`), otherwise the local folder. A half-set S3 config is an error,
-    never a silent fall back to local disk."""
-    endpoint = env.get("UTINIX_S3_ENDPOINT", "")
-    if not endpoint:
+    """The store `object_store_kind` picks: SeaweedFS (S3 API) or the local folder.
+    With `UTINIX_OBJECT_STORE=local` the S3 settings are ignored."""
+    if object_store_kind(env) == "local":
         return LocalObjectStore(engine, org_id, default_root, roles)
-    access, secret = env.get("UTINIX_S3_ACCESS_KEY", ""), env.get("UTINIX_S3_SECRET_KEY", "")
-    if not access or not secret:
-        raise ValueError("UTINIX_S3_ENDPOINT is set: set UTINIX_S3_ACCESS_KEY and _SECRET_KEY")
     return create_s3_object_store(
-        engine, org_id, endpoint_url=endpoint, access_key=access, secret_key=secret, roles=roles
+        engine,
+        org_id,
+        endpoint_url=env["UTINIX_S3_ENDPOINT"],
+        access_key=env["UTINIX_S3_ACCESS_KEY"],
+        secret_key=env["UTINIX_S3_SECRET_KEY"],
+        roles=roles,
     )
 
 
@@ -299,6 +338,13 @@ def create_artifact_repository(engine: AsyncEngine) -> ArtifactRepository:
     return PostgresArtifactRepository(engine)
 
 
+def create_chat_file_store(engine: AsyncEngine, org_id: uuid.UUID | None = None) -> ChatFileStore:
+    """Chunks of chat files, for the Lens file flow (migration 0027). The API passes a
+    `utinix_api` engine and no organisation (each call names its caller); the Lens worker
+    passes a `utinix_worker` engine and the one organisation it serves."""
+    return PostgresChatFileStore(engine, org_id)
+
+
 def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:
     """Connector tool policy (#268). The `utinix_api` engine: people set their own, admins
     block for everyone, Conduit's gate reads the effective value on every tool call."""
@@ -313,6 +359,14 @@ def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
 def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
     """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
     return PostgresWorkflowStepLog(engine)
+
+
+def create_file_space(
+    engine: AsyncEngine, org_id: uuid.UUID, objects: ManagedObjectStore
+) -> FileSpace:
+    """People's own files and shares (Utinix Files). `utinix_api` for people; the trash purge runs
+    on a `utinix_worker` engine. `objects` is the same organisation's object store."""
+    return PostgresFileSpace(engine, org_id, objects)
 
 
 def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:
