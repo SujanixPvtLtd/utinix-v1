@@ -184,9 +184,7 @@ async def test_any_unclear_answer_is_an_error_and_logs_nobody(
         await directory(keycloak, attribute).groups_of("KP1" if attribute else "kc-1")
     logged = " ".join(repr(vars(record)) for record in caplog.records)
     assert "relay.directory.failed" in logged
-    assert "KP1" not in logged
-    assert "kc-1" not in logged
-    assert "not-a-real-one" not in logged
+    assert not [secret for secret in ("KP1", "kc-1", "not-a-real-one") if secret in logged]
 
 
 @pytest.mark.parametrize("issuer", ["https://idp.test", "https://idp.test/realms/", "/realms/x"])

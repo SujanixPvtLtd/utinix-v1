@@ -163,7 +163,7 @@ class KeycloakDirectory:
             raise self._odd("token_refused", response.status_code)
         body = self._object(response)
         token, seconds = body.get("access_token"), body.get("expires_in")
-        if not isinstance(token, str) or not isinstance(seconds, int):
+        if not isinstance(token, str) or type(seconds) is not int:  # a bool is an int too
             raise self._odd("token")
         self._token = (token, asked + max(0.0, seconds - _EARLY))
         return token
@@ -198,7 +198,8 @@ class KeycloakDirectory:
         return cast("list[Mapping[str, object]]", items)
 
     def _odd(self, kind: str, status: int | None = None) -> ConnectionError:
-        _log.warning("relay.directory.failed", extra={"error.type": kind, "utinix.outcome": status})
+        extra = {"error.type": kind, "http.response.status_code": status}
+        _log.warning("relay.directory.failed", extra=extra)
         return ConnectionError("the directory could not be read")
 
     async def aclose(self) -> None:
