@@ -247,11 +247,13 @@ def _siem_body(state: SiemState, now: datetime) -> dict[str, object]:
     fresh = state.sent_at is not None and now - state.sent_at <= SIEM_FRESH
     if state.head == 0:
         ok, message = True, "No audit events yet."
-    elif state.behind == 0:
+    elif state.behind == 0 and state.sent_at is None:
+        # Retention removed every event before the SIEM was set up: none waits, none was sent.
+        ok, message = True, "No audit events are waiting for the SIEM. Nothing has been sent yet."
+    elif state.behind == 0 and state.sent_at is not None:
         ok = True
-        message = "The SIEM has every audit event."
-        if state.sent_at is not None:
-            message += f" Last sent {state.sent_at.astimezone(IST):%d %b %H:%M} IST."
+        last = f"{state.sent_at.astimezone(IST):%d %b %H:%M} IST"
+        message = f"The SIEM has every audit event. Last sent {last}."
     elif fresh:
         ok, message = True, f"Sending: {state.behind} events on their way to the SIEM."
     else:
