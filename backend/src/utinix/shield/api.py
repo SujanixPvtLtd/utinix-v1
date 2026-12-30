@@ -81,7 +81,7 @@ from utinix.shield.internal.pii_policy import (
     PiiView,
     validate_policy,
 )
-from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
+from utinix.shield.internal.prepare import Prepared, PreparedInput, guess_language, prepare
 from utinix.shield.internal.seeded_scan import FileTarget, SeedSet, TargetReport
 from utinix.shield.internal.seeded_scan import scan as scan_for_identifiers
 from utinix.shield.internal.tier0 import mask_text
@@ -113,6 +113,7 @@ from utinix.shield.ports import (
     ToolCall,
     ToolOutputRequest,
     TopicJudge,
+    Transliterator,
     UploadBlockReason,
     UploadVerdict,
     Verdict,
@@ -331,6 +332,7 @@ class ShieldPorts:
     entity_threshold: float = 0.6
     internal_domains: frozenset[str] = frozenset()  # the utility's own email domains
     pii_policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY  # edited only via I-9
+    transliterator: Transliterator | None = None  # IndicXlit: English letters -> native
 
 
 def _check_mode(check: CheckInfo, states: Mapping[str, tuple[RailMode, str]]) -> RailMode:
@@ -432,9 +434,27 @@ class Shield:
             if identifier
             else guess_language(prepared)
         )
-        item = PreparedInput(request, prepared, language)
+        native, prepared = await self._native_copy(prepared, language)
+        item = PreparedInput(request, prepared, language, native)
         verdict = await self._run(Stage.INPUT).run(request.context, self.input_rails(), item)
         return replace(verdict, language=language.code)
+
+    async def _native_copy(
+        self, prepared: Prepared, language: LanguageGuess
+    ) -> tuple[str | None, Prepared]:
+        """The scan view in native script, for a message typed in English letters ("ta-Latn").
+
+        A down transliterator leaves the rails reading the original text, as before, and is
+        recorded in the message's signals rather than failing the whole input check."""
+        base, _, script = language.code.partition("-")
+        if self._ports.transliterator is None or script != "Latn" or base in {"en", "und"}:
+            return None, prepared
+        try:
+            native = await self._ports.transliterator.to_native(prepared.scan_text, base)
+        except RailUnavailable:
+            signals = {**prepared.signals, "transliteration_unavailable": 1}
+            return None, replace(prepared, signals=MappingProxyType(signals))
+        return (native if native.strip() and native != prepared.scan_text else None), prepared
 
     def output_rails(self) -> list[Rail[PreparedOutput]]:
         """Rails run on every answer before it is shown."""

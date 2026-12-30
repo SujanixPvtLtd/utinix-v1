@@ -71,6 +71,24 @@ class FakeLanguageIdentifier:
 
 
 @dataclass
+class FakeTransliterator:
+    """Implements ``Transliterator``: replaces each configured word, records the languages asked.
+
+    ``unavailable`` makes it raise ``RailUnavailable`` like a down model server.
+    """
+
+    words: Mapping[str, str] = field(default_factory=dict[str, str])
+    unavailable: bool = False
+    languages: list[str] = field(default_factory=list[str])
+
+    async def to_native(self, text: str, language: str) -> str:
+        if self.unavailable:
+            raise RailUnavailable("transliterator down")
+        self.languages.append(language)
+        return " ".join(self.words.get(word, word) for word in text.split())
+
+
+@dataclass
 class FakeTextScorer:
     """Implements ``TextScorer``: the highest score among rules whose phrase is in the text.
 

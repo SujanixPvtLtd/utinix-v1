@@ -79,7 +79,7 @@ class InjectionRail:
 
     async def check(self, request: PreparedInput) -> RailResult:
         prepared = request.prepared
-        texts = [*windows(prepared.scan_text), *prepared.hidden]
+        texts = [*(w for view in request.views() for w in windows(view)), *prepared.hidden]
         score = None if self.scorer is None else await max_score(self.scorer, texts)
         if score is not None and score >= self.threshold:
             return RailResult(self.name, self.version, Outcome.BLOCK, "injection_score", score)
@@ -110,7 +110,7 @@ class ScoreRail:
         if self.languages is not None and base not in self.languages:
             return RailResult(self.name, self.version, Outcome.PASS, "language_not_covered")
         scan = request.prepared.scan_text
-        score = await max_score(self.scorer, windows(scan))
+        score = await max_score(self.scorer, [w for view in request.views() for w in windows(view)])
         if score < self.threshold:
             return RailResult(self.name, self.version, Outcome.PASS, "clean", score)
         if DOMAIN_OVERRIDES.search(scan) and score < self.override_threshold:

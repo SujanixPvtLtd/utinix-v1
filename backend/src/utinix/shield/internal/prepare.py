@@ -61,11 +61,21 @@ class Prepared:
 
 @dataclass(frozen=True, slots=True)
 class PreparedInput:
-    """What input rails receive: the request, its scan view and its language."""
+    """What input rails receive: the request, its scan view and its language.
+
+    ``native`` is the scan view in its language's own script when the message was typed in
+    English letters ("ta-Latn"), so models that read native script understand it (ADR 0020
+    amendment). It is made from masked text and never logged (I-1, I-6).
+    """
 
     request: InputRequest
     prepared: Prepared
     language: LanguageGuess
+    native: str | None = field(default=None, repr=False)
+
+    def views(self) -> list[str]:
+        """The scan view, then the native-script copy when there is one."""
+        return [self.prepared.scan_text, *([self.native] if self.native else [])]
 
 
 def prepare(text: str) -> Prepared:

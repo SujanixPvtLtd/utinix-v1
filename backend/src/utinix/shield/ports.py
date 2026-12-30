@@ -198,6 +198,16 @@ class LanguageIdentifier(Protocol):
     async def identify(self, text: str) -> LanguageGuess: ...
 
 
+class Transliterator(Protocol):
+    """Writes a message typed in English letters in its language's own script (IndicXlit,
+    served outside Shield): ``to_native("current bill evlo", "ta")`` returns Tamil script.
+
+    Raises ``RailUnavailable`` when the model cannot answer.
+    """
+
+    async def to_native(self, text: str, language: str) -> str: ...
+
+
 class TextScorer(Protocol):
     """Scores text 0-1 for one risk (Prompt Guard 2, Indic abusive MuRIL), served by Cortex.
 
