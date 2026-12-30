@@ -1,7 +1,4 @@
-"""`FakeSessionStore` keeps the group rules of Postgres (migration 0031, #83).
-
-The same cases run on Postgres in `tests/integration/test_postgres_sessions.py`.
-"""
+"""`FakeSessionStore` keeps the group rules of Postgres (migration 0031, #83)."""
 
 from __future__ import annotations
 
