@@ -14,11 +14,15 @@ Owner: Weave's folder; written with Vault (Indra) for the file space.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Literal
+from pathlib import Path
+from typing import Annotated, BinaryIO, Final, Literal, cast
 from urllib.parse import quote, unquote
 from uuid import UUID, uuid5
 
@@ -29,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from utinix.api.auth import authenticate, require_permission
 from utinix.api.problems import problem_response
 from utinix.keystone import Permission, Principal
+from utinix.lens.api import detect_type, refine_container
 from utinix.shield import api as shield
 from utinix.vault.ports import (
     Caller,
@@ -43,18 +48,23 @@ from utinix.vault.ports import (
 _log = logging.getLogger("utinix.api.files")
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024  # vault MAX_OBJECT_BYTES
-MIME_FALLBACK = "application/octet-stream"
+# Telling DOCX from a plain ZIP reads the whole file: only up to the size a chat accepts, and one
+# file at a time, so uploads never fill memory. A larger package stays application/zip.
+MAX_REFINE_BYTES: Final = 50 * 1024 * 1024
+_refining = asyncio.Semaphore(1)
 
 
 @dataclass(frozen=True, slots=True)
 class FileServices:
     """`space_for(org_id)` builds that organisation's `FileSpace` (Vault). `store` and
     `file_flow` are the server's `UTINIX_OBJECT_STORE` and `UTINIX_FILE_FLOW`, shown to admins
-    on the Utinix Storage card."""
+    on the Utinix Storage card. Uploads are spooled to `spool`, a private folder on disk (the
+    system's temporary folder when unset, which may be memory on some servers)."""
 
     space_for: Callable[[UUID], FileSpace]
     store: Literal["seaweedfs", "local"] = "local"
     file_flow: Literal["normal", "lens"] = "normal"
+    spool: Path | None = None
 
 
 class _Model(BaseModel):
@@ -197,6 +207,11 @@ def _name_taken() -> JSONResponse:
                     "Another item in that folder has this name.")  # fmt: skip
 
 
+def _invalid_name() -> JSONResponse:
+    return _problem(422, "invalid_name", "Invalid name",
+                    "A name is 1 to 255 characters, without slashes or controls.")  # fmt: skip
+
+
 def _disabled() -> JSONResponse:
     return _problem(503, "files_disabled", "Files are not enabled",
                     "This server has no file space configured.")  # fmt: skip
@@ -216,6 +231,44 @@ async def _context(request: Request) -> tuple[FileSpace, Caller] | JSONResponse:
 def _masked_name(raw: str) -> str | None:
     name = " ".join(shield.mask(raw).value.split())
     return name if 1 <= len(name) <= 255 else None
+
+
+def _file_name(raw: str) -> str | None:
+    """The masked name, or None when Vault would refuse it. Checked before the body is read."""
+    name = _masked_name(raw)
+    if name is None or name in {".", ".."} or any(c in "/\\" or ord(c) < 0x20 for c in name):
+        return None
+    return name
+
+
+class _TooLargeError(Exception):
+    pass
+
+
+async def _spool(request: Request, into: BinaryIO) -> int:
+    """The request body onto disk, refused as soon as it passes the limit. Returns its size."""
+    size = 0
+    async for part in request.stream():
+        size += len(part)
+        if size > MAX_UPLOAD_BYTES:
+            raise _TooLargeError
+        await asyncio.to_thread(into.write, part)
+    return size
+
+
+async def _media_type(body: BinaryIO, size: int, filename: str) -> str:
+    """The type from the bytes, the name only as a tiebreak; the client's Content-Type is never
+    used (as in `api/uploads.py`)."""
+
+    def read(limit: int = -1) -> bytes:
+        body.seek(0, os.SEEK_SET)
+        return body.read(limit)
+
+    detected = detect_type(await asyncio.to_thread(read, 8192), filename)
+    if detected.media_type == "application/zip" and size <= MAX_REFINE_BYTES:
+        async with _refining:
+            detected = await asyncio.to_thread(lambda: refine_container(read(), detected))
+    return detected.media_type
 
 
 router = APIRouter()
@@ -254,20 +307,21 @@ async def upload(  # noqa: PLR0911 - one return per documented answer
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
         return _problem(413, "too_large", "File too large", "Files are limited to 200 MB.")
-    data = bytearray()
-    async for part in request.stream():
-        data += part
-        if len(data) > MAX_UPLOAD_BYTES:
-            return _problem(413, "too_large", "File too large", "Files are limited to 200 MB.")
-    name = _masked_name(unquote(x_file_name))
-    if name is None or "/" in name or "\\" in name or name in {".", ".."}:
-        return _problem(422, "invalid_name", "Invalid name",
-                        "A name is 1 to 255 characters, without slashes.")  # fmt: skip
-    mime = (request.headers.get("content-type") or MIME_FALLBACK).split(";")[0].strip().lower()
+    filename = unquote(x_file_name)
+    name = _file_name(filename)
+    if name is None:
+        return _invalid_name()
+    spool: Path | None = request.app.state.files.spool
     try:
-        entry_id = await space.add_file(who, folder, shield.mask(name), bytes(data), mime)
-    except ValueError:  # the media type did not look like type/subtype
-        entry_id = await space.add_file(who, folder, shield.mask(name), bytes(data), MIME_FALLBACK)
+        with tempfile.TemporaryFile(dir=spool) as opened:
+            body = cast("BinaryIO", opened)
+            size = await _spool(request, body)
+            mime = await _media_type(body, size, filename)
+            entry_id = await space.add_file(who, folder, shield.mask(name), body, mime)
+    except _TooLargeError:
+        return _problem(413, "too_large", "File too large", "Files are limited to 200 MB.")
+    except ValueError:
+        return _invalid_name()
     except LookupError:
         return _not_found()
     except PermissionError:
@@ -280,7 +334,7 @@ async def upload(  # noqa: PLR0911 - one return per documented answer
     entry = await space.get(who, entry_id)
     if entry is None:  # pragma: no cover - just written by this caller
         return _not_found()
-    _log.info("files.uploaded", extra={"utinix.bytes": len(data)})
+    _log.info("files.uploaded", extra={"utinix.bytes": size})
     return _json(_item(entry, who.user_id), 201)
 
 

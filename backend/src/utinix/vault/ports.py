@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Final, Literal, Protocol, cast, get_args
+from typing import BinaryIO, Final, Literal, Protocol, cast, get_args
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -909,12 +909,17 @@ class ObjectUsage:
     bytes: int
 
 
+# What `put` stores: bytes, or a seekable binary file read from its start in blocks, so a large
+# upload is never held in memory. The caller closes the file.
+Upload = bytes | BinaryIO
+
+
 class ObjectStore(Protocol):
     """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
 
     async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1810,10 +1815,13 @@ class FileSpace(Protocol):
     async def create_folder(self, who: Caller, parent: UUID | None, name: MaskedText) -> UUID: ...
 
     async def add_file(
-        self, who: Caller, parent: UUID | None, name: MaskedText, data: bytes, mime: str
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
     ) -> UUID:
         """Stores the bytes (quarantined until scanned) and adds the entry. Into a folder shared
-        with `edit`, the new file belongs to the folder's owner and counts against their quota."""
+        with `edit`, the new file belongs to the folder's owner and counts against their quota.
+        `mime` comes from the bytes, never from the client. `ValueError` for a bad name or
+        `mime`; `LookupError` when the folder is gone, or it or a folder above it is in the
+        trash."""
         ...
 
     async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
@@ -1829,7 +1837,8 @@ class FileSpace(Protocol):
     async def trash(self, who: Caller, entry_id: UUID) -> bool: ...
 
     async def restore(self, who: Caller, entry_id: UUID) -> bool:
-        """Back where it was; `FileExistsInFolderError` if the name is taken there now."""
+        """Back where it was, or to the top level when any folder above it is in the trash.
+        `FileExistsInFolderError` if the name is taken there now."""
         ...
 
     async def trashed(self, who: Caller) -> list[FileEntry]: ...

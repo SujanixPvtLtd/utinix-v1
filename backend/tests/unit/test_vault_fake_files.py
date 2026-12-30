@@ -82,3 +82,20 @@ async def test_purge_releases_unused_bytes() -> None:
     later = datetime.now(UTC) + timedelta(days=31)
     assert await files.purge_trash(later) == 1
     assert object_id not in files.objects.objects
+
+
+async def test_restore_and_moves_look_at_every_folder_above() -> None:
+    files, alice = FakeFileSpace(), person()
+    a = await files.create_folder(alice, None, n("A"))
+    b = await files.create_folder(alice, a, n("B"))
+    c = await files.add_file(alice, b, n("c.txt"), b"c", "text/plain")
+    await files.trash(alice, c)
+    await files.trash(alice, a)
+    assert await files.restore(alice, c)
+    assert [e.id for e in await files.children(alice, None)] == [c]
+    with pytest.raises(LookupError):
+        await files.move(alice, c, b)
+    with pytest.raises(LookupError):
+        await files.add_file(alice, b, n("d.txt"), b"d", "text/plain")
+    with pytest.raises(ValueError, match="control"):
+        await files.rename(alice, c, n("a\x01b"))
