@@ -12,9 +12,9 @@
 
 No content column (I-1): an enum, a number and an opaque id. Old rows stay NULL.
 
-Revision number: chains from `0024_artifact` (#546), the head on `main`. `0025`-`0029` are
-taken by open PRs (#251, then #625, #575, #604, #606); whichever merges later chains from the one
-before it.
+Revision number: chains from `0026_lexical_word_marks` (#625), the head on `main`. `0025` and
+`0027`-`0029` are taken by open PRs (#251, #575, #604, #606), which merge after this one and
+chain from it (order agreed in #692).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "0030_gateway_request_cost"
-down_revision: str | None = "0024_artifact"
+down_revision: str | None = "0026_lexical_word_marks"
 
 COMMENTS = {
     "provider": "ORG: who served the answer (local or the outside provider)",

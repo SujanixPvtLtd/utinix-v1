@@ -91,12 +91,17 @@ _PAGE = text(
     "     OR (started_at, request_id) < (CAST(:after_t AS timestamptz), CAST(:after_id AS uuid))) "
     "ORDER BY started_at DESC, request_id DESC LIMIT :n"
 )
+_ONE = text(
+    f"SELECT {_COLUMNS} FROM gateway.gateway_request "  # noqa: S608 - a fixed column list
+    "WHERE request_id = :request_id LIMIT 1"
+)
 # The group column comes from this fixed table, never from the caller's text.
 _GROUP_COLUMN: Final[dict[GatewayRequestGroupBy, str]] = {
     "alias": "alias",
     "department": "department",
     "outcome": "outcome",
     "day": "to_char(started_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')",
+    "hour": "to_char(started_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD\"T\"HH24')",
 }
 _TOTALS: Final = {
     by: text(
@@ -105,7 +110,8 @@ _TOTALS: Final = {
         "coalesce(sum(completion_tokens), 0) AS completion_tokens, "
         "percentile_disc(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_latency_ms, "
         "percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_latency_ms, "
-        "percentile_disc(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95_first_token_ms "
+        "percentile_disc(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95_first_token_ms, "
+        "max(started_at) AS last_started_at "
         "FROM gateway.gateway_request WHERE started_at >= :since AND started_at < :until "
         "GROUP BY 1, 2 ORDER BY 1 NULLS LAST, 2"
     )
@@ -146,6 +152,11 @@ class PostgresGatewayRequestReader:
             )
             return [GatewayRequestEntry(**dict(r)) for r in rows.mappings()]
 
+    async def one(self, caller: Caller, request_id: uuid.UUID) -> GatewayRequestEntry | None:
+        async with _as(self._engine, caller) as conn:
+            row = (await conn.execute(_ONE, {"request_id": request_id})).mappings().first()
+            return None if row is None else GatewayRequestEntry(**dict(row))
+
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
     ) -> list[GatewayRequestGroup]:
@@ -163,6 +174,7 @@ class PostgresGatewayRequestReader:
                     p50_latency_ms=r["p50_latency_ms"],
                     p95_latency_ms=r["p95_latency_ms"],
                     p95_first_token_ms=r["p95_first_token_ms"],
+                    last_started_at=r["last_started_at"],
                 )
                 for r in rows.mappings()
             ]

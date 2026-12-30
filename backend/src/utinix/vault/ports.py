@@ -301,7 +301,7 @@ class GatewayRequestRepository(Protocol):
     async def write(self, record: GatewayRequestRow) -> None: ...
 
 
-GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day"]
+GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day", "hour"]
 MAX_GATEWAY_PAGE: Final = 500  # rows in one page of the request log
 
 
@@ -349,8 +349,9 @@ class GatewayRequestQuery:
 @dataclass(frozen=True, slots=True)
 class GatewayRequestGroup:
     """Totals for one (group, alias) pair in a time window. `key` is the group's value (the
-    alias, department, outcome, or the day as YYYY-MM-DD in India time); `None` for a request
-    with no department. Percentiles are over the pair's rows; `None` when it has none."""
+    alias, department, outcome, the day as YYYY-MM-DD or the hour as YYYY-MM-DDTHH, in India
+    time); `None` for a request with no department. Percentiles are over the pair's rows; `None`
+    when it has none. `last_started_at` is the pair's newest request."""
 
     key: str | None
     alias: str
@@ -360,6 +361,7 @@ class GatewayRequestGroup:
     p50_latency_ms: int | None
     p95_latency_ms: int | None
     p95_first_token_ms: int | None
+    last_started_at: datetime | None = None
 
 
 class GatewayRequestReader(Protocol):
@@ -373,6 +375,10 @@ class GatewayRequestReader(Protocol):
     async def page(
         self, caller: Caller, query: GatewayRequestQuery
     ) -> list[GatewayRequestEntry]: ...
+
+    async def one(self, caller: Caller, request_id: UUID) -> GatewayRequestEntry | None:
+        """One row by its id; None when there is none or the caller may not see it."""
+        ...
 
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
@@ -1718,10 +1724,20 @@ class ArtifactRepository(Protocol):
         ...
 
     async def list_mine(
-        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
         """The caller's artifacts, newest first. ``limit`` clamped to ``[1, 200]``;
-        ``cursor`` opaque. Covers the ``GET /api/v1/artifacts`` route's ``mine`` scope."""
+        ``cursor`` opaque. ``artifact_type`` filters by ``Document`` or ``Code`` (anything
+        else matches nothing — a client bug returns an empty page rather than a 400).
+        ``q`` is a case-insensitive substring match on the masked title (I-6: the title is
+        already masked at ingress, so no raw PII reaches the search). Covers the
+        ``GET /api/v1/artifacts`` route's ``mine`` scope."""
         ...
 
 
