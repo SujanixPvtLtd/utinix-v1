@@ -18,6 +18,10 @@ page, or the file itself when it has no pages, or a picture inside it.
 A picture that was not read is `picture_not_read`. One the reader was guessing at is `unsure`, with no page
 number. Table numbers inside a picture are not reported.
 
+A Knowledge file with a few pages marked `not_read` or `script_not_read` (up to one in five) is
+still indexed: search finds its other pages, and nothing of the marked ones. With more than that
+the file is refused, and the report says which pages.
+
 It is **how sure the readers were, not a measured accuracy.** Nobody has typed the page out to
 compare it with. A page can be read with confidence and still be wrong.
 
