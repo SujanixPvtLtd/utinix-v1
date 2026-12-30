@@ -276,6 +276,10 @@ async def test_bulk_bodies_are_rejected() -> None:
         {"ids": "x"},
         {"ids": [1]},
         {"ids": [], "extra": 1},
+        # #251 Lourdu point 2: a malformed UUID in the ids list must be rejected so a
+        # future silent-204 regression (ids silently filtered out) fails CI.
+        {"ids": ["not-a-uuid"]},
+        {"ids": ["00000000-0000-0000-0000-000000000000", "not-a-uuid"]},
     ]
     for body in bodies:
         for path in ("/api/v1/chats:bulkArchive", "/api/v1/chats:bulkDelete"):

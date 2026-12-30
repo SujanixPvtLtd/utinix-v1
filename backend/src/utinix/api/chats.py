@@ -593,10 +593,14 @@ async def _audit_chat(
 ) -> None:
     """One audit row per chat operation (I-11); codes and ids only, never content (I-1).
 
-    ``ids`` is the list of chats a bulk action acted on; the first and last are recorded so
-    the trail has an anchor without exploding the ``AuditEvent.details`` map (its values are
-    scalars and its text pattern rejects comma-separated lists). The row remains one per
-    bulk call — one per id would be a different audit model.
+    ``ids`` is the list of chats a bulk action acted on; the row records ``count`` (how many
+    were actually operated on, after RLS filtered the caller's ids) plus the first and last
+    as anchors. The full list is intentionally NOT recorded: ``AuditEvent.details`` is a
+    scalar map whose text pattern rejects comma-separated lists, and a per-id row would be a
+    different audit model (one row per affected chat, which blows the ``chat.*`` action
+    namespace apart from the user intent). Lourdu's #251 point 3 answered: count + anchors
+    is the shape; the full list would need its own ``chat.bulk_item`` action, not a details
+    field.
 
     Audit must never abort the user's action, the same trade-off the answer path makes.
     """

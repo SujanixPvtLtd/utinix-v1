@@ -619,7 +619,16 @@ class FakeConversations:
             for i, c in self.chats.items()
             if c.owner == who and not c.deleted and ((c.archived_at is not None) == archived)
         ]
-        mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)
+        # Match the Postgres order (see ``internal/conversations.py:recent``): archived tab
+        # by archived_at DESC, active tab by pinned DESC, updated_at DESC. Previously both
+        # tabs used ``(pinned, updated_at)`` here, which hid an archived-sort regression
+        # from unit tests (Lourdu's #251 point 1).
+        if archived:
+            mine.sort(
+                key=lambda ic: ic[1].archived_at or datetime.min.replace(tzinfo=UTC), reverse=True
+            )
+        else:
+            mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)
         return [
             ChatSummary(i, c.title, c.pinned, c.updated_at, c.archived_at) for i, c in mine[:limit]
         ]
