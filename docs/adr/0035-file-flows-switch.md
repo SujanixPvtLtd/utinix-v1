@@ -33,10 +33,23 @@ check its claim, and never sees a filename or user. Lens masks text and headings
 passage from a chat file is titled "Your uploaded file: <name>", and the answer prompt says it
 is not one of the utility's documents (#466).
 
-Policy answers never search chat files (I-4): the quote verifier proves that a quote is in its
-source, not that the source is the utility's, so a doctored "tariff order" would pass. Only the
-draft lane searches them. Opening this to policy questions needs a citation that says its source
-is the user's file, a labelled answer, and Weave's and Proof's approval (#592).
+Policy answers never use chat files (I-4): the quote verifier proves that a quote is in its
+source, not that the source is the utility's, so a doctored "tariff order" would pass. Two
+checks hold this: the retriever never searches chat files in the policy lane, and Weave drops
+any passage marked `source="user_file"` from policy evidence whatever a retriever returns
+(`fsm._search`). A policy question is answered from the utility's documents or refused.
+
+Where a chat file is used, it is cited as the user's own file, never as the utility's:
+
+- general questions (`out_of_scope`): after the policy guard finds nothing, Weave tries the
+  chat's files only; if they answer the question, it is a grounded answer with verified quotes,
+  otherwise general chat as before;
+- drafts: the utility's documents and the chat's files together.
+
+Such a citation carries `source: "user_file"` on the SSE `citation` event (an optional field;
+absent means a document), the chat shows it as "Your uploaded file", and a reopened chat titles
+it "Your uploaded file: <name>". An `info` notice before the answer says that it comes from a
+file the user attached, not from the utility's documents.
 
 Removing a file or a chat deletes the passages and embeddings read from it in the same
 transaction, by triggers in migration 0027.
@@ -67,4 +80,5 @@ Revisit the shared worker when chat files wait more than 60 s at p95
 - Easier: one place says how a server handles files; speed is visible per stage and per store.
 - Harder: three processes must agree on two values (each logs them; the dashboard shows them).
 - To verify: the golden set is re-run because the answer
-  prompt gained one sentence about uploaded files.
+  prompt gained one sentence about uploaded files. With `normal` (the default) no answer path
+  changes: Weave tries chat files only when the server reads them (`WeavePorts.user_files`).
