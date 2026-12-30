@@ -11,12 +11,13 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import yaml
 
 from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
 from utinix.api.app import create_app
 from utinix.api.chat import prior_turns
-from utinix.api.chats import title_from
+from utinix.api.chats import shown_title, title_from
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.conduit.fakes import FakeGateway
@@ -91,6 +92,46 @@ async def test_a_chat_is_created_answered_and_reopened_with_its_citations() -> N
     assert (await call(chat, "GET", "/api/v1/chats?tab=archived")).json() == {"items": []}
 
 
+async def test_a_reopened_chat_shows_the_blocks_the_live_answer_sent() -> None:
+    """ADR 0026, Spark A 24 Dec: reopened from Recents, a table came back as 'a | b' text."""
+    reply = json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [
+                    {
+                        "chunk_id": "S1",
+                        "text": "The penalty for meter tampering is three times the assessed "
+                        "energy charge",
+                    }
+                ],
+                "blocks": [
+                    {"type": "paragraph", "text": "It is **three times** the charge [1]."},
+                    {
+                        "type": "table",
+                        "head": ["Offence", "Penalty"],
+                        "rows": [["Meter tampering", "Three times the assessed energy charge [1]"]],
+                    },
+                ],
+                "refs": [1],
+                "followups": ["What counts as tampering?"],
+                "language": "en",
+            }
+        }
+    )
+    chat = dataclasses.replace(await stored("{}", reply), answer_format="blocks")
+    chat_id = await new_chat(chat)
+    streamed = await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    live = [e["block"] for e in events(streamed) if e["type"] == "block"]
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+
+    assert reopened["blocks"] == [b for b in live if b["type"] != "followups"]
+    assert reopened["blocks"][1]["rows"] == [
+        ["Meter tampering", "Three times the assessed energy charge [cite ref=1]"]
+    ]
+
+
 async def test_a_refusal_is_stored_with_its_type() -> None:
     chat = await stored("{}", REFUSAL)
     chat_id = await new_chat(chat)
@@ -161,6 +202,90 @@ async def test_titles_are_masked_and_short() -> None:
     assert title_from("   ") is None
 
 
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("hi I am [NAME]", "hi"),
+        ("Hey, my name is [NAME_1], what can you do", "Hey, what can you do"),
+        ("Can Mr [NAME] in my team take earned leave", "Can Mr … in my team take earned leave"),
+        ("When is Dr [NAME_2] holiday in 2026?", "When is Dr … holiday in 2026?"),
+        ("I am [NAME]", "New chat"),
+        ("What is the domestic LT tariff?", "What is the domestic LT tariff?"),
+    ],
+)
+def test_a_title_never_shows_a_placeholder(stored: str, shown: str) -> None:
+    """Spark A, 24 Dec: Recents read "hi I am [NAME]" and "Can Mr [NAME] in my team t…"."""
+    assert shown_title(stored) == shown
+
+
+async def test_a_chat_is_renamed_and_starred() -> None:
+    """#161: PATCH honours title and starred, alone or together, and returns the summary."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    renamed = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "My new title"})
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "My new title"
+    assert renamed.json()["starred"] is False
+
+    starred = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", {"starred": True})
+    assert starred.status_code == 200
+    assert starred.json()["starred"] is True
+
+    both = await call(
+        chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "Second title", "starred": False}
+    )
+    assert both.status_code == 200
+    assert (both.json()["title"], both.json()["starred"]) == ("Second title", False)
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()
+    assert reopened["title"] == "Second title"
+    assert reopened["starred"] is False
+
+
+async def test_a_rename_is_masked() -> None:
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    renamed = await call(
+        chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "Call 9876543210 back"}
+    )
+    assert renamed.status_code == 200
+    assert "9876543210" not in renamed.json()["title"]
+
+
+async def test_a_patch_rejects_what_p0_does_not_honour() -> None:
+    """#161: projectId waits for Projects (#166); unknown and empty fields are a typed 400."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    for body in [
+        {},
+        {"projectId": "p1"},
+        {"projectId": None},
+        {"keepActive": True},
+        {"title": ""},
+        {"title": 7},
+        {"starred": "yes"},
+        {"nope": 1},
+        {"title": "ok", "nope": 1},
+    ]:
+        response = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", body)
+        assert response.status_code == 400, body
+        assert response.json()["code"] == "invalid_request"
+
+
+async def test_another_users_patch_is_not_found() -> None:
+    alice = await stored()
+    chat_id = await new_chat(alice)
+    bob = as_user(alice, "user-2")
+    response = await call(bob, "PATCH", f"/api/v1/chats/{chat_id}", {"starred": True})
+    assert response.status_code == 404
+    assert response.json()["code"] == "chat_not_found"
+    assert (await call(alice, "GET", f"/api/v1/chats/{chat_id}")).json()["starred"] is False
+    unknown = await call(bob, "PATCH", f"/api/v1/chats/{uuid4()}", {"starred": True})
+    assert unknown.status_code == 404
+    malformed = await call(bob, "PATCH", "/api/v1/chats/not-a-uuid", {"starred": True})
+    assert malformed.status_code == 404
+
+
 async def test_without_storage_the_chat_routes_answer_503() -> None:
     chat = await services()
     for method, path in [("POST", "/api/v1/chats"), ("GET", "/api/v1/chats")]:
@@ -182,6 +307,11 @@ def test_the_chat_routes_are_in_the_contract() -> None:
     assert paths["/api/v1/chats"]["get"]["operationId"] == "listChats"
     assert paths["/api/v1/chats/{id}"]["get"]["operationId"] == "getChat"
     assert "404" in paths["/api/v1/chats/{id}"]["get"]["responses"]
+    assert paths["/api/v1/chats/{id}"]["patch"]["operationId"] == "patchChat"  # #161
+    assert paths["/api/v1/chats/{id}"]["patch"]["responses"]["400"]
+    patch_schema = spec["components"]["schemas"]["ChatPatch"]
+    assert patch_schema["additionalProperties"] is False
+    assert set(patch_schema["properties"]) == {"title", "starred"}
     assert "404" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
 
 

@@ -174,9 +174,16 @@ class FakeQueryRewriter:
         default_factory=list[tuple[str, tuple[PriorTurn, ...]]]
     )
 
+    rewordings: Mapping[str, str] = field(default_factory=dict[str, str])
+    reworded: list[str] = field(default_factory=list[str])
+
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         self.calls.append((query, tuple(history)))
         return self.rewrites.get(query, query)
+
+    async def reword(self, *, query: str) -> str:
+        self.reworded.append(query)
+        return self.rewordings.get(query, query)
 
 
 @dataclass(slots=True)
@@ -201,6 +208,9 @@ class FakeAuditSink:
     started: list[tuple[UUID, UUID, str]] = field(default_factory=list[tuple[UUID, UUID, str]])
     answered: list[tuple[UUID, UUID, str, int, int]] = field(
         default_factory=list[tuple[UUID, UUID, str, int, int]]
+    )
+    failed: list[tuple[UUID, UUID, str, str]] = field(
+        default_factory=list[tuple[UUID, UUID, str, str]]
     )
     refused: list[tuple[UUID, UUID, str, RefusalType]] = field(
         default_factory=list[tuple[UUID, UUID, str, RefusalType]]
@@ -229,6 +239,16 @@ class FakeAuditSink:
         refusal_type: RefusalType,
     ) -> None:
         self.refused.append((chat_id, message_id, actor_hmac, refusal_type))
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        self.failed.append((chat_id, message_id, actor_hmac, error_code))
 
 
 class NoopAuditSink:
@@ -264,6 +284,16 @@ class NoopAuditSink:
         refusal_type: RefusalType,
     ) -> None:
         del chat_id, message_id, actor_hmac, refusal_type
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        del chat_id, message_id, actor_hmac, error_code
 
 
 @dataclass(slots=True)

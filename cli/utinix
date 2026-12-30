@@ -205,6 +205,211 @@ models() {
   esac
 }
 
+# The LiteLLM proxy (ADR 0027) on its internal network: no host port, no internet. Its key is a
+# dev secret (mode 600, never printed), shared with the API by cli/dev_chat.py. Turning the
+# switch on is separate: UTINIX_GATEWAY_ENGINE=litellm, then `utinix restart api`.
+LITELLM_URL="http://172.30.27.10:4000"
+LITELLM_ENGINE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/gateway-engine"
+# Claude in the model menu (ADR 0030): `utinix litellm claude on|off` saves the mode here. The key
+# is a file the lead writes (mode 600); this script never prints it and no agent types it.
+LITELLM_CLAUDE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/claude"
+ANTHROPIC_KEY_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/anthropic-api-key"
+claude_mode() { [[ "$(cat "$LITELLM_CLAUDE_FILE" 2>/dev/null)" == on ]]; }
+# LiteLLM's own database (ADR 0033): `utinix litellm db on|off` saves the mode here.
+LITELLM_DB_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/litellm-db"
+litellm_db_mode() { [[ "$(cat "$LITELLM_DB_FILE" 2>/dev/null)" == on ]]; }
+dev_secret() {
+  uv --directory "$ROOT/backend" run --quiet python -c \
+    'import sys; from utinix_synth.db import secret; print(secret(sys.argv[1]))' "$1"
+}
+litellm_compose() (
+  # A subshell: the keys live only for this one docker compose call.
+  files=(-f "$ROOT/deploy/litellm/docker-compose.yaml")
+  if claude_mode; then
+    files+=(-f "$ROOT/deploy/litellm/docker-compose.claude.yaml")
+    ANTHROPIC_API_KEY="$(cat "$ANTHROPIC_KEY_FILE")"
+    export ANTHROPIC_API_KEY
+  fi
+  if litellm_db_mode; then
+    files+=(-f "$ROOT/deploy/litellm/docker-compose.db.yaml")
+    LITELLM_DB_PASSWORD="$(dev_secret litellm-db-password)"
+    LITELLM_SALT_KEY="$(dev_secret litellm-salt-key)"
+    export LITELLM_DB_PASSWORD LITELLM_SALT_KEY
+  fi
+  LITELLM_MASTER_KEY="$(dev_secret litellm-master-key)"
+  export LITELLM_MASTER_KEY
+  docker compose "${files[@]}" "$@"
+)
+
+claude_key_ok() {
+  local f="$ANTHROPIC_KEY_FILE"
+  if [[ ! -s "$f" ]]; then
+    cat >&2 <<HELP
+No Anthropic key yet. The lead writes it once, typed where nobody sees it:
+  install -m 600 /dev/null $f
+  read -rs KEY && printf '%s' "\$KEY" > $f && unset KEY
+HELP
+    return 1
+  fi
+  [[ "$(stat -c %a "$f")" == 600 ]] || { echo "$f must be mode 600: chmod 600 $f" >&2; return 1; }
+}
+
+litellm_db() {
+  case "${1:-status}" in
+    on) printf 'on\n' > "$LITELLM_DB_FILE"
+        litellm_compose up -d --wait \
+          && echo "LiteLLM now has its own database (utinix-litellm-db): teams, keys, budgets, spend." ;;
+    off) printf 'off\n' > "$LITELLM_DB_FILE"
+         litellm_compose up -d --wait --remove-orphans \
+           && echo "LiteLLM runs without a database again. Its data stays in the volume utinix-litellm-db." ;;
+    status) if litellm_db_mode; then echo "litellm database: on (utinix-litellm-db, internal network only)"
+            else echo "litellm database: off"; fi ;;
+    backup) shift; litellm_db_backup "$@" ;;
+    restore) shift; litellm_db_restore "$@" ;;
+    counts) litellm_db_counts ;;
+    *) usage ;;
+  esac
+}
+
+# Backup and restore drill for LiteLLM's database (#585, ADR 0033). The dump holds teams, department
+# keys (encrypted with LITELLM_SALT_KEY), budgets and the spend log: tokens and cost, no prompts
+# (I-1). A restore is useless without the same salt key, so keep the key with the backup secrets
+# and never change it once keys exist.
+LITELLM_DB_CONTAINER="${LITELLM_DB_CONTAINER:-utinix-litellm-db}"
+LITELLM_PROXY_CONTAINER="${LITELLM_PROXY_CONTAINER:-utinix-litellm}"
+LITELLM_BACKUP_DIR="${LITELLM_BACKUP_DIR:-${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/litellm-backups}"
+
+litellm_db_running() {
+  [[ "$(docker inspect -f '{{.State.Running}}' "$LITELLM_DB_CONTAINER" 2>/dev/null)" == true ]] \
+    || { echo "$LITELLM_DB_CONTAINER is not running (\`utinix litellm db on\`)" >&2; return 1; }
+}
+
+litellm_db_backup() {
+  litellm_db_running || return 1
+  local dir="${1:-$LITELLM_BACKUP_DIR}" out
+  mkdir -p "$dir" && chmod 700 "$dir"
+  out="$dir/litellm-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  # Custom format: compressed, and pg_restore can replace objects in place.
+  ( umask 077; docker exec "$LITELLM_DB_CONTAINER" pg_dump -U litellm -d litellm -Fc > "$out" ) \
+    || { rm -f "$out"; echo "backup failed" >&2; return 1; }
+  ( cd "$dir" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256" )
+  echo "backup: $out ($(du -h "$out" | cut -f1))"
+  litellm_db_counts
+  echo "Keep LITELLM_SALT_KEY with the backup secrets: without the same key the restored keys are unreadable."
+}
+
+litellm_db_counts() {
+  litellm_db_running || return 1
+  docker exec "$LITELLM_DB_CONTAINER" psql -U litellm -d litellm -Atc \
+    "SELECT 'teams=' || (SELECT count(*) FROM \"LiteLLM_TeamTable\")
+       || ' keys=' || (SELECT count(*) FROM \"LiteLLM_VerificationToken\")
+       || ' budgets=' || (SELECT count(*) FROM \"LiteLLM_BudgetTable\")
+       || ' team_budget=' || (SELECT coalesce(sum(max_budget), 0) FROM \"LiteLLM_TeamTable\")
+       || ' key_budget=' || (SELECT coalesce(sum(max_budget), 0) FROM \"LiteLLM_VerificationToken\")
+       || ' spend_rows=' || (SELECT count(*) FROM \"LiteLLM_SpendLogs\")
+       || ' spend_total=' || (SELECT coalesce(round(sum(spend)::numeric, 4), 0) FROM \"LiteLLM_SpendLogs\")"
+}
+
+litellm_db_restore() {
+  local file="${1:-}" yes="" verify=1 arg
+  [[ -f "$file" ]] || {
+    echo "usage: utinix litellm db restore FILE --yes [--no-verify]" >&2; return 1; }
+  for arg in "${@:2}"; do
+    case "$arg" in
+      --yes) yes=1 ;;
+      --no-verify) verify="" ;;
+      *) echo "unknown option: $arg" >&2; return 1 ;;
+    esac
+  done
+  [[ -n "$yes" ]] || {
+    echo "This replaces LiteLLM's teams, keys, budgets and spend with $file." >&2
+    echo "Run again with --yes to go ahead." >&2; return 1; }
+  # The checksum is required: a dump without its .sha256 is restored only when asked by name.
+  if [[ -n "$verify" ]]; then
+    [[ -f "$file.sha256" ]] || {
+      echo "no $file.sha256: not restoring (add --no-verify to restore it unchecked)" >&2
+      return 1; }
+    ( cd "$(dirname "$file")" && sha256sum -c --quiet "$(basename "$file").sha256" ) \
+      || { echo "checksum does not match: not restoring" >&2; return 1; }
+  else
+    echo "warning: --no-verify: restoring $file without checking its .sha256" >&2
+  fi
+  litellm_db_running || return 1
+  # No answers are metered while the tables are replaced: stop the proxy, restore, start it.
+  docker stop "$LITELLM_PROXY_CONTAINER" >/dev/null 2>&1 || true
+  docker exec -i "$LITELLM_DB_CONTAINER" pg_restore -U litellm -d litellm --clean --if-exists \
+    --no-owner --single-transaction < "$file" \
+    || { echo "restore failed: the database is unchanged (one transaction)" >&2
+         docker start "$LITELLM_PROXY_CONTAINER" >/dev/null 2>&1; return 1; }
+  docker start "$LITELLM_PROXY_CONTAINER" >/dev/null 2>&1 || true
+  echo "restored from $file"
+  litellm_db_counts
+}
+
+litellm_claude() {
+  case "${1:-status}" in
+    on) claude_key_ok || return 1
+        printf 'litellm\n' > "$LITELLM_ENGINE_FILE"
+        printf 'on\n' > "$LITELLM_CLAUDE_FILE"
+        litellm_compose up -d --wait && litellm_logs_start && chat restart \
+          && echo "Claude is in the model menu. Only a question asked with it goes to Anthropic." \
+          && echo "(\`utinix litellm claude off\` to remove it)" ;;
+    off) printf 'off\n' > "$LITELLM_CLAUDE_FILE"
+         litellm_compose up -d --wait --remove-orphans && chat restart \
+           && echo "Claude is off: the proxy has no Claude entry and no way out again." ;;
+    status) if claude_mode; then echo "claude: on (in the model menu; the proxy has a way out to api.anthropic.com only)"
+            else echo "claude: off"; fi
+            [[ -s "$ANTHROPIC_KEY_FILE" ]] && echo "anthropic key: present (not shown)" \
+              || echo "anthropic key: missing" ;;
+    *) usage ;;
+  esac
+}
+
+# The log shipper: the proxy's request and error lines, without content, into Pulse (Grafana).
+litellm_log_pids() {
+  local pid
+  for pid in $(pgrep -f "cli/litellm_logs.py" || true); do
+    grep -qaP '(^|\x00)[^\x00]*cli/litellm_logs\.py(\x00|$)' "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+  done
+  return 0
+}
+
+litellm_logs_start() {
+  [[ -n "$(litellm_log_pids)" ]] && return 0
+  setsid nohup python3 "$ROOT/cli/litellm_logs.py" >"$STATE/litellm-logs.log" 2>&1 </dev/null &
+  echo "litellm log shipper started: Grafana > Utinix / LiteLLM"
+}
+
+litellm_logs_stop() {
+  local pids; pids="$(litellm_log_pids)"
+  [[ -n "$pids" ]] && kill $pids && echo "litellm log shipper stopped"
+  return 0
+}
+
+litellm() {
+  case "${1:-status}" in
+    up|start) litellm_compose up -d --wait && echo "litellm up: $LITELLM_URL (internal network only)" \
+                && litellm_logs_start ;;
+    down|stop) litellm_logs_stop; litellm_compose down \
+                 && echo "litellm stopped (the API falls back only if the switch is off)" ;;
+    on) litellm up && printf 'litellm\n' > "$LITELLM_ENGINE_FILE" && chat restart \
+          && echo "the API now sends answer generation through LiteLLM (\`utinix litellm off\` to undo)" ;;
+    off) printf 'vllm\n' > "$LITELLM_ENGINE_FILE" && chat restart \
+          && echo "the API calls vLLM directly again; the proxy keeps running (\`utinix litellm down\`)" ;;
+    status) curl -sf -m 3 "$LITELLM_URL/health/readiness" >/dev/null \
+              && echo "litellm up: $LITELLM_URL" || echo "litellm down"
+            echo "API engine: $(cat "$LITELLM_ENGINE_FILE" 2>/dev/null || echo vllm) (saved; applies at the next API start)"
+            litellm_db status
+            litellm_claude status
+            [[ -n "$(litellm_log_pids)" ]] && echo "log shipper: running (Grafana > Utinix / LiteLLM)" \
+              || echo "log shipper: stopped (\`utinix litellm up\` starts it)" ;;
+    logs) docker logs --tail "${2:-100}" utinix-litellm ;;
+    claude) shift; litellm_claude "$@" ;;
+    db) shift; litellm_db "$@" ;;
+    *) usage ;;
+  esac
+}
+
 pulse() {
   case "${1:-status}" in
     up|start) make -s pulse-up ;;
@@ -270,6 +475,7 @@ containers_of() {
     dev-db) echo "$DEV_DB" ;;
     sources-db) echo "$SOURCES_DB" ;;
     keycloak) echo utinix-keycloak ;;
+    litellm) printf '%s\n' utinix-litellm utinix-litellm-relay utinix-litellm-anthropic-relay utinix-litellm-db ;;
     pulse) docker ps -a --filter "label=com.docker.compose.project=utinix-pulse" --format '{{.Names}}' ;;
   esac
 }
@@ -288,7 +494,7 @@ docker_each() {
 
 check_name() {
   case "$1" in
-    api|lens-worker|synth-live|dev-db|sources-db|pulse|console|keycloak) return 0 ;;
+    api|lens-worker|synth-live|dev-db|sources-db|pulse|console|keycloak|litellm) return 0 ;;
     *) is_model "$1" || { echo "unknown name: $1 (a model, api, synth-live, dev-db, sources-db, pulse)" >&2; return 2; } ;;
   esac
 }
@@ -298,7 +504,7 @@ pause() {
   check_name "$name"
   case "$name" in
     console) echo "the console cannot be paused: nothing could resume it from the page" >&2; return 2 ;;
-    dev-db|sources-db|pulse|keycloak) docker_each pause running "$name" ;;
+    dev-db|sources-db|pulse|keycloak|litellm) docker_each pause running "$name" ;;
     *) signal_groups "$name" STOP ;;
   esac
   echo "$name paused (it keeps its memory and its port; \`utinix resume $name\` continues it)"
@@ -309,7 +515,7 @@ resume() {
   check_name "$name"
   case "$name" in
     console) echo "the console is not paused" >&2; return 2 ;;
-    dev-db|sources-db|pulse|keycloak) docker_each unpause paused "$name" ;;
+    dev-db|sources-db|pulse|keycloak|litellm) docker_each unpause paused "$name" ;;
     *) signal_groups "$name" CONT ;;
   esac
   echo "$name resumed"
@@ -331,6 +537,7 @@ start_named() {
       fi ;;
     pulse) pulse up ;;
     keycloak) keystone up ;;
+    litellm) litellm up ;;
     console) console start ;;
     *) models start "$name" ;;
   esac
@@ -346,6 +553,7 @@ stop_named() {
     dev-db|sources-db) docker_each stop running "$name" && echo "$name stopped (its data is kept)" ;;
     keycloak) docker_each stop running "$name" && echo "keycloak stopped" ;;
     pulse) pulse down ;;
+    litellm) litellm down ;;
     console) console stop ;;
     *) models stop "$name" ;;
   esac
@@ -370,6 +578,7 @@ logs() {
     api|console) "$what" logs "${2:-100}" ;;
     lens-worker) lens logs "${2:-100}" ;;
     keycloak) keystone logs "${2:-100}" ;;
+    litellm) litellm logs "${2:-100}" ;;
     reason|embed|rerank) models logs "$what" "${2:-100}" ;;
     *) pulse logs "$what" "${2:-100}" ;;
   esac
@@ -398,6 +607,17 @@ One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse, keyclo
 Parts
   models up|down|restart|status|smoke|check|logs NAME [N]   (NAME: reason, embed, rerank)
   models start|stop NAME ...   one server, e.g. a candidate: gemma-e2b, gemma-e4b, granite-h-1b
+  litellm up|down|status|logs [N]   LiteLLM proxy, internal network only; `up` also ships its
+                        request and error lines (no content) to Grafana > Utinix / LiteLLM
+  litellm on|off        send the API's answer generation through LiteLLM, or straight to vLLM
+                        (saved; restarts the API; UTINIX_GATEWAY_ENGINE overrides it)
+  litellm db on|off|status   LiteLLM's own Postgres (ADR 0033): department keys, budgets, spend
+  litellm db backup [DIR]    dump it (teams, keys, budgets, spend) to DIR, private, with a checksum
+  litellm db restore FILE --yes   put a dump back (stops the proxy meanwhile); then compare counts
+                                  (refuses without FILE.sha256 unless --no-verify)
+  litellm db counts          teams, keys, budgets and spend rows: run before and after a drill
+  litellm claude on|off|status   Claude (Anthropic) in the chat's model menu (ADR 0030): only a
+                        question asked with it leaves; needs the lead's key file first
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)
   api    start|stop|restart|status|logs [N]
   console start|stop|restart|status|open|logs [N]            (http://127.0.0.1:13080)
@@ -455,7 +675,7 @@ case "$cmd" in
   compare) console_py compare "$@" ;;
   urls) console_py urls ;;
   check) make -s lint typecheck walls test forge-check pulse-check ;;
-  models|pulse|api|chat|lan|lens|synth|console|keystone|logs|pause|resume) "$cmd" "$@" ;;
+  models|pulse|api|chat|lan|lens|synth|console|keystone|litellm|logs|pause|resume) "$cmd" "$@" ;;
   start|stop|restart) "${cmd}_named" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;

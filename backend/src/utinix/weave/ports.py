@@ -165,6 +165,13 @@ class QueryRewriter(Protocol):
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str: ...
 
+    async def reword(self, *, query: str) -> str:
+        """The question in the words the utility's documents use ("what documents are needed
+        for a new connection" -> "what must a complete application for a new LT connection
+        include"), for one more search when the first finds nothing relevant. Never adds
+        facts; the answer is still held to verified quotes (I-4)."""
+        ...
+
 
 @runtime_checkable
 class SafetyGate(Protocol):
@@ -214,7 +221,20 @@ class AuditSink(Protocol):
     The FSM calls one of these per chat answer:
     - ``record_started`` once, as the answer run begins;
     - ``record_answered`` on a verified answer (with quote count + output tokens);
-    - ``record_refused`` on a typed refusal (with the ``refusal_type``).
+    - ``record_refused`` on a typed refusal (with the ``refusal_type``);
+    - ``record_failed`` when the run ends without an answered or refused row
+      (an untyped ``PortFailure``, a ``GatewayFailure``, or an unexpected
+      exception), so Pulse's trace lookup (#539) can tell a failure from one
+      still running. ``error_code`` is a short code string from a known set:
+      ``internal`` for an unexpected exception, otherwise the ``.code`` of
+      the typed ``PortFailure`` or ``GatewayFailure`` (themselves I-1-shaped
+      constants), never exception text.
+
+    A caller-side cancellation (``asyncio.CancelledError``) is re-raised with
+    no row: the run is still structurally incomplete at that point, and
+    ``api.chat`` is responsible for emitting ``message.stopped{user}`` and
+    marking the trace stopped-by-user there (I-1: nothing of the user's text
+    is ever logged by this record).
 
     Implementers write to ``utinix_audit`` via Vault's ``AuditRepository``; the
     adapter in ``api/wiring.py`` is the only piece that bridges the two walls.
@@ -245,4 +265,13 @@ class AuditSink(Protocol):
         message_id: UUID,
         actor_hmac: str,
         refusal_type: RefusalType,
+    ) -> None: ...
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
     ) -> None: ...

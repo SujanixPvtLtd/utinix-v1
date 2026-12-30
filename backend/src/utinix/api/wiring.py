@@ -26,7 +26,7 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
+from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
     ChatAlias,
@@ -60,10 +61,12 @@ from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     AuditEvent,
+    AuditOutcome,
     AuditRepository,
     ChatRepository,
     MessageEventBuffer,
     MessageRepository,
+    ObjectStore,
     Requester,
     RetrievalPort,
     RetrievalScope,
@@ -88,6 +91,13 @@ from utinix.weave import (
     WeavePorts,
     detect_language,
     verify_citations,
+)
+from utinix.weave.api import (
+    AnswerBlock,
+    CalloutBlock,
+    HeadingBlock,
+    ListBlock,
+    ParagraphBlock,
 )
 
 _log = logging.getLogger("utinix.api")
@@ -179,11 +189,20 @@ _LANE_SCHEMA = OutputSchema(
 )
 _LANE_PROMPT = (
     "Classify a question from a staff member of an Indian electricity distribution utility.\n"
-    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says; "
-    "draft = asks for a letter, note, table or message to be written from the utility's own "
-    "documents or records; chit_chat = a greeting, thanks or small talk; out_of_scope = anything "
-    "else, including general-knowledge questions, questions about the assistant itself, and "
-    "requests to write something that is not based on the utility's documents.\n"
+    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says, "
+    "or any fact about working at the utility or serving its consumers: leave, holidays, pay, "
+    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT, and "
+    "the date of a holiday or festival; a question that names a person (or shows a hidden "
+    "[NAME]) is still policy when it asks a rule; asking to show an answer as a table or list "
+    "is policy; loss figures (AT&C), bid comparisons (QCBS, L1), OCR or system-accuracy "
+    "numbers are policy, not general knowledge; "
+    "draft = asks for a letter, note or message to be written from the utility's own "
+    "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
+    "the assistant itself: what it can do, how to use it, or an example question to ask; "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
+    "requests to write something that is not based on the utility's documents. When unsure "
+    "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
     "Reply with JSON only."
 )
@@ -196,6 +215,8 @@ class GatewayLaneClassifier:
     gateway: GatewayPort
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def classify(self, query: str) -> LaneDecision:
         result = await self.gateway.complete(
@@ -203,6 +224,7 @@ class GatewayLaneClassifier:
             ChatAlias.SWIFT,
             [Message("system", _LANE_PROMPT), Message("user", query)],
             output=_LANE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -395,7 +417,7 @@ class VaultRetriever:
                     clause_id=str(hit.clause_id or hit.chunk_id),
                     title=source.title,
                     doc_id=str(source.document_id),
-                    page=None,  # Vault's search does not return pages yet
+                    page=hit.page_start,  # where the chunk starts; None for unpaged formats
                     score=rank.score,
                 )
             )
@@ -409,7 +431,8 @@ _ANSWER_PROMPT = (
     "The question may be in Hindi or another Indian language while the sources are in English: "
     "match them by meaning.\n"
     "A source addresses the question when it states the fact asked for, even inside a table, "
-    "list, heading or footnote. When the sources give different answers for different cases, "
+    "list, heading or footnote, and even in another unit or wording than the question uses "
+    "(months when asked for days). When the sources give different answers for different cases, "
     "that IS an answer: reply kind=answered and give each case with its own quote. If any "
     "source states the answer, you MUST reply kind=answered; refusing when the answer is in "
     "the sources is an error. Refuse only when no source addresses the question at all.\n"
@@ -423,7 +446,75 @@ _ANSWER_PROMPT = (
     "- answer: a short answer that cites with [1], [2], written in the language named below;\n"
     "- language: the same language code named below, exactly.\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
-    "reason. Reply with JSON only."
+    "reason. "
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'. A question about one person (named or hidden) is answered by the "
+    "rule the sources give for people in that position: the sources never name staff, so "
+    "never refuse because a person is not named in them.\n"
+    "Reply with JSON only."
+)
+# ADR 0026: the ``blocks`` answer schema. The model writes typed blocks instead of one string;
+# Weave joins them for verify and Shield, then sends each block for the chat to render.
+_BLOCKS_LINES = (
+    "- blocks: the answer as a few blocks, written in the language named below. Every "
+    "sentence, list item and table row that states a fact ends with the [n] of its quote, "
+    "for example 'Casual leave is 12 days a year [2].' Start with a paragraph of one or two "
+    "sentences that answers "
+    "directly. Then choose the shape: a table with head and rows when three or more items "
+    "each have a value, or two or more cases share the same attributes (leave types and their "
+    "days, tariff slabs and their rates); a list with ordered=true for steps or a procedure; "
+    "a list for three or more separate items; never pack three or more items into one "
+    "sentence; when the user asks for a table or a list, use it. In a table (short cells; "
+    "the last cell of every row ends with that row's [n], like '12 days a year [2]'); a "
+    "callout with tone=warn for a condition or exception the reader "
+    "must not miss; a heading only to split a long answer. Put the key figure or term in "
+    "**bold**, sparingly. No other markup: no '#', no links, no HTML, no '*' bullets;\n"
+    "- followups: two or three short questions the user may ask next about the same topic, "
+    "with no [n] and no facts;\n"
+)
+_ANSWER_PROMPT_BLOCKS = _ANSWER_PROMPT.replace(
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n",
+    _BLOCKS_LINES,
+)
+AnswerFormat = Literal["string", "blocks"]
+ANSWER_FORMAT_ENV: Final = "UTINIX_WEAVE_ANSWER_SCHEMA"
+
+
+def answer_format_from_env(env: Mapping[str, str]) -> AnswerFormat:
+    """The server-side switch of ADR 0026: ``blocks`` turns structured answers on; anything
+    else (unset included) keeps the plain-string answer, so a bad value never breaks chat."""
+    return "blocks" if env.get(ANSWER_FORMAT_ENV, "").strip().lower() == "blocks" else "string"
+
+
+# #510 item 1: draft requests are not policy look-ups. A draft reads a format from the sources
+# and produces text; a specific case (vendor name, amount, PO number, date) is often not in the
+# sources, and refusing not_found hides a usable format. This addendum, appended for the draft
+# lane only, teaches two moves: draft from the format with ``{{placeholder}}`` for every fact
+# the user has not given; and, when the user references text they have not pasted ("this office
+# order", "these notes"), ask for the text instead of refusing. I-4 still holds: every rule or
+# figure the draft states is cited from the sources.
+_DRAFT_ADDENDUM = (
+    "This is a draft request: the user wants a letter, note, reply, table, minutes or "
+    "message written from the utility's own formats and records.\n"
+    "If the sources contain a format, template, sample layout, departmental-order "
+    "layout, letter format, circular layout or MIS schema that fits the request, draft "
+    "from it. Keep the source's structure exactly (headers, numbering, salutation, "
+    "sign-off, column order). Fill in the facts the user has given, and for every "
+    "specific fact the user has NOT given (names, dates, amounts, PO numbers, MIS "
+    "figures) insert ``{{placeholder_in_curly_braces}}`` naming the fact (e.g. "
+    "``{{vendor_name}}``, ``{{po_number}}``, ``{{amount_in_rupees}}``). A format that "
+    "does not already carry the exact wording for this case is still a valid base: do "
+    "NOT refuse not_found when a usable format is in the sources.\n"
+    'If the user refers to text they have not pasted (phrases like "this office '
+    'order", "these notes", "the attached email", "the message below"), you '
+    "cannot read that text from the sources. Reply kind=answered with: a short polite "
+    "request for that text in the answer, written in the question's language; one "
+    "short quote from a source whose format you will apply (its heading, section label "
+    "or opening phrase); and refs=[1]. Do NOT refuse not_found in this case either.\n"
+    "Every rule, figure or fact the draft states must be supported by a quote and "
+    "cited with [n]: a statement that no quote supports is an error. Placeholders "
+    "themselves are not facts and need no citation."
 )
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
@@ -432,7 +523,25 @@ _HINTS = {
         "exactly, with no '...'; keep quotes in the source's own language; drop a quote "
         "rather than refuse if another supports the answer."
     ),
-    "refs_quotes_mismatch": "Give exactly one ref for each quote.",
+    "refused_but_found": (
+        "You refused, but your reason quotes the sources stating the answer. A source that "
+        "states the fact asked for, in any unit or wording, answers the question: reply "
+        "kind=answered with that text as a quote."
+    ),
+    "refused_strong_sources": (
+        "You refused, but the sources were ranked as closely matching the question. Read each "
+        "source again. If any states the fact asked for, in any wording (a rule that something "
+        "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
+        "refuse only if none does."
+    ),
+    "refused_relevant_sources": (
+        "You refused, but the search found sources about this question. Read each source "
+        "again. If any states what was asked, or the rule that applies to such a case, reply "
+        "kind=answered with that quote; refuse only if none does."
+    ),
+    "refs_quotes_mismatch": (
+        "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
+    ),
     # #76: the model declared the right language code but wrote the answer body in another
     # script. The FSM regenerates once with this hint; a second miss refuses.
     "language_body_mismatch": (
@@ -463,7 +572,66 @@ def _hint_message(hint: str | None) -> str | None:
     return None
 
 
-def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
+_CELL = {"type": "string", "maxLength": 300}
+_TEXT = {"type": "string", "minLength": 1, "maxLength": 1200}
+_BLOCK_SCHEMAS: Final = [
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "text"],
+        "properties": {"type": {"const": "paragraph"}, "text": _TEXT},
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "ordered", "items"],
+        "properties": {
+            "type": {"const": "list"},
+            "ordered": {"type": "boolean"},
+            "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT},
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "head", "rows"],
+        "properties": {
+            "type": {"const": "table"},
+            "head": {"type": "array", "minItems": 1, "maxItems": 8, "items": _CELL},
+            "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 30,
+                "items": {"type": "array", "minItems": 1, "maxItems": 8, "items": _CELL},
+            },
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "tone", "text"],
+        "properties": {
+            "type": {"const": "callout"},
+            "tone": {"enum": ["info", "warn", "success"]},
+            "text": _TEXT,
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "text", "level"],
+        "properties": {
+            "type": {"const": "heading"},
+            "text": {"type": "string", "minLength": 1, "maxLength": 200},
+            "level": {"enum": [2, 3]},
+        },
+    },
+]
+
+
+def _answer_schema(
+    labels: Sequence[str], language: str, answer_format: AnswerFormat = "string"
+) -> OutputSchema:
     quote = {
         "type": "object",
         "additionalProperties": False,
@@ -473,25 +641,54 @@ def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
             "text": {"type": "string", "minLength": 1, "maxLength": QUOTE_MAX},
         },
     }
-    answered = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["kind", "quotes", "answer", "refs", "language"],
-        "properties": {
-            "kind": {"const": "answered"},
-            "quotes": {"type": "array", "minItems": 1, "maxItems": 4, "items": quote},
-            "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
-            "refs": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 4,
-                "items": {"type": "integer", "minimum": 1, "maximum": 4},
-            },
-            # #76: pin to the question's language so a mismatching reply is invalid JSON and
-            # the FSM regenerates. The body-language check sits in the FSM after parse.
-            "language": {"const": language},
-        },
+    refs = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 4,
+        "items": {"type": "integer", "minimum": 1, "maximum": 4},
     }
+    quotes = {"type": "array", "minItems": 1, "maxItems": 4, "items": quote}
+    # #76: pin to the question's language so a mismatching reply is invalid JSON and the FSM
+    # regenerates. The body-language check sits in the FSM after parse.
+    pinned = {"const": language}
+    answered: dict[str, object]
+    if answer_format == "blocks":
+        answered = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "quotes", "blocks", "refs", "followups", "language"],
+            "properties": {
+                "kind": {"const": "answered"},
+                "quotes": quotes,
+                "blocks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {"anyOf": _BLOCK_SCHEMAS},
+                },
+                "refs": refs,
+                "followups": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 3,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 120},
+                },
+                "language": pinned,
+            },
+        }
+    else:
+        answered = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "quotes", "answer", "refs", "language"],
+            "properties": {
+                "kind": {"const": "answered"},
+                "quotes": quotes,
+                "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
+                "refs": refs,
+                "language": pinned,
+            },
+        }
     refused = {
         "type": "object",
         "additionalProperties": False,
@@ -519,14 +716,22 @@ _GENERAL_PROMPT = (
     "is for greetings and small talk, general-knowledge questions, and questions about you — "
     "what you are, what you can do, and how to ask. Answer those yourself; do not deflect them.\n"
     "You may explain that you help utility staff by answering their questions from the utility's "
-    "own documents (rules, circulars, tariffs, procedures, safety and HR policies), and you may "
-    "give a few example questions the user could ask. For general knowledge, answer what you "
+    "own documents (rules, circulars, tariffs, procedures, safety and HR policies). Do not "
+    "suggest example questions or name topics they could ask about: you cannot see which "
+    "documents this user may read, so an example could be one that is never answered. Invite "
+    "them to ask about their own work instead. For general knowledge, answer what you "
     "know; if a fact may be out of date or you are unsure, say so briefly rather than refusing.\n"
-    "You do not have the utility's documents in this turn. Never state, quote, quantify, guess "
+    "You do not have the utility's documents in this turn; do not tell the user so, just invite "
+    "them to ask their question directly. Never state, quote, quantify, guess "
     "or invent the utility's own rules, tariffs, circulars, procedures, figures, or anyone's "
     "personal details. If the user asks for any of those, tell them you answer such questions "
     "from the utility's documents and ask them to put the question directly, naming what they "
     "want.\n"
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'.\n"
+    "Use short paragraphs; use '-' bullets or '1.' steps only for real lists; no tables, links "
+    "or HTML.\n"
     "Earlier messages of this chat are context only: you may say what was asked or answered, "
     "but never add to, explain or extend the utility's rules from them or from your own "
     "knowledge."
@@ -543,12 +748,29 @@ _REWRITE_SCHEMA = OutputSchema(
     },
 )
 _MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
+_REWORD_PROMPT = (
+    "A search of an Indian electricity distribution utility's documents (supply code, tariff "
+    "order, HR leave rules, circulars) found nothing for a staff member's question, because it "
+    "uses everyday words. Rewrite it as one search query in the formal words those documents "
+    "use for the same thing: an application and what it must include or have, the applicant, "
+    "a new LT or HT connection, the consumer, proof, certificate, form, charges, deposit, "
+    "entitlement, admissible, eligible, time limit, procedure. For example 'What documents are "
+    "needed for a new domestic connection?' becomes 'What must a complete application for a "
+    "new LT connection have: proof of ownership, identity, certificate?'. Keep the subject and "
+    "the language; never answer it and never add facts or numbers.\n"
+    "Reply with JSON only, with one key: question."
+)
+
+
 _REWRITE_PROMPT = (
     "You rewrite the last message of a chat between a staff member of an Indian electricity "
     "distribution utility and its assistant, so that it can be understood without the chat.\n"
     "- If it refers to something earlier in the chat (it, that, they, this, the same, and ..., "
     "what about ...), rewrite it as one complete question that names the subject, using only "
     "words from the chat.\n"
+    "- If it asks to show the last answer differently (make that a table, as a list, as "
+    "steps, shorter), rewrite it as the question that answer answered plus the shape asked "
+    "for, e.g. 'Earned leave days for regular and contract staff, as a table'.\n"
     "- If it asks about the chat itself (what was asked or said earlier), or is a greeting or "
     "thanks, or already names its subject, copy it unchanged.\n"
     "- Keep its language and script. Never answer it and never add facts.\n"
@@ -570,6 +792,8 @@ class GatewayQueryRewriter:
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
     own_name: str | None = None  # the caller's verified name (I-2), left unmasked by CH-33
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
@@ -579,6 +803,7 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWRITE_PROMPT), Message("user", transcript)],
             output=_REWRITE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -597,6 +822,30 @@ class GatewayQueryRewriter:
             _log.warning("api.rewrite.imported_identifier", extra={"utinix.outcome": "fallback"})
             return query
         return masked
+
+    async def reword(self, *, query: str) -> str:
+        """The question in the documents' own words, for one more search (masked again, I-6);
+        an unreadable reply leaves it as typed."""
+        result = await self.gateway.complete(
+            self.caller,
+            ChatAlias.SWIFT,
+            [Message("system", _REWORD_PROMPT), Message("user", query)],
+            output=_REWRITE_SCHEMA,
+            message_id=self.message_id,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
+        )
+        try:
+            reply = _RewriteReply.model_validate_json(result.text)
+        except ValidationError:
+            _log.warning("api.reword.unparsed", extra={"utinix.outcome": "fallback"})
+            return query
+        question = " ".join(reply.question.split())
+        if not any(ch.isalnum() for ch in question):
+            return query
+        masked = shield.mask(question).value
+        return query if self._imports_identity(masked, query) else masked
 
     def _imports_identity(self, rewrite: str, query: str) -> bool:
         """True when the rewrite names a person or carries an identifier the message did not:
@@ -625,6 +874,8 @@ class GatewayGeneralResponder:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def stream(
         self, *, query: str, history: Sequence[PriorTurn] = ()
@@ -633,7 +884,11 @@ class GatewayGeneralResponder:
         prior = [Message(turn.role, turn.text) for turn in history]
         messages = [Message("system", _GENERAL_PROMPT), *prior, Message("user", query)]
         async for event in self.gateway.stream(
-            self.caller, self.alias, messages, max_tokens=ANSWER_MAX // 4
+            self.caller,
+            self.alias,
+            messages,
+            max_tokens=ANSWER_MAX // 4,
+            message_id=self.message_id,
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
@@ -643,6 +898,41 @@ class GatewayGeneralResponder:
                     output_tokens=event.usage.completion_tokens,
                 )
         yield GenToken(kind="done")
+
+
+# #510 item 6: ``(S1)``..``(Sn)`` are the *internal* labels the generator uses to tell the
+# model which source each quote came from; only the ``[n]`` citation marker belongs on the
+# wire. A tidy post-process in ``parse`` catches a model that writes the internal label
+# alongside the marker (seen on EX-01, EX-04). The regex eats the token and its leading
+# whitespace; a second pass collapses horizontal double-spaces that can remain when the
+# label was surrounded by spaces, and ``.strip()`` trims any border whitespace.
+_STRIP_S_LABEL_RE = re.compile(r"\s*\(S\d+\)")
+
+
+def _strip_s_labels(text: str) -> str:
+    """Return ``text`` with every ``(S<n>)`` source label removed and whitespace tidied."""
+    stripped = _STRIP_S_LABEL_RE.sub("", text)
+    stripped = re.sub(r"[ \t]{2,}", " ", stripped)
+    return stripped.strip()
+
+
+def _strip_block_s_labels(block: AnswerBlock) -> AnswerBlock:
+    """Return ``block`` with every user-facing text field cleaned of ``(S<n>)`` labels.
+
+    A new block type added to ``AnswerBlock`` needs its own branch here (pyright's
+    exhaustiveness check against the discriminated union catches the omission).
+    """
+    if isinstance(block, ParagraphBlock | HeadingBlock | CalloutBlock):
+        return block.model_copy(update={"text": _strip_s_labels(block.text)})
+    if isinstance(block, ListBlock):
+        return block.model_copy(update={"items": [_strip_s_labels(i) for i in block.items]})
+    # Only ``TableBlock`` remains in ``AnswerBlock`` at this point.
+    return block.model_copy(
+        update={
+            "head": [_strip_s_labels(c) for c in block.head],
+            "rows": [[_strip_s_labels(c) for c in row] for row in block.rows],
+        }
+    )
 
 
 @dataclass
@@ -658,8 +948,13 @@ class GatewayGenerator:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
+    answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
+    # One instance serves one question: a regenerated answer is not a new question (POL-GW-01).
+    _asked: bool = False
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -672,7 +967,7 @@ class GatewayGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del lane, mode
+        del mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
         # #76: pin the schema's language and tell the model which language to use. English
         # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
@@ -689,17 +984,32 @@ class GatewayGenerator:
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
+        # Pick the base answer format (string vs blocks, ADR 0026), then append the
+        # #510 item 1 draft addendum when the lane is DRAFT so the model drafts from
+        # a format with ``{{placeholder}}``s instead of refusing not_found.
+        prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
+        if lane == Lane.DRAFT:
+            prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
         messages = [
-            Message("system", f"{_ANSWER_PROMPT}\n\n{language_line}\n\nSources:\n\n{sources}"),
+            Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
             Message("user", question),
         ]
-        return self._tokens(messages, _answer_schema(list(self._labels), self._language))
+        schema = _answer_schema(list(self._labels), self._language, self.answer_format)
+        return self._tokens(messages, schema)
 
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
     ) -> AsyncIterator[GenToken]:
-        async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
+        new_question, self._asked = not self._asked, True
+        async for event in self.gateway.stream(
+            self.caller,
+            self.alias,
+            messages,
+            output=output,
+            new_question=new_question,
+            message_id=self.message_id,
+        ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
             else:  # ChatEvent is exactly TextDelta | Finished
@@ -719,7 +1029,17 @@ class GatewayGenerator:
             q.model_copy(update={"chunk_id": self._labels.get(q.chunk_id, q.chunk_id)})
             for q in verdict.quotes
         ]
-        return ModelOutput(verdict=verdict.model_copy(update={"quotes": quotes}))
+        # #510 item 6: the model sometimes writes the internal source label ``(S1)`` alongside
+        # the ``[1]`` citation marker. Only ``[1]`` belongs on the wire; ``quotes[].text`` is
+        # kept verbatim so I-4 verification stays byte-for-byte against the source chunk.
+        update: dict[str, object] = {"quotes": quotes}
+        if verdict.answer:
+            update["answer"] = _strip_s_labels(verdict.answer)
+        if verdict.blocks is not None:
+            update["blocks"] = [_strip_block_s_labels(b) for b in verdict.blocks]
+        if verdict.followups:
+            update["followups"] = [_strip_s_labels(f) for f in verdict.followups]
+        return ModelOutput(verdict=verdict.model_copy(update=update))
 
 
 class WeaveQuoteVerifier:
@@ -792,6 +1112,25 @@ class VaultAuditSink:
             },
         )
 
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        await self._record(
+            action="chat.answer.failed",
+            outcome="failure",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "error_code": error_code,
+            },
+        )
+
     async def _record(
         self,
         *,
@@ -799,13 +1138,14 @@ class VaultAuditSink:
         actor_hmac: str,
         object_id: str,
         details: Mapping[str, str | int | bool | None],
+        outcome: AuditOutcome = "success",
     ) -> None:
         try:
             event = AuditEvent(
                 org_id=self.org_id,
                 action=action,
                 object_type="chat.message",
-                outcome="success",
+                outcome=outcome,
                 actor_kind="user",
                 actor_hmac=actor_hmac,
                 object_id=object_id,
@@ -857,6 +1197,27 @@ class ChatServices:
     # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text
     # rails; a real deployment wires a ``Shield`` here so ``ShieldSafetyGate`` can call it.
     shield_engine: shield.Shield | None = None
+    # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
+    # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
+    objects: Callable[[UUID], ObjectStore] | None = None
+    answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
+    # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
+    claude_enabled: bool = False
+    # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
+    gateway_admin: GatewayAdmin | None = None
+
+    def answer_alias(self, model_id: str | None) -> ChatAlias | None:
+        """The alias that writes the answer for the model the user picked.
+
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
+        """
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
+            return ChatAlias.CLAUDE if self.claude_enabled else None
+        return ChatAlias.REASON
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -882,7 +1243,15 @@ class ChatServices:
 
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self,
+        principal: Principal,
+        *,
+        request_id: UUID,
+        answer_alias: ChatAlias = ChatAlias.REASON,
+    ) -> WeavePorts:
+        """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
+        general); the small steps (lane, rewrite) and the safety check stay on our models."""
         caller = self.caller_for(principal)
         audit_sink: AuditSink
         if self.audit is not None:
@@ -899,7 +1268,9 @@ class ChatServices:
 
         safety = ShieldSafetyGate(shield=self.shield_engine) if self.shield_engine else None
         return WeavePorts(
-            classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
+            classifier=GatewayLaneClassifier(
+                self.gateway, caller, usage=usage, message_id=request_id
+            ),
             retriever=VaultRetriever(
                 self.retrieval,
                 self.embedder,
@@ -908,16 +1279,30 @@ class ChatServices:
                 org_id=principal.org_id,
                 clock=self.clock,
             ),
-            generator=GatewayGenerator(self.gateway, caller, usage=usage),
+            generator=GatewayGenerator(
+                self.gateway,
+                caller,
+                alias=answer_alias,
+                usage=usage,
+                answer_format=self.answer_format,
+                message_id=request_id,
+            ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            general=GatewayGeneralResponder(
+                self.gateway, caller, alias=answer_alias, usage=usage, message_id=request_id
+            ),
             rewriter=GatewayQueryRewriter(
-                self.gateway, caller, usage=usage, own_name=principal.display_name or None
+                self.gateway,
+                caller,
+                usage=usage,
+                own_name=principal.display_name or None,
+                message_id=request_id,
             ),
             safety=safety,
             usage=usage,
+            rich_answers=self.answer_format == "blocks",
         )
 
 
