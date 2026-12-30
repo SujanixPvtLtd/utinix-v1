@@ -13,6 +13,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery, useApiSend } from "../../api/hooks";
+import { canWrite, mocksOn } from "../../config/capabilities";
 import type { ApiTryResult, KeyRow, KeySecret, KeysView } from "../../api/types/gateway";
 import {
   Callout, CodeBlock, Columns, ConfirmDialog, Field, Icon, IconBox, KeyValues, Loadable, Modal, NavLink, PageHeader, Panel, RowTable, Section, SettingSelect, SidePanel, StatusChip, Text, useNotify,
@@ -48,7 +49,7 @@ function KeyPanel({ k, view, onClose }: { k: KeyRow; view: KeysView; onClose: ()
       title={k.app}
       sub={`App key ${k.key}`}
       icon={<IconBox icon="key" />}
-      footer={active ? <><Button color="error" variant="outlined" onClick={() => { setRevoking(true); }}>Revoke</Button><Box sx={{ flex: 1 }} /><Button loading={rotate.pending} onClick={() => { rotate.send({}, { params: { keyId: k.id }, then: setSecret }); }}>Rotate</Button></> : null}
+      footer={active && canWrite(api.rotateKey) ? <><Button color="error" variant="outlined" onClick={() => { setRevoking(true); }}>Revoke</Button><Box sx={{ flex: 1 }} /><Button loading={rotate.pending} onClick={() => { rotate.send({}, { params: { keyId: k.id }, then: setSecret }); }}>Rotate</Button></> : null}
     >
       <Loadable query={q}>
         {(d) => (
@@ -116,7 +117,7 @@ function ApiBox({ view }: { view: KeysView }) {
         <TextField select size="small" label="Calling as" value={k?.id ?? ""} onChange={(e) => { setKeyId(e.target.value); setOut(null); }} sx={{ minWidth: 200 }}>{live.map((x) => <MenuItem key={x.id} value={x.id}>{x.app}</MenuItem>)}</TextField>
       </Box>
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v: ApiBoxMode | null) => { if (v) { setMode(v); setOut(null); } }} aria-label="What to call">{MODES.map(([v, l]) => <ToggleButton key={v} value={v}>{l}</ToggleButton>)}</ToggleButtonGroup>
+        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v: ApiBoxMode | null) => { if (v) { setMode(v); setOut(null); } }} aria-label="What to call">{MODES.filter(([v]) => mocksOn || v !== "embed").map(([v, l]) => <ToggleButton key={v} value={v}>{l}</ToggleButton>)}</ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
         {mode !== "embed" ? <ToggleButtonGroup size="small" exclusive value={lang} onChange={(_, v: ApiLang | null) => { if (v) setLang(v); }} aria-label="Language">{LANGS.map(([v, l]) => <ToggleButton key={v} value={v}>{l}</ToggleButton>)}</ToggleButtonGroup> : null}
       </Box>
@@ -124,7 +125,7 @@ function ApiBox({ view }: { view: KeysView }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.75, bgcolor: "action.selected", borderRadius: "12px 12px 0 0", fontSize: 12 }}>
           <span>{sn.lang}</span><Box sx={{ flex: 1 }} />
           <Button size="small" startIcon={<Icon name="copy" sx={{ fontSize: 14 }} />} onClick={() => { void navigator.clipboard.writeText(sn.code).then(() => { notify("Copied"); }); }}>Copy</Button>
-          <Button size="small" variant="contained" startIcon={<Icon name="play" sx={{ fontSize: 14 }} />} loading={send.pending} onClick={() => { if (mode === "embed") setOut("embed"); else if (k) send.send({ mode, keyId: k.id }, { then: setOut }); }}>{mode === "embed" ? "Preview" : "Send request"}</Button>
+          {mode === "embed" || canWrite(api.tryApi) ? <Button size="small" variant="contained" startIcon={<Icon name="play" sx={{ fontSize: 14 }} />} loading={send.pending} onClick={() => { if (mode === "embed") setOut("embed"); else if (k) send.send({ mode, keyId: k.id }, { then: setOut }); }}>{mode === "embed" ? "Preview" : "Send request"}</Button> : null}
         </Box>
         <CodeBlock>{sn.code}</CodeBlock>
       </Box>
@@ -166,13 +167,14 @@ export default function GatewayKeysPage() {
       <PageHeader
         title="Apps & keys"
         subtitle="Each app gets its own key with the routes, limits and budget it needs. Keys are held by IT, never by vendors."
-        actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Create key</Button>}
+        actions={canWrite(api.createKey) ? <Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Create key</Button> : null}
       />
       <Loadable query={q}>
         {(d) => {
           const k = d.items.find((x) => x.id === open);
           return (
             <>
+              {d.note ? <Callout>{d.note}</Callout> : null}
               <RowTable
                 rows={d.items}
                 onRowClick={(x) => { setOpen(x.id); }}

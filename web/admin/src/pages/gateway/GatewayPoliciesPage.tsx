@@ -14,7 +14,11 @@ export default function GatewayPoliciesPage() {
       <Loadable query={q}>
         {(d) => (
           <Panel outlined>
-            <SettingRow label="Sovereign mode" note="External AI providers are disabled. Changing this needs two security admins."><StatusChip label="Locked on" tone="sec" /></SettingRow>
+            {d.outsideModels?.length ? (
+              <SettingRow label="Sovereign mode" note={`Off: outside models allowed (${d.outsideModels.join(", ")}), ADR 0030. Changing this needs two security admins.`}><StatusChip label="Off" tone="warn" /></SettingRow>
+            ) : (
+              <SettingRow label="Sovereign mode" note="External AI providers are disabled. Changing this needs two security admins."><StatusChip label="Locked on" tone="sec" /></SettingRow>
+            )}
             <SettingRow label="Per-user rate limit" note="Requests per minute"><SettingInput {...p} field="perUserRate" label="Per-user rate limit" value={String(d.perUserRate)} /></SettingRow>
             <SettingRow label="Maximum tokens per request"><SettingInput {...p} field="maxTokens" label="Maximum tokens" value={String(d.maxTokens)} /></SettingRow>
             <SettingRow label="Store prompts in the request log" note="Masked by Shield before storage"><SettingSelect {...p} field="storePrompts" label="Store prompts" value={d.storePrompts} options={["Masked", "Metadata only", "Off"]} /></SettingRow>

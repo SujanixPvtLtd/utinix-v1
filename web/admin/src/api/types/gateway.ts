@@ -8,6 +8,8 @@ export interface GatewayOverview {
   health: { model: string; pool: string; p95: string; ok: boolean }[];
   departments: BreakdownItem[];
   attention: { title: string; note: string }[];
+  /** Outside AI providers switched on (ADR 0030); absent in the mock, which has none. */
+  outsideProviders?: string[];
 }
 
 export interface RouteRow {
@@ -54,7 +56,7 @@ export interface KeyRow {
   rateLimit: string;
   chargedTo: string;
   lastUsed: string;
-  status: "Active" | "Revoked";
+  status: "Active" | "Revoked" | "Not issued";
   profile: string;
   expires: string;
 }
@@ -65,6 +67,8 @@ export interface KeysView {
   departments: string[];
   profiles: string[];
   expiries: string[];
+  /** Shown above the table when set. */
+  note?: string;
 }
 
 export interface KeyDetail {
@@ -109,9 +113,10 @@ export interface BudgetRow {
   id: string;
   department: string;
   owner: string;
-  monthly: number;
+  /** Null while no monthly budget is set. */
+  monthly: number | null;
   usedPct: number;
-  alertAt: number;
+  alertAt: number | null;
   hardLimit: boolean;
   extra: string | null;
 }
@@ -121,6 +126,8 @@ export interface BudgetsView {
   items: BudgetRow[];
   owners: { id: string; name: string }[];
   departments: string[];
+  /** How cost is worked out, under the table; the page has a default. */
+  note?: string;
 }
 
 export interface BudgetUpdate {
@@ -170,4 +177,6 @@ export interface GatewayPolicies {
   ipAllowlist: string;
   maxRequestSize: string;
   defaultProfile: string;
+  /** Outside models allowed (ADR 0030); absent in the mock, where sovereign mode is locked on. */
+  outsideModels?: string[];
 }

@@ -5,6 +5,7 @@ import Box from "@mui/material/Box";
 import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery } from "../../api/hooks";
+import { isLive } from "../../config/capabilities";
 import { ActionButton, CodeBlock, FilterField, KeyValues, Loadable, NavButton, PageHeader, RowTable, Section, SidePanel, StatusChip, Text } from "../../components";
 
 function RequestPanel({ id, onClose }: { id: string; onClose: () => void }) {
@@ -21,7 +22,7 @@ function RequestPanel({ id, onClose }: { id: string; onClose: () => void }) {
             ]} />
             <Text bold>Prompt (masked)</Text>
             <CodeBlock>{prompt}</CodeBlock>
-            <Box><NavButton to="/monitoring/traces" label="Open trace" icon="layers" /></Box>
+            {isLive("/monitoring/traces") ? <Box><NavButton to="/monitoring/traces" label="Open trace" icon="layers" /></Box> : null}
           </>
         )}
       </Loadable>
@@ -35,7 +36,7 @@ export default function GatewayRequestsPage() {
   const [open, setOpen] = useState<string | null>(null);
   return (
     <Section>
-      <PageHeader title="Request log" subtitle="Every call through the gateway. Prompts are stored masked." actions={<ActionButton ep={api.exportGatewayRequests} label="Export" icon="dl" />} />
+      <PageHeader title="Request log" subtitle="Every call through the gateway: tokens, latency, status and cost." actions={<ActionButton ep={api.exportGatewayRequests} label="Export" icon="dl" />} />
       <FilterField value={q} onChange={setQ} placeholder="Search request ID, app, department or model" />
       <Loadable query={list}>
         {(d) => (
