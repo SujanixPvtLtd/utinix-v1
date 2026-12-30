@@ -1,76 +1,56 @@
-// Knowledge › Collections (/knowledge/collections).
-// Data: knowledge.getCollectionsSummary, knowledge.listCollections, knowledge.createCollection.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
-import * as api from "../../api/endpoints/knowledge";
-import { useApiQuery } from "../../api/hooks";
-import type { CollectionsRow } from "../../api/types/knowledge";
+// Knowledge › Collections (/knowledge/collections). Live: GET /admin/v1/collections (AD-KN-01).
+// The figures and every collection; a row opens it. Documents get in by upload for now, so the
+// connector steps the mockup showed are hidden, not mocked (web/AGENTS.md).
+import Box from "@mui/material/Box";
+import CircularProgress from "@mui/material/CircularProgress";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router";
+import { collectionKeys, listCollections, type CollectionRow } from "../../api/live/collections";
 import type { Column } from "../../components";
-import {
-  ActionButton,
-  Columns,
-  DataTable,
-  Loadable,
-  PageHeader,
-  Panel,
-  RichCell,
-  Section,
-  StatGrid,
-  Text,
-} from "../../components";
+import { Icon, Loadable, NavButton, PageHeader, Panel, RowTable, Section, StatGrid, StatusChip, Text } from "../../components";
+import { SRC } from "./collectionParts";
 
-const colsCollections: Column<CollectionsRow>[] = [
-  {
-    label: "Collection",
-    width: "24%",
-    render: (r) => <RichCell text={r.collection} status={r.collectionStatus} to={r.to} bold />,
-  },
-  { label: "Department", width: "11%", render: (r) => <RichCell text={r.department} /> },
-  { label: "Owner", width: "14%", render: (r) => <RichCell text={r.owner} person={r.owner} /> },
-  { label: "Docs", width: "7%", align: "right", render: (r) => <RichCell text={r.docs} /> },
-  { label: "Source", width: "20%", render: (r) => <RichCell text={r.source} /> },
-  { label: "Refresh", width: "12%", render: (r) => <RichCell text={r.refresh} /> },
-  { label: "Status", width: "12%", render: (r) => <RichCell status={r.status} /> },
+const READING_POLL_MS = 5000;
+
+const collectionColumns: Column<CollectionRow>[] = [
+  { label: "Collection", width: "34%", render: (c) => <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}><b>{c.name}</b>{c.sensitivity && c.sensitivity !== "Internal" ? <StatusChip label={c.sensitivity} tone={c.sensitivity === "Public" ? "mut" : "err"} /> : null}</Box> },
+  { label: "Owner", width: "18%", render: (c) => <Text>{c.owner || "—"}</Text> },
+  { label: "Documents", width: "12%", align: "right", render: (c) => c.docs.toLocaleString("en-IN") },
+  { label: "Source", width: "18%", render: (c) => <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, fontSize: 13 }}><Icon name={SRC[c.source.kind][0]} fontSize="small" /><span>{c.source.name}</span></Box> },
+  { label: "Status", width: "18%", render: (c) => (c.reading ? <Box sx={{ display: "flex", gap: 0.75, alignItems: "center" }}><CircularProgress size={12} aria-hidden /><StatusChip label="Reading" tone="pri" /></Box> : c.lastSync ? <Text muted>{`Updated ${c.lastSync}`}</Text> : <Text muted>—</Text>) },
 ];
 
+function NoCollections() {
+  return (
+    <Panel outlined>
+      <b>No collections yet</b>
+      <Text muted>A collection holds documents for one purpose, and only the groups you choose can find them in answers.</Text>
+      <Box><NavButton to="/knowledge/new" label="Create the first collection" icon="plus" variant="primary" /></Box>
+    </Panel>
+  );
+}
+
 export default function KnowledgeCollectionsPage() {
-  const summary = useApiQuery(api.getCollectionsSummary);
-  const qCollections = useApiQuery(api.listCollections);
+  const q = useQuery({
+    queryKey: collectionKeys.list,
+    queryFn: listCollections,
+    refetchInterval: (query) => (query.state.data?.items.some((c) => c.reading) ? READING_POLL_MS : false),
+  });
+  const navigate = useNavigate();
   return (
     <Section>
-      <Loadable query={summary}>
-        {(d) => (
+      <PageHeader
+        title="Collections"
+        subtitle="Each collection holds documents for one purpose. Only the groups chosen for it can find its documents in answers."
+        actions={<NavButton to="/knowledge/new" label="New collection" icon="plus" variant="primary" />}
+      />
+      <Loadable query={q}>
+        {(v) => (
           <>
-            <PageHeader
-              title={"Collections"}
-              subtitle={
-                "Your organisation’s memory, one collection per department. Each has an owner, one or more sources and a refresh schedule."
-              }
-              actions={
-                <>
-                  <ActionButton ep={api.createCollection} label={"New collection"} variant="primary" />
-                </>
-              }
-            />
-            <Columns cols={4}>
-              <Panel>
-                <Text bold>{"1 · Connect or upload"}</Text>
-                <Text muted>{"SharePoint, Google Drive, file shares, e-Office, web pages – or upload files."}</Text>
-              </Panel>
-              <Panel>
-                <Text bold>{"2 · Read"}</Text>
-                <Text muted>{"Lens reads text, scans and tables, and labels each section."}</Text>
-              </Panel>
-              <Panel>
-                <Text bold>{"3 · Check"}</Text>
-                <Text muted>{"Malware scan, personal data, duplicates and versions."}</Text>
-              </Panel>
-              <Panel>
-                <Text bold>{"4 · Index with permissions"}</Text>
-                <Text muted>{"Searchable only by people allowed to open the original."}</Text>
-              </Panel>
-            </Columns>
-            <StatGrid stats={d.stats} />
-            <DataTable query={qCollections} columns={colsCollections} />
+            {v.stats.length ? <StatGrid stats={v.stats} /> : null}
+            {v.items.length
+              ? <RowTable rows={v.items} columns={collectionColumns} onRowClick={(c) => { void navigate(`/collection/${encodeURIComponent(c.id)}`); }} rowLabel={(c) => `Open ${c.name}`} />
+              : <NoCollections />}
           </>
         )}
       </Loadable>
