@@ -223,10 +223,18 @@ class AuditSink(Protocol):
     - ``record_answered`` on a verified answer (with quote count + output tokens);
     - ``record_refused`` on a typed refusal (with the ``refusal_type``);
     - ``record_failed`` when the run ends without an answered or refused row
-      (an untyped ``PortFailure``, a cancellation, or an unexpected exception),
-      so Pulse's trace lookup (#539) can tell a failure from one still running.
-      ``error_code`` is a constant code string (``gateway_failure``,
-      ``cancelled``, ``internal``), never exception text (I-1).
+      (an untyped ``PortFailure``, a ``GatewayFailure``, or an unexpected
+      exception), so Pulse's trace lookup (#539) can tell a failure from one
+      still running. ``error_code`` is a short code string from a known set:
+      ``internal`` for an unexpected exception, otherwise the ``.code`` of
+      the typed ``PortFailure`` or ``GatewayFailure`` (themselves I-1-shaped
+      constants), never exception text.
+
+    A caller-side cancellation (``asyncio.CancelledError``) is re-raised with
+    no row: the run is still structurally incomplete at that point, and
+    ``api.chat`` is responsible for emitting ``message.stopped{user}`` and
+    marking the trace stopped-by-user there (I-1: nothing of the user's text
+    is ever logged by this record).
 
     Implementers write to ``utinix_audit`` via Vault's ``AuditRepository``; the
     adapter in ``api/wiring.py`` is the only piece that bridges the two walls.
