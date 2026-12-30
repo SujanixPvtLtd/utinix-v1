@@ -12,9 +12,9 @@
 
 No content column (I-1): an enum, a number and an opaque id. Old rows stay NULL.
 
-Revision number: kept as 0030, chained after `0034_collection_settings` (#713), the head on
-`main`. `0025`, `0029`, `0031`, `0032` and `0035` are taken by open PRs (#251, #606, #699, #700,
-#716); whichever merges later re-chains (order agreed in #692).
+Revision number: kept as 0030, chained after `0029_search_titles` (#606), the head on `main`.
+`0025`, `0031`, `0032` and `0035` are taken by open PRs (#251, #699, #700, #716); whichever
+merges later re-chains (order agreed in #692).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "0030_gateway_request_cost"
-down_revision: str | None = "0034_collection_settings"
+down_revision: str | None = "0029_search_titles"
 
 COMMENTS = {
     "provider": "ORG: who served the answer (local or the outside provider)",
