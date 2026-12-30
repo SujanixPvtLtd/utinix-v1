@@ -1468,7 +1468,8 @@ class UsageTotals:
 @dataclass(frozen=True, slots=True)
 class UsageGroup:
     """Counts for one day (`key` YYYY-MM-DD, India time), department or assistant. `key` is None
-    for people with no department and for chats with no assistant."""
+    for people with no department and for chats with no assistant, and `other` for the departments
+    too small to show on their own."""
 
     key: str | None
     name: str | None
@@ -1513,7 +1514,8 @@ class MonitoringStore(Protocol):
     async def usage_by(
         self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
     ) -> list[UsageGroup]:
-        """Days in order; departments and assistants by most questions first."""
+        """Days in order; departments and assistants by most questions first. Departments where
+        fewer than 5 people asked are added up as one row, or left out if that is under 5 too."""
         ...
 
     async def feedback(

@@ -3,7 +3,10 @@
 Chats, messages and ratings are visible only to the person who wrote them. The admin console needs
 two things from them, and gets each through a function that checks the caller's role itself (I-5):
 
-- **Usage:** counts per day, department and assistant. Never text, and never one person's row.
+- **Usage:** counts per day, department and assistant. Never text.
+  A department with fewer than 5 people asking is not shown on its own: small ones are added up
+  as "Other departments", with the next smallest if they are still under 5 together, so that
+  the total minus the rows shown gives nobody away.
 - **Feedback:** thumbs-down with the masked comment, for a platform admin, or for the owner of the
   assistant it is about. The review is closed here; changing the rating opens it again.
 
@@ -27,6 +30,7 @@ MAY_COUNT = (
     "(SELECT ops.current_roles()) && ARRAY['platform_admin', 'security_admin', "
     "'assistant_owner', 'knowledge_owner', 'budget_owner', 'auditor']"
 )
+MIN_PEOPLE = 5  # the smallest department shown on its own
 # A chat with no assistant has no owner to review it, so only a platform admin sees its ratings.
 MAY_REVIEW = (
     "((SELECT ops.has_role('platform_admin')) OR ((SELECT ops.has_role('assistant_owner')) "
@@ -112,12 +116,25 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
         LEFT JOIN identity.department d ON d.org_id = u.org_id AND d.id = u.department_id
         LEFT JOIN conversation.chat c ON p_by = 'assistant' AND c.id = x.chat_id
         LEFT JOIN assistant.assistant a ON a.org_id = x.org_id AND a.id = c.assistant_id
+    ), counted AS (
+        SELECT n.key, n.name, count(*) FILTER (WHERE n.rating IS NULL) AS questions,
+               count(DISTINCT n.user_id) FILTER (WHERE n.rating IS NULL) AS people,
+               count(*) FILTER (WHERE n.rating = 'up') AS up,
+               count(*) FILTER (WHERE n.rating = 'down') AS down
+        FROM named n WHERE {MAY_COUNT}
+        GROUP BY n.key, n.name
+    ), sized AS (  -- smallest first; the sum is the people in all the rows before this one
+        SELECT g.*, p_by = 'department' AND (g.people < {MIN_PEOPLE} OR sum(g.people) OVER (
+                   ORDER BY g.people, g.key
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) < {MIN_PEOPLE}) AS small
+        FROM counted g
     )
-    SELECT n.key, n.name, count(*) FILTER (WHERE n.rating IS NULL),
-           count(DISTINCT n.user_id) FILTER (WHERE n.rating IS NULL),
-           count(*) FILTER (WHERE n.rating = 'up'), count(*) FILTER (WHERE n.rating = 'down')
-    FROM named n WHERE {MAY_COUNT}
-    GROUP BY n.key, n.name
+    SELECT s.key, s.name, s.questions, s.people, s.up, s.down
+    FROM sized s WHERE s.small IS NOT TRUE
+    UNION ALL
+    SELECT 'other', 'Other departments', sum(s.questions)::bigint, sum(s.people)::bigint,
+           sum(s.up)::bigint, sum(s.down)::bigint
+    FROM sized s WHERE s.small HAVING sum(s.people) >= {MIN_PEOPLE}
 $$;
 
 CREATE FUNCTION conversation.feedback_totals(p_since timestamptz)
