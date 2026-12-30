@@ -622,6 +622,23 @@ class FakeShieldDecisionRepository:
 
 
 @dataclass
+class FakePolicyValueReader:
+    """Implements `PolicyValueReader` for one org: `values` maps `(key, scope)` to the stored
+    JSON value, as an applied ChangeRequest would leave it. Read only, like the real table for
+    `utinix_api`. Set `broken = True` to simulate a database outage."""
+
+    values: dict[tuple[str, str], object] = field(default_factory=dict[tuple[str, str], object])
+    broken: bool = False
+    calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    async def read(self, key: str, scope: str) -> object | None:
+        self.calls.append((key, scope))
+        if self.broken:
+            raise ConnectionError("database unavailable")
+        return self.values.get((key, scope))
+
+
+@dataclass
 class FakeAuditRepository:
     """Implements `AuditRepository`. Validation lives in `AuditEvent` and `ToolCall`, so the
     fake rejects exactly what the adapter rejects before reaching the database."""
@@ -2775,3 +2792,13 @@ class FakeArtifactRepository:
         page = mine[:clamped]
         next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
+
+
+@dataclass
+class FakeDepartmentDirectory:
+    """Implements ``DepartmentDirectory``: department codes per org, as RLS would show them."""
+
+    by_org: dict[UUID, list[str]] = field(default_factory=dict[UUID, list[str]])
+
+    async def codes(self, org_id: UUID) -> list[str]:
+        return sorted(self.by_org.get(org_id, []))

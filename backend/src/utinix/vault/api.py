@@ -27,6 +27,7 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.departments import PostgresDepartmentDirectory
 from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
@@ -40,6 +41,7 @@ from utinix.vault.internal.ingestion import (
 )
 from utinix.vault.internal.knowledge import PostgresKnowledgeReader
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.policy_values import PostgresPolicyValueReader
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.shield_decisions import PostgresShieldDecisionRepository
@@ -54,6 +56,7 @@ from utinix.vault.ports import (
     ChunkRepository,
     CollectionAdmin,
     ConnectionStore,
+    DepartmentDirectory,
     FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
@@ -66,6 +69,7 @@ from utinix.vault.ports import (
     MessageEventBuffer,
     MessageRepository,
     ObjectStore,
+    PolicyValueReader,
     RetrievalPort,
     ScannerStore,
     SessionStore,
@@ -153,10 +157,20 @@ def create_shield_decision_repository(
     return PostgresShieldDecisionRepository(engine, org_id)
 
 
+def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:
+    """Read-only access to the org's current policy values (I-9). The `utinix_api` engine."""
+    return PostgresPolicyValueReader(engine, org_id)
+
+
 def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
     """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
     each call takes the verified caller, and row-level security decides what it sees."""
     return PostgresGatewayRequestReader(engine)
+
+
+def create_department_directory(engine: AsyncEngine) -> DepartmentDirectory:
+    """The org's department codes for the LiteLLM team sync (#577); runs as `utinix_api`."""
+    return PostgresDepartmentDirectory(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:

@@ -355,6 +355,18 @@ def check_decision_rows(rows: Sequence[ShieldLogRow]) -> list[UUID]:
     return ids
 
 
+class PolicyValueReader(Protocol):
+    """Reads `governance.policy_value` for one org (migration 0009). Read only, by design.
+
+    Only `governance.apply_change_request()` writes a policy value, after four-eyes approval
+    (I-9), so this port has no write method. `read` returns the stored JSON value, or None when
+    no ChangeRequest has set this key for this scope (a stored JSON `null` reads the same).
+    Storage failures raise (`ConnectionError` for an outage); the caller denies.
+    """
+
+    async def read(self, key: str, scope: str) -> object | None: ...
+
+
 GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day", "hour"]
 MAX_GATEWAY_PAGE: Final = 500  # rows in one page of the request log
 
@@ -1837,6 +1849,12 @@ class Secret:
 
     def __reduce__(self) -> str:
         raise TypeError("a Secret cannot be pickled")
+
+
+class DepartmentDirectory(Protocol):
+    """The org's department codes, for the LiteLLM team sync (#577). RLS limits it to the org."""
+
+    async def codes(self, org_id: UUID) -> list[str]: ...
 
 
 @dataclass(frozen=True, slots=True)
