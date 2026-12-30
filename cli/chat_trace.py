@@ -53,9 +53,15 @@ from utinix.cortex import ChatAlias, Message, OutputSchema
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ports import ChatEvent, ChatResult, RerankHit, Vector
+from utinix.policy.api import PolicyReader
 from utinix.shield.api import Shield, mask, mask_with_report
 from utinix.shield.ports import InputRequest, OutputRequest, Verdict
-from utinix.vault.api import create_engine, create_gateway_request_repository, create_retrieval
+from utinix.vault.api import (
+    create_engine,
+    create_gateway_request_repository,
+    create_policy_value_reader,
+    create_retrieval,
+)
 from utinix.vault.ports import RetrievalPort, RetrievalScope, RetrievedChunk
 from utinix.weave import (
     ChatAnswerRequest,
@@ -75,7 +81,7 @@ from utinix.weave.fakes import NoopAuditSink
 from utinix.weave.shield_gate import ShieldSafetyGate
 
 # The server's own Shield builder, so the trace cannot drift from what the API wires.
-from utinix_server.main import DevLimits, _build_shield
+from utinix_server.main import _build_shield
 
 Emit = Callable[[dict[str, Any]], None]
 Layer = Literal["keystone", "shield", "weave", "conduit", "cortex", "vault"]
@@ -127,7 +133,7 @@ def _snip(text: str) -> str:
 
 
 class TracedPolicy:
-    def __init__(self, inner: DevLimits) -> None:
+    def __init__(self, inner: PolicyReader) -> None:
         self.inner = inner
         self.last: Mapping[str, object] = {}
 
@@ -163,7 +169,8 @@ class TracedGateway:
                 {
                     "label": "Limits applied",
                     "value": f"{limits.get('user_tokens_per_minute'):,} tokens/min per user, "
-                    f"{limits.get('department_tokens_per_minute'):,} per department",
+                    f"{limits.get('department_tokens_per_minute'):,} per department, "
+                    f"{limits.get('user_requests_per_minute'):,} questions/min per user",
                 }
             )
         if row is not None:
@@ -652,7 +659,7 @@ async def trace(question: str, emit: Emit, history: Sequence[Mapping[str, str]] 
     cortex = dev_chat.dev_cortex(catalogue)
     traced_engine(catalogue, rec)
     key = secrets.token_bytes(32)
-    policy = TracedPolicy(DevLimits())
+    policy = TracedPolicy(PolicyReader(create_policy_value_reader(engine, principal.org_id)))
     sink = TracedSink(create_gateway_request_repository(engine, principal.org_id))
     gateway = TracedGateway(
         Gateway(GatewayConfig(hmac_key=key), model=cortex, policy=policy, sink=sink),

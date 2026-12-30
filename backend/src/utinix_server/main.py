@@ -47,6 +47,7 @@ from utinix.keystone import (
     level_from_name,
 )
 from utinix.lens.api import IngestionDeps, JobStorePort
+from utinix.policy.api import PolicyReader, PolicyValueMissing
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
@@ -147,22 +148,6 @@ def audit_repository_from_env(env: Mapping[str, str]) -> AuditRepository | None:
         )
     audit_engine = vault.create_engine(url)
     return vault.create_audit_repository(audit_engine)
-
-
-class DevLimits:
-    """Dev-only ``GatewayPolicyPort``: fixed generous limits until Vault serves policy values."""
-
-    async def get(self, key: str, scope: str) -> Mapping[str, object]:
-        del scope
-        if key != "gateway.limits":
-            raise LookupError(key)
-        return {
-            "user_tokens_per_minute": 200_000,
-            "user_burst_tokens": 200_000,
-            "department_tokens_per_minute": 2_000_000,
-            "department_burst_tokens": 2_000_000,
-            "user_requests_per_minute": 30,  # POL-GW-01's default
-        }
 
 
 def _secret(env: Mapping[str, str], name: str) -> str | None:
@@ -277,8 +262,10 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     """Real adapters for the chat path, or ``None`` when ``UTINIX_DATABASE_URL`` is not set.
 
     Identity comes from Keystone's sessions when ``UTINIX_OIDC_ISSUER`` is set, otherwise from
-    the dev principal (``dev_identity``). Limits are fixed (``DevLimits``), titles come from
-    the dev seed's manifest. The HMAC key is loaded from ``UTINIX_HMAC_KEY_FILE`` so
+    the dev principal (``dev_identity``). Token limits are ``gateway.limits`` from Policy, read
+    from ``governance.policy_value`` (AD-GW-11): until a four-eyes ChangeRequest sets them for a
+    department scope, Conduit denies that department with 503. Titles come from the dev seed's
+    manifest. The HMAC key is loaded from ``UTINIX_HMAC_KEY_FILE`` so
     ``actor_hmac`` stays stable across restarts (#73). Audit is wired through
     ``vault.create_audit_repository`` so every chat answer writes ``utinix_audit`` rows (I-11).
     """
@@ -305,7 +292,12 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     gateway_config = GatewayConfig(
         hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
     )
-    policy = DevLimits()
+    # AD-GW-11: limits from governance.policy_value, set only by a four-eyes ChangeRequest (I-9).
+    policy = (
+        PolicyReader(vault.create_policy_value_reader(engine, org_id))
+        if org_id is not None
+        else _NoPolicy()
+    )
     # #578: the departments' LiteLLM keys, from the file the #577 sync job writes. Unset, every
     # call uses the proxy's default key (no budgets), as before.
     keys_file = env.get(KEYS_FILE_ENV) if engine_name == "litellm" else None
@@ -421,6 +413,14 @@ def knowledge_stores_from_env(
         return vault.create_object_store_from_env(engine, caller.org_id, env, root, roles)
 
     return for_caller
+
+
+class _NoPolicy:
+    """No organisation means no policy values to read: every lookup fails, so Conduit denies."""
+
+    async def get(self, key: str, scope: str) -> Mapping[str, object]:
+        del scope
+        raise PolicyValueMissing(f"{key} has no organisation to read from")
 
 
 class _NoSink:
