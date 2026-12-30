@@ -272,10 +272,15 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 # #76: the schema's ``language`` const already rejects a mismatching code.
                 # This guards the answer body's script: a model that declared "en" and wrote
                 # the body in Hindi (or vice versa) regenerates once with a specific hint.
-                question_language = detect_language(request.query)
-                if detect_language(verdict.answer) != question_language:
-                    regenerate_hint = "language_body_mismatch"
-                    continue
+                # #694: the body-script check is off by default until the Proof gate (#133)
+                # can measure the 22-language detector (#610). A correct Marathi, Nepali,
+                # Maithili or Konkani answer — all Devanagari — overlaps with Hindi and would
+                # otherwise refuse after one wasted regenerate.
+                if request.language_body_gate_enabled:
+                    question_language = detect_language(request.query)
+                    if detect_language(verdict.answer) != question_language:
+                        regenerate_hint = "language_body_mismatch"
+                        continue
 
                 verdict = _without_unbacked_claims(verdict, evidence)
                 resolved = _citations_from(verdict, evidence)
