@@ -19,6 +19,6 @@ axe reports these on Keycloak's templates. Fixing them means keeping our own cop
 
 | Finding | Where |
 |---|---|
-| No `main` landmark | Every page |
-| Positive `tabindex` values | The username and password form; the order they give matches the page |
+| No `main` landmark, so content is outside landmarks (`region`) | Every page |
+| Positive `tabindex` values | The username and password form, the security-key problem page and the sign-out page |
 | No heading | The code and security-key pages |
