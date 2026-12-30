@@ -7,11 +7,13 @@ unverified text never reaches the wire, no "render then retract").
 
 State flow:
 
-    START → CLASSIFY → (out_of_scope? policy guard, then the user's own
-                         files if ``ports.user_files``; else general chat
+    START → CLASSIFY → (out_of_scope? policy guard; then, for out_of_scope
+                         or chit_chat, the chat's ready files if
+                         ``ports.user_files`` has any; else general chat
                          or REFUSE out_of_scope)
          → RETRIEVE  → (empty?        REFUSE not_found)
-         → SUFFICIENCY → (no score or below? REFUSE not_found)
+         → SUFFICIENCY → (no score or below? REFUSE not_found; skipped for
+                          the user's files, which the verifier alone judges)
          → GENERATE (buffer tokens) → PARSE
              ↳ Refused                 → FINAL refused with its type
              ↳ Answered + verify.ok    → emit text + citations → FINAL answered
@@ -132,15 +134,20 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
                     lane = Lane.POLICY
                     evidence_from_guard = trial
-            # The Lens file flow (ADR 0035): a general question may be about a file the user
-            # attached ("summarise my file"). It is answered from that file only, with verified
-            # quotes cited as the user's file, never as the utility's rule (I-4).
-            if lane == Lane.OUT_OF_SCOPE and evidence_from_guard is None and ports.user_files:
-                trial = await _search(
-                    request=request, ports=ports, query=query, lane=lane, as_of=as_of
-                )
-                if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
-                    evidence_from_guard = trial
+            # The Lens file flow (ADR 0035): in a chat with a ready file, a general or
+            # small-talk question ("summarise this", "explain") is about that file. It is
+            # answered from the file only, with verified quotes cited as the user's file, never
+            # as the utility's rule (I-4). No score threshold: "explain this" ranks low against
+            # any passage, and the quote verifier still decides. Policy never gets here.
+            if (
+                lane in OUT_OF_SCOPE_LANES
+                and evidence_from_guard is None
+                and ports.user_files is not None
+            ):
+                found = await ports.user_files.evidence(query=query)
+                mine = tuple(chunk for chunk in found if chunk.source == "user_file")
+                if mine:
+                    evidence_from_guard = mine
             from_user_files = lane in OUT_OF_SCOPE_LANES and evidence_from_guard is not None
 
             if lane in OUT_OF_SCOPE_LANES and not from_user_files and ports.general is not None:
@@ -212,7 +219,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
-            if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+            if not from_user_files and not _retrieval_is_sufficient(
+                evidence, request.sufficiency_threshold
+            ):
                 # The question may use other words than the documents ("documents needed" for
                 # "a complete application has"): search once more in their words. The gate and
                 # verify are unchanged; the answer is still to the question as asked.
@@ -220,7 +229,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     request=request, ports=ports, query=query, lane=lane, as_of=as_of,
                     first=evidence,
                 )  # fmt: skip
-            if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+            if not from_user_files and not _retrieval_is_sufficient(
+                evidence, request.sufficiency_threshold
+            ):
                 await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
                     outcome="refused",

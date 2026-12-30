@@ -4,6 +4,9 @@
   user uploads must not come back as a verified quote of the utility's rule.
 - A general question answered from it cites it as the user's file (``source="user_file"``)
   with a notice before the answer, and never reaches general chat or the utility's documents.
+- In a chat with a ready file, a general or small-talk question ("summarise this") is answered
+  from that file with no score threshold; the quote verifier still decides. Without a ready
+  file nothing changes.
 - A draft may use both; each citation says which it is.
 """
 
@@ -40,6 +43,7 @@ from utinix.weave.fakes import (
     FakeGenerator,
     FakeLaneClassifier,
     FakeRetriever,
+    FakeUserFiles,
 )
 from utinix.weave.internal.events import BlockEvent, CitationEvent, TextDelta, WeaveEvent
 from utinix.weave.internal.fsm import (
@@ -79,14 +83,16 @@ def _quoting_file() -> ModelOutput:
     )
 
 
-def _ports(
+def _ports(  # noqa: PLR0913 - test builder; one kw per knob
     lane: Lane,
     chunks: Sequence[EvidenceChunk],
     outputs: Sequence[ModelOutput],
     *,
     user_files: bool = True,
     general: FakeGeneralResponder | None = None,
+    files: Sequence[EvidenceChunk] | None = None,
 ) -> WeavePorts:
+    """``files``: the chat's ready files (default: the user-file passages among ``chunks``)."""
     return dataclasses.replace(
         make_ports(
             classifier=FakeLaneClassifier(decision=LaneDecision(lane=lane)),
@@ -96,7 +102,9 @@ def _ports(
             ),
         ),
         general=general,
-        user_files=user_files,
+        user_files=FakeUserFiles(chunks=list(chunks if files is None else files))
+        if user_files
+        else None,
     )
 
 
@@ -197,14 +205,85 @@ async def test_without_the_file_flow_a_general_question_never_reads_user_files()
     assert general.queries == ["What does my file say about the tariff?"]
 
 
-async def test_a_weak_match_in_the_users_file_falls_back_to_general_chat() -> None:
+async def test_a_weak_match_in_the_users_file_is_still_answered_from_it() -> None:
+    """ "Explain this" ranks low against any passage; the file is used anyway, unranked passages
+    too, and every one of them reaches the model in document order."""
     general = FakeGeneralResponder()
-    ports = _ports(Lane.OUT_OF_SCOPE, [_user_file(score=0.1)], [_quoting_file()], general=general)
+    whole = [
+        dataclasses.replace(_user_file(text=f"Part {n}. " + DOCTORED), chunk_id=f"u{n}", score=s)
+        for n, s in ((1, None), (2, 0.01), (3, None))
+    ]
+    ports = _ports(Lane.OUT_OF_SCOPE, [], [_quoting_file()], general=general, files=whole)
+
+    events = await _run(ports, "Explain this")
+
+    assert_answered(events)
+    [citation] = _citations(events)
+    assert citation.source == "user_file"
+    assert _notices(events) == [USER_FILE_ONLY_NOTICE]
+    assert general.queries == []
+    generator = ports.generator
+    assert isinstance(generator, FakeGenerator)
+    assert [c.chunk_id for c in generator.evidence_seen] == ["u1", "u2", "u3"]
+
+
+async def test_small_talk_in_a_chat_with_a_ready_file_is_answered_from_the_file() -> None:
+    general = FakeGeneralResponder()
+    ports = _ports(Lane.CHIT_CHAT, [_user_file(score=0.2)], [_quoting_file()], general=general)
+
+    events = await _run(ports, "Summarise this file")
+
+    assert_answered(events)
+    [citation] = _citations(events)
+    assert citation.source == "user_file"
+    assert citation.title.startswith("Your uploaded file: ")
+    assert _notices(events) == [USER_FILE_ONLY_NOTICE]
+    assert general.queries == [], "general chat never saw it"
+
+
+async def test_a_file_answer_whose_quote_fails_verify_is_refused_after_one_retry() -> None:
+    made_up = ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[Quote(chunk_id="u1", text="2 rupees per unit")],
+            answer="Your file says the tariff is 2 rupees per unit [1].",
+            refs=[1],
+        )
+    )
+    ports = _ports(Lane.CHIT_CHAT, [_user_file()], [made_up, made_up])
+
+    events = await _run(ports, "Summarise this file")
+
+    assert_refused(events, "not_found")
+    assert not _citations(events)
+    assert not [e for e in events if isinstance(e, TextDelta)], "I-4: nothing unverified"
+    generator = ports.generator
+    assert isinstance(generator, FakeGenerator)
+    assert generator.stream_calls == 2
+
+
+async def test_a_policy_question_never_asks_for_the_chats_files() -> None:
+    ports = _ports(Lane.POLICY, [good_chunk()], [good_output()], files=[_user_file()])
+
+    events = await _run(ports, "What is maternity leave?")
+
+    assert_answered(events)
+    [citation] = _citations(events)
+    assert citation.source is None
+    assert isinstance(ports.user_files, FakeUserFiles)
+    assert ports.user_files.queries == [], "user files are never policy evidence (I-4)"
+
+
+@pytest.mark.parametrize("lane", [Lane.CHIT_CHAT, Lane.OUT_OF_SCOPE])
+async def test_without_a_ready_file_general_chat_answers_as_before(lane: Lane) -> None:
+    general = FakeGeneralResponder()
+    ports = _ports(lane, [], [_quoting_file()], general=general)
 
     events = await _run(ports, "Hello there")
 
     assert_answered(events)
     assert not _citations(events)
+    assert not _notices(events)
     assert general.queries == ["Hello there"]
 
 
