@@ -140,6 +140,27 @@ class Generator(Protocol):
     async def parse(self, buffer: str) -> ModelOutput: ...
 
 
+@runtime_checkable
+class UserFiles(Protocol):
+    """The chat's own attached files (the Lens file flow, ADR 0035).
+
+    The composition root binds the chat and its verified owner (I-2); the store reads them as
+    that owner under row-level security (I-5). The FSM asks for them on a general or small-talk
+    question ("summarise this file"), and on a policy or draft question the utility's documents
+    could not answer (a follow-up about the file, ADR 0035 amendment of 30 Dec). It answers
+    from them only, with verified quotes cited as the user's file, never as policy (I-4).
+    """
+
+    async def evidence(self, *, query: str) -> Sequence[EvidenceChunk]:
+        """Passages of the chat's ready files for ``query``; empty when it has none ready.
+
+        Small files come whole, in document order; larger ones as the best search matches.
+        Every passage has ``source="user_file"``. No score threshold: the quote verifier, not
+        the reranker, decides whether the answer stands.
+        """
+        ...
+
+
 class GeneralResponder(Protocol):
     """Plain replies for greetings and general questions (ADR 0021).
 
@@ -221,7 +242,20 @@ class AuditSink(Protocol):
     The FSM calls one of these per chat answer:
     - ``record_started`` once, as the answer run begins;
     - ``record_answered`` on a verified answer (with quote count + output tokens);
-    - ``record_refused`` on a typed refusal (with the ``refusal_type``).
+    - ``record_refused`` on a typed refusal (with the ``refusal_type``);
+    - ``record_failed`` when the run ends without an answered or refused row
+      (an untyped ``PortFailure``, a ``GatewayFailure``, or an unexpected
+      exception), so Pulse's trace lookup (#539) can tell a failure from one
+      still running. ``error_code`` is a short code string from a known set:
+      ``internal`` for an unexpected exception, otherwise the ``.code`` of
+      the typed ``PortFailure`` or ``GatewayFailure`` (themselves I-1-shaped
+      constants), never exception text.
+
+    A caller-side cancellation (``asyncio.CancelledError``) is re-raised with
+    no row: the run is still structurally incomplete at that point, and
+    ``api.chat`` is responsible for emitting ``message.stopped{user}`` and
+    marking the trace stopped-by-user there (I-1: nothing of the user's text
+    is ever logged by this record).
 
     Implementers write to ``utinix_audit`` via Vault's ``AuditRepository``; the
     adapter in ``api/wiring.py`` is the only piece that bridges the two walls.
@@ -252,4 +286,13 @@ class AuditSink(Protocol):
         message_id: UUID,
         actor_hmac: str,
         refusal_type: RefusalType,
+    ) -> None: ...
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
     ) -> None: ...
