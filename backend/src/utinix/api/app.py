@@ -23,6 +23,7 @@ from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
 from utinix.api.chat_files import router as chat_files_router
 from utinix.api.chats import router as chats_router
+from utinix.api.collections_admin import build_router as build_collections_router
 from utinix.api.gateway_admin import GatewayAdmin
 from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
@@ -35,7 +36,7 @@ from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
-from utinix.vault.ports import HeldReview
+from utinix.vault.ports import CollectionAdmin, HeldReview
 
 health = APIRouter()
 
@@ -146,6 +147,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     stores_for: StoresFor | None = None,
     held_review: HeldReview | None = None,
     gateway_admin: GatewayAdmin | None = None,
+    collections: CollectionAdmin | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -158,6 +160,8 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     `held_review` is Vault's store of held documents, for the routes that list, accept and
     reject them; omitted, those routes answer 503.
     `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
+    `collections` is Vault's store of knowledge collections, for the admin collection routes
+    (AD-KN-01/02/03); omitted, they answer 503.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -192,6 +196,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     )
     app.include_router(build_upload_router(stores_for))
     app.include_router(build_gateway_admin_router(gateway_admin))
+    app.include_router(build_collections_router(collections))
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal
