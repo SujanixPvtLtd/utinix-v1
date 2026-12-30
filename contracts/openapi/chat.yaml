@@ -1150,6 +1150,11 @@ paths:
     post:
       tags: [uploads]
       operationId: uploadFile
+      description: |
+        Stored and virus-scanned (ADR 0014). With Utinix Files on (UTINIX_FILES=1) the file is
+        also kept at the top of the caller's own file space, so it shows in their Files list and
+        they can remove it there; a second file with the same name is saved as "name (2).ext".
+        A full file space answers 413 quota_exceeded.
       requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
       responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileRef' } } } } }
   # The two file flows (UTINIX_FILE_FLOW, ADR 0035). An upload is stored and scanned in both;
@@ -1458,6 +1463,14 @@ components:
         size: { type: [integer, 'null'] }
         mime: { type: [string, 'null'] }
         scan: { type: [string, 'null'], enum: [pending, clean, blocked, null] }
+        reading:
+          type: [string, 'null']
+          enum: [reading, read, failed, null]
+          description: >
+            How far Lens has read the file into the caller's own chats (UTINIX_FILE_FLOW=lens):
+            reading while it waits, read once usable, failed when it could not be read. Null when
+            it was never attached to one of the caller's chats, and always for files shared with
+            the caller.
         shared: { type: boolean, description: has at least one share }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }

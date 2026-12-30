@@ -81,6 +81,7 @@ class FileItem(_Model):
     size: int | None = None
     mime: str | None = None
     scan: Literal["pending", "clean", "blocked"] | None = None
+    reading: Literal["reading", "read", "failed"] | None = None
     shared: bool
     created_at: datetime = Field(alias="createdAt")
     updated_at: datetime = Field(alias="updatedAt")
@@ -165,6 +166,7 @@ def _item(entry: FileEntry, me: UUID | None) -> FileItem:
         size=entry.size_bytes,
         mime=entry.mime,
         scan=entry.scan,
+        reading=entry.reading,
         shared=entry.shared,
         createdAt=entry.created_at,
         updatedAt=entry.updated_at,
