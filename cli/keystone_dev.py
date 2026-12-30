@@ -105,13 +105,17 @@ def _wait_ready(seconds: int = 120) -> None:
 
 def _start_container() -> None:
     public = lan_proxy.KEYCLOAK_URL
+    theme = str(THEMES / "utinix")
     found = _docker(
-        "inspect", "-f", '{{.State.Running}} {{index .Config.Labels "utinix.hostname"}}',
+        "inspect", "-f",
+        '{{.State.Running}}|{{index .Config.Labels "utinix.hostname"}}'
+        '|{{index .Config.Labels "utinix.theme"}}',
         CONTAINER, check=False,
     )  # fmt: skip
-    running, _, hostname = found.stdout.strip().partition(" ")
-    if found.returncode == 0 and hostname != public:
-        _docker("rm", "-f", CONTAINER)  # made for another address: the realm is rebuilt anyway
+    running, _, made_for = found.stdout.strip().partition("|")
+    if found.returncode == 0 and made_for != f"{public}|{theme}":
+        # Made for another address, or without this theme folder: the realm is rebuilt anyway.
+        _docker("rm", "-f", CONTAINER)
     elif found.returncode == 0:
         if running != "true":
             _docker("start", CONTAINER)
@@ -119,7 +123,8 @@ def _start_container() -> None:
     _docker(
         "run", "-d", "--name", CONTAINER, "-p", f"127.0.0.1:{KC_PORT}:8080",
         "--label", f"utinix.hostname={public}",
-        "-v", f"{THEMES / 'utinix'}:/opt/keycloak/themes/utinix:ro",
+        "--label", f"utinix.theme={theme}",
+        "-v", f"{theme}:/opt/keycloak/themes/utinix:ro",
         "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
         "-e", f"KC_BOOTSTRAP_ADMIN_PASSWORD={secret(ADMIN_PASSWORD)}",
         IMAGE, "start-dev", f"--hostname={public}", "--hostname-backchannel-dynamic=true",
@@ -193,7 +198,7 @@ def _realm(admin: Admin) -> None:
         "realm": REALM,
         "enabled": True,
         "displayName": "Utinix (dev)",
-        "loginTheme": "utinix",  # deploy/keystone/themes; in containers made before it: down, up
+        "loginTheme": "utinix",  # deploy/keystone/themes, mounted by _start_container
         "loginWithEmailAllowed": False,
         "registrationAllowed": False,
         "resetPasswordAllowed": False,
