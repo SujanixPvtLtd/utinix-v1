@@ -13,12 +13,23 @@ export const copyText = async (text: string): Promise<boolean> => {
     }
   }
   if (typeof document === "undefined") return false;
+  // The button that was clicked still has focus. Mount the textarea in its dialog when it is in
+  // one: a modal's focus trap pulls focus back out of anything outside it, and then nothing is
+  // selected to copy.
+  const before = document.activeElement as HTMLElement | null;
+  const host = before?.closest<HTMLElement>('[role="dialog"]') ?? document.body;
   const area = document.createElement("textarea");
   area.value = text;
   area.setAttribute("readonly", "");
+  area.setAttribute("aria-hidden", "true");
+  area.tabIndex = -1;
   area.style.position = "fixed";
+  area.style.top = "0";
+  area.style.left = "0";
   area.style.opacity = "0";
-  document.body.appendChild(area);
+  area.style.pointerEvents = "none";
+  host.appendChild(area);
+  area.focus({ preventScroll: true });
   area.select();
   try {
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only clipboard API outside secure contexts
@@ -27,5 +38,6 @@ export const copyText = async (text: string): Promise<boolean> => {
     return false;
   } finally {
     area.remove();
+    before?.focus({ preventScroll: true }); // back to the button, so keyboard users stay put
   }
 };

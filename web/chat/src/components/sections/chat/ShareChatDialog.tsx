@@ -15,6 +15,7 @@ const ShareChatDialog = ({ open, onClose, onShare }: Props): JSX.Element => {
   const [invitees, setInvitees] = useState("");
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const submit = async (): Promise<void> => {
     setBusy(true);
@@ -75,9 +76,9 @@ const ShareChatDialog = ({ open, onClose, onShare }: Props): JSX.Element => {
             <Button
               size="small"
               startIcon={<Icon icon="material-symbols:content-copy-outline-rounded" width={16} />}
-              onClick={() => void copyText(url)}
+              onClick={() => void copyText(url).then(setCopied)}
             >
-              Copy
+              {copied ? "Copied" : "Copy"}
             </Button>
           </Stack>
         ) : null}

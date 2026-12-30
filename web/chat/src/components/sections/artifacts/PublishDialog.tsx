@@ -27,6 +27,7 @@ const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.El
   const [allowRemix, setAllowRemix] = useState(true);
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const submit = async (): Promise<void> => {
     setBusy(true);
@@ -40,7 +41,7 @@ const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.El
 
   const copy = async (): Promise<void> => {
     if (result === null) return;
-    await copyText(result);
+    setCopied(await copyText(result));
   };
 
   return (
@@ -63,7 +64,7 @@ const PublishDialog = ({ open, onClose, onPublish }: PublishDialogProps): JSX.El
           {result !== null && (
             <Stack direction="row" spacing={1}>
               <TextField variant="outlined" value={result} fullWidth slotProps={{ input: { readOnly: true } }} label="Share link" />
-              <Button onClick={() => void copy()}>Copy</Button>
+              <Button onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
             </Stack>
           )}
         </Stack>

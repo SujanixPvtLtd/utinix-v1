@@ -10,7 +10,7 @@ const CodeBlock = ({ block }: { block: CodeBlockData }): JSX.Element => {
   const [copied, setCopied] = useState(false);
   const code = block.code ?? "";
   const copy = async (): Promise<void> => {
-    await copyText(code); // still show feedback if the browser refused
+    if (!(await copyText(code))) return; // say "Copied" only when it did
     setCopied(true);
     window.setTimeout(() => { setCopied(false); }, 1500);
   };
