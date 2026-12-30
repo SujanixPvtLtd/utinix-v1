@@ -145,6 +145,9 @@ def test_the_failure_reason_enum_matches_the_contract() -> None:
 
 
 IDENTIFIERS = frozenset({"user_id", "userId", "user", "actor", "actor_hmac", "subject"})
+# Path parameters that name the person an admin acts on, never the caller: the caller still comes
+# from the session, and the route checks their role. Add one only after checking its route.
+TARGETS = frozenset({("PUT /admin/v1/files/quotas/{userId}", "userId")})  # whose storage limit
 
 
 def _request_names(spec: dict[str, Any], node: object, seen: set[str]) -> set[str]:
@@ -182,6 +185,8 @@ def test_no_request_accepts_a_user_identifier() -> None:
         for method, operation in cast("dict[str, Any]", item).items():
             where = f"{method.upper()} {path}"
             for parameter in operation.get("parameters", []):
+                if parameter["in"] == "path" and (where, parameter["name"]) in TARGETS:
+                    continue
                 assert parameter["name"] not in IDENTIFIERS, where
             body = operation.get("requestBody", {}).get("content", {})
             for media in cast("dict[str, Any]", body).values():
