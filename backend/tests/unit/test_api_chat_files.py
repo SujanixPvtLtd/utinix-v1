@@ -19,11 +19,11 @@ from tests.unit.test_api_chats import REPO
 from utinix.api.app import create_app
 from utinix.api.chat import timed_answer
 from utinix.api.dev_identity import Principal
-from utinix.api.wiring import UPLOAD_TITLE, ChatServices, FileFlow, VaultRetriever
+from utinix.api.wiring import UPLOAD_LANES, UPLOAD_TITLE, ChatServices, FileFlow, VaultRetriever
 from utinix.contracts.text import MaskedText
 from utinix.pulse import METRICS
-from utinix.vault.fakes import FakeAttachmentRepository, FakeChatFileStore
-from utinix.vault.ports import ChatFileChunk, UploadedFile
+from utinix.vault.fakes import FakeAttachmentRepository, FakeChatFileStore, FakeConversations
+from utinix.vault.ports import AssistantReply, ChatFileChunk, NewCitation, UploadedFile
 from utinix.weave import Lane, WeaveEvent
 from utinix.weave.internal.clock import SystemClock
 from utinix.weave.internal.events import EventEmitter
@@ -131,6 +131,7 @@ async def test_an_answer_searches_the_chats_own_files_labelled_as_the_users() ->
     titles = [e.title for e in evidence]
     assert UPLOAD_TITLE + "leave-rules.pdf" in titles, "labelled as the user's own (#466)"
     mine = next(e for e in evidence if e.title.startswith(UPLOAD_TITLE))
+    assert mine.source == "user_file", "Weave keeps it out of policy answers and marks it"
     assert mine.page == 2
     assert "300 rupees" in mine.text
     stranger = Principal("someone-else", ORG, frozenset({"billing"}))
@@ -151,7 +152,8 @@ async def test_a_policy_answer_never_quotes_an_uploaded_file() -> None:
     chat_id = await _ready(chat, files, file_id)
     assert chat.principal is not None
     ports = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id)
-    for lane in set(Lane) - {Lane.DRAFT}:
+    assert Lane.POLICY not in UPLOAD_LANES
+    for lane in set(Lane) - UPLOAD_LANES:
         for groups in (frozenset[str](), frozenset({"billing"})):
             evidence = await ports.retriever.retrieve(
                 query="night shift allowance",
@@ -161,6 +163,56 @@ async def test_a_policy_answer_never_quotes_an_uploaded_file() -> None:
                 collections=frozenset(),
             )
             assert not any(e.title.startswith(UPLOAD_TITLE) for e in evidence), lane
+            assert not any(e.source == "user_file" for e in evidence), lane
+
+
+async def test_a_general_question_searches_only_the_users_files() -> None:
+    """The general lane (out_of_scope) is tried against the chat's files before general chat
+    (ADR 0035); it never reads the utility's documents, which reach it through the policy
+    guard instead."""
+    chat, files, file_id = await _world()
+    chat_id = await _ready(chat, files, file_id)
+    assert chat.principal is not None
+    ports = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id)
+    assert ports.user_files, "Weave is told it may try the user's files"
+    evidence = await ports.retriever.retrieve(
+        query="night shift allowance",
+        lane=Lane.OUT_OF_SCOPE,
+        user_hash=b"h",
+        groups=frozenset({"billing"}),
+        collections=frozenset(),
+    )
+    assert evidence, "the user's file is found"
+    assert all(e.source == "user_file" for e in evidence)
+    assert all(e.title.startswith(UPLOAD_TITLE) for e in evidence)
+    normal = dataclasses.replace(chat, file_flow="normal")
+    assert not normal.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id).user_files
+
+
+async def test_a_reopened_answer_still_shows_the_quote_as_the_users_file() -> None:
+    """A stored citation of a chat file reads as the user's own upload, not "Source" or a
+    knowledge article, when the chat is opened again (ADR 0035, I-4)."""
+    chat, _, file_id = await _world()
+    conversations = FakeConversations()
+    chat = dataclasses.replace(chat, chats=conversations, messages=conversations)
+    assert chat.principal is not None
+    assert chat.attachments is not None
+    who = chat.requester_for(chat.principal)
+    chat_id = await conversations.create(who)
+    await _call(chat, "POST", f"/api/v1/chats/{chat_id}/attachments", {"fileId": str(file_id)})
+    [attachment] = await chat.attachments.list_for_chat(who, chat_id)
+    await conversations.add_user_message(who, chat_id, MaskedText("What does my file say?"))
+    cite = NewCitation(uuid4(), attachment.id, "night shift allowance is 300 rupees")
+    reply = AssistantReply(
+        "answered", MaskedText("Your file says 300 rupees [1]."), citations=(cite,)
+    )
+    await conversations.add_reply(who, chat_id, reply)
+
+    body = (await _call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()
+
+    [source] = body["sources"].values()
+    assert source["title"] == UPLOAD_TITLE + "leave-rules.pdf"
+    assert source["kind"] == "pdf-attached"
 
 
 async def test_removing_a_file_drops_what_was_read_from_it() -> None:

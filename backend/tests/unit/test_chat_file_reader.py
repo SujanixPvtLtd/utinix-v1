@@ -161,3 +161,22 @@ async def test_a_file_over_the_chunk_limit_fails_as_too_large(
     assert row is not None
     assert (row.status, row.error_code) == ("failed", "too_large")
     assert file_id not in files.chunks
+
+
+async def test_bytes_that_do_not_match_their_hash_fail_and_are_never_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Vault's object store raises ValueError when the stored bytes do not match their sha256.
+    The file ends as failed instead of being reaped and retried for ever."""
+    reader, files, chat, file_id = await _world()
+
+    async def corrupt(object_id: UUID) -> bytes:
+        del object_id
+        raise ValueError("stored bytes do not match their recorded sha256")
+
+    monkeypatch.setattr(reader.objects, "get", corrupt)
+    assert await read_next_chat_file(reader) == "failed"
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert (row.status, row.error_code) == ("failed", "file_corrupt")
+    assert file_id not in files.chunks
