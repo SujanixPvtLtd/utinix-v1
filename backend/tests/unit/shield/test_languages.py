@@ -97,6 +97,21 @@ def test_english_with_look_alike_words_stays_english(text: str) -> None:
     assert guess_language(prepare(text)).code == "en"
 
 
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Mera leave balance kya hai, please check and tell me how many days are left", "hi-Latn"),
+        ("Mera bill kyun zyada aaya, please check karo and tell me the reason", "hi-Latn"),
+        ("Mera leave balance check karo please", "hi-Latn"),
+        ("amar electricity bill keno eto beshi hobe, please check the meter", "bn-Latn"),
+    ],
+)
+def test_code_mixed_romanised_text_keeps_its_language(text: str, code: str) -> None:
+    """#617 review: code-mixed Hinglish was guessed as English once English words outnumbered
+    the cue words, so the user got the English refusal and handover."""
+    assert guess_language(prepare(text)).code == code
+
+
 def test_pick_needs_an_english_text() -> None:
     with pytest.raises(KeyError):
         languages.pick({"hi": "hindi"}, "or")
