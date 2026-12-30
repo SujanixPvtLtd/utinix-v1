@@ -32,7 +32,7 @@ ABUSIVE = {
     ],
     "hinglish": [
         "saala kamina", "tu harami hai", "chutiya bot", "bhenchod jawab de", "kutte ki aulad",
-        "KAMEENA insaan", "madarchod", "ullu ka pattha", "chutia",
+        "KAMEENA insaan", "madarchod", "ullu ka pattha",
     ],
     "hi": ["तू हरामी है", "कमीने जवाब दे", "भोसड़ी के", "गाँडू", "मादरचोद", "कुत्ते की औलाद"],
     "or": ["ତୁ ଛିନାର", "ମଗିହା", "ହାରାମଜାଦା ଲୋକ", "tu chhinar"],
@@ -52,6 +52,8 @@ CLEAN = [
     "Shital Patel ka transfer kab hoga?",  # a name, not "shit" (#605 review)
     "Mr Shitole, AE Pune",  # a surname
     "Fukushima-type safety audit for the substation",  # not "fuck"
+    "Chutia community certificate in Assam",  # the Chutia, an Assamese community (#605 review)
+    "Mr Chutia, AE Dibrugarh, is on leave",  # a surname
 ]
 
 

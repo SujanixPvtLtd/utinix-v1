@@ -9,7 +9,8 @@ The list is reviewed code: adding a word flags more, so it needs a Shield code o
 It holds profanity and slurs only. Left out on purpose:
 - mild insults ("idiot", "stupid"), which staff use when they describe a complaint;
 - words that are also ordinary words or names: "saala" (brother-in-law), "kutta" (a dog bite
-  is a real lineman case), "haram" (religious), "Kamini" (a common name), "lund" (a city);
+  is a real lineman case), "haram" (religious), "Kamini" (a common name), "lund" (a city),
+  "chutia" (the Chutia, an Assamese community, and a surname; "chutiya" stays listed);
 - caste words, which are also the official names of communities in reservation rosters and SC
   lists. Caste hate is left to the harm model (Qwen3Guard flags it).
 The Odia entries are a seed: an Odia speaker on the team must review them before abuse goes
@@ -47,7 +48,7 @@ ENGLISH = (
     rf"{_L}wanker",
 )  # fmt: skip
 HINGLISH = (
-    rf"{_L}mad[ae]r ?chod", rf"{_L}b[aeh]{{0,3}}n ?chod", rf"{_L}ch[ou]+tiy?[aeo]",
+    rf"{_L}mad[ae]r ?chod", rf"{_L}b[aeh]{{0,3}}n ?chod", rf"{_L}ch[ou]+tiy[aeo]",
     rf"{_L}ga+ndu{_R}", rf"{_L}hara+m(?:i|e+|za+d[ai]|ja+d[ai]|khor)", rf"{_L}kam[ie]+n[ae]+{_R}",
     rf"{_L}randi{_R}", rf"{_L}bh?osa?di", rf"{_L}la[vw]de{_R}",
     rf"{_L}kut+e ki aulad", rf"{_L}suw?ar ki aulad", rf"{_L}ul+u k[ae] pat+h[ae]",

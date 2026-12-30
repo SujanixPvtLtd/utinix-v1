@@ -16,6 +16,15 @@ const isStoredChat = (h: { method: string; path: string }): boolean =>
 const isUpload = (h: { method: string; path: string }): boolean =>
   h.method === "POST" && typeof h.path === "string" && /\/uploads$/.test(h.path);
 
+const isFiles = (h: { method: string; path: string }): boolean =>
+  typeof h.path === "string" && /\/v1\/files(\/|$)/.test(h.path);
+
+const isChatFiles = (h: { method: string; path: string }): boolean =>
+  typeof h.path === "string" && /\/chats\/:\w+\/attachments$/.test(h.path);
+
+const isKnowledgeRead = (h: { method: string; path: string }): boolean =>
+  h.method === "GET" && typeof h.path === "string" && /\/v1\/knowledge(\/:\w+(\/docs)?)?$/.test(h.path);
+
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("mock handlers and VITE_REAL_CHAT", () => {
@@ -35,7 +44,20 @@ describe("mock handlers and VITE_REAL_CHAT", () => {
     expect(on.some(isUpload)).toBe(false);
     expect(off.some(isUpload)).toBe(true);
     expect(on.some((h) => h.method === "POST" && /\/uploads\/sign$/.test(h.path))).toBe(true);
-    const dropped = off.filter((h) => isMessagePost(h) || isStoredChat(h) || isUpload(h)).length;
+    // So does Utinix Files, where the server keeps those uploads (UTINIX_FILES).
+    expect(on.some(isFiles)).toBe(false);
+    expect(off.some(isFiles)).toBe(true);
+    // Attaching a file to a chat and listing its files go to the server that stores the chat.
+    expect(on.some(isChatFiles)).toBe(false);
+    expect(off.filter(isChatFiles).length).toBe(2);
+    // The knowledge reads (list, one collection, its documents) go to the server; the rest of
+    // Knowledge stays mocked but is hidden there (knowledgeEdits).
+    expect(on.some(isKnowledgeRead)).toBe(false);
+    expect(off.filter(isKnowledgeRead).length).toBe(3);
+    expect(on.some((h) => h.method === "POST" && /\/knowledge\/:\w+\/docs$/.test(h.path))).toBe(true);
+    const dropped = off.filter(
+      (h) => isMessagePost(h) || isStoredChat(h) || isUpload(h) || isFiles(h) || isChatFiles(h) || isKnowledgeRead(h),
+    ).length;
     expect(on.length).toBe(off.length - dropped);
     expect(on.some((h) => h.method === "PATCH" && /\/chats\/:\w+$/.test(h.path))).toBe(true);
   });
