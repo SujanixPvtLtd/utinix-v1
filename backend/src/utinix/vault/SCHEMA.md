@@ -76,12 +76,20 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | Table / column | Notes |
 |---|---|
 | `collection` + `description`, `status`, `owner_user_id`, `default_audience text[]` | AD-KN-01/02/10 wizard and access step |
+| `collection` + `department_id` (FK with `org_id` to `identity.department`), `include_extensions text[]`, `exclude_patterns text[]`, `max_file_bytes`, `skip_duplicates`, `personal_data` (`mask`, `hold`), `reading_profile` (`knowledge`), `effective_from_rule` (`document`, `upload`, `per_file`) (0034) | AD-KN-02 wizard steps; the API enforces them at `POST /admin/v1/ingestions` before a job exists. Defaults keep a collection made before 0034 as it was |
 | `collection_source` | `kind` (`upload`, `smb`; P1 `sharepoint`, `web`), `config jsonb` without secrets, `enabled` |
 | `document` + `source_id`, `external_ref` | where the file came from |
 | `document_version` + `sha256`, `byte_size`, `mime_type`, `page_count`, `uploaded_by`, `approved_by`, `approved_at` | four-eyes: uploader never approves (Verity V0012) |
+| `chunk.content_tsv` = `to_tsvector('simple', knowledge.lexical_text(content))` (0026): sentence marks of every scheduled language split words in any locale | lexical leg finds each word (ADR 0006, 0034) |
 | `chunk` + `page_start`, `page_end` (1-based, NULL without pages), `breadcrumb text[]` (masked heading path, at most 16 segments and 500 characters; replaces `section_path`), `bboxes jsonb` | citations show the page; source drawer (MR-14) highlights the quote |
 | `ingestion_job` | `status`, `attempts`, `run_after`, `locked_by`, `locked_at`, `error_code` | AD-KN-13 first-read pipeline; claim with `FOR UPDATE SKIP LOCKED`, heartbeat, backoff, stale-lock reaper (Verity V0005) |
 | `ingestion_job` + `findings jsonb`, `decision`, `decided_by`, `decided_at`; `status` also `held`, `rejected` (0022) | a held document (ADR 0032): `findings` is 1 to 500 doubtful tables as page, box and counts, numbers and one boolean only (`valid_held_findings()` refuses any string, so no document text fits, I-1); the decision columns are filled by accept or reject, from the session's user (I-2) |
+
+Readers by audience (0033). Besides the admin and auditor roles (0006), `utinix_api` reads an
+active `collection` whose `default_audience` overlaps the session's groups, that collection's
+`document` rows and their `effective` `document_version` rows, never drafts, chunks or clauses.
+It backs the chat app's Knowledge section (`KnowledgeReader`); the groups come only from the
+verified session (I-2), and no groups means no rows (I-5).
 
 Held documents (0022, ADR 0032). Lens holds a document whose table numbers two OCR readers did
 not agree on instead of refusing it:
@@ -105,6 +113,12 @@ not agree on instead of refusing it:
   versions or chunks. The organisation and the role are checked in SQL from the request context
   (I-5), and each decision adds an `ops.outbox` row (`audit.ingestion_accepted` or
   `audit.ingestion_rejected`: ids and counts only) in the same transaction.
+
+Held for personal data (0034, AD-KN-02). In a collection whose `personal_data` is `hold`, a
+document in which Shield masked anything is held the same way, with NULL `findings`,
+`error_code` `personal_data` and `failure_detail` `personal_data_review`; the held-draft check
+allows NULL findings for exactly that pair. Accept and reject are unchanged. It is still masked
+(I-6): the hold is a review, not an unmask.
 
 ### `retrieval` (P0): functions only
 
