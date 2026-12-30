@@ -18,9 +18,14 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
+from utinix.api.artifacts import router as artifacts_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
+from utinix.api.chat_files import router as chat_files_router
 from utinix.api.chats import router as chats_router
+from utinix.api.collections_admin import build_router as build_collections_router
+from utinix.api.files import FileServices
+from utinix.api.files import router as files_router
 from utinix.api.gateway_admin import GatewayAdmin
 from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
@@ -33,7 +38,7 @@ from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
-from utinix.vault.ports import HeldReview
+from utinix.vault.ports import CollectionAdmin, HeldReview
 
 health = APIRouter()
 
@@ -143,7 +148,9 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     jobs_for: JobsFor | None = None,
     stores_for: StoresFor | None = None,
     held_review: HeldReview | None = None,
+    files: FileServices | None = None,
     gateway_admin: GatewayAdmin | None = None,
+    collections: CollectionAdmin | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -155,7 +162,11 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     the knowledge upload route their object store; omitted, that route answers 503.
     `held_review` is Vault's store of held documents, for the routes that list, accept and
     reject them; omitted, those routes answer 503.
+    routes a job store scoped to each caller's organisation and roles. Without `files`, the
+    /api/v1/files routes answer 503 `files_disabled` (capability off).
     `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
+    `collections` is Vault's store of knowledge collections, for the admin collection routes
+    (AD-KN-01/02/03); omitted, they answer 503.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -181,15 +192,20 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(auth_router)
     app.include_router(chat_router)
     app.include_router(chats_router)
+    app.include_router(chat_files_router)
     app.include_router(suggestions_router)
+    app.include_router(artifacts_router)
     app.include_router(uploads_router)
     app.include_router(
         build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)
     )
     app.include_router(build_upload_router(stores_for))
+    app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))
+    app.include_router(build_collections_router(collections))
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
+    app.state.files = files
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal
     app.add_middleware(TelemetryMiddleware)
     return app
