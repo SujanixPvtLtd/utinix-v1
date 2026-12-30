@@ -37,7 +37,8 @@ const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x
 
 function Select({ label, value, options, onChange, helperText, disabled }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void; helperText?: string | undefined; disabled?: boolean | undefined }) {
   return (
-    <TextField select label={label} value={value} helperText={helperText} disabled={disabled} onChange={(e) => { onChange(e.target.value); }}>
+    // displayEmpty: an option whose value is "" (None, You) is shown when chosen, not a blank.
+    <TextField select label={label} value={value} helperText={helperText} disabled={disabled} onChange={(e) => { onChange(e.target.value); }} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
       {options.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
     </TextField>
   );

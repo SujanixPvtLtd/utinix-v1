@@ -486,7 +486,7 @@ async def test_intake_reads_the_settings_the_size_the_type_and_duplicates(world:
     )
     assert await admin.intake(owner, NAME, first) == intake  # by name, as the route allows
 
-    await create_ingestion_queue(world.api, world.org_id, OWNER).create(
+    queued = await create_ingestion_queue(world.api, world.org_id, OWNER).create(
         NewIngestionJob(
             collection_id=collection,
             object_id=first,
@@ -505,11 +505,11 @@ async def test_intake_reads_the_settings_the_size_the_type_and_duplicates(world:
         assert found.duplicate
 
     # A refused copy does not count: the owner may try again.
-    with world.root.begin() as conn:
-        conn.execute(
-            text("UPDATE knowledge.ingestion_job SET status = 'rejected' WHERE collection_id = :c"),
-            {"c": collection},
-        )
+    worker = create_ingestion_queue(world.worker, world.org_id)
+    claimed = await worker.claim("w1")
+    assert claimed is not None
+    assert claimed.id == queued.id
+    assert await worker.quarantine(queued.id, "w1", error_code="corrupt", detail=None)
     found = await admin.intake(owner, str(collection), first)
     assert found is not None
     assert not found.duplicate
