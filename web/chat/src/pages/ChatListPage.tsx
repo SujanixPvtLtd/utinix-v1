@@ -15,6 +15,8 @@ import {
 } from "@mui/material";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useSnackbar } from "notistack";
+import { mockEnabled } from "config";
 import useSWR from "swr";
 import BulkActionsBar from "components/sections/chat/BulkActionsBar";
 import ChatRowMenu from "components/sections/chat/ChatRowMenu";
@@ -55,6 +57,7 @@ const ChatListPage = (): JSX.Element => {
   const [moveFor, setMoveFor] = useState<string[] | null>(null);
   const [shareFor, setShareFor] = useState<ChatSummary | null>(null);
   const [pending, setPending] = useState<Pending>(null);
+  const { enqueueSnackbar } = useSnackbar();
   const { workspaces, activeWorkspaceId } = useAuth();
   const workspaceName = workspaces.find((w) => w.id === activeWorkspaceId)?.name ?? "your workspace";
 
@@ -67,7 +70,8 @@ const ChatListPage = (): JSX.Element => {
   const { data } = useSWR<ChatPage>(key);
   const { data: all } = useSWR<ChatPage>("/chats?tab=active");
   const { data: archived } = useSWR<ChatPage>("/chats?tab=archived");
-  const { data: projects } = useSWR<ProjectPage>("/projects");
+  // Projects have no backend in P0 (DNR-06): the real build asks for none.
+  const { data: projects } = useSWR<ProjectPage>(mockEnabled ? "/projects" : null);
   const items = useMemo(() => data?.items ?? [], [data]);
   const projectName = (id?: string | null): string | undefined =>
     projects?.items.find((p) => p.id === id)?.name;
@@ -91,7 +95,14 @@ const ChatListPage = (): JSX.Element => {
     setSelected([]);
   };
   const star = (c: ChatSummary): void => {
-    run(chatsApi.patch(c.id, { starred: c.starred !== true }));
+    const starring = c.starred !== true;
+    // On success every /chats list refetches, so the side panel's Starred group follows.
+    void chatsApi.patch(c.id, { starred: starring }).then(
+      () => refreshChatLists(),
+      () => {
+        enqueueSnackbar(starring ? "Could not star the chat" : "Could not unstar the chat", { variant: "error" });
+      },
+    );
   };
 
   return (

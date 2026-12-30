@@ -7,6 +7,9 @@ Checked against `docs/adr/0002-licence-policy.md`. Generated from each package's
 | `@emotion/cache` | `^11.14.0` | MIT | dependencies |
 | `@emotion/react` | `^11.14.0` | MIT | dependencies |
 | `@emotion/styled` | `^11.14.1` | MIT | dependencies |
+| `@fontsource/noto-sans` | `^5.3.1` | OFL-1.1 (font files, self-hosted) | dependencies |
+| `@fontsource/noto-sans-devanagari` | `^5.3.2` | OFL-1.1 (font files, self-hosted) | dependencies |
+| `@fontsource/noto-sans-oriya` | `^5.3.1` | OFL-1.1 (font files, self-hosted) | dependencies |
 | `@hookform/resolvers` | `^3.10.0` | MIT | dependencies |
 | `@iconify/react` | `^6.0.2` | MIT | dependencies |
 | `@mui/material` | `^9.1.2` | MIT | dependencies |

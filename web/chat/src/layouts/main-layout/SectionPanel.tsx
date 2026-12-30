@@ -9,15 +9,19 @@ import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
 import { sectionForPathname, type SectionKey } from "routes/sitemap";
 import { externalLinks } from "routes/paths";
+import { mockEnabled } from "config";
 import { categoryLabel, type ConnectorCardData } from "components/sections/connectors/ConnectorCard";
 import type { ChatPage } from "services/api/types";
+import { relativeTime } from "lib/relativeTime";
 import UserAvatar from "./UserAvatar";
+import { chatsTopLinks, panelChats } from "./chatPanelLists";
 
 interface PanelLinkDef {
   to: string;
   label: string;
   icon?: string;
   count?: number | undefined;
+  meta?: string;
   dot?: string;
   external?: boolean;
   match?: (pathname: string, search: string) => boolean;
@@ -56,6 +60,11 @@ const PanelLink = ({ def }: { def: PanelLinkDef }): JSX.Element => {
       <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
         {def.label}
       </Box>
+      {def.meta !== undefined && (
+        <Box component="span" sx={{ fontSize: 12, color: "var(--color-text3)", flexShrink: 0 }}>
+          {def.meta}
+        </Box>
+      )}
       {def.count !== undefined && (
         <Box component="span" sx={{ fontSize: 12, color: "var(--color-text2)" }}>
           {def.count}
@@ -150,14 +159,17 @@ const STATUS_DOT = { on: "var(--color-ok-t)", off: "var(--color-text3)", warn: "
 const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
   const { data: active } = useSWR<ChatPage>("/chats?tab=active");
   const { data: archived } = useSWR<ChatPage>("/chats?tab=archived");
-  const items = active?.items ?? [];
-  const starred = items.filter((c) => c.starred === true);
-  const recents = items.filter((c) => c.starred !== true).slice(0, 14);
-  const chatLink = (c: { id: string; title: string }): PanelLinkDef => ({
+  const { starred, recents } = panelChats(active?.items ?? []);
+  const chatLink = (c: { id: string; title: string; updatedAt: string }): PanelLinkDef => ({
     to: `/chat/${c.id}`,
     label: c.title,
+    meta: relativeTime(c.updatedAt),
     match: (p) => p === `/chat/${c.id}`,
   });
+  const topLinks: PanelLinkDef[] = chatsTopLinks(mockEnabled, {
+    active: active?.items.length,
+    archived: archived?.items.length,
+  }).map((l) => (l.to === "/chats" ? { ...l, match: (p: string) => p === "/chats" } : l));
   return (
     <>
       <Header title="Utinix AI" badge="Enterprise" />
@@ -199,16 +211,7 @@ const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
           Ctrl K
         </Box>
       </Box>
-      <Group
-        group={{
-          items: [
-            { to: "/chats", label: "All chats", icon: "material-symbols:chat-bubble-outline-rounded", count: active?.items.length, match: (p) => p === "/chats" },
-            { to: "/chats/archived", label: "Archived", icon: "material-symbols:inventory-2-outline-rounded", count: archived?.items.length },
-            { to: "/projects", label: "Projects", icon: "material-symbols:folder-open-outline-rounded" },
-            { to: "/artifacts", label: "Artifacts", icon: "material-symbols:grid-view-outline-rounded" },
-          ],
-        }}
-      />
+      <Group group={{ items: topLinks }} />
       {starred.length > 0 && <Group group={{ label: "Starred", items: starred.map(chatLink) }} />}
       <Group
         group={{

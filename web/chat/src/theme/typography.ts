@@ -1,7 +1,11 @@
 import type { TypographyVariantsOptions as TypographyOptions } from "@mui/material/styles";
 
+// Self-hosted in src/fonts.ts. The Indic faces follow the chosen font, so Hindi and Odia text
+// render in Noto whichever UI font the user picks (MR-38).
+export const INDIC_FALLBACK = '"Noto Sans Devanagari", "Noto Sans Oriya"';
+
 export const buildTypography = (fontFamily = "Noto Sans"): TypographyOptions => ({
-  fontFamily: `"${fontFamily}", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
+  fontFamily: `"${fontFamily}", ${INDIC_FALLBACK}, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
   htmlFontSize: 16,
   fontSize: 14,
   fontWeightRegular: 400,
