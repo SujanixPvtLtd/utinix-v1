@@ -54,7 +54,13 @@ from utinix.conduit.internal.limits import (
     department_scope,
     parse_limits,
 )
-from utinix.conduit.internal.team_sync import KeyMap, TeamBudget, sync_department_teams
+from utinix.conduit.internal.team_sync import (
+    TEAM_PREFIX,
+    KeyMap,
+    TeamBudget,
+    sync_department_teams,
+    team_alias,
+)
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
     AliasPricing,
@@ -641,6 +647,7 @@ def department_keys_from_file(path: Path) -> DepartmentKeys:
 
 
 __all__ = [
+    "TEAM_PREFIX",
     "Gateway",
     "KeyFileError",
     "KeyMap",
@@ -649,4 +656,5 @@ __all__ = [
     "estimate_prompt_tokens",
     "estimate_text_tokens",
     "sync_department_teams",
+    "team_alias",
 ]

@@ -111,6 +111,7 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     ShareView,
+    ShieldLogRow,
     SignIn,
     SpaceUsage,
     StoredArtifact,
@@ -127,6 +128,7 @@ from utinix.vault.ports import (
     WorkflowStep,
     WorkflowStepType,
     check_chat_file_chunks,
+    check_decision_rows,
     check_event,
     check_job_hold,
     check_new_artifact,
@@ -159,6 +161,8 @@ class FakeChunk:
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
     bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
+    document_id: UUID | None = None  # with `title`, what search_chunks returns since 0029
+    title: str | None = None
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -223,6 +227,8 @@ class FakeRetrieval:
                 page_start=by_id[chunk_id].page_start,
                 page_end=by_id[chunk_id].page_end,
                 breadcrumb=by_id[chunk_id].breadcrumb,
+                document_id=by_id[chunk_id].document_id,
+                title=by_id[chunk_id].title,
             )
             for chunk_id, score in top
         ]
@@ -372,8 +378,8 @@ class FakeChunkRepository:
         end: datetime | None,
     ) -> UUID:
         version = uuid.uuid4()
+        self.version_document[version] = document_id  # before the chunks, which name it
         self._write_chunks(org_id, version, chunks, status=status, start=start, end=end)
-        self.version_document[version] = document_id
         self._written.setdefault(document_id, []).append(version)
         return version
 
@@ -392,6 +398,7 @@ class FakeChunkRepository:
                 chunk_id=uuid.uuid4(),
                 org_id=org_id,
                 document_version_id=version,
+                document_id=self.version_document.get(version),
                 content=c.content,
                 embedding=tuple(c.embedding),
                 audience=c.audience,
@@ -600,6 +607,40 @@ class FakeGatewayRequestReader:
             )
             for (key, alias), rows in ordered
         ]
+
+
+@dataclass
+class FakeShieldDecisionRepository:
+    """Implements `ShieldDecisionRepository`. Set `broken = True` to simulate a storage error.
+
+    Rejects what the adapter rejects before a query (naive time, non-uuid request id) and keeps
+    a call's rows together, like the adapter's one transaction."""
+
+    rows: list[ShieldLogRow] = field(default_factory=list[ShieldLogRow])
+    broken: bool = False
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
+        check_decision_rows(rows)
+        if self.broken:
+            raise ConnectionError("decision log store down")
+        self.rows.extend(rows)
+
+
+@dataclass
+class FakePolicyValueReader:
+    """Implements `PolicyValueReader` for one org: `values` maps `(key, scope)` to the stored
+    JSON value, as an applied ChangeRequest would leave it. Read only, like the real table for
+    `utinix_api`. Set `broken = True` to simulate a database outage."""
+
+    values: dict[tuple[str, str], object] = field(default_factory=dict[tuple[str, str], object])
+    broken: bool = False
+    calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    async def read(self, key: str, scope: str) -> object | None:
+        self.calls.append((key, scope))
+        if self.broken:
+            raise ConnectionError("database unavailable")
+        return self.values.get((key, scope))
 
 
 @dataclass
@@ -2756,3 +2797,13 @@ class FakeArtifactRepository:
         page = mine[:clamped]
         next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
+
+
+@dataclass
+class FakeDepartmentDirectory:
+    """Implements ``DepartmentDirectory``: department codes per org, as RLS would show them."""
+
+    by_org: dict[UUID, list[str]] = field(default_factory=dict[UUID, list[str]])
+
+    async def codes(self, org_id: UUID) -> list[str]:
+        return sorted(self.by_org.get(org_id, []))
