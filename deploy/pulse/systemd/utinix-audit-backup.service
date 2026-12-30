@@ -3,6 +3,8 @@ Description=Encrypted copy of the Utinix audit database on a second machine
 
 [Service]
 Type=oneshot
-# %h/utinix-v1 is the checkout; change it if yours is elsewhere.
-ExecStart=%h/utinix-v1/deploy/pulse/audit-backup.sh run
+# A template: `make pulse-audit-backup` fills in this checkout and the state folder that
+# `make pulse-up` gives node-exporter, so the metric lands where Prometheus reads it.
+Environment="UTINIX_STATE_DIR=@UTINIX_STATE_DIR@"
+ExecStart="@UTINIX_CHECKOUT@/deploy/pulse/audit-backup.sh" run
 TimeoutStartSec=30min

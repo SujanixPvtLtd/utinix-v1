@@ -164,6 +164,19 @@ pulse-alerting: ## Render Alertmanager's config: email if ~/.config/utinix/alert
 	$(UV) run python -m utinix.pulse.alerting $(CURDIR)/deploy/pulse/alertmanager \
 	  $(UTINIX_ALERTING_ENV) $(UTINIX_ALERTMANAGER_DIR)
 
+SYSTEMD_USER := $(HOME)/.config/systemd/user
+.PHONY: pulse-audit-backup
+pulse-audit-backup: ## Install and start the hourly audit copy (systemd user timer) for this checkout
+	mkdir -p $(SYSTEMD_USER) $(UTINIX_STATE_DIR)/textfile
+	sed -e 's|@UTINIX_CHECKOUT@|$(subst %,%%,$(CURDIR))|' \
+	  -e 's|@UTINIX_STATE_DIR@|$(subst %,%%,$(UTINIX_STATE_DIR))|' \
+	  deploy/pulse/systemd/utinix-audit-backup.service > $(SYSTEMD_USER)/utinix-audit-backup.service
+	cp deploy/pulse/systemd/utinix-audit-backup.timer $(SYSTEMD_USER)/
+	@# Arms AuditBackupNeverCopied: no checked copy within 3 hours from now raises an alert.
+	echo "utinix_audit_backup_installed_timestamp_seconds $$(date +%s)" \
+	  > $(UTINIX_STATE_DIR)/textfile/utinix_audit_backup_installed.prom
+	systemctl --user daemon-reload && systemctl --user enable --now utinix-audit-backup.timer
+
 .PHONY: pulse-alert-test
 pulse-alert-test: ## Send a test alert through Alertmanager (an email, if email is set up)
 	@curl -sf -X POST -H 'Content-Type: application/json' 127.0.0.1:19093/api/v2/alerts -d \
