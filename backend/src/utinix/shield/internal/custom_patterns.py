@@ -157,7 +157,9 @@ def compile_set(patterns: CustomPatternSet) -> CompiledPatterns:
 class ApprovedPatternChange:
     """An approved four-eyes ChangeRequest (I-9) for the live custom patterns: ``after`` is the
     whole new set (a removal is the set without that pattern). Built by the ChangeRequest
-    applier once a second admin approved; the hmacs are codes, never names (I-1)."""
+    applier once a second admin approved; the hmacs are codes, never names (I-1). It is
+    self-asserted, so only Shield and ``utinix.weave.approvals`` may name it or
+    ``apply_pattern_change``; ``tests/unit/shield/test_custom_pattern_guard.py`` fails otherwise."""
 
     request_id: str
     requester_hmac: str
@@ -190,9 +192,10 @@ class CustomPatternRegistry:
         return []
 
     def remove(self, pattern_id: str) -> list[str]:
-        """Publish the next version without ``pattern_id``: from then on it does nothing."""
+        """Publish the next version without ``pattern_id``: from then on it does nothing. An id
+        that is not live is never echoed back, as with ``bad_id`` (I-1)."""
         if self.live is None or pattern_id not in {p.id for p, _ in self.live.rules}:
-            return [f"{pattern_id}:not_live"]
+            return ["pattern:not_live"]
         current = self.live.patterns
         kept = tuple(p for p in current.patterns if p.id != pattern_id)
         return self.publish(CustomPatternSet(current.version + 1, kept))
