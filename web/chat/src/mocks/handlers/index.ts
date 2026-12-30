@@ -1,6 +1,7 @@
 import { realChat } from "config";
 import { meHandlers } from "./me";
 import { chatHandlers } from "./chats";
+import { chatFilesHandlers } from "./chatFiles";
 import { resourceHandlers } from "./resources";
 import { agentsHandlers } from "./agents";
 import { projectsHandlers } from "./projects";
@@ -40,9 +41,17 @@ const STORED_CHAT_METHODS = new Set(["GET", "POST", "DELETE"]);
 const UPLOAD_PATH = /\/uploads$/;
 // Utinix Files: where those uploads are kept when the server has UTINIX_FILES on.
 const FILES_PATH = /\/v1\/files(\/|$)/;
+// A chat's files: the real backend stores the chat, so it attaches and reads its files too.
+const CHAT_FILES_PATH = /\/chats\/:[A-Za-z_]\w*\/attachments$/;
+// Knowledge reads: the real backend lists the collections the session's groups may read, one
+// collection and its published documents. The rest of Knowledge is hidden with it (knowledgeEdits).
+const KNOWLEDGE_READ_PATH = /\/v1\/knowledge(\/:[A-Za-z_]\w*(\/docs)?)?$/;
+const isRealKnowledgeRead = (info: { method?: string; path?: unknown }): boolean =>
+  realChat && info.method === "GET" && typeof info.path === "string" && KNOWLEDGE_READ_PATH.test(info.path);
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
+  ...chatFilesHandlers,
   ...agentsHandlers,
   ...projectsHandlers,
   ...artifactsHandlers,
@@ -75,11 +84,15 @@ const areaHandlers = [
   if (realChat && info.method === "POST" && typeof info.path === "string" && UPLOAD_PATH.test(info.path)) {
     return false;
   }
-  if (realChat && typeof info.path === "string" && FILES_PATH.test(info.path)) {
+  if (realChat && typeof info.path === "string" && (FILES_PATH.test(info.path) || CHAT_FILES_PATH.test(info.path))) {
     return false;
   }
+  if (isRealKnowledgeRead(info)) return false;
   if (info.method !== "GET" || typeof info.path !== "string") return true;
   return !LIST_ROOTS.has(info.path.replace(/^.*\/api\/v1/, "").replace(/^\/api\/v1/, ""));
 });
 
-export const handlers = [...areaHandlers, ...resourceHandlers];
+export const handlers = [
+  ...areaHandlers,
+  ...resourceHandlers.filter((h) => !isRealKnowledgeRead(h.info as { method?: string; path?: unknown })),
+];
