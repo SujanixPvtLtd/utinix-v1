@@ -215,6 +215,15 @@ class TopicJudgement:
     topic_id: str | None = None
 
 
+class TextEmbedder(Protocol):
+    """One vector per text from a multilingual embedding model (bge-m3, served by Cortex).
+
+    Raises ``RailUnavailable`` when the model cannot answer.
+    """
+
+    async def embed(self, texts: Sequence[str]) -> list[Sequence[float]]: ...
+
+
 class TopicJudge(Protocol):
     """Classifies a question against an assistant's topic list (a small LLM served by Cortex)."""
 

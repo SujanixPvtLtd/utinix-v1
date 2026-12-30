@@ -109,6 +109,7 @@ from utinix.shield.ports import (
     RailUnavailable,
     SafetyClassifier,
     Stage,
+    TextEmbedder,
     TextScorer,
     ToolCall,
     ToolOutputRequest,
@@ -331,6 +332,7 @@ class ShieldPorts:
     entity_threshold: float = 0.6
     internal_domains: frozenset[str] = frozenset()  # the utility's own email domains
     pii_policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY  # edited only via I-9
+    topic_embedder: TextEmbedder | None = None  # bge-m3: topic seeds before the judge
 
 
 def _check_mode(check: CheckInfo, states: Mapping[str, tuple[RailMode, str]]) -> RailMode:
@@ -356,6 +358,8 @@ class Shield:
         self._ports = ports
         self._modes = dict(modes or {})
         self.topic_rails = TopicRailRegistry()  # admins publish versions here (AD-SF-07)
+        # One rail for the Shield's life, so topic vectors are embedded once per rails version.
+        self._topic_rail = TopicRail(self.topic_rails, ports.topic_judge, ports.topic_embedder)
 
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
@@ -419,8 +423,8 @@ class Shield:
             rails.append(ScoreRail(ports.abuse, "abuse"))
         if ports.safety:
             rails.append(PromptHarmRail(ports.safety))
-        if ports.topic_judge:
-            rails.append(TopicRail(self.topic_rails, ports.topic_judge))
+        if ports.topic_judge or ports.topic_embedder:
+            rails.append(self._topic_rail)
         return rails
 
     async def check_input(self, request: InputRequest) -> Verdict:
