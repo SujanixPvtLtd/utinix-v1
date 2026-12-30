@@ -130,7 +130,7 @@ not agree on instead of refusing it:
 | `chat` | `user_id`, `assistant_id`, `title` PER masked, `pinned`, `deleted_at` | |
 | `message` | `chat_id`, `user_id`, `role`, `text` PER/CPI masked, `status`, `refusal_reason`, `model`, `latency_ms`, `request_id` | monthly partitions; PK `(id, created_at)` |
 | `citation` | `message_id`, `chunk_id`, `document_version_id`, `clause_id`, `quote` ORG, `ordinal` | CH-32: the verified quote |
-| `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked | CH-25/26 |
+| `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked, `closed_at`, `closed_by` | CH-25/26; admins read it only through `conversation.feedback_reviews()`, usage only as counts through `usage_totals()` and `usage_by()` (AD-MO-01) |
 | `user_preference` | `user_id`, `key`, `value jsonb` | SH-37 |
 | `artifact` | `user_id`, `chat_id`, `message_id`, `type` (Document, Code), `title` PER masked, `current_version`, `deleted_at` | ADR 0029; owner-only RLS |
 | `artifact_version` | `artifact_id`, `version`, `body` PER masked (≤ 64 KiB, `size_bytes` checked against it), `citations jsonb`, `created_by` | ADR 0029 as amended on #169: bodies in Postgres, append-only |
