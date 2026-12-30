@@ -20,7 +20,7 @@ from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.vault.fakes import FakeArtifactRepository, FakeConversations
-from utinix.vault.ports import NewArtifact
+from utinix.vault.ports import ArtifactType, NewArtifact
 
 
 async def _with_artifacts(
@@ -45,7 +45,9 @@ async def _get(chat: ChatServices, path: str) -> httpx.Response:
         return await client.get(path)
 
 
-async def _seed(services_: ChatServices, title: str = "Draft") -> UUID:
+async def _seed(
+    services_: ChatServices, title: str = "Draft", artifact_type: ArtifactType = "Document"
+) -> UUID:
     """Create one chat + one artifact for the dev principal, return the artifact id."""
     assert services_.chats is not None
     assert services_.artifacts is not None
@@ -58,7 +60,7 @@ async def _seed(services_: ChatServices, title: str = "Draft") -> UUID:
         NewArtifact(
             chat_id=chat_id,
             message_id=UUID(int=1),
-            type="Document",
+            type=artifact_type,
             title=MaskedText(title),
             body=MaskedText("# Hello\n\nA line."),
             citations=(),
@@ -116,11 +118,14 @@ async def test_list_artifacts_returns_mine() -> None:
 
 
 async def test_list_artifacts_pages_newest_first() -> None:
+    # The route no longer accepts a ``limit`` override (the contract doesn't list one), so
+    # seed one past the default page to trigger a cursor. Newest first = reverse-insert.
     chat = await _with_artifacts()
-    ids = [await _seed(chat, title=f"Draft {i}") for i in range(3)]
-    response = await _get(chat, "/api/v1/artifacts?limit=2")
+    ids = [await _seed(chat, title=f"Draft {i}") for i in range(51)]
+    response = await _get(chat, "/api/v1/artifacts")
     body = response.json()
-    assert [item["id"] for item in body["items"]] == [str(i) for i in reversed(ids)][:2]
+    assert body["items"][0]["id"] == str(ids[-1])
+    assert body["items"][-1]["id"] == str(ids[1])
     assert "nextCursor" in body
 
 
@@ -220,10 +225,25 @@ async def test_list_artifacts_bad_cursor_is_400() -> None:
     assert response.status_code == 400
 
 
-async def test_list_artifacts_bad_limit_is_400() -> None:
+async def test_list_artifacts_filters_by_type_so_code_query_hides_documents() -> None:
+    # The contract exposes ``type``; the route now filters, not silently accepts.
     chat = await _with_artifacts()
-    response = await _get(chat, "/api/v1/artifacts?limit=abc")
-    assert response.status_code == 400
+    doc = await _seed(chat, title="Doc one")
+    code = await _seed(chat, title="Util script", artifact_type="Code")
+    response = await _get(chat, "/api/v1/artifacts?type=Code")
+    ids = [item["id"] for item in response.json()["items"]]
+    assert ids == [str(code)]
+    assert str(doc) not in ids
+
+
+async def test_list_artifacts_q_matches_title_case_insensitively() -> None:
+    # ``q`` is a case-insensitive substring match on the (already-masked, I-6) title.
+    chat = await _with_artifacts()
+    await _seed(chat, title="Weekly review")
+    hit = await _seed(chat, title="Outage summary")
+    response = await _get(chat, "/api/v1/artifacts?q=OUTAGE")
+    ids = [item["id"] for item in response.json()["items"]]
+    assert ids == [str(hit)]
 
 
 async def test_list_artifacts_sets_no_store() -> None:
