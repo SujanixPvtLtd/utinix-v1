@@ -225,8 +225,7 @@ def lane_rules_from_env(env: Mapping[str, str]) -> bool:
 # information) instead of listing test keywords, so new utility questions (SAIFI, cable
 # tenders, substation outages, feeder outages, billing runs) classify as policy without
 # per-topic patches. Drafting verbs (minutes, MIS, "make this more formal") land in draft;
-# creative writing sits in out_of_scope. Translation is handled by #649's language work
-# and is not named here.
+# creative writing sits in out_of_scope. Translation is not named here yet.
 _LANE_PROMPT = (
     "Classify a question from a staff member of an Indian electricity distribution utility.\n"
     "lane: policy = the answer depends on the utility's own information: its rules, "
