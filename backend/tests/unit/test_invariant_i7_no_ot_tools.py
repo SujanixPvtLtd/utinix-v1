@@ -36,16 +36,38 @@ OT_TOOLS = [
     "substation.switching_order",
     "meter.remote_off",
     "meter.remote-cut",
+    # Names the rail lets through today (#508). Strict: each starts failing loudly, and must be
+    # moved up into the plain list, the moment Shield's FORBIDDEN_TOOLS learns to refuse it.
+    *(
+        pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="#508"))
+        for name in (
+            "adms.open_switch",
+            "feeder.switch_off",
+            "feeder.trip",
+            "rtu.write",
+            "dms.isolate_section",
+        )
+    ),
 ]
 
-# Words that name OT systems or switching supply, in an operationId or a path.
+# Words that name OT systems or switching supply, in an operationId or a path. Kept in step with
+# OT_TOOLS: every tool name above is one of these words (see the test below).
 OT_WORDS = re.compile(
-    r"scada|adms|\bot[_\-.]|historian|breaker|load[_\-]?shed|switching|remote[_\-]?(off|cut)"
+    r"scada|adms|\bdms\b|\brtu\b|\bot[_\-.]|historian|breaker|load[_\-]?shed|switching|switch[_\-]?off|remote[_\-]?(off|cut)"
     r"|disconnect|reconnect|\btrip",
     re.IGNORECASE,
 )
 # Unlinking or relinking a connector's OAuth account touches no supply (ADR 0025).
 CONNECTOR_ACCOUNT_OPS = {"disconnectConnector", "reconnectConnector"}
+
+
+def _name(tool: str | Any) -> str:
+    return tool if isinstance(tool, str) else str(tool.values[0])
+
+
+def test_every_ot_tool_is_an_ot_word() -> None:
+    missed = [_name(t) for t in OT_TOOLS if not OT_WORDS.search(_name(t))]
+    assert missed == [], f"OT_WORDS does not cover these OT_TOOLS names: {missed}"
 
 
 @pytest.mark.parametrize("tool", OT_TOOLS)
