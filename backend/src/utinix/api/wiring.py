@@ -115,6 +115,9 @@ _log = logging.getLogger("utinix.api")
 RETRIEVE_K = 20  # fused candidates from Vault
 EVIDENCE_N = 6  # passages the model sees after rerank
 CHAT_FILE_K = 10  # candidates from the chat's own files (the Lens file flow)
+# A chat whose ready files hold at most this many chunks together is given to the model whole,
+# in document order, for a question about "this file": no search can rank "summarise this".
+CHAT_FILE_WHOLE_K = 12
 # The title an answer's source carries when it comes from the user's own chat file, so the
 # model and the reader can tell it from the utility's documents (#466).
 UPLOAD_TITLE: Final = "Your uploaded file: "
@@ -360,11 +363,14 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
-# Lanes whose answers may quote the user's own chat files: a draft (with the utility's
+# Lanes whose *retrieval* searches the user's own chat files: a draft (with the utility's
 # documents) and a general question (only the files; Weave tries them before general chat).
-# Policy answers never do: the quote verifier cannot tell a doctored "tariff order" from the
-# utility's own (I-4, review of #575). Weave drops a user file from policy evidence too, and
-# cites one as ``source="user_file"`` with a notice (ADR 0035).
+# Policy retrieval never does: the quote verifier cannot tell a doctored "tariff order" from the
+# utility's own (I-4, review of #575), and Weave drops a user file from policy evidence too.
+# Outside this retriever, Weave asks ``VaultUserFiles`` for the chat's file in two more cases:
+# a small-talk question, and a policy or draft question the utility's documents could not
+# answer (ADR 0035, amendment of 30 Dec). That answer is from the file only, never mixed with
+# policy evidence, and every citation of it is ``source="user_file"`` with the notice.
 UPLOAD_LANES: frozenset[Lane] = frozenset({Lane.DRAFT, Lane.OUT_OF_SCOPE})
 # Lanes that search only the user's files, never the utility's documents.
 FILE_ONLY_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE})
@@ -464,16 +470,7 @@ class VaultRetriever:
             ranked = await self.reranker.rerank(query, texts, top_n=EVIDENCE_N)
             METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
         except CortexError as exc:
-            # The embedder and reranker speak Cortex, so their failures are typed as
-            # ``CortexError``. Weave does not import Cortex; rethrow the typed failure as
-            # ``PortFailure`` so the FSM emits one ``error`` event instead of letting the
-            # exception escape ``run_chat_answer`` after ``message.started``.
-            retry_after = exc.retry_after_s if isinstance(exc, ModelOverloaded) else None
-            raise PortFailure(
-                code="retrieval_unavailable",
-                refusal_type=None,
-                retry_after_s=int(retry_after) if retry_after is not None else None,
-            ) from exc
+            raise _retrieval_unavailable(exc) from exc
         sources = await self.sources.describe({h.document_version_id for h in hits})
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
@@ -500,7 +497,68 @@ class VaultRetriever:
         return evidence
 
 
-def _file_evidence(hit: ChatFileHit, score: float) -> EvidenceChunk:
+def _retrieval_unavailable(exc: CortexError) -> PortFailure:
+    """The embedder and reranker speak Cortex, so their failures are typed as ``CortexError``.
+
+    Weave does not import Cortex; the typed failure becomes ``PortFailure`` so the FSM emits one
+    ``error`` event instead of letting the exception escape after ``message.started``.
+    """
+    retry_after = exc.retry_after_s if isinstance(exc, ModelOverloaded) else None
+    return PortFailure(
+        code="retrieval_unavailable",
+        refusal_type=None,
+        retry_after_s=int(retry_after) if retry_after is not None else None,
+    )
+
+
+@dataclass
+class VaultUserFiles:
+    """Weave ``UserFiles``: one chat's ready files, read as their owner (I-2, I-5).
+
+    Weave asks for them on a general or small-talk question about the file, and as the fallback
+    for a policy or draft question the utility's documents could not answer (ADR 0035). Either
+    way the answer is from the file only and cited as the user's file, never the utility's.
+
+    Files holding at most ``CHAT_FILE_WHOLE_K`` chunks together come whole, in document order,
+    unranked (``score=None``); larger ones are searched and reranked, and the best
+    ``EVIDENCE_N`` come back with no threshold. Weave's quote verifier judges the answer (I-4).
+    Only counts and timings are recorded, never a file's text or name (I-1).
+    """
+
+    chat_files: ChatFileStore
+    chat_id: UUID
+    requester: Requester
+    embedder: EmbedderPort
+    reranker: RerankerPort
+
+    async def evidence(self, *, query: str) -> Sequence[EvidenceChunk]:
+        started = clock_time.perf_counter()
+        outline = await self.chat_files.outline(self.requester, self.chat_id, CHAT_FILE_WHOLE_K)
+        METRICS.search_stage("chat_files", clock_time.perf_counter() - started)
+        if not outline.ready:
+            return []
+        if outline.chunks:
+            return [_file_evidence(hit, None) for hit in outline.chunks]
+        try:
+            embedding = clock_time.perf_counter()
+            [vector] = await self.embedder.embed([query], kind="query")
+            METRICS.search_stage("embed", clock_time.perf_counter() - embedding)
+            searching = clock_time.perf_counter()
+            hits = await self.chat_files.search(
+                self.requester, self.chat_id, query, vector, k=CHAT_FILE_K
+            )
+            METRICS.search_stage("chat_files", clock_time.perf_counter() - searching)
+            if not hits:
+                return []
+            reranking = clock_time.perf_counter()
+            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+            METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
+        except CortexError as exc:
+            raise _retrieval_unavailable(exc) from exc
+        return [_file_evidence(hits[r.index], r.score) for r in ranked if r.index < len(hits)]
+
+
+def _file_evidence(hit: ChatFileHit, score: float | None) -> EvidenceChunk:
     """A passage of the user's own chat file: titled so it never reads as policy (#466)."""
     return EvidenceChunk(
         chunk_id=str(hit.chunk_id),
@@ -1432,7 +1490,15 @@ class ChatServices:
             safety=safety,
             usage=usage,
             rich_answers=self.answer_format == "blocks",
-            user_files=reads_files and self.chat_files is not None,
+            user_files=VaultUserFiles(
+                self.chat_files,
+                chat_id,
+                self.requester_for(principal),
+                self.embedder,
+                self.reranker,
+            )
+            if reads_files and self.chat_files is not None and chat_id is not None
+            else None,
         )
 
 
