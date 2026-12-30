@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from utinix.weave import LANGUAGE_CODES, LANGUAGE_NAMES, detect_language
+from utinix.weave.internal.language import dominant_script
 
 # #610 AC 1: the 23 codes covered are English plus the 22 scheduled languages of India.
 _EVERY_SUPPORTED_CODE = frozenset(
@@ -148,3 +149,25 @@ def test_english_cue_words_outweigh_a_single_romanised_hit() -> None:
 )
 def test_other_indic_scripts_route_to_their_language(sample: str, expected: str) -> None:
     assert detect_language(sample) == expected
+
+
+# ---- dominant_script: the default flag-off body-language gate (#649 Lourdu re-review) ----
+
+
+def test_dominant_script_of_english_is_latin() -> None:
+    assert dominant_script("Casual leave is 12 days a year.") == "latin"
+
+
+@pytest.mark.parametrize(
+    ("sample"),
+    [
+        "क्या छुट्टी का नियम है?",  # Hindi
+        "पगाराची रक्कम काय?",  # Marathi — same Devanagari as Hindi
+        "विजेचा दर किती?",  # Marathi — same Devanagari as Hindi
+    ],
+)
+def test_devanagari_variants_all_report_the_same_script(sample: str) -> None:
+    """Hindi, Marathi, Nepali, Konkani and Maithili share the Devanagari block.
+    The flag-off gate compares scripts, so a Marathi answer to a Hindi question
+    is NOT a mismatch."""
+    assert dominant_script(sample) == "Deva"

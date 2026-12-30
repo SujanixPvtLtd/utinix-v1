@@ -12,6 +12,7 @@ import ChatListArchivedPage from "pages/ChatListArchivedPage";
 import ProjectsPage from "pages/ProjectsPage";
 import ProjectDetailPage from "pages/ProjectDetailPage";
 import ArtifactsPage from "pages/ArtifactsPage";
+import FilesPage from "pages/FilesPage";
 import ArtifactDetailPage from "pages/ArtifactDetailPage";
 import AssistantsPage from "pages/AssistantsPage";
 import AssistantDetailPage from "pages/AssistantDetailPage";
@@ -63,7 +64,8 @@ export const router = createBrowserRouter([
           { path: "chats", element: <ChatListPage /> },
           { path: "chats/archived", element: <ChatListArchivedPage /> },
 
-          // Out-of-phase sections (ADR 0019) exist only while the mock API is on; otherwise they redirect home.
+          // Out-of-phase sections (ADR 0019) exist while the mock API is on, or when VITE_FEATURE_SECTIONS
+          // switches them on (ADR 0029); otherwise they redirect home.
           {
             element: <PhaseGate />,
             children: [
@@ -73,6 +75,9 @@ export const router = createBrowserRouter([
             { path: "artifacts", element: <ArtifactsPage /> },
             { path: "artifacts/:type", element: <ArtifactsPage /> },
             { path: "artifact/:id", element: <ArtifactDetailPage /> },
+
+            // Utinix Files: VITE_FEATURE_SECTIONS=files here, UTINIX_FILES=1 on the server.
+            { path: "files", element: <FilesPage /> },
 
             { path: "assistants", element: <AssistantsPage /> },
             { path: "assistants/:dept", element: <AssistantsPage /> },

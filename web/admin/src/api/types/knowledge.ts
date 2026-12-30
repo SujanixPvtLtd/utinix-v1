@@ -1,6 +1,6 @@
 // Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Knowledge endpoints (layer: vault).
-import type { ListResponse, Stat } from "./common";
+import type { Stat } from "./common";
 
 /** A row of the "Content gaps" table on Knowledge › Content gaps. */
 export interface GapsRow {
@@ -62,6 +62,8 @@ export interface SensitiveRow {
 
 // ---- Collections, end to end (prototype p7): the list, the new-collection wizard, and one
 // collection with its documents, sources, reading quality, syncs, access and settings.
+// CollectionRow, CollectionWizard and CollectionDetail are what the live /admin/v1/collections
+// routes answer (src/api/live/collections.ts); keep them in step with admin.yaml.
 
 export type SourceKind = "upload" | "sharepoint" | "gdrive" | "share" | "eoffice" | "web" | "dms" | "snow" | "other";
 
@@ -81,25 +83,44 @@ export interface CollectionRow {
   reading: boolean;
 }
 
-export interface CollectionsView extends ListResponse<CollectionRow> {
-  stats: Stat[];
-}
+/** The source kinds the wizard lists (admin.yaml SourceType.kind). */
+export type WizardSourceKind = "upload" | "sharepoint" | "gdrive" | "share" | "eoffice" | "web";
 
 export interface SourceType {
-  kind: SourceKind;
+  kind: WizardSourceKind;
   label: string;
   description: string;
-  /** "Connector ready", "Not connected", or "" for uploads and web pages. */
+  /** "" for uploads; "Not connected" for a connector this deployment lacks. */
   connector: string;
+  /** The connector capability flag: false for every kind but upload until its connector is built. */
+  available: boolean;
+}
+
+/** A department from the directory (admin.yaml WizardDepartment). */
+export interface WizardDepartment {
+  id: string;
+  name: string;
+}
+
+/** A file type the Knowledge intake admits, with its lower-case extensions (no dot). */
+export interface FileTypeOption {
+  label: string;
+  extensions: string[];
 }
 
 /** What the new-collection wizard offers. */
 export interface CollectionWizard {
   sourceTypes: SourceType[];
+  /** Department names, in the order of `departmentOptions`. */
   departments: string[];
+  departmentOptions: WizardDepartment[];
+  /** Active knowledge owners and platform admins; `department` is a name or "". */
   owners: { id: string; name: string; department: string }[];
   groups: { name: string; members: number }[];
   fileTypes: string[];
+  fileTypeOptions: FileTypeOption[];
+  /** The most one stored file can be, in MiB. */
+  maxFileMb: number;
   sensitivities: string[];
   piiRules: string[];
   profiles: string[];
@@ -129,32 +150,6 @@ export interface DriveConnect {
   method: "service-account" | "admin-consent";
   domain: string;
   adminEmail: string;
-}
-
-export interface NewSource {
-  kind: SourceKind;
-  path: string;
-  files: number;
-}
-
-/** Body of POST /admin/v1/collections. */
-export interface CollectionCreate {
-  name: string;
-  description: string;
-  department: string;
-  ownerId: string;
-  sources: NewSource[];
-  uploads: string[];
-  fileTypes: string[];
-  exclude: string;
-  access: "Mirror source" | "Groups" | "Named people";
-  groups: string[];
-  sensitivity: string;
-  pii: string;
-  ownerUploads: boolean;
-  profile: string;
-  effectiveFrom: string;
-  schedule: string;
 }
 
 export interface CollectionSource {
@@ -200,19 +195,33 @@ export interface FirstRead {
   failed: number;
 }
 
+/** A collection's "What to include" settings, as stored (admin.yaml CollectionIncludes). */
+export interface CollectionIncludes {
+  fileTypes: string[];
+  /** Comma-separated leave-out patterns; "" when none. */
+  exclude: string;
+  maxFileMb: number;
+  duplicates: "Keep one copy" | "Keep all";
+}
+
 export interface CollectionDetail {
   id: string;
   name: string;
+  /** The department's name; "" when none. */
   department: string;
+  departmentId: string;
   ownerId: string;
   owner: string;
   description: string;
   sensitivity: string;
   access: string;
   groups: string[];
+  includes: CollectionIncludes;
   pii: string;
   ownerUploads: boolean;
   profile: string;
+  /** Where the effective date comes from, as CollectionCreate.effectiveFrom names it. */
+  effectiveFrom: string;
   versions: string;
   refresh: string;
   stats: Stat[];
@@ -229,12 +238,6 @@ export interface CollectionDetail {
     kinds: { kind: string; documents: number; clean: number; tables: number }[];
     scripts: string[];
   };
-}
-
-/** Body of POST /admin/v1/collections/{collectionId}/documents. */
-export interface DocumentsUpload {
-  files: string[];
-  effective?: string;
 }
 
 /** Body of POST /admin/v1/collections/{collectionId}/sources. */

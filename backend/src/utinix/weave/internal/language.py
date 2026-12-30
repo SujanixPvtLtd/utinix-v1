@@ -303,3 +303,28 @@ def detect_language(text: str) -> Lang:
     if ascii_letters == 0:
         return "en"
     return _romanised(_words(text))
+
+
+def dominant_script(text: str) -> str:
+    """Name of the dominant script block of ``text`` — one of the script tags in
+    ``_SCRIPT_RANGES``, or ``"latin"`` when ASCII letters win. Shared-script languages
+    (Devanagari hi/mr/ne/kok/mai, Bengali bn/as, Arabic ur/sd/ks) all return the same
+    tag, so comparing scripts of the question and the answer catches an ``"en"`` body
+    for a Devanagari question without false-positiving between Marathi and Hindi.
+    """
+    script_counts: dict[str, int] = {}
+    ascii_letters = 0
+    for ch in text:
+        code = ord(ch)
+        if (0x41 <= code <= 0x5A) or (0x61 <= code <= 0x7A):
+            ascii_letters += 1
+            continue
+        for lo, hi, script in _SCRIPT_RANGES:
+            if lo <= code <= hi:
+                script_counts[script] = script_counts.get(script, 0) + 1
+                break
+    if script_counts:
+        best_script, best_count = max(script_counts.items(), key=lambda kv: kv[1])
+        if best_count > ascii_letters:
+            return best_script
+    return "latin"

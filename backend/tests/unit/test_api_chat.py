@@ -821,17 +821,38 @@ async def test_a_hindi_question_that_never_gets_a_hindi_body_refuses_rather_than
     assert got[-1]["refusal_type"] == "not_found"
 
 
-async def test_language_gate_off_by_default_answers_rather_than_refuses(
+async def test_language_gate_off_still_catches_mismatched_script(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#694: with the body-script gate off (default), a Hindi question that gets an
-    English body is answered rather than refused. The Proof gate (#133) has to measure
-    the 22-language detector before we can turn the gate on in production again."""
+    """#694 Lourdu re-review: flag off still runs the body-**script** check, matching main's
+    pre-#610 behaviour. A Hindi question that gets an English-only body regenerates once,
+    then refuses when the body is still English — not silently answered."""
     monkeypatch.delenv("UTINIX_WEAVE_LANGUAGE_GATE", raising=False)
     hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
     always_english = answer(body="Three times the assessed energy charge [1].")
     chat = await _services_with(reranker=_OneScoreReranker())
-    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, always_english]))
+    chat.gateway = FakeGateway(
+        model=FakeChatModel(script=[LANE, always_english, always_english])
+    )
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+async def test_language_gate_off_answers_devanagari_sibling_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#694 Lourdu re-review: Marathi, Nepali, Konkani and Maithili answers share the
+    Devanagari script with Hindi, so the flag-off script gate accepts them and the FSM
+    answers. The stricter code-level check is on the flag until the Proof gate (#133)
+    measures the 22-language detector."""
+    monkeypatch.delenv("UTINIX_WEAVE_LANGUAGE_GATE", raising=False)
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    marathi_body = answer(body="तीन पट शुल्क [1].", language="mr")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, marathi_body]))
     response = await post(chat, {"content": hindi_question})
     assert response.status_code == 200
     got = events(response)
@@ -1334,6 +1355,38 @@ async def test_feedback_down_with_reason_and_note_masks_note_before_vault() -> N
     )
     assert response.status_code == 204
     assert conv.ratings[(mid, who.user_id)] == "down"
+
+
+async def test_feedback_by_the_run_id_the_stream_carried_rates_the_stored_reply() -> None:
+    """The SSE stream carries the answer run's id, not the row id; the SPA rates a fresh answer
+    by it before any reload. It used to answer 404, so feedback on a new answer was lost."""
+    conv = FakeConversations()
+    who = Requester(org_id=ORG, user_id=UUID(USER_ID))
+    chat_id = await conv.create(who)
+    await conv.add_user_message(who, chat_id, MaskedText(QUESTION))
+    run_id = uuid4()
+    reply = AssistantReply(status="answered", text=MaskedText("Three times."), citations=())
+    ref = await conv.add_reply(who, chat_id, reply, request_id=run_id)
+    chat = await services(messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await _post_feedback(chat, run_id, {"thumb": "down", "reasons": ["not_accurate"]})
+    assert response.status_code == 204
+    assert conv.ratings[(ref.id, who.user_id)] == "down"
+
+
+async def test_feedback_with_a_reason_that_is_not_a_code_is_a_400_not_a_500() -> None:
+    """The SPA once sent kebab-case reasons (\"not-accurate\"); Vault rejects them, and the API
+    answered 500 and stored nothing. It is the client's error: a 400 with a problem body."""
+    conv = FakeConversations()
+    who, mid = await _answered_message(conv)
+    chat = await services(messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await _post_feedback(chat, mid, {"thumb": "down", "reasons": ["not-accurate"]})
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
+    assert (mid, who.user_id) not in conv.ratings
 
 
 async def test_feedback_on_another_users_message_is_not_found() -> None:
