@@ -65,7 +65,7 @@ roles; nobody grants to themselves. Context-only roles (never assigned): `direct
 | `org` | `name`, `slug`, `release_gate_pct`, `second_approver_threshold` | plan 03 §4.6; no API write: settings change only by applying an approved ChangeRequest (I-9) |
 | `department` | `code`, `name` | |
 | `app_user` | `idp_subject`, `display_name` PER, `email` PER, `department_id`, `status` | unique `(org_id, idp_subject)`; never keyed by email |
-| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group |
+| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group; `external_id` is the full path (`/north/billing`) and is what a claim matches (0031, #83) |
 | `group_member` | `group_id`, `user_id`, `source` | |
 | `role_assignment` | `user_id`, `role`, `granted_by`, `expires_at` | role from the seeded list |
 | `access_template` | P1 (AD-US JML) | |
@@ -170,7 +170,7 @@ allows NULL findings for exactly that pair. Accept and reject are unchanged. It 
 |---|---|
 | `model_register` | AD-MD-01: alias, kind (`reason`, `embed`, `rerank`), served model, digest, status |
 | `model_route` | AD-GW-02: one read-only `general` route in P0 |
-| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content |
+| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content. 0030 adds `provider`, `cost_inr`, `litellm_call_id` (ADR 0033, #579) |
 | `budget`, `app_key` (hashed) | P1 |
 
 ### `integration` (connector, connection, sync_cursor; built for #178)
