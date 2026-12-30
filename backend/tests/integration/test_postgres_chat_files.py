@@ -130,6 +130,61 @@ async def test_a_deleted_file_is_not_searched(
     assert await files.search(alice, chat, "casual leave", VEC) == []
 
 
+def _chunks(engine: Engine, chat: UUID) -> int:
+    """Counted as the table's owner, past row-level security: what is really kept."""
+    with engine.begin() as c:
+        return c.execute(
+            text("SELECT count(*) FROM conversation.attachment_chunk WHERE chat_id = :c"),
+            {"c": chat},
+        ).scalar_one()
+
+
+async def test_removing_a_file_deletes_only_its_own_chunks(
+    migrated_engine: Engine, api_engine: AsyncEngine, worker_engine: AsyncEngine
+) -> None:
+    _, alice, bob, chat, attachment = await _ready_file(migrated_engine, api_engine, worker_engine)
+    *_, other_chat, _ = await _ready_file(migrated_engine, api_engine, worker_engine)
+    rows = vault.create_attachment_repository(api_engine)
+    assert not await rows.delete(bob, chat, attachment)
+    assert _chunks(migrated_engine, chat) == 2, "a stranger removes nothing"
+    assert await rows.delete(alice, chat, attachment)
+    assert _chunks(migrated_engine, chat) == 0
+    assert _chunks(migrated_engine, other_chat) == 2
+
+
+async def test_removing_a_chat_deletes_its_files_and_their_chunks(
+    migrated_engine: Engine, api_engine: AsyncEngine, worker_engine: AsyncEngine
+) -> None:
+    _, alice, _, chat, _ = await _ready_file(migrated_engine, api_engine, worker_engine)
+    assert await vault.create_chat_repository(api_engine).delete(alice, chat)
+    assert _chunks(migrated_engine, chat) == 0
+    assert await vault.create_attachment_repository(api_engine).list_for_chat(alice, chat) == []
+
+
+async def test_a_file_removed_while_it_is_read_leaves_nothing_behind(
+    migrated_engine: Engine, api_engine: AsyncEngine, worker_engine: AsyncEngine
+) -> None:
+    org, (alice_id,) = seed_org(migrated_engine, 1)
+    alice = Requester(org, alice_id)
+    chat = seed_chat(migrated_engine, org, alice_id)
+    rows = vault.create_attachment_repository(api_engine)
+    files = vault.create_chat_file_store(worker_engine, org)
+    reading, waiting = [
+        await rows.create(
+            alice,
+            new_attachment(chat, seed_object(migrated_engine, org, alice_id, c * 64), c * 64),
+        )
+        for c in "ab"
+    ]
+    claimed = await files.claim_next(WORKER)
+    assert claimed is not None
+    assert claimed.attachment_id == reading.id != waiting.id
+    assert await vault.create_chat_repository(api_engine).delete(alice, chat)
+    assert not await files.store_chunks(WORKER, reading.id, [_chunk(0, "x")])
+    assert await files.claim_next(WORKER) is None, "a removed chat's waiting file is not read"
+    assert _chunks(migrated_engine, chat) == 0
+
+
 async def test_a_file_is_claimed_only_after_its_scan_and_by_one_worker(
     migrated_engine: Engine, api_engine: AsyncEngine, worker_engine: AsyncEngine
 ) -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -494,9 +495,28 @@ def _percentile(values: list[int], fraction: float) -> int | None:
 
 
 def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
-    if by == "day":
-        return (row.started_at.astimezone(UTC) + _INDIA).strftime("%Y-%m-%d")
+    if by in {"day", "hour"}:
+        local = row.started_at.astimezone(UTC) + _INDIA
+        return local.strftime("%Y-%m-%d" if by == "day" else "%Y-%m-%dT%H")
     return cast("str | None", getattr(row, by))
+
+
+def _entry(r: GatewayRequestRow) -> GatewayRequestEntry:
+    return GatewayRequestEntry(
+        request_id=r.request_id,
+        started_at=r.started_at,
+        route=r.route,
+        alias=r.alias,
+        model=r.model,
+        user_hmac=r.user_hmac,
+        department=r.department,
+        reserved_tokens=r.reserved_tokens,
+        prompt_tokens=r.prompt_tokens,
+        completion_tokens=r.completion_tokens,
+        latency_ms=r.latency_ms,
+        first_token_ms=r.first_token_ms,
+        outcome=r.outcome,
+    )
 
 
 @dataclass
@@ -523,24 +543,10 @@ class FakeGatewayRequestReader:
             and (query.after is None or (r.started_at, r.request_id) < query.after)
         ]
         rows.sort(key=lambda r: (r.started_at, r.request_id), reverse=True)
-        return [
-            GatewayRequestEntry(
-                request_id=r.request_id,
-                started_at=r.started_at,
-                route=r.route,
-                alias=r.alias,
-                model=r.model,
-                user_hmac=r.user_hmac,
-                department=r.department,
-                reserved_tokens=r.reserved_tokens,
-                prompt_tokens=r.prompt_tokens,
-                completion_tokens=r.completion_tokens,
-                latency_ms=r.latency_ms,
-                first_token_ms=r.first_token_ms,
-                outcome=r.outcome,
-            )
-            for r in rows[: query.limit]
-        ]
+        return [_entry(r) for r in rows[: query.limit]]
+
+    async def one(self, caller: Caller, request_id: uuid.UUID) -> GatewayRequestEntry | None:
+        return next((_entry(r) for r in self._visible(caller) if r.request_id == request_id), None)
 
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
@@ -566,6 +572,7 @@ class FakeGatewayRequestReader:
                 p95_first_token_ms=_percentile(
                     [r.first_token_ms for r in rows if r.first_token_ms is not None], 0.95
                 ),
+                last_started_at=max(r.started_at for r in rows),
             )
             for (key, alias), rows in ordered
         ]
@@ -608,6 +615,7 @@ class FakeConversations:
 
     chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
     ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
+    reply_requests: dict[UUID, UUID] = field(default_factory=dict[UUID, UUID])  # run id -> row id
 
     def require_chat(self, who: Requester, chat_id: UUID) -> None:
         """Raise ``LookupError`` unless ``who`` can see ``chat_id`` (the RLS owner check)."""
@@ -668,6 +676,8 @@ class FakeConversations:
     ) -> MessageRef:
         stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
                                reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+        if request_id is not None:
+            self.reply_requests[request_id] = stored.ref.id  # the run id the stream carried
         return self._append(who, chat_id, stored)
 
     async def history(self, who: Requester, chat_id: UUID, limit: int = 200) -> list[StoredMessage]:
@@ -682,11 +692,12 @@ class FakeConversations:
         Mirrors RLS: a message in another user's chat behaves as missing, so the route can
         answer 404 without leaking whether the id exists.
         """
+        row_id = self.reply_requests.get(message_id, message_id)  # a reply's run id, as Vault
         for chat in self.chats.values():
             if chat.owner != who:
                 continue
             for message in chat.messages:
-                if message.ref.id == message_id:
+                if message.ref.id in (message_id, row_id):
                     return message
         return None
 
@@ -700,6 +711,8 @@ class FakeConversations:
     ) -> None:
         if comment is not None:
             require_masked(comment, "feedback comment")
+        if reason is not None and not re.match(r"^[a-z][a-z_]{0,39}$", reason):
+            raise ValueError("feedback reason must be a code from the fixed list")  # as Vault does
         mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
         if message not in mine:
             raise LookupError("message not found for this user")
@@ -820,6 +833,7 @@ class FakeAttachmentRepository:
     """
 
     attachments: dict[UUID, _FakeAttachment] = field(default_factory=dict[UUID, "_FakeAttachment"])
+    on_removed: Callable[[UUID], None] | None = None  # 0027's trigger: drops the file's chunks
 
     async def create(self, who: Requester, new: NewAttachment) -> StoredAttachment:
         check_new_attachment(new)
@@ -924,6 +938,8 @@ class FakeAttachmentRepository:
         if a is None or a.owner != who or a.deleted or a.row.chat_id != chat_id:
             return False
         a.deleted = True
+        if self.on_removed is not None:
+            self.on_removed(attachment_id)
         return True
 
     def _owns_chat(self, who: Requester, chat_id: UUID) -> bool:
@@ -999,6 +1015,12 @@ class FakeChatFileStore:
     )
     locked_at: dict[UUID, datetime] = field(default_factory=dict[UUID, datetime])
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        def purge(attachment_id: UUID) -> None:
+            self.chunks.pop(attachment_id, None)
+
+        self.attachments.on_removed = purge
 
     def add_upload(self, who: Requester, upload: UploadedFile) -> None:
         self.uploads[upload.object_id] = (who, upload)
@@ -2374,10 +2396,21 @@ class FakeArtifactRepository:
         ]
 
     async def list_mine(
-        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
         clamped = max(1, min(limit, 200))
         mine = [r for r in self.artifacts.values() if r.owner == who]
+        if artifact_type is not None:
+            mine = [r for r in mine if r.meta.type == artifact_type]
+        if q is not None and q != "":
+            needle = q.casefold()
+            mine = [r for r in mine if needle in r.meta.title.value.casefold()]
         mine.sort(key=lambda r: (r.meta.updated_at, r.meta.id), reverse=True)
         if cursor is not None:
             try:
