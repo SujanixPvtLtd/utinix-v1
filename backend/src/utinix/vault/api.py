@@ -27,6 +27,7 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
     PostgresGatewayRequestRepository,
@@ -37,6 +38,7 @@ from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.knowledge import PostgresKnowledgeReader
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
@@ -52,12 +54,14 @@ from utinix.vault.ports import (
     ChunkRepository,
     CollectionAdmin,
     ConnectionStore,
+    FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
     HeldReview,
     HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
+    KnowledgeReader,
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
@@ -126,6 +130,13 @@ def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
     """Knowledge collections for the admin console (AD-KN-01/02/03). The engine's user must be
     in `utinix_api`; each call takes the verified caller, and row-level security decides."""
     return PostgresCollectionAdmin(engine)
+
+
+def create_knowledge_reader(engine: AsyncEngine) -> KnowledgeReader:
+    """The knowledge collections an employee may read in chat, by audience. The engine's user
+    must be in `utinix_api`; each call takes the verified caller, and row-level security shows
+    only collections whose audience overlaps the caller's groups (I-5)."""
+    return PostgresKnowledgeReader(engine)
 
 
 def create_gateway_request_repository(
@@ -336,6 +347,14 @@ def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
 def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
     """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
     return PostgresWorkflowStepLog(engine)
+
+
+def create_file_space(
+    engine: AsyncEngine, org_id: uuid.UUID, objects: ManagedObjectStore
+) -> FileSpace:
+    """People's own files and shares (Utinix Files). `utinix_api` for people; the trash purge runs
+    on a `utinix_worker` engine. `objects` is the same organisation's object store."""
+    return PostgresFileSpace(engine, org_id, objects)
 
 
 def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:
