@@ -5,25 +5,29 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, needsSignIn, signInUrl } from "../api/client";
+// A copy: change deploy/keystone/themes/utinix/login/resources/img/sign-in-art.svg, then copy it here.
 import art from "../assets/sign-in-art.svg";
 import { Icon } from "../components/Icon";
 import { mocksOn } from "../config/capabilities";
 
 /**
- * Asks who is signed in once, when the console opens, since some pages load nothing by themselves.
+ * Asks a console route once, when the console opens, since some pages load nothing by themselves.
+ * The route decides: 401 is no session, 403 `console_sign_in_required` a chat session. Any other
+ * answer is not about signing in (no permission; 503 with dev identity, where Keystone is off).
  * A session that ends later shows the Sign in button on the page instead (LoadError), so a form
  * keeps what was typed. If the question fails for another reason, the pages show their own errors.
  */
 export function useSignIn(): "checking" | "signed-out" | "signed-in" {
   const session = useQuery({
     queryKey: ["session"],
-    queryFn: () => apiFetch<{ flags?: { app?: string } }>("GET", "/api/v1/me"),
+    queryFn: () => apiFetch<unknown>("GET", "/admin/v1/directory"),
     enabled: !mocksOn,
+    retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
   if (session.isLoading) return "checking";
-  return needsSignIn(session.error) || session.data?.flags?.app === "workspace" ? "signed-out" : "signed-in";
+  return needsSignIn(session.error) ? "signed-out" : "signed-in";
 }
 
 export function SignedOutPage() {
@@ -38,7 +42,7 @@ export function SignedOutPage() {
       </Box>
       <Box component="main" sx={{ width: { md: "50%" }, flex: { xs: 1, md: "none" }, p: { xs: 3, md: 5 }, display: "flex", flexDirection: "column", alignItems: "center" }}>
         <Box sx={{ width: "100%", maxWidth: 480, my: "auto" }}>
-          <Typography variant="h1" sx={{ fontSize: 28, lineHeight: 1.5, mb: 1 }}>Log in</Typography>
+          <Typography variant="h1" sx={{ fontSize: 28, lineHeight: 1.5, mb: 1 }}>Sign in</Typography>
           <Typography sx={{ color: "text.secondary", mb: 4 }}>
             The admin console has its own sign-in, with a code from your authenticator app.
           </Typography>
