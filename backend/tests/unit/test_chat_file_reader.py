@@ -114,6 +114,18 @@ def _docx_with_macros() -> bytes:
     return buf.getvalue()
 
 
+def _docx_with_an_encrypted_entry() -> bytes:
+    """[Content_Types].xml flagged encrypted, so opening it raises ``RuntimeError`` (#644)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", b"<?xml version='1.0'?><Types/>")
+        archive.writestr("word/document.xml", b"<?xml version='1.0'?><document/>")
+    data = bytearray(buf.getvalue())
+    data[data.find(b"PK\x03\x04") + 6] |= 0x01  # local header flag bit 0: encrypted
+    data[data.find(b"PK\x01\x02") + 8] |= 0x01  # central directory flag bit 0
+    return bytes(data)
+
+
 PDF_WITH_JAVASCRIPT = b"%PDF-1.4\n1 0 obj\n<< /S /JavaScript /JS (alert(1)) >>\nendobj\n%%EOF\n"
 # The AV test string, in two parts so the whole signature never sits in one literal.
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
@@ -124,6 +136,7 @@ EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!
     [
         pytest.param("pdf", PDF_WITH_JAVASCRIPT, id="pdf-javascript"),
         pytest.param("docx", _docx_with_macros(), id="docx-macros"),
+        pytest.param("docx", _docx_with_an_encrypted_entry(), id="docx-encrypted-entry"),
         pytest.param("txt", b"notes " + EICAR, id="eicar"),
     ],
 )
