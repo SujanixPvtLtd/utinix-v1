@@ -235,6 +235,24 @@ async def test_an_insult_as_the_first_message_never_becomes_the_title(prompt: st
     assert created.json()["title"] == "New chat"
 
 
+CLEAN_NAMES = [  # names that look like listed words (#605/#647 review)
+    pytest.param("Shital Patel ka transfer kab hoga?", id="shital"),
+    pytest.param("Mr Shitole, AE Pune", id="shitole"),
+    pytest.param("Mr Chutia, AE Dibrugarh, is on leave", id="chutia"),
+    pytest.param("Fukushima-type safety audit for the substation", id="fukushima"),
+]
+
+
+@pytest.mark.parametrize("prompt", CLEAN_NAMES)
+async def test_a_first_message_with_a_name_like_a_listed_word_keeps_its_title(prompt: str) -> None:
+    """#647 review: an ordinary user named Shital or Shitole must not lose the chat's title."""
+    title = title_from(prompt)
+    assert title is not None
+    created = await call(await stored(), "POST", "/api/v1/chats", {"prompt": prompt})
+    assert created.status_code == 201
+    assert created.json()["title"] == title.value != "New chat"
+
+
 async def test_an_insulting_question_is_answered_and_kept_as_typed_for_its_author() -> None:
     """#534, decision 2: no [ABUSE] mask (a flag is a guess); I-6 masking only, and only the
     author can reopen it. The answer is not refused: the abuse list never blocks."""
@@ -383,6 +401,13 @@ def test_prior_turns_leave_out_an_exchange_whose_question_is_abusive() -> None:
         _row("assistant", "a4", "answered"),
     ]
     assert [t.text for t in prior_turns(rows, limit=20)] == ["q1", "a1", "q4", "a4"]
+
+
+@pytest.mark.parametrize("question", CLEAN_NAMES)
+def test_prior_turns_keep_a_question_with_a_name_like_a_listed_word(question: str) -> None:
+    """#647 review: such a question and its answer stay in the model's history."""
+    rows = [_row("user", question), _row("assistant", "a1", "answered")]
+    assert [t.text for t in prior_turns(rows, limit=20)] == [question, "a1"]
 
 
 def test_prior_turns_keep_the_newest_whole_exchanges() -> None:
