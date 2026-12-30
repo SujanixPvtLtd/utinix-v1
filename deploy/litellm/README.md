@@ -183,7 +183,8 @@ in `deploy/cortex/catalogue.yaml` (rupees per million tokens); none is set yet.
   cli/utinix litellm db counts                 # 3. the same numbers as step 1
   ```
 
-  `restore` checks the `.sha256`, stops the proxy while the tables are replaced, restores in one
+  `restore` checks the `.sha256` and refuses without it (`--no-verify` restores an unchecked
+  dump and says so), stops the proxy while the tables are replaced, restores in one
   transaction (a failure leaves the database as it was), and starts the proxy again. Tried
   locally on the pinned images: backup, a deleted team, key and spend, restore; the counts and the
   team's budget and key came back, read through the proxy itself.

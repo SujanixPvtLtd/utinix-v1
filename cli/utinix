@@ -311,14 +311,28 @@ litellm_db_counts() {
 }
 
 litellm_db_restore() {
-  local file="${1:-}"
-  [[ -f "$file" ]] || { echo "usage: utinix litellm db restore FILE --yes" >&2; return 1; }
-  [[ "${2:-}" == --yes ]] || {
+  local file="${1:-}" yes="" verify=1 arg
+  [[ -f "$file" ]] || {
+    echo "usage: utinix litellm db restore FILE --yes [--no-verify]" >&2; return 1; }
+  for arg in "${@:2}"; do
+    case "$arg" in
+      --yes) yes=1 ;;
+      --no-verify) verify="" ;;
+      *) echo "unknown option: $arg" >&2; return 1 ;;
+    esac
+  done
+  [[ -n "$yes" ]] || {
     echo "This replaces LiteLLM's teams, keys, budgets and spend with $file." >&2
     echo "Run again with --yes to go ahead." >&2; return 1; }
-  if [[ -f "$file.sha256" ]]; then
+  # The checksum is required: a dump without its .sha256 is restored only when asked by name.
+  if [[ -n "$verify" ]]; then
+    [[ -f "$file.sha256" ]] || {
+      echo "no $file.sha256: not restoring (add --no-verify to restore it unchecked)" >&2
+      return 1; }
     ( cd "$(dirname "$file")" && sha256sum -c --quiet "$(basename "$file").sha256" ) \
       || { echo "checksum does not match: not restoring" >&2; return 1; }
+  else
+    echo "warning: --no-verify: restoring $file without checking its .sha256" >&2
   fi
   litellm_db_running || return 1
   # No answers are metered while the tables are replaced: stop the proxy, restore, start it.
@@ -600,6 +614,7 @@ Parts
   litellm db on|off|status   LiteLLM's own Postgres (ADR 0033): department keys, budgets, spend
   litellm db backup [DIR]    dump it (teams, keys, budgets, spend) to DIR, private, with a checksum
   litellm db restore FILE --yes   put a dump back (stops the proxy meanwhile); then compare counts
+                                  (refuses without FILE.sha256 unless --no-verify)
   litellm db counts          teams, keys, budgets and spend rows: run before and after a drill
   litellm claude on|off|status   Claude (Anthropic) in the chat's model menu (ADR 0030): only a
                         question asked with it leaves; needs the lead's key file first
