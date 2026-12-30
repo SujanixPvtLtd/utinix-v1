@@ -13,6 +13,13 @@ Settings (environment):
   without the file the job stops.
 - ``UTINIX_LITELLM_KEYS_FILE``: where the department keys go (JSON, mode 600).
 - ``UTINIX_LITELLM_PROXY_URL`` (optional) and ``UTINIX_CORTEX_CATALOGUE`` (optional).
+- ``UTINIX_LITELLM_SYNC_ALLOW_DELETE=1`` (optional): allow a run that removes more than one team.
+
+Two guards keep a mistake from turning budgets off for everyone. A directory that returns no
+departments (a wrong ``UTINIX_ORG_ID`` is still a valid UUID, and RLS then shows no rows) stops
+the job. A run that would remove more than one team stops unless the delete is allowed: removing
+a team drops its keys, so the API falls back to the default key (no budget), and LiteLLM forgets
+the team's spend for the month.
 
 Budgets file, amounts in the catalogue's price unit (rupees). The numbers below are an example
 of the format only; the real ones come from the lead::
@@ -31,22 +38,26 @@ import json
 import os
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import cast
 
 import yaml
 
-from utinix.conduit.api import KeyMap, TeamBudget, sync_department_teams
+from utinix.conduit.api import TEAM_PREFIX, KeyMap, TeamBudget, sync_department_teams, team_alias
 from utinix.conduit.config import CATALOGUE_SERVER
+from utinix.conduit.ports import LiteLLMAdminPort
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.litellm_admin import LiteLLMAdminClient
 from utinix.vault import api as vault
+from utinix.vault.ports import DepartmentDirectory
 from utinix_server.gateway_engine import DEFAULT_PROXY_URL, KEYS_FILE_ENV, PROXY_URL_ENV
 
 REPO = Path(__file__).resolve().parents[3]
 MASTER_KEY_FILE_ENV = "UTINIX_LITELLM_MASTER_KEY_FILE"
 BUDGETS_FILE_ENV = "UTINIX_LITELLM_BUDGETS_FILE"
+ALLOW_DELETE_ENV = "UTINIX_LITELLM_SYNC_ALLOW_DELETE"
+MAX_DELETES = 1  # teams one run may remove without ALLOW_DELETE_ENV
 
 
 class SyncSettingsError(ValueError):
@@ -80,6 +91,8 @@ def read_budgets(path: Path) -> tuple[TeamBudget, TeamBudget, list[str]]:
         value = fields.get(name)
         if not isinstance(value, int | float) or isinstance(value, bool):
             raise SyncSettingsError(f"{path}: {name} must be a number")
+        if value <= 0:
+            raise SyncSettingsError(f"{path}: {name} must be more than 0")
         amounts.append(float(value))
     outside = fields.get("outside_departments", [])
     codes = cast(list[object], outside) if isinstance(outside, list) else None
@@ -118,43 +131,94 @@ def write_keys(path: Path, keys: KeyMap) -> None:
     tmp.replace(path)
 
 
+async def _check_deletes(
+    admin: LiteLLMAdminPort,
+    departments: Collection[str],
+    outside: Collection[str],
+    *,
+    allow_delete: bool,
+) -> None:
+    """Stop before any change when the run would remove more teams than one run may."""
+    wanted = {team_alias(c, external=False) for c in departments}
+    wanted |= {team_alias(c, external=True) for c in outside}
+    stale = [
+        t.alias
+        for t in await admin.teams()
+        if t.managed and t.alias.startswith(TEAM_PREFIX) and t.alias not in wanted
+    ]
+    if len(stale) > MAX_DELETES and not allow_delete:
+        raise SyncSettingsError(
+            f"this run would remove {len(stale)} teams and their keys; "
+            f"check the directory, or set {ALLOW_DELETE_ENV}=1 if that is meant"
+        )
+
+
+async def sync(  # noqa: PLR0913 - the run's parts, injected so it can be tested with fakes
+    admin: LiteLLMAdminPort,
+    directory: DepartmentDirectory,
+    *,
+    org: uuid.UUID,
+    budgets: tuple[TeamBudget, TeamBudget, list[str]],
+    models: tuple[list[str], list[str]],
+    keys_file: Path,
+    allow_delete: bool = False,
+) -> dict[str, int]:
+    """One sync run against the proxy; writes the key file and returns counts (never a key)."""
+    internal, external, outside = budgets
+    departments = await directory.codes(org)
+    if not departments:
+        raise SyncSettingsError(
+            "the directory returned no departments for this org; check UTINIX_ORG_ID"
+        )
+    await _check_deletes(admin, departments, outside, allow_delete=allow_delete)
+    keys = await sync_department_teams(
+        admin,
+        departments=departments,
+        outside=outside,
+        internal_models=models[0],
+        external_models=models[1],
+        internal_budget=internal,
+        external_budget=external,
+        known_keys=read_keys(keys_file),
+    )
+    write_keys(keys_file, keys)
+    return {"departments": len(departments), "outside": len(outside), "keys": len(keys)}
+
+
 async def run(env: Mapping[str, str]) -> dict[str, int]:
-    """One sync run; returns counts for the report (never a key)."""
+    """One sync run from the environment; returns counts for the report (never a key)."""
     org = uuid.UUID(_required(env, "UTINIX_ORG_ID"))
     master_key = read_secret(Path(_required(env, MASTER_KEY_FILE_ENV)))
-    internal, external, outside = read_budgets(Path(_required(env, BUDGETS_FILE_ENV)))
+    budgets = read_budgets(Path(_required(env, BUDGETS_FILE_ENV)))
     keys_file = Path(_required(env, KEYS_FILE_ENV))
     cat = load_catalogue(
         env.get("UTINIX_CORTEX_CATALOGUE", str(REPO / "deploy/cortex/catalogue.yaml"))
     )
-    internal_models = sorted({s for s in CATALOGUE_SERVER.values() if s in cat.servers})
-    external_models = sorted(cat.external)
-
+    models = (
+        sorted({s for s in CATALOGUE_SERVER.values() if s in cat.servers}),
+        sorted(cat.external),
+    )
     engine = vault.create_engine(_required(env, "UTINIX_DATABASE_URL"))
     admin = LiteLLMAdminClient(env.get(PROXY_URL_ENV, DEFAULT_PROXY_URL), master_key)
     try:
-        departments = await vault.create_department_directory(engine).codes(org)
-        keys = await sync_department_teams(
+        return await sync(
             admin,
-            departments=departments,
-            outside=outside,
-            internal_models=internal_models,
-            external_models=external_models,
-            internal_budget=internal,
-            external_budget=external,
-            known_keys=read_keys(keys_file),
+            vault.create_department_directory(engine),
+            org=org,
+            budgets=budgets,
+            models=models,
+            keys_file=keys_file,
+            allow_delete=env.get(ALLOW_DELETE_ENV) == "1",
         )
     finally:
         await admin.aclose()
         await engine.dispose()
-    write_keys(keys_file, keys)
-    return {"departments": len(departments), "outside": len(outside), "keys": len(keys)}
 
 
 def main() -> None:
     try:
         counts = asyncio.run(run(os.environ))
-    except (SyncSettingsError, OSError) as exc:
+    except (ValueError, OSError) as exc:  # SyncSettingsError, a wrong budget or team name
         sys.stderr.write(f"utinix-litellm-sync: {exc}\n")
         raise SystemExit(2) from exc
     sys.stdout.write(
