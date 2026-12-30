@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from utinix.shield.internal.prepare import PreparedInput
-from utinix.shield.ports import Outcome, RailMode, RailResult, TextScorer
+from utinix.shield.ports import LabelScorer, Outcome, RailMode, RailResult, TextScorer
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,3 +118,48 @@ class ScoreRail:
         if DOMAIN_OVERRIDES.search(scan) and score < self.override_threshold:
             return RailResult(self.name, self.version, Outcome.FLAG, "domain_override", score)
         return RailResult(self.name, self.version, Outcome.BLOCK, f"{self.name}_score", score)
+
+
+# The detector's shipped thresholds (model card v0.1); to be re-set from the golden set.
+ABUSE_THRESHOLDS: Mapping[str, float] = MappingProxyType(
+    {"profanity": 0.50, "insult": 0.55, "sexual": 0.81, "hate": 0.46}
+)
+ABUSE_BLOCKS = frozenset({"profanity", "insult", "sexual"})  # "hate" is weak (F1 0.49): flags
+
+
+@dataclass(frozen=True, slots=True)
+class AbuseLabelRail:
+    """Abuse with a per-label detector (Indic profanity detector, ADR 0020 amendment).
+
+    Profanity, insult and sexual content block; ``hate`` only flags, because the model card
+    reports it as weak. A sensitive-but-benign utility topic ("power theft") only flags unless
+    a blocking label is very high, as for ``ScoreRail``.
+    """
+
+    scorer: LabelScorer
+    thresholds: Mapping[str, float] = field(default_factory=lambda: ABUSE_THRESHOLDS)
+    override_threshold: float = 0.9
+    name: str = "abuse"
+    version: str = "v2.0"
+    default_mode: RailMode = RailMode.SHADOW
+    fail_closed: bool = False
+
+    async def check(self, request: PreparedInput) -> RailResult:
+        scan = request.prepared.scan_text
+        texts = [t for t in windows(scan) if t.strip()]
+        per_window = await asyncio.gather(*(self.scorer.scores(t) for t in texts))
+        top = {k: max((s.get(k, 0.0) for s in per_window), default=0.0) for k in self.thresholds}
+        hits = sorted(
+            (k for k, limit in self.thresholds.items() if top[k] >= limit),
+            key=lambda k: top[k],
+            reverse=True,
+        )
+        if not hits:
+            return RailResult(self.name, self.version, Outcome.PASS, "clean", max(top.values()))
+        label = next((k for k in hits if k in ABUSE_BLOCKS), hits[0])
+        score = top[label]
+        if label not in ABUSE_BLOCKS:
+            return RailResult(self.name, self.version, Outcome.FLAG, f"abuse:{label}", score)
+        if DOMAIN_OVERRIDES.search(scan) and score < self.override_threshold:
+            return RailResult(self.name, self.version, Outcome.FLAG, "domain_override", score)
+        return RailResult(self.name, self.version, Outcome.BLOCK, f"abuse:{label}", score)
