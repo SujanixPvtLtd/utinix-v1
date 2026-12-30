@@ -1,11 +1,7 @@
-"""I-9 guard: only the four-eyes ChangeRequest path may change the live custom patterns (#690).
-
-``ApprovedPatternChange`` is self-asserted: Shield (domain) cannot import Weave's approvals
-service (application) to check that a ChangeRequest was really approved. So no module outside
-Shield may name the ways in, except ``utinix.weave.approvals``, where the ChangeRequest applier
-builds the change after ``approve_change``. A private ``CustomPatternRegistry`` handed to
-``Shield(patterns=...)`` would skip the ChangeRequest too, so outside Shield nothing names it.
-"""
+"""I-9 guard (#690): ``ApprovedPatternChange`` is self-asserted, since Shield (domain) cannot
+import Weave's approvals service. So outside Shield only ``utinix.weave.approvals`` (the
+ChangeRequest applier) may name the ways in to the live patterns. A private registry handed to
+``Shield(patterns=...)`` would skip the ChangeRequest too, so nothing outside names it."""
 
 from __future__ import annotations
 
@@ -26,8 +22,7 @@ GUARDED: dict[str, tuple[Path, ...]] = {
 
 
 def _names(source: str) -> set[str]:
-    """Every guarded name a module uses: imported, read, as an attribute or as a string
-    (``getattr(shield_api, "apply_pattern_change")``)."""
+    """Guarded names used: imported, read, as an attribute or as a ``getattr`` string."""
     found: set[str] = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Name):
