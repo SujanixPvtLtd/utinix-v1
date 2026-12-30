@@ -33,11 +33,9 @@ def test_default_partial_floor_matches_tuning() -> None:
 
 
 async def test_sufficiency_below_threshold_partial_cites_closest_clause() -> None:
-    """#510 item 5 (EX-07): retrieval found an on-topic clause scoring in the
-    partial band (>= floor, < threshold). Finish ``partial`` with the closest
-    clause cited so the reader can see the nearest match without the model
-    guessing, and record the audit row as ``refused not_found`` so answer-rate
-    metrics stay honest (Lourdu live test on Spark A)."""
+    """#510 item 5 (EX-07): a top score in ``[floor, threshold)`` finishes partial
+    with the closest clause cited; audit row stays ``refused not_found`` so the
+    answer-rate metric is not inflated."""
     generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
     closest = good_chunk(chunk_id="ev-day", score=0.3, text="Daytime EV charging tariff: ₹7/kWh.")
     audit = FakeAuditSink()
@@ -72,9 +70,8 @@ async def test_sufficiency_below_threshold_partial_cites_closest_clause() -> Non
 
 
 async def test_sufficiency_below_partial_floor_refuses_not_found_without_citation() -> None:
-    """#510 item 5 blocker (Lourdu, 29 Dec): a top score below the partial floor —
-    Lourdu saw 0.03 on an off-topic retrieval — is not close enough to cite. Fall
-    back to a bare `refused not_found` with no citation."""
+    """A top score below the partial floor is too weak to cite; refuse ``not_found``
+    with no citation (Lourdu, 29 Dec: 0.03 off-topic retrieval)."""
     generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
     off_topic = good_chunk(chunk_id="far", score=0.03, text="Unrelated procurement rule.")
     ports = make_ports(
@@ -113,9 +110,8 @@ async def test_sufficiency_at_partial_floor_still_emits_partial() -> None:
 
 
 async def test_partial_path_off_refuses_not_found_without_closest_clause() -> None:
-    """#694: with ``partial_path_enabled=False`` the FSM refuses not_found on a
-    below-threshold retrieval, matching main's pre-#510 behaviour. The flag ships
-    off by default in the chat API until the Proof gate (#133) measures it."""
+    """#694: with the flag off, the FSM refuses ``not_found`` on a below-threshold
+    retrieval, matching main's pre-#510 behaviour."""
     generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
     closest = good_chunk(chunk_id="ev-day", score=0.3, text="Daytime EV charging tariff: ₹7/kWh.")
     ports = make_ports(

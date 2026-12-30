@@ -234,15 +234,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             if not from_user_files and not _retrieval_is_sufficient(
                 evidence, request.sufficiency_threshold
             ):
-                # #510 item 5: a helpful not-found. When every chunk has a score and
-                # the top score sits in [floor, threshold), retrieval found on-topic
-                # passages but nothing strong enough to answer — cite the closest
-                # clause and finish ``partial`` instead of a bare refusal. Missing
-                # scores (retrieval bug per POL-KN-04) and off-topic scores below
-                # the floor still fail-closed as not_found. #694: the partial path
-                # is off by default until the Proof gate (#133) can measure it.
-                # Ordered after ``_user_file_fallback`` so a file answer always wins
-                # over a closest-clause partial.
+                # #510 item 5: when the top score sits in [floor, threshold), cite the
+                # closest clause and finish ``partial``. Missing scores and off-topic
+                # scores below the floor still refuse not_found. Behind #694's flag;
+                # ordered after ``_user_file_fallback`` so a file answer wins.
                 if request.partial_path_enabled and _in_partial_band(
                     evidence,
                     floor=request.partial_floor,

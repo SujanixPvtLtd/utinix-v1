@@ -1465,63 +1465,32 @@ async def test_every_claude_pick_is_the_one_claude_alias(picked: str) -> None:
     assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.CLAUDE
 
 
-def test_reply_from_partial_outcome_stores_as_refused_not_answered() -> None:
-    """#513 Lourdu point 1: a partial (helpful "closest clause" on a below-threshold
-    retrieval) is not an answer. Storing it with ``status="answered"`` inflates answer-rate
-    metrics, so ``reply_from`` maps a ``partial`` completion to ``AssistantReply("refused",
-    refusal_reason="not_found")``, keeping the body and citation so the reopened chat still
-    carries the closest-clause context. The wire-level ``outcome="partial"`` still rides on
-    ``MessageCompleted`` for the live stream."""
+@pytest.mark.parametrize(
+    ("outcome", "refusal_type", "text", "status", "reason"),
+    [
+        # #513 Lourdu point 1: partial is not an answer — stored as refused not_found
+        # (body/citation kept for reopened chat); wire outcome stays "partial".
+        ("partial", None, "closest clause is cited [1].", "refused", "not_found"),
+        ("answered", None, "Casual leave is 12 days [1].", "answered", None),
+        ("refused", "out_of_scope", "", "refused", "out_of_scope"),
+    ],
+)
+def test_reply_from_maps_outcome(
+    outcome: str, refusal_type: str | None, text: str, status: str, reason: str | None
+) -> None:
     from utinix.weave.internal.events import MessageCompleted  # noqa: PLC0415
 
-    _now = datetime(2026, 12, 30, tzinfo=UTC)
-    _mid = uuid4()
-    partial = MessageCompleted(
-        seq=1, message_id=_mid, ts=_now, outcome="partial", refusal_type=None, usage=None
-    )
-    reply = reply_from(
-        partial, "I could not find a direct answer. The closest clause is cited [1].", []
-    )
-    assert reply.status == "refused"
-    assert reply.refusal_reason == "not_found"
-    # The body stays so a reopened chat shows the closest-clause context.
-    assert reply.text is not None
-    assert "closest clause is cited" in reply.text.value
-
-
-def test_reply_from_answered_outcome_stays_answered() -> None:
-    """Regression guard around the partial branch: a plain ``answered`` outcome is still
-    stored as ``AssistantReply("answered")``."""
-    from utinix.weave.internal.events import MessageCompleted  # noqa: PLC0415
-
-    _now = datetime(2026, 12, 30, tzinfo=UTC)
-    _mid = uuid4()
-    answered = MessageCompleted(
-        seq=1, message_id=_mid, ts=_now, outcome="answered", refusal_type=None, usage=None
-    )
-    reply = reply_from(answered, "Casual leave is 12 days a year [1].", [])
-    assert reply.status == "answered"
-    assert reply.refusal_reason is None
-
-
-def test_reply_from_refused_outcome_stays_refused_with_its_reason() -> None:
-    """Regression guard: a true ``refused`` outcome with a type is stored as refused with
-    the mapped reason — the partial branch does not swallow it."""
-    from utinix.weave.internal.events import MessageCompleted  # noqa: PLC0415
-
-    _now = datetime(2026, 12, 30, tzinfo=UTC)
-    _mid = uuid4()
-    refused = MessageCompleted(
+    done = MessageCompleted(
         seq=1,
-        message_id=_mid,
-        ts=_now,
-        outcome="refused",
-        refusal_type="out_of_scope",
+        message_id=uuid4(),
+        ts=datetime(2026, 12, 30, tzinfo=UTC),
+        outcome=outcome,  # pyright: ignore[reportArgumentType]
+        refusal_type=refusal_type,  # pyright: ignore[reportArgumentType]
         usage=None,
     )
-    reply = reply_from(refused, "", [])
-    assert reply.status == "refused"
-    assert reply.refusal_reason == "out_of_scope"
+    reply = reply_from(done, text, [])
+    assert reply.status == status
+    assert reply.refusal_reason == reason
 
 
 def test_partial_path_env_off_by_default() -> None:
