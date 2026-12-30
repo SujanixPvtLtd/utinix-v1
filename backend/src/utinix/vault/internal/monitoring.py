@@ -1,7 +1,7 @@
 """Postgres adapter for `MonitoringStore`: usage totals and feedback review (AD-MO-01).
 
 Runs as `utinix_api`, under the caller's request context. The functions of migration
-0034_monitoring_reads check the role (I-5): a caller without one gets zeros, no rows or None.
+0035_monitoring_reads check the role (I-5): a caller without one gets zeros, no rows or None.
 
 Owner: Vault (Indra).
 """

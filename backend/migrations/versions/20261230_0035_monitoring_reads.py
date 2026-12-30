@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0034_monitoring_reads"
-down_revision: str | None = "0033_knowledge_readers"
+revision: str = "0035_monitoring_reads"
+down_revision: str | None = "0034_collection_settings"
 branch_labels: str | None = None
 depends_on: str | None = None
 

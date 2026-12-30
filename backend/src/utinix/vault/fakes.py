@@ -2763,7 +2763,7 @@ class FakeArtifactRepository:
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
 
 
-# The roles with view-dashboards, as migration 0034's functions check them.
+# The roles with view-dashboards, as migration 0035's functions check them.
 _USAGE_READERS: Final = frozenset(
     {
         "platform_admin",
@@ -2778,7 +2778,7 @@ _USAGE_READERS: Final = frozenset(
 
 @dataclass
 class FakeMonitoringStore:
-    """`MonitoringStore` over rows the test gives it, with migration 0034's role checks. The
+    """`MonitoringStore` over rows the test gives it, with migration 0035's role checks. The
     window is not applied: `windows` records what was asked. `owners` maps a rated message to
     its assistant's owner. Set `broken = True` for an outage."""
 
