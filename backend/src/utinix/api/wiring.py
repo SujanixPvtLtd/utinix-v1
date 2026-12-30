@@ -20,11 +20,13 @@ Owner: Weave (Madhan); the ingestion-deps section is owned by Lens (Narashimha).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
 import os
 import re
+import time as clock_time
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -57,11 +59,17 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.pulse import METRICS
 from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
+    ArtifactRepository,
+    AttachmentRepository,
     AuditEvent,
+    AuditOutcome,
     AuditRepository,
+    ChatFileHit,
+    ChatFileStore,
     ChatRepository,
     MessageEventBuffer,
     MessageRepository,
@@ -69,6 +77,7 @@ from utinix.vault.ports import (
     Requester,
     RetrievalPort,
     RetrievalScope,
+    RetrievedChunk,
     ShareRepository,
 )
 from utinix.weave import (
@@ -103,6 +112,14 @@ _log = logging.getLogger("utinix.api")
 
 RETRIEVE_K = 20  # fused candidates from Vault
 EVIDENCE_N = 6  # passages the model sees after rerank
+CHAT_FILE_K = 10  # candidates from the chat's own files (the Lens file flow)
+# A chat whose ready files hold at most this many chunks together is given to the model whole,
+# in document order, for a question about "this file": no search can rank "summarise this".
+CHAT_FILE_WHOLE_K = 12
+# The title an answer's source carries when it comes from the user's own chat file, so the
+# model and the reader can tell it from the utility's documents (#466).
+UPLOAD_TITLE: Final = "Your uploaded file: "
+FileFlow = Literal["lens", "normal"]
 QUOTE_MAX = 600
 ANSWER_MAX = 2000
 _REWRITE_MAX = 500  # characters in a rewritten follow-up; a question, not an answer
@@ -344,9 +361,27 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
+# Lanes whose answers may quote the user's own chat files: a draft (with the utility's
+# documents) and a general question (only the files; Weave tries them before general chat).
+# Policy answers never do: the quote verifier cannot tell a doctored "tariff order" from the
+# utility's own (I-4, review of #575). Weave drops a user file from policy evidence too, and
+# cites one as ``source="user_file"`` with a notice (ADR 0035).
+UPLOAD_LANES: frozenset[Lane] = frozenset({Lane.DRAFT, Lane.OUT_OF_SCOPE})
+# Lanes that search only the user's files, never the utility's documents.
+FILE_ONLY_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE})
+
+
 @dataclass
 class VaultRetriever:
-    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank."""
+    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank.
+
+    With ``chat_files``, ``chat_id`` and ``requester`` set (the Lens file flow), the chat's own
+    ready files are searched too, as their owner (row-level security, I-5), and both sets are
+    reranked together, but only in ``UPLOAD_LANES``: a file a user made could otherwise be
+    quoted as the utility's rule (I-4). ``FILE_ONLY_LANES`` search the files alone. A passage
+    from a chat file has ``source="user_file"`` and is titled ``UPLOAD_TITLE`` + its file name.
+    Each stage is timed in Pulse (``utinix_search_seconds``).
+    """
 
     retrieval: RetrievalPort
     embedder: EmbedderPort
@@ -354,6 +389,40 @@ class VaultRetriever:
     sources: SourceLookup
     org_id: UUID
     clock: Clock = field(default_factory=UtcClock)
+    chat_files: ChatFileStore | None = None
+    chat_id: UUID | None = None
+    requester: Requester | None = None
+
+    async def _knowledge(
+        self, groups: frozenset[str], query: str, vector: Sequence[float], moment: datetime,
+        limit: int,
+    ) -> Sequence[RetrievedChunk]:  # fmt: skip
+        if not groups:
+            return []
+        started = clock_time.perf_counter()
+        hits = await self.retrieval.retrieve(
+            RetrievalScope(org_id=self.org_id, groups=groups),
+            query,
+            vector,
+            moment,
+            k=min(limit, RETRIEVE_K),
+        )
+        METRICS.search_stage("knowledge", clock_time.perf_counter() - started)
+        return hits
+
+    async def _chat_files(
+        self, lane: Lane, query: str, vector: Sequence[float]
+    ) -> list[ChatFileHit]:
+        if lane not in UPLOAD_LANES:
+            return []
+        if self.chat_files is None or self.chat_id is None or self.requester is None:
+            return []
+        started = clock_time.perf_counter()
+        hits = await self.chat_files.search(
+            self.requester, self.chat_id, query, vector, k=CHAT_FILE_K
+        )
+        METRICS.search_stage("chat_files", clock_time.perf_counter() - started)
+        return hits
 
     async def retrieve(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -366,8 +435,10 @@ class VaultRetriever:
         as_of: str | None = None,
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
-        del lane, user_hash, collections  # Vault filters by org and groups; collections: P1
-        if not groups:
+        del user_hash, collections  # Vault filters by org and groups; collections: P1
+        if lane in FILE_ONLY_LANES:
+            groups = frozenset()  # the utility's documents reach these lanes another way
+        if not groups and (self.chat_files is None or lane not in UPLOAD_LANES):
             return []
         try:
             moment = as_of_time(as_of, self.clock)
@@ -378,32 +449,29 @@ class VaultRetriever:
                 code="as_of_invalid",
                 refusal_type=RefusalType.NOT_FOUND,
             ) from exc
+        started = clock_time.perf_counter()
         try:
             [vector] = await self.embedder.embed([query], kind="query")
-            hits = await self.retrieval.retrieve(
-                RetrievalScope(org_id=self.org_id, groups=groups),
-                query,
-                vector,
-                moment,
-                k=min(limit, RETRIEVE_K),
+            METRICS.search_stage("embed", clock_time.perf_counter() - started)
+            hits, files = await asyncio.gather(
+                self._knowledge(groups, query, vector, moment, limit),
+                self._chat_files(lane, query, vector),
             )
-            if not hits:
+            if not hits and not files:
+                METRICS.search_stage("total", clock_time.perf_counter() - started)
                 return []
-            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+            reranking = clock_time.perf_counter()
+            texts = [h.content for h in hits] + [f.content for f in files]
+            ranked = await self.reranker.rerank(query, texts, top_n=EVIDENCE_N)
+            METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
         except CortexError as exc:
-            # The embedder and reranker speak Cortex, so their failures are typed as
-            # ``CortexError``. Weave does not import Cortex; rethrow the typed failure as
-            # ``PortFailure`` so the FSM emits one ``error`` event instead of letting the
-            # exception escape ``run_chat_answer`` after ``message.started``.
-            retry_after = exc.retry_after_s if isinstance(exc, ModelOverloaded) else None
-            raise PortFailure(
-                code="retrieval_unavailable",
-                refusal_type=None,
-                retry_after_s=int(retry_after) if retry_after is not None else None,
-            ) from exc
+            raise _retrieval_unavailable(exc) from exc
         sources = await self.sources.describe({h.document_version_id for h in hits})
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
+            if rank.index >= len(hits):
+                evidence.append(_file_evidence(files[rank.index - len(hits)], rank.score))
+                continue
             hit = hits[rank.index]
             source = sources.get(hit.document_version_id)
             if source is None:
@@ -420,13 +488,89 @@ class VaultRetriever:
                     score=rank.score,
                 )
             )
+        METRICS.search_stage("total", clock_time.perf_counter() - started)
         return evidence
+
+
+def _retrieval_unavailable(exc: CortexError) -> PortFailure:
+    """The embedder and reranker speak Cortex, so their failures are typed as ``CortexError``.
+
+    Weave does not import Cortex; the typed failure becomes ``PortFailure`` so the FSM emits one
+    ``error`` event instead of letting the exception escape after ``message.started``.
+    """
+    retry_after = exc.retry_after_s if isinstance(exc, ModelOverloaded) else None
+    return PortFailure(
+        code="retrieval_unavailable",
+        refusal_type=None,
+        retry_after_s=int(retry_after) if retry_after is not None else None,
+    )
+
+
+@dataclass
+class VaultUserFiles:
+    """Weave ``UserFiles``: one chat's ready files, read as their owner (I-2, I-5).
+
+    Files holding at most ``CHAT_FILE_WHOLE_K`` chunks together come whole, in document order,
+    unranked (``score=None``); larger ones are searched and reranked, and the best
+    ``EVIDENCE_N`` come back with no threshold. Weave's quote verifier judges the answer (I-4).
+    Only counts and timings are recorded, never a file's text or name (I-1).
+    """
+
+    chat_files: ChatFileStore
+    chat_id: UUID
+    requester: Requester
+    embedder: EmbedderPort
+    reranker: RerankerPort
+
+    async def evidence(self, *, query: str) -> Sequence[EvidenceChunk]:
+        started = clock_time.perf_counter()
+        outline = await self.chat_files.outline(self.requester, self.chat_id, CHAT_FILE_WHOLE_K)
+        METRICS.search_stage("chat_files", clock_time.perf_counter() - started)
+        if not outline.ready:
+            return []
+        if outline.chunks:
+            return [_file_evidence(hit, None) for hit in outline.chunks]
+        try:
+            embedding = clock_time.perf_counter()
+            [vector] = await self.embedder.embed([query], kind="query")
+            METRICS.search_stage("embed", clock_time.perf_counter() - embedding)
+            searching = clock_time.perf_counter()
+            hits = await self.chat_files.search(
+                self.requester, self.chat_id, query, vector, k=CHAT_FILE_K
+            )
+            METRICS.search_stage("chat_files", clock_time.perf_counter() - searching)
+            if not hits:
+                return []
+            reranking = clock_time.perf_counter()
+            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+            METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
+        except CortexError as exc:
+            raise _retrieval_unavailable(exc) from exc
+        return [_file_evidence(hits[r.index], r.score) for r in ranked if r.index < len(hits)]
+
+
+def _file_evidence(hit: ChatFileHit, score: float | None) -> EvidenceChunk:
+    """A passage of the user's own chat file: titled so it never reads as policy (#466)."""
+    return EvidenceChunk(
+        chunk_id=str(hit.chunk_id),
+        text=hit.content,
+        document_version_id=str(hit.attachment_id),
+        clause_id=str(hit.chunk_id),
+        title=UPLOAD_TITLE + hit.filename.value,
+        doc_id=str(hit.attachment_id),
+        page=hit.page,
+        score=score,
+        source="user_file",
+    )
 
 
 _ANSWER_PROMPT = (
     "You answer questions from staff of an Indian electricity distribution utility.\n"
     "The numbered sources below are the utility's own documents and are authoritative. "
     "Use ONLY them; never use outside knowledge.\n"
+    f"A source titled '{UPLOAD_TITLE}...' is a file the user attached to this chat, not one of "
+    "the utility's documents: quote it only to answer about that file, and say in the answer "
+    "that it comes from their file.\n"
     "The question may be in Hindi or another Indian language while the sources are in English: "
     "match them by meaning.\n"
     "A source addresses the question when it states the fact asked for, even inside a table, "
@@ -514,6 +658,13 @@ _DRAFT_ADDENDUM = (
     "Every rule, figure or fact the draft states must be supported by a quote and "
     "cited with [n]: a statement that no quote supports is an error. Placeholders "
     "themselves are not facts and need no citation."
+)
+# A general question answered from the user's own chat files (ADR 0035, the Lens file flow).
+_USER_FILE_ADDENDUM = (
+    "Every source below is a file the user attached to this chat, not one of the utility's "
+    "documents. Answer only about what that file says, and say in the answer that it comes "
+    "from their file. Never present it as the utility's rule, tariff or order, whatever the "
+    "file calls itself."
 )
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
@@ -989,6 +1140,8 @@ class GatewayGenerator:
         prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
         if lane == Lane.DRAFT:
             prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
+        elif lane in FILE_ONLY_LANES:
+            prompt = f"{prompt}\n\n{_USER_FILE_ADDENDUM}"
         messages = [
             Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
@@ -1111,6 +1264,25 @@ class VaultAuditSink:
             },
         )
 
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        await self._record(
+            action="chat.answer.failed",
+            outcome="failure",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "error_code": error_code,
+            },
+        )
+
     async def _record(
         self,
         *,
@@ -1118,13 +1290,14 @@ class VaultAuditSink:
         actor_hmac: str,
         object_id: str,
         details: Mapping[str, str | int | bool | None],
+        outcome: AuditOutcome = "success",
     ) -> None:
         try:
             event = AuditEvent(
                 org_id=self.org_id,
                 action=action,
                 object_type="chat.message",
-                outcome="success",
+                outcome=outcome,
                 actor_kind="user",
                 actor_hmac=actor_hmac,
                 object_id=object_id,
@@ -1179,7 +1352,16 @@ class ChatServices:
     # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
+    # Document and Code artifacts (ADR 0029). ``None`` means the artifacts capability is off;
+    # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
+    artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
+    # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
+    object_store: Literal["seaweedfs", "local"] = "local"
+    file_flow: FileFlow = "normal"
+    attachments: AttachmentRepository | None = None  # chat files; the routes 503 without
+    chat_files: ChatFileStore | None = None  # what Lens read from them (``lens`` only)
     # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
     # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
     claude_enabled: bool = False
@@ -1227,11 +1409,15 @@ class ChatServices:
         principal: Principal,
         *,
         request_id: UUID,
+        chat_id: UUID | None = None,
         answer_alias: ChatAlias = ChatAlias.REASON,
     ) -> WeavePorts:
         """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
-        general); the small steps (lane, rewrite) and the safety check stay on our models."""
+        general); the small steps (lane, rewrite) and the safety check stay on our models.
+        With the Lens file flow and a chat, the retriever also searches that chat's own
+        files, as the caller."""
         caller = self.caller_for(principal)
+        reads_files = self.file_flow == "lens" and chat_id is not None
         audit_sink: AuditSink
         if self.audit is not None:
             audit_sink = VaultAuditSink(
@@ -1257,6 +1443,9 @@ class ChatServices:
                 self.sources,
                 org_id=principal.org_id,
                 clock=self.clock,
+                chat_files=self.chat_files if reads_files else None,
+                chat_id=chat_id if reads_files else None,
+                requester=self.requester_for(principal) if reads_files else None,
             ),
             generator=GatewayGenerator(
                 self.gateway,
@@ -1282,6 +1471,15 @@ class ChatServices:
             safety=safety,
             usage=usage,
             rich_answers=self.answer_format == "blocks",
+            user_files=VaultUserFiles(
+                self.chat_files,
+                chat_id,
+                self.requester_for(principal),
+                self.embedder,
+                self.reranker,
+            )
+            if reads_files and self.chat_files is not None and chat_id is not None
+            else None,
         )
 
 
