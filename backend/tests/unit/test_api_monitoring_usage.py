@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -12,12 +14,14 @@ import pytest
 
 from utinix.api import monitoring_usage as m
 from utinix.api.app import create_app
-from utinix.keystone import Principal
+from utinix.keystone import Permission, Principal
+from utinix.keystone.access import ROLE_PERMISSIONS
 from utinix.vault.fakes import FakeMonitoringStore
-from utinix.vault.ports import FeedbackReview, FeedbackTotals, UsageGroup, UsageTotals
+from utinix.vault.ports import Caller, FeedbackReview, FeedbackTotals, UsageGroup, UsageTotals
 from utinix_server.main import monitoring_from_env
 
 ORG, USER = uuid.uuid4(), uuid.uuid4()
+MIGRATION = Path(__file__).parents[2] / "migrations/versions/20261230_0035_monitoring_reads.py"
 COMMENT = "Cited the 2023 tariff order"
 
 
@@ -95,6 +99,18 @@ async def test_usage_is_read_once_in_five_minutes_per_organisation() -> None:
             )
             assert (await client.get(m.USAGE_PATH)).status_code == 200
     assert len(store.windows) == 10  # five reads for each of the two organisations
+
+
+async def test_the_route_the_database_and_the_fake_agree_on_who_reads_usage() -> None:
+    """A cached answer skips the database's role check, so the three lists must stay the same."""
+    may = {r for r, held in ROLE_PERMISSIONS.items() if Permission.VIEW_DASHBOARDS in held}
+    array = re.search(r"MAY_COUNT = \((.*?)\n\)", MIGRATION.read_text(encoding="utf-8"), re.S)
+    assert array is not None
+    assert set(re.findall(r"'(\w+)'", array[1])) == may
+    store, now = FakeMonitoringStore(totals=UsageTotals(questions=1)), datetime.now(UTC)
+    for role in [*ROLE_PERMISSIONS, "member"]:
+        caller = Caller(org_id=ORG, user_id=USER, roles=frozenset({role}))
+        assert ((await store.usage(caller, now, now)).questions == 1) == (role in may), role
 
 
 @pytest.mark.parametrize("role", ["auditor", "budget_owner", "knowledge_owner", "security_admin"])
