@@ -8,6 +8,7 @@ import { projectsHandlers } from "./projects";
 import { artifactsHandlers } from "./artifacts";
 import { assistantsHandlers } from "./assistants";
 import { connectorsHandlers } from "./connectors";
+import { filesHandlers } from "./files";
 import { knowledgeHandlers } from "./knowledge";
 import { notificationsHandlers } from "./notifications";
 import { scheduledHandlers } from "./scheduled";
@@ -38,6 +39,8 @@ const STORED_CHAT_PATH = /\/v1\/chats(\/:[A-Za-z_]\w*)?$/;
 const STORED_CHAT_METHODS = new Set(["GET", "POST", "DELETE"]);
 // The composer's single-step upload: the real backend stores it in Vault's object store.
 const UPLOAD_PATH = /\/uploads$/;
+// Utinix Files: where those uploads are kept when the server has UTINIX_FILES on.
+const FILES_PATH = /\/v1\/files(\/|$)/;
 // A chat's files: the real backend stores the chat, so it attaches and reads its files too.
 const CHAT_FILES_PATH = /\/chats\/:[A-Za-z_]\w*\/attachments$/;
 const areaHandlers = [
@@ -49,6 +52,7 @@ const areaHandlers = [
   ...artifactsHandlers,
   ...assistantsHandlers,
   ...connectorsHandlers,
+  ...filesHandlers,
   ...knowledgeHandlers,
   ...notificationsHandlers,
   ...scheduledHandlers,
@@ -75,7 +79,7 @@ const areaHandlers = [
   if (realChat && info.method === "POST" && typeof info.path === "string" && UPLOAD_PATH.test(info.path)) {
     return false;
   }
-  if (realChat && typeof info.path === "string" && CHAT_FILES_PATH.test(info.path)) {
+  if (realChat && typeof info.path === "string" && (FILES_PATH.test(info.path) || CHAT_FILES_PATH.test(info.path))) {
     return false;
   }
   if (info.method !== "GET" || typeof info.path !== "string") return true;
