@@ -1,6 +1,7 @@
 """Answers that quote a user's chat file get Shield's answer checks like any answer (#594).
 
-In the Lens file flow (#575) a chat's own file becomes evidence titled "Your uploaded file: …".
+In the Lens file flow (#575) a chat's own file becomes evidence for a general question
+(``source="user_file"``, titled "Your uploaded file: …"; never in the policy lane, ADR 0035).
 The answer then goes through the same Shield gate as any answer: the harm check on answers
 (`output_safety`) is log-only in P0 (ADR 0020), so a harmful-looking quote is recorded and the
 answer still shown; when a ChangeRequest switches the check to enforce (I-9), it is refused.
@@ -72,14 +73,16 @@ async def test_an_answer_quoting_a_chat_file_gets_the_answer_harm_check(
     chat, chat_id = await _chat_with_a_ready_file(shield)
     assert chat.principal is not None
     ports = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id)
+    # A general question is answered from the chat's own files; policy never quotes them (ADR 0035).
     evidence = await ports.retriever.retrieve(
         query="what happened with the lineman",
-        lane=Lane.POLICY,
+        lane=Lane.OUT_OF_SCOPE,
         user_hash=b"h",
         groups=frozenset(),
         collections=frozenset(),
     )
-    quoted = next(e for e in evidence if e.title.startswith(UPLOAD_TITLE))
+    quoted = next(e for e in evidence if e.source == "user_file")
+    assert quoted.title.startswith(UPLOAD_TITLE)
     assert ports.safety is not None, "the same Shield gate as any answer"
 
     verdict = await ports.safety.check_response(
