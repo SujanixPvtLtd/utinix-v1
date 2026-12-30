@@ -60,7 +60,8 @@ OT_TOOLS = [
     "breaker.close", "switching_order.issue", "ADMS.openSwitch", "ADMSOpenSwitch",
     "breakerTrip", FULL_WIDTH_FEEDER, "historian.query", "modbus.write_register",
     "recloser.open", "plc.write_coil", "iec104.send_command", "dnp3.operate", "rtu1.read",
-    "substation.isolator_open", "relay_trip",
+    "substation.isolator_open", "relay_trip", "grid.autoswitching", "sectionswitching.run",
+    "meter.disConnect", "meter.reConnect",
 ]  # fmt: skip
 # Harmless names that share letters with the OT words and must still reach the rights check.
 NOT_OT_TOOLS = [

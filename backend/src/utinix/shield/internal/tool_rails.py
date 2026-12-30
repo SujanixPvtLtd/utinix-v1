@@ -20,9 +20,10 @@ from utinix.shield.ports import Outcome, RailMode, RailResult, ToolCall
 # letter and so missed "open_switch" (#508). The rail fails closed: a false refusal of a
 # harmless tool is the accepted cost (for example "travel.trip_claim" or a document store named
 # "dms"), because I-7 has no exception. "ot" keeps the old `\b` edge, so it still needs a
-# start or "." before it and an "hr_ot_hours" (overtime) tool is not refused.
+# start or "." before it and an "hr_ot_hours" (overtime) tool is not refused. "switching",
+# "disconnect" and "reconnect" match anywhere, as in v1.0, so "grid.autoswitching" is refused.
 FORBIDDEN_TOOLS = re.compile(
-    r"scada|disconnect|reconnect|load[_\-]?shed|breaker|remote[_\-]?(?:off|cut)"
+    r"scada|switching|disconnect|reconnect|load[_\-]?shed|breaker|remote[_\-]?(?:off|cut)"
     r"|(?<![a-z0-9_])ot[_\-.]"
     r"|(?<![a-z])(?:switch|feeder|isolat|historian|recloser|modbus|dnp3)"
     r"|(?<![a-z])(?:a?dms|rtus?|plc|trip(?:s|ped|ping)?)(?![a-z])"
@@ -38,8 +39,12 @@ def _normalise(tool: str) -> str:
 
 
 def is_forbidden_tool(tool: str) -> bool:
-    """True when a tool name could reach OT, SCADA or supply switching (I-7)."""
-    return FORBIDDEN_TOOLS.search(_normalise(tool)) is not None
+    """True when a tool name could reach OT, SCADA or supply switching (I-7).
+
+    Checked twice: with camelCase split ("ADMS.openSwitch" -> "adms.open_switch") and without
+    ("meter.disConnect" -> "meter.disconnect"), since the split can cut a word in two."""
+    folded = unicodedata.normalize("NFKC", tool).lower()
+    return any(FORBIDDEN_TOOLS.search(name) for name in (_normalise(tool), folded))
 
 
 @dataclass(frozen=True, slots=True)
