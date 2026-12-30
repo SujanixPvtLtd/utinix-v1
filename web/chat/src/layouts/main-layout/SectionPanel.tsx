@@ -156,14 +156,9 @@ const count = <T,>(d: Listed<T>, f?: (x: T) => boolean): number | undefined =>
 
 const STATUS_DOT = { on: "var(--color-ok-t)", off: "var(--color-text3)", warn: "var(--color-warn-t)" } as const;
 
-// Use-case demos exist only in sample-data mode; the real backend has no /usecases (#489).
-const useUseCaseTotal = (): { total: number } | undefined =>
-  useSWR<{ total: number }>(mockEnabled ? "/usecases" : null).data;
-
 const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
   const { data: active } = useSWR<ChatPage>("/chats?tab=active");
   const { data: archived } = useSWR<ChatPage>("/chats?tab=archived");
-  const useCases = useUseCaseTotal();
   const { starred, recents } = panelChats(active?.items ?? []);
   const chatLink = (c: { id: string; title: string; updatedAt: string }): PanelLinkDef => ({
     to: `/chat/${c.id}`,
@@ -174,7 +169,6 @@ const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
   const topLinks: PanelLinkDef[] = chatsTopLinks(mockEnabled, {
     active: active?.items.length,
     archived: archived?.items.length,
-    useCases: useCases?.total,
   }).map((l) => (l.to === "/chats" ? { ...l, match: (p: string) => p === "/chats" } : l));
   return (
     <>

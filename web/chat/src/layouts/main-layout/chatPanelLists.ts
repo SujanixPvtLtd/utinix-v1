@@ -22,14 +22,13 @@ export interface TopLink {
   count?: number | undefined;
 }
 
-// The links above Starred. Use-case demos, Projects and Artifacts have no backend in P0, so they
+// The links above Starred. Projects and Artifacts have no backend in P0, so they
 // exist only in the mock build (DNR-06); the real build links only to pages it serves.
 export const chatsTopLinks = (
   mock: boolean,
-  counts: { active?: number | undefined; archived?: number | undefined; useCases?: number | undefined },
+  counts: { active?: number | undefined; archived?: number | undefined },
 ): TopLink[] => [
   { to: "/chats", label: "All chats", icon: "material-symbols:chat-bubble-outline-rounded", count: counts.active },
-  ...(mock ? [{ to: "/usecases", label: "Use-case demos", icon: "material-symbols:layers-outline-rounded", count: counts.useCases }] : []),
   { to: "/chats/archived", label: "Archived", icon: "material-symbols:inventory-2-outline-rounded", count: counts.archived },
   ...(mock
     ? [

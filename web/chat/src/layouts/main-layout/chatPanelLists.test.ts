@@ -39,7 +39,7 @@ describe("chatsTopLinks", () => {
   });
 
   it("keeps the mock build's extra sections", () => {
-    expect(chatsTopLinks(true, {}).map((l) => l.label)).toEqual(["All chats", "Use-case demos", "Archived", "Projects", "Artifacts"]);
+    expect(chatsTopLinks(true, {}).map((l) => l.label)).toEqual(["All chats", "Archived", "Projects", "Artifacts"]);
   });
 
   it("shows the counts it is given", () => {
