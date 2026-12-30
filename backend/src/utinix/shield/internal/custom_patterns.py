@@ -7,6 +7,13 @@ input), matches none of the empty string or its negative examples, and matches a
 positive examples. Custom patterns run after the Tier-0 rules, on already masked text, so they
 can only mask more. Publishing is meant to sit behind a four-eyes ChangeRequest (I-9).
 
+Like a built-in identifier, each pattern says what happens in prompts, answers and logs, with the
+same limits as the built-in policy: prompts mask or allow (I-6 masks what the model reads, and
+a user is never refused for their own data), answers mask, allow or block (refuse the answer),
+and logs always mask (I-1). There is no tokenise: a reversible token is an unmask path (I-6).
+Removing a pattern is publishing a newer set without it; from then on it masks and blocks
+nothing.
+
 Owner: Shield + Proof (Kartick).
 """
 
@@ -19,7 +26,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
-from utinix.shield.internal.pii_policy import DEFAULT_POLICY, LOG, PiiAction, PiiRule
+from utinix.shield.internal.pii_policy import DEFAULT_POLICY, LOG, Audience, PiiAction, PiiRule
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.ports import IdentifierKind
 
@@ -39,6 +46,21 @@ class CustomPattern:
     keep_last: int = 0  # characters kept at the end, 0 to 4
     should_match: tuple[str, ...] = ()
     should_not_match: tuple[str, ...] = ()
+    prompt: PiiAction = PiiAction.MASK  # in the question the model reads: mask or allow
+    answer: PiiAction = PiiAction.MASK  # in the answer the user reads: mask, allow or block
+    log: PiiAction = PiiAction.MASK  # in a log: always mask (I-1)
+
+    def action(self, audience: Audience) -> PiiAction:
+        return {"prompt": self.prompt, "answer": self.answer, "log": self.log}[audience]
+
+
+_ALLOWED: Mapping[Audience, frozenset[PiiAction]] = MappingProxyType(
+    {
+        "prompt": frozenset({PiiAction.MASK, PiiAction.ALLOW}),
+        "answer": frozenset({PiiAction.MASK, PiiAction.ALLOW, PiiAction.BLOCK}),
+        "log": frozenset({PiiAction.MASK}),
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +91,7 @@ def _pattern_errors(p: CustomPattern) -> list[str]:
         errors.append("example_not_matched")
     if any(compiled.search(e) for e in p.should_not_match):
         errors.append("negative_example_matched")
+    errors += [f"{a}_action_not_allowed" for a, ok in _ALLOWED.items() if p.action(a) not in ok]
     return errors
 
 
@@ -87,9 +110,13 @@ class CompiledPatterns:
     version: int
     rules: tuple[tuple[CustomPattern, re.Pattern[str]], ...]
 
-    def apply(self, text: str) -> tuple[str, Counter[str]]:
+    def apply(self, text: str, audience: Audience = "prompt") -> tuple[str, Counter[str]]:
+        """Mask every match unless the pattern allows it for ``audience``. A pattern set to
+        block is masked too, as the built-in kinds are, so a quote never shows it."""
         counts: Counter[str] = Counter()
         for pattern, compiled in self.rules:
+            if pattern.action(audience) is PiiAction.ALLOW:
+                continue
 
             def sub(m: re.Match[str], p: CustomPattern = pattern) -> str:
                 counts[p.id] += 1
@@ -98,6 +125,16 @@ class CompiledPatterns:
 
             text = compiled.sub(sub, text)
         return text, counts
+
+    def blocked(self, text: str, audience: Audience) -> tuple[str, ...]:
+        """Ids of the patterns whose action for ``audience`` is block and that match ``text``."""
+        return tuple(
+            p.id for p, c in self.rules if p.action(audience) is PiiAction.BLOCK and c.search(text)
+        )
+
+    @property
+    def patterns(self) -> CustomPatternSet:
+        return CustomPatternSet(self.version, tuple(p for p, _ in self.rules))
 
 
 def compile_set(patterns: CustomPatternSet) -> CompiledPatterns:
@@ -122,6 +159,24 @@ class CustomPatternRegistry:
         self._history.append(self.live)
         del self._history[:-KEEP_VERSIONS]
         return []
+
+    def remove(self, pattern_id: str) -> list[str]:
+        """Publish the next version without ``pattern_id``: from then on it does nothing."""
+        if self.live is None or pattern_id not in {p.id for p, _ in self.live.rules}:
+            return [f"{pattern_id}:not_live"]
+        current = self.live.patterns
+        kept = tuple(p for p in current.patterns if p.id != pattern_id)
+        return self.publish(CustomPatternSet(current.version + 1, kept))
+
+    def apply(self, text: str, audience: Audience) -> tuple[str, Counter[str]]:
+        """Mask ``text`` with the live patterns; with none live, nothing changes."""
+        return self.live.apply(text, audience) if self.live else (text, Counter())
+
+    def mask(self, text: str, audience: Audience) -> str:
+        return self.apply(text, audience)[0]
+
+    def blocked(self, text: str, audience: Audience) -> tuple[str, ...]:
+        return self.live.blocked(text, audience) if self.live else ()
 
     def rollback(self, version: int) -> bool:
         match = [c for c in self._history if c.version == version]

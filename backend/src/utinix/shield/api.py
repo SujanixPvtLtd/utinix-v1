@@ -118,6 +118,13 @@ from utinix.shield.ports import (
     Verdict,
 )
 
+CUSTOM_PATTERNS = CustomPatternRegistry()
+"""The live custom patterns (AD-SF-06) the admin console's Personal data page adds and removes.
+
+Every mask in this module and every ``Shield`` built without its own registry reads this one,
+so a pattern an admin adds masks (or blocks) from the next message on, and a removed one stops.
+With no pattern live, masking is the built-in rules alone."""
+
 
 def mask(text: str, own_name: str | None = None) -> MaskedText:
     """Mask Aadhaar, phone, consumer, PAN and bank numbers in user text (CH-33).
@@ -131,18 +138,20 @@ def mask(text: str, own_name: str | None = None) -> MaskedText:
     (#CH-33). This is not an unmask path: it only skips masking the caller's own verified name
     and reverses no stored or masked value, so I-6 holds; any other name is still masked.
     """
-    return mask_text(text, own_name=own_name).text
+    masked = mask_text(text, own_name=own_name).text.value
+    return MaskedText(CUSTOM_PATTERNS.mask(masked, "prompt"))
 
 
 def mask_for_logs(text: str) -> MaskedText:
     """Mask every kind, IFSC and meter serials included, for a free-text field that must be
     logged (I-1). Logs normally carry no user text at all."""
-    return mask_text(text, LOG).text
+    return MaskedText(CUSTOM_PATTERNS.mask(mask_text(text, LOG).text.value, "log"))
 
 
 def mask_with_report(text: str) -> MaskReport:
     """Like ``mask``, plus per-kind counts for the decision log. Counts carry no content (I-1)."""
-    return mask_text(text)
+    report = mask_text(text)
+    return replace(report, text=MaskedText(CUSTOM_PATTERNS.mask(report.text.value, "prompt")))
 
 
 # A published document's names, addresses and emails are its content (an officer, an office,
@@ -352,10 +361,17 @@ class Shield:
     """Checks around the model (plan 03, section 4.4). ``modes`` (from policy) overrides each
     rail's default mode by name."""
 
-    def __init__(self, ports: ShieldPorts, modes: Mapping[str, RailMode] | None = None) -> None:
+    def __init__(
+        self,
+        ports: ShieldPorts,
+        modes: Mapping[str, RailMode] | None = None,
+        patterns: CustomPatternRegistry | None = None,
+    ) -> None:
         self._ports = ports
         self._modes = dict(modes or {})
         self.topic_rails = TopicRailRegistry()  # admins publish versions here (AD-SF-07)
+        # admins add and remove custom patterns here (AD-SF-06); the process-wide list by default
+        self.custom_patterns = CUSTOM_PATTERNS if patterns is None else patterns
 
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
@@ -367,13 +383,16 @@ class Shield:
     def mask_answer(self, text: str, *, permitted: bool = False) -> MaskedText:
         """Text shown to the user (an answer's quote, say), masked by the answers policy, as
         ``check_output`` masks the answer itself."""
-        return mask_text(text, self._view("answer", permitted=permitted)).text
+        masked = mask_text(text, self._view("answer", permitted=permitted)).text.value
+        return MaskedText(self.custom_patterns.mask(masked, "answer"))
 
     async def mask_message(self, text: str) -> MaskReport:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
         this where the caller can await; ``mask()`` is the rules alone. If the detector is
         down, the rules' result is returned with ``complete=False`` (count it; do not block)."""
         report = mask_text(text, self._view("prompt"))
+        custom = self.custom_patterns.mask(report.text.value, "prompt")
+        report = replace(report, text=MaskedText(custom))
         detector = self._ports.entities
         if detector is None:
             return report
@@ -453,7 +472,11 @@ class Shield:
         """Check the model's answer. ``Verdict.text`` is the masked answer to show (I-6)."""
         view = self._view("answer", permitted=request.may_see_personal)
         masked = mask_text(request.answer, view)  # per the Personal data policy for answers
-        item = PreparedOutput(request, masked)
+        # then the admin's custom patterns: a match set to block refuses the answer (pii_out)
+        blocked = self.custom_patterns.blocked(masked.text.value, "answer")
+        custom, counts = self.custom_patterns.apply(masked.text.value, "answer")
+        masked = replace(masked, text=MaskedText(custom))
+        item = PreparedOutput(request, masked, blocked, tuple(sorted(counts)))
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
         text = verdict.text or masked.text.value  # a rail's rewrite starts from the masked text
         if notice := disclaimer(verdict, request.context.language):
@@ -499,6 +522,7 @@ class Shield:
 
 __all__ = [
     "CHECKS",
+    "CUSTOM_PATTERNS",
     "DECISION_LABEL",
     "DEFAULT_POLICY",
     "MATURITY_CRITERIA",
