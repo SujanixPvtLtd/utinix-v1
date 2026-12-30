@@ -159,11 +159,14 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 if replied:
                     return
 
-            # Small talk ("thanks") in a chat with a ready file is tried against the file first;
-            # if that ends in a refusal, general chat replies as it would without the file.
-            small_talk_fallback = (
-                lane == Lane.CHIT_CHAT and from_user_files and ports.general is not None
-            )
+            # A general or small-talk question in a chat with a ready file is tried against the
+            # file first. When the model says the file does not answer it ("capital of France?"
+            # beside a tariff PDF), general chat replies as it would without the file. Small
+            # talk also falls back when the file answer fails verify; any other question then
+            # stays refused, so "summarise this" never gets a reply that has not read the file.
+            general_fallback = from_user_files and ports.general is not None
+            small_talk_fallback = general_fallback and lane == Lane.CHIT_CHAT
+            file_did_not_answer = False
 
             if lane in OUT_OF_SCOPE_LANES and not from_user_files:
                 await _record_refused(request, ports, RefusalType.OUT_OF_SCOPE)
@@ -250,7 +253,8 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         # refusal stands.
                         regenerate_hint = retry
                         continue
-                    if small_talk_fallback:
+                    if general_fallback:
+                        file_did_not_answer = True
                         break  # general chat replies below, as without the file
                     refusal = RefusalType(verdict.refusal_type)
                     await _record_refused(request, ports, refusal)
@@ -385,8 +389,8 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
-            # Both attempts failed verify / parse, or small talk the file did not answer.
-            if small_talk_fallback:
+            # Both attempts failed verify / parse, or the file did not answer the question.
+            if file_did_not_answer or small_talk_fallback:
                 replied = False
                 async for event in _general_chat(request, ports, emitter):
                     replied = True
