@@ -112,6 +112,29 @@ async def test_sufficiency_at_partial_floor_still_emits_partial() -> None:
     assert cites[0].chunk_id == "borderline"
 
 
+async def test_partial_path_off_refuses_not_found_without_closest_clause() -> None:
+    """#694: with ``partial_path_enabled=False`` the FSM refuses not_found on a
+    below-threshold retrieval, matching main's pre-#510 behaviour. The flag ships
+    off by default in the chat API until the Proof gate (#133) measures it."""
+    generator = FakeGenerator(token_batches=[tokens_for("x")], outputs=[good_output()])
+    closest = good_chunk(chunk_id="ev-day", score=0.3, text="Daytime EV charging tariff: ₹7/kWh.")
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[closest]),
+        generator=generator,
+    )
+    req = make_request(
+        lane_override=Lane.POLICY, query="Night-time EV tariff?", partial_path_enabled=False
+    )
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 0
+    assert not [e for e in events if isinstance(e, TextDelta)]
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
 async def test_sufficiency_missing_score_still_refuses_not_found() -> None:
     """A missing rerank score is a retrieval bug (POL-KN-04): fail closed as
     not_found rather than hiding the bug behind a partial-with-cite."""

@@ -18,10 +18,12 @@ import yaml
 
 from utinix.api.app import create_app
 from utinix.api.chat import (
+    PARTIAL_PATH_ENV,
     RUNS,
     _pump,  # pyright: ignore[reportPrivateUsage] - the tests drive the streaming internals
     _Run,  # pyright: ignore[reportPrivateUsage]
     _stream,  # pyright: ignore[reportPrivateUsage]
+    partial_path_from_env,
     reply_from,
 )
 from utinix.api.dev_identity import Principal, dev_principal_from_env
@@ -1488,3 +1490,16 @@ def test_reply_from_refused_outcome_stays_refused_with_its_reason() -> None:
     reply = reply_from(refused, "", [])
     assert reply.status == "refused"
     assert reply.refusal_reason == "out_of_scope"
+
+
+def test_partial_path_env_off_by_default() -> None:
+    """#694: the partial-with-closest-clause path ships off until the Proof gate
+    (#133, #658) can measure it. ``on`` turns it on; anything else keeps it off."""
+    assert PARTIAL_PATH_ENV == "UTINIX_WEAVE_PARTIAL_PATH"
+    assert partial_path_from_env({}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: ""}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "off"}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "true"}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "on"}) is True
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "ON"}) is True
+    assert partial_path_from_env({PARTIAL_PATH_ENV: " on "}) is True

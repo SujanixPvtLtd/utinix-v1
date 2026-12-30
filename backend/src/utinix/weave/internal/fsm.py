@@ -234,8 +234,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 # passages but nothing strong enough to answer — cite the closest
                 # clause and finish ``partial`` instead of a bare refusal. Missing
                 # scores (retrieval bug per POL-KN-04) and off-topic scores below
-                # the floor still fail-closed as not_found.
-                if _in_partial_band(
+                # the floor still fail-closed as not_found. #694: the partial path
+                # is off by default until the Proof gate (#133) can measure it.
+                if request.partial_path_enabled and _in_partial_band(
                     evidence,
                     floor=request.partial_floor,
                     threshold=request.sufficiency_threshold,

@@ -87,7 +87,10 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
     chat_id: UUID | None = None,
     actor_hmac: str = "",
     history: tuple[PriorTurn, ...] = (),
+    partial_path_enabled: bool = True,
 ) -> ChatAnswerRequest:
+    # partial_path_enabled defaults ON for tests so existing FSM cases exercise
+    # the #510 path. Production ships off-by-default per #694 until Proof measures it.
     return ChatAnswerRequest(
         message_id=message_id or uuid4(),
         chat_id=chat_id or uuid4(),
@@ -98,6 +101,7 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
         sufficiency_threshold=sufficiency_threshold,
         actor_hmac=actor_hmac,
         history=history,
+        partial_path_enabled=partial_path_enabled,
     )
 
 

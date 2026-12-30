@@ -26,11 +26,12 @@ import asyncio
 import itertools
 import json
 import logging
+import os
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal, Self
+from typing import Final, Literal, Self
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -326,6 +327,20 @@ def _stored_citation(event: CitationEvent) -> NewCitation:
     return NewCitation(UUID(event.chunk_id), UUID(event.document_version_id), event.quote, clause)
 
 
+PARTIAL_PATH_ENV: Final = "UTINIX_WEAVE_PARTIAL_PATH"
+
+
+def partial_path_from_env(env: Mapping[str, str]) -> bool:
+    """#694: off-by-default switch for the partial-with-closest-clause path.
+
+    Until the Proof gate (#133, #658) can measure a prompt or answer-path change,
+    the partial path ships behind this flag. ``on`` turns it on; anything else
+    (unset included) keeps main's pre-#510 behaviour: refuse ``not_found`` on a
+    below-threshold retrieval, with no closest-clause cite.
+    """
+    return env.get(PARTIAL_PATH_ENV, "").strip().lower() == "on"
+
+
 def reply_from(
     completed: MessageCompleted, text: str, citations: list[NewCitation]
 ) -> AssistantReply:
@@ -443,6 +458,7 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         groups=principal.groups,
         model_alias=alias.value,
         history=history,
+        partial_path_enabled=partial_path_from_env(os.environ),
     )
     events = run_chat_answer(
         request=answer,
