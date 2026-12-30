@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -31,6 +32,8 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
+    ArtifactPage,
+    ArtifactVersion,
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
@@ -59,6 +62,7 @@ from utinix.vault.ports import (
     JobCompletion,
     JobHold,
     MessageRef,
+    NewArtifact,
     NewAttachment,
     NewChunk,
     NewIngestionJob,
@@ -79,6 +83,7 @@ from utinix.vault.ports import (
     SessionRecord,
     ShareView,
     SignIn,
+    StoredArtifact,
     StoredAttachment,
     StoredMessage,
     ToolCall,
@@ -90,6 +95,7 @@ from utinix.vault.ports import (
     check_chat_file_chunks,
     check_event,
     check_held_findings,
+    check_new_artifact,
     check_new_attachment,
     check_new_job,
     check_step,
@@ -477,9 +483,28 @@ def _percentile(values: list[int], fraction: float) -> int | None:
 
 
 def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
-    if by == "day":
-        return (row.started_at.astimezone(UTC) + _INDIA).strftime("%Y-%m-%d")
+    if by in {"day", "hour"}:
+        local = row.started_at.astimezone(UTC) + _INDIA
+        return local.strftime("%Y-%m-%d" if by == "day" else "%Y-%m-%dT%H")
     return cast("str | None", getattr(row, by))
+
+
+def _entry(r: GatewayRequestRow) -> GatewayRequestEntry:
+    return GatewayRequestEntry(
+        request_id=r.request_id,
+        started_at=r.started_at,
+        route=r.route,
+        alias=r.alias,
+        model=r.model,
+        user_hmac=r.user_hmac,
+        department=r.department,
+        reserved_tokens=r.reserved_tokens,
+        prompt_tokens=r.prompt_tokens,
+        completion_tokens=r.completion_tokens,
+        latency_ms=r.latency_ms,
+        first_token_ms=r.first_token_ms,
+        outcome=r.outcome,
+    )
 
 
 @dataclass
@@ -506,24 +531,10 @@ class FakeGatewayRequestReader:
             and (query.after is None or (r.started_at, r.request_id) < query.after)
         ]
         rows.sort(key=lambda r: (r.started_at, r.request_id), reverse=True)
-        return [
-            GatewayRequestEntry(
-                request_id=r.request_id,
-                started_at=r.started_at,
-                route=r.route,
-                alias=r.alias,
-                model=r.model,
-                user_hmac=r.user_hmac,
-                department=r.department,
-                reserved_tokens=r.reserved_tokens,
-                prompt_tokens=r.prompt_tokens,
-                completion_tokens=r.completion_tokens,
-                latency_ms=r.latency_ms,
-                first_token_ms=r.first_token_ms,
-                outcome=r.outcome,
-            )
-            for r in rows[: query.limit]
-        ]
+        return [_entry(r) for r in rows[: query.limit]]
+
+    async def one(self, caller: Caller, request_id: uuid.UUID) -> GatewayRequestEntry | None:
+        return next((_entry(r) for r in self._visible(caller) if r.request_id == request_id), None)
 
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
@@ -549,6 +560,7 @@ class FakeGatewayRequestReader:
                 p95_first_token_ms=_percentile(
                     [r.first_token_ms for r in rows if r.first_token_ms is not None], 0.95
                 ),
+                last_started_at=max(r.started_at for r in rows),
             )
             for (key, alias), rows in ordered
         ]
@@ -591,6 +603,7 @@ class FakeConversations:
 
     chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
     ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
+    reply_requests: dict[UUID, UUID] = field(default_factory=dict[UUID, UUID])  # run id -> row id
 
     def require_chat(self, who: Requester, chat_id: UUID) -> None:
         """Raise ``LookupError`` unless ``who`` can see ``chat_id`` (the RLS owner check)."""
@@ -651,6 +664,8 @@ class FakeConversations:
     ) -> MessageRef:
         stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
                                reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+        if request_id is not None:
+            self.reply_requests[request_id] = stored.ref.id  # the run id the stream carried
         return self._append(who, chat_id, stored)
 
     async def history(self, who: Requester, chat_id: UUID, limit: int = 200) -> list[StoredMessage]:
@@ -665,11 +680,12 @@ class FakeConversations:
         Mirrors RLS: a message in another user's chat behaves as missing, so the route can
         answer 404 without leaking whether the id exists.
         """
+        row_id = self.reply_requests.get(message_id, message_id)  # a reply's run id, as Vault
         for chat in self.chats.values():
             if chat.owner != who:
                 continue
             for message in chat.messages:
-                if message.ref.id == message_id:
+                if message.ref.id in (message_id, row_id):
                     return message
         return None
 
@@ -683,6 +699,8 @@ class FakeConversations:
     ) -> None:
         if comment is not None:
             require_masked(comment, "feedback comment")
+        if reason is not None and not re.match(r"^[a-z][a-z_]{0,39}$", reason):
+            raise ValueError("feedback reason must be a code from the fixed list")  # as Vault does
         mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
         if message not in mine:
             raise LookupError("message not found for this user")
@@ -803,6 +821,7 @@ class FakeAttachmentRepository:
     """
 
     attachments: dict[UUID, _FakeAttachment] = field(default_factory=dict[UUID, "_FakeAttachment"])
+    on_removed: Callable[[UUID], None] | None = None  # 0027's trigger: drops the file's chunks
 
     async def create(self, who: Requester, new: NewAttachment) -> StoredAttachment:
         check_new_attachment(new)
@@ -907,6 +926,8 @@ class FakeAttachmentRepository:
         if a is None or a.owner != who or a.deleted or a.row.chat_id != chat_id:
             return False
         a.deleted = True
+        if self.on_removed is not None:
+            self.on_removed(attachment_id)
         return True
 
     def _owns_chat(self, who: Requester, chat_id: UUID) -> bool:
@@ -982,6 +1003,12 @@ class FakeChatFileStore:
     )
     locked_at: dict[UUID, datetime] = field(default_factory=dict[UUID, datetime])
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        def purge(attachment_id: UUID) -> None:
+            self.chunks.pop(attachment_id, None)
+
+        self.attachments.on_removed = purge
 
     def add_upload(self, who: Requester, upload: UploadedFile) -> None:
         self.uploads[upload.object_id] = (who, upload)
@@ -1893,3 +1920,134 @@ class FakeVirusScanner:
         if EICAR in data:
             return ScanResult(clean=False, engine="fake:1", reason="malware")
         return ScanResult(clean=True, engine="fake:1")
+
+
+# --------------------------------------------------------------- ADR 0029 artifacts
+
+
+@dataclass
+class _FakeArtifactRow:
+    """One row in the fake artifact store: the metadata + the body of every version it has
+    had. The real Postgres adapter keeps the body in object storage; the fake inlines it
+    so tests do not need an object-store fake alongside."""
+
+    meta: StoredArtifact
+    owner: Requester
+    versions: dict[int, ArtifactVersion]  # version -> row, with body loaded
+
+
+@dataclass(slots=True)
+class FakeArtifactRepository:
+    """``ArtifactRepository`` in memory, with the Postgres adapter's rules (ADR 0029):
+
+    - owner-only reads and writes (I-5): a stranger sees ``None`` or ``[]``, never a row;
+    - every ``NewArtifact`` runs through ``check_new_artifact`` so the fake refuses the
+      same bad input the Postgres CHECK constraints would (I-6 ``MaskedText`` on body and
+      title, non-empty, ≤ 64 KiB);
+    - versions are 1, 2, 3, … per artifact; the fake increments ``current_version`` on
+      every ``create_version`` (follow-on PR in step 2b adds the method; step 2a has
+      version 1 only from the initial ``create``);
+    - ``list_mine`` pages newest-first with an opaque cursor (the fake uses the artifact
+      id of the last item on the page; the Postgres adapter will use a ``(updated_at, id)``
+      keyset).
+    """
+
+    artifacts: dict[UUID, _FakeArtifactRow] = field(default_factory=dict[UUID, "_FakeArtifactRow"])
+    _own_chat: Callable[[Requester, UUID], bool] | None = None
+
+    async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
+        check_new_artifact(new)
+        if self._own_chat is not None and not self._own_chat(who, new.chat_id):
+            raise LookupError("chat not found for this user")
+        now = datetime.now(UTC)
+        artifact_id = uuid.uuid4()
+        meta = StoredArtifact(
+            id=artifact_id,
+            chat_id=new.chat_id,
+            message_id=new.message_id,
+            type=new.type,
+            title=new.title,
+            current_version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        version = ArtifactVersion(
+            artifact_id=artifact_id,
+            version=1,
+            size_bytes=len(new.body.value.encode("utf-8")),
+            citations=new.citations,
+            created_at=now,
+            created_by=who.user_id,
+            body=new.body,
+        )
+        self.artifacts[artifact_id] = _FakeArtifactRow(meta=meta, owner=who, versions={1: version})
+        return meta
+
+    async def get(
+        self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None
+    ) -> StoredArtifact | None:
+        del with_body_version  # the body is fetched via get_version; kept for API symmetry
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return None
+        return row.meta
+
+    async def get_version(
+        self,
+        who: Requester,
+        artifact_id: UUID,
+        version: int,
+        *,
+        with_body: bool = False,
+    ) -> ArtifactVersion | None:
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return None
+        v = row.versions.get(version)
+        if v is None:
+            return None
+        return v if with_body else replace(v, body=None)
+
+    async def list_versions(self, who: Requester, artifact_id: UUID) -> list[ArtifactVersion]:
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return []
+        # Bodies are not loaded on a list call; the single-version route loads them.
+        return [
+            replace(row.versions[v], body=None) for v in sorted(row.versions.keys(), reverse=True)
+        ]
+
+    async def list_mine(
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
+    ) -> ArtifactPage:
+        clamped = max(1, min(limit, 200))
+        mine = [r for r in self.artifacts.values() if r.owner == who]
+        if artifact_type is not None:
+            mine = [r for r in mine if r.meta.type == artifact_type]
+        if q is not None and q != "":
+            needle = q.casefold()
+            mine = [r for r in mine if needle in r.meta.title.value.casefold()]
+        mine.sort(key=lambda r: (r.meta.updated_at, r.meta.id), reverse=True)
+        if cursor is not None:
+            try:
+                after = UUID(cursor)
+            except ValueError as exc:
+                raise ValueError("cursor is not a well-formed uuid") from exc
+            # Drop rows up to and including the cursor row.
+            kept: list[_FakeArtifactRow] = []
+            seen = False
+            for r in mine:
+                if seen:
+                    kept.append(r)
+                elif r.meta.id == after:
+                    seen = True
+            mine = kept
+        page = mine[:clamped]
+        next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
+        return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)

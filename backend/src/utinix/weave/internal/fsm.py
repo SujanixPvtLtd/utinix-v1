@@ -7,7 +7,9 @@ unverified text never reaches the wire, no "render then retract").
 
 State flow:
 
-    START → CLASSIFY → (out_of_scope? REFUSE out_of_scope)
+    START → CLASSIFY → (out_of_scope? policy guard, then the user's own
+                         files if ``ports.user_files``; else general chat
+                         or REFUSE out_of_scope)
          → RETRIEVE  → (empty?        REFUSE not_found)
          → SUFFICIENCY → (no score or below? REFUSE not_found)
          → GENERATE (buffer tokens) → PARSE
@@ -15,6 +17,9 @@ State flow:
              ↳ Answered + verify.ok    → emit text + citations → FINAL answered
              ↳ Answered + verify.fail  → discard buffer → one REGENERATE
                                            second fail → FINAL refused not_found
+         Evidence is kept per lane (``_search``): a file the user attached
+             never backs a policy answer (I-4, ADR 0035); a general question
+             answered from one cites it as the user's file, with a notice.
          on a port exception (`PortFailure`) at any point → `error` event,
              then FINAL refused (not_found for retrieval, not_permitted
              elsewhere).
@@ -27,7 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 
 from pydantic import ValidationError
 
@@ -63,6 +68,17 @@ from utinix.weave.ports import GatewayFailure, PortFailure
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
+
+# Shown before an answer that quotes a file the user attached (ADR 0035): it is their file,
+# not the utility's document, whatever the file claims to be.
+USER_FILE_ONLY_NOTICE = (
+    "This answer comes only from a file you attached to this chat, not from the utility's "
+    "documents."
+)
+USER_FILE_PART_NOTICE = (
+    "Part of this answer comes from a file you attached to this chat, not from the utility's "
+    "documents."
+)
 
 _MAX_ATTEMPTS = 2
 
@@ -110,21 +126,24 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             # excluded: greetings do not retrieve.
             evidence_from_guard: tuple[EvidenceChunk, ...] | None = None
             if lane == Lane.OUT_OF_SCOPE:
-                trial = tuple(
-                    await ports.retriever.retrieve(
-                        query=query,
-                        lane=Lane.POLICY,
-                        as_of=as_of,
-                        user_hash=request.user_hash,
-                        groups=request.groups,
-                        collections=request.collections,
-                    )
+                trial = await _search(
+                    request=request, ports=ports, query=query, lane=Lane.POLICY, as_of=as_of
                 )
                 if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
                     lane = Lane.POLICY
                     evidence_from_guard = trial
+            # The Lens file flow (ADR 0035): a general question may be about a file the user
+            # attached ("summarise my file"). It is answered from that file only, with verified
+            # quotes cited as the user's file, never as the utility's rule (I-4).
+            if lane == Lane.OUT_OF_SCOPE and evidence_from_guard is None and ports.user_files:
+                trial = await _search(
+                    request=request, ports=ports, query=query, lane=lane, as_of=as_of
+                )
+                if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
+                    evidence_from_guard = trial
+            from_user_files = lane in OUT_OF_SCOPE_LANES and evidence_from_guard is not None
 
-            if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
+            if lane in OUT_OF_SCOPE_LANES and not from_user_files and ports.general is not None:
                 # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
                 # The reply is buffered until Shield's output rails pass (I-4: unverified text
                 # never reaches the wire; here "verified" means the harm rail is content).
@@ -172,7 +191,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     )
                     return
 
-            if lane in OUT_OF_SCOPE_LANES:
+            if lane in OUT_OF_SCOPE_LANES and not from_user_files:
                 await _record_refused(request, ports, RefusalType.OUT_OF_SCOPE)
                 yield emitter.message_completed(
                     outcome="refused",
@@ -181,15 +200,8 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
-            evidence = evidence_from_guard or tuple(
-                await ports.retriever.retrieve(
-                    query=query,
-                    lane=lane,
-                    as_of=as_of,
-                    user_hash=request.user_hash,
-                    groups=request.groups,
-                    collections=request.collections,
-                )
+            evidence = evidence_from_guard or await _search(
+                request=request, ports=ports, query=query, lane=lane, as_of=as_of
             )
             if not evidence:
                 await _record_refused(request, ports, RefusalType.NOT_FOUND)
@@ -349,6 +361,11 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     ):
                         yield emitter.tool_started(call_id=call_id, tool=tool, label=label)
                         yield emitter.tool_finished(call_id=call_id, status="ok")
+                notice = _user_file_notice(chunk for _, chunk in cited)
+                if notice is not None:
+                    # Said before the answer, in every format: a quote from the user's own
+                    # file must never read as the utility's document (I-4, ADR 0035).
+                    yield emitter.notice(kind="info", text=notice)
                 if rich and verdict.blocks is not None:
                     # Blocks first, so the chat never shows the text before them; the text is
                     # their markdown, which the store keeps and reads back for a reopened chat.
@@ -369,6 +386,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         page=chunk.page,
                         quote=_shown_quote(ports, original_span(chunk.text, citation.quote)),
                         chunk_id=chunk.chunk_id,
+                        source="user_file" if chunk.source == "user_file" else None,
                     )
                 followups = _shown_followups(verdict.followups, ports) if rich else []
                 if followups:
@@ -397,14 +415,22 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
         except Exception as exc:
             # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
             # one error event, then completed{refused}. Anything else is a bug: re-raise.
+            # #561: every path that ends without answered or refused writes one
+            # ``chat.answer.failed`` row so Pulse's trace lookup (#539) can tell a
+            # failure from a run still in flight.
             if isinstance(exc, PortFailure):
                 refusal: RefusalType | None = exc.refusal_type
+                error_code: str = exc.code
             elif isinstance(exc, GatewayFailure):
                 refusal = None  # the gateway was busy or down; the error code says which
+                error_code = exc.code
             else:
+                await _record_failed(request, ports, error_code="internal")
                 raise
             if refusal is not None:
                 await _record_refused(request, ports, refusal)
+            else:
+                await _record_failed(request, ports, error_code=error_code)
             yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
             yield emitter.message_completed(
                 outcome="refused", refusal_type=refusal, usage=ports.usage.totals
@@ -430,6 +456,22 @@ async def _record_refused(
         message_id=request.message_id,
         actor_hmac=request.actor_hmac,
         refusal_type=refusal_type,
+    )
+
+
+async def _record_failed(request: ChatAnswerRequest, ports: WeavePorts, *, error_code: str) -> None:
+    """Ship one ``failed`` audit row when a run ends without answered or refused.
+
+    Called from the error-handling branches that emit ``error`` + ``completed``
+    but have no typed refusal to pin the outcome on (#561; GatewayFailure, an
+    untyped PortFailure, or an unexpected exception). ``error_code`` is a
+    constant code string, never exception text (I-1).
+    """
+    await ports.audit.record_failed(
+        chat_id=request.chat_id,
+        message_id=request.message_id,
+        actor_hmac=request.actor_hmac,
+        error_code=error_code,
     )
 
 
@@ -544,19 +586,47 @@ async def _reworded_search(  # noqa: PLR0913 - the retrieve call's own arguments
         tries.append(_previous_exchange(request.history))
     best = first
     for attempt in tries:
-        found = tuple(
-            await ports.retriever.retrieve(
-                query=attempt,
-                lane=lane,
-                as_of=as_of,
-                user_hash=request.user_hash,
-                groups=request.groups,
-                collections=request.collections,
-            )
-        )
+        found = await _search(request=request, ports=ports, query=attempt, lane=lane, as_of=as_of)
         if _top_score(found) > _top_score(best):
             best = found
     return best
+
+
+async def _search(
+    *, request: ChatAnswerRequest, ports: WeavePorts, query: str, lane: Lane, as_of: str | None
+) -> tuple[EvidenceChunk, ...]:
+    """Retrieve for ``lane``, keeping only the evidence that lane may cite (I-4, ADR 0035).
+
+    - ``policy``: the utility's documents only. A file the user attached can say anything (a
+      doctored "tariff order"), so it never backs a policy answer, whatever the retriever
+      returned.
+    - general (``out_of_scope``): the user's own files only; the utility's documents reach a
+      general question through the policy guard above.
+    - ``draft``: both; each citation says which it is.
+    """
+    found = await ports.retriever.retrieve(
+        query=query,
+        lane=lane,
+        as_of=as_of,
+        user_hash=request.user_hash,
+        groups=request.groups,
+        collections=request.collections,
+    )
+    if lane == Lane.DRAFT:
+        return tuple(found)
+    if lane in OUT_OF_SCOPE_LANES:
+        return tuple(chunk for chunk in found if chunk.source == "user_file")
+    return tuple(chunk for chunk in found if chunk.source != "user_file")
+
+
+def _user_file_notice(chunks: Iterable[EvidenceChunk | None]) -> str | None:
+    """What the reader is told when an answer quotes a file they attached; None if none."""
+    sources = {chunk.source for chunk in chunks if chunk is not None}
+    if "user_file" not in sources:
+        return None
+    if sources == {"user_file"}:
+        return USER_FILE_ONLY_NOTICE
+    return USER_FILE_PART_NOTICE
 
 
 def _top_score(evidence: Sequence[EvidenceChunk]) -> float:

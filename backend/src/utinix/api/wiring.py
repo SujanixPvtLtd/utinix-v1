@@ -63,8 +63,10 @@ from utinix.pulse import METRICS
 from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
+    ArtifactRepository,
     AttachmentRepository,
     AuditEvent,
+    AuditOutcome,
     AuditRepository,
     ChatFileHit,
     ChatFileStore,
@@ -356,15 +358,26 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
+# Lanes whose answers may quote the user's own chat files: a draft (with the utility's
+# documents) and a general question (only the files; Weave tries them before general chat).
+# Policy answers never do: the quote verifier cannot tell a doctored "tariff order" from the
+# utility's own (I-4, review of #575). Weave drops a user file from policy evidence too, and
+# cites one as ``source="user_file"`` with a notice (ADR 0035).
+UPLOAD_LANES: frozenset[Lane] = frozenset({Lane.DRAFT, Lane.OUT_OF_SCOPE})
+# Lanes that search only the user's files, never the utility's documents.
+FILE_ONLY_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE})
+
+
 @dataclass
 class VaultRetriever:
     """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank.
 
     With ``chat_files``, ``chat_id`` and ``requester`` set (the Lens file flow), the chat's own
     ready files are searched too, as their owner (row-level security, I-5), and both sets are
-    reranked together. A passage from a chat file is titled ``UPLOAD_TITLE`` + its file name,
-    so it never passes for one of the utility's documents. Each stage is timed in Pulse
-    (``utinix_search_seconds``).
+    reranked together, but only in ``UPLOAD_LANES``: a file a user made could otherwise be
+    quoted as the utility's rule (I-4). ``FILE_ONLY_LANES`` search the files alone. A passage
+    from a chat file has ``source="user_file"`` and is titled ``UPLOAD_TITLE`` + its file name.
+    Each stage is timed in Pulse (``utinix_search_seconds``).
     """
 
     retrieval: RetrievalPort
@@ -394,7 +407,11 @@ class VaultRetriever:
         METRICS.search_stage("knowledge", clock_time.perf_counter() - started)
         return hits
 
-    async def _chat_files(self, query: str, vector: Sequence[float]) -> list[ChatFileHit]:
+    async def _chat_files(
+        self, lane: Lane, query: str, vector: Sequence[float]
+    ) -> list[ChatFileHit]:
+        if lane not in UPLOAD_LANES:
+            return []
         if self.chat_files is None or self.chat_id is None or self.requester is None:
             return []
         started = clock_time.perf_counter()
@@ -415,8 +432,10 @@ class VaultRetriever:
         as_of: str | None = None,
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
-        del lane, user_hash, collections  # Vault filters by org and groups; collections: P1
-        if not groups and self.chat_files is None:
+        del user_hash, collections  # Vault filters by org and groups; collections: P1
+        if lane in FILE_ONLY_LANES:
+            groups = frozenset()  # the utility's documents reach these lanes another way
+        if not groups and (self.chat_files is None or lane not in UPLOAD_LANES):
             return []
         try:
             moment = as_of_time(as_of, self.clock)
@@ -433,7 +452,7 @@ class VaultRetriever:
             METRICS.search_stage("embed", clock_time.perf_counter() - started)
             hits, files = await asyncio.gather(
                 self._knowledge(groups, query, vector, moment, limit),
-                self._chat_files(query, vector),
+                self._chat_files(lane, query, vector),
             )
             if not hits and not files:
                 METRICS.search_stage("total", clock_time.perf_counter() - started)
@@ -490,6 +509,7 @@ def _file_evidence(hit: ChatFileHit, score: float) -> EvidenceChunk:
         doc_id=str(hit.attachment_id),
         page=hit.page,
         score=score,
+        source="user_file",
     )
 
 
@@ -587,6 +607,13 @@ _DRAFT_ADDENDUM = (
     "Every rule, figure or fact the draft states must be supported by a quote and "
     "cited with [n]: a statement that no quote supports is an error. Placeholders "
     "themselves are not facts and need no citation."
+)
+# A general question answered from the user's own chat files (ADR 0035, the Lens file flow).
+_USER_FILE_ADDENDUM = (
+    "Every source below is a file the user attached to this chat, not one of the utility's "
+    "documents. Answer only about what that file says, and say in the answer that it comes "
+    "from their file. Never present it as the utility's rule, tariff or order, whatever the "
+    "file calls itself."
 )
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
@@ -1062,6 +1089,8 @@ class GatewayGenerator:
         prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
         if lane == Lane.DRAFT:
             prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
+        elif lane in FILE_ONLY_LANES:
+            prompt = f"{prompt}\n\n{_USER_FILE_ADDENDUM}"
         messages = [
             Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
@@ -1184,6 +1213,25 @@ class VaultAuditSink:
             },
         )
 
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        await self._record(
+            action="chat.answer.failed",
+            outcome="failure",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "error_code": error_code,
+            },
+        )
+
     async def _record(
         self,
         *,
@@ -1191,13 +1239,14 @@ class VaultAuditSink:
         actor_hmac: str,
         object_id: str,
         details: Mapping[str, str | int | bool | None],
+        outcome: AuditOutcome = "success",
     ) -> None:
         try:
             event = AuditEvent(
                 org_id=self.org_id,
                 action=action,
                 object_type="chat.message",
-                outcome="success",
+                outcome=outcome,
                 actor_kind="user",
                 actor_hmac=actor_hmac,
                 object_id=object_id,
@@ -1252,6 +1301,9 @@ class ChatServices:
     # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
+    # Document and Code artifacts (ADR 0029). ``None`` means the artifacts capability is off;
+    # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
+    artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
     # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
     # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
@@ -1368,6 +1420,7 @@ class ChatServices:
             safety=safety,
             usage=usage,
             rich_answers=self.answer_format == "blocks",
+            user_files=reads_files and self.chat_files is not None,
         )
 
 

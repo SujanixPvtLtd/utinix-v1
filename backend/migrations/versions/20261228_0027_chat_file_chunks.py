@@ -17,8 +17,10 @@ Who may do what, in SQL (I-5):
 - A file whose scan has no verdict yet is never claimed; a blocked one is claimed only to be
   quarantined (the worker's object store refuses its bytes).
 
-Chunks go with their attachment (``ON DELETE CASCADE``) and with the chat. A soft-deleted
-attachment or chat stops being searched at once.
+Removing a file or a chat is a soft delete, so ``ON DELETE CASCADE`` alone would keep the text
+and the embeddings. Two triggers drop them in the same transaction: a removed file loses its
+chunks, and a removed chat removes its files. A worker still reading such a file can no longer
+store anything: ``store_attachment_chunks`` checks ``deleted_at`` under a row lock.
 """
 
 from __future__ import annotations
@@ -242,6 +244,38 @@ END
 $fn$;
 """  # noqa: S608 - constant limits and role names, no input
 
+# Trigger functions: they run as FN_OWNER, so utinix_api needs no right to delete chunks.
+PURGE = f"""
+GRANT UPDATE (deleted_at) ON conversation.attachment TO {FN_OWNER};
+
+CREATE FUNCTION conversation.purge_attachment_chunks() RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+    DELETE FROM conversation.attachment_chunk WHERE attachment_id = NEW.id;
+    RETURN NULL;
+END
+$fn$;
+CREATE TRIGGER attachment_removed AFTER UPDATE OF deleted_at ON conversation.attachment
+    FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL)
+    EXECUTE FUNCTION conversation.purge_attachment_chunks();
+
+CREATE FUNCTION conversation.remove_chat_attachments() RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+    UPDATE conversation.attachment SET deleted_at = NEW.deleted_at
+     WHERE chat_id = NEW.id AND deleted_at IS NULL;
+    RETURN NULL;
+END
+$fn$;
+CREATE TRIGGER chat_removed AFTER UPDATE OF deleted_at ON conversation.chat
+    FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL)
+    EXECUTE FUNCTION conversation.remove_chat_attachments();
+"""  # noqa: S608 - constant role name
+TRIGGERS = (
+    ("chat_removed", "conversation.chat", "conversation.remove_chat_attachments()"),
+    ("attachment_removed", "conversation.attachment", "conversation.purge_attachment_chunks()"),
+)
+
 DEFINERS = (
     "conversation.claim_next_attachment(uuid, text)",
     "conversation.store_attachment_chunks(uuid, text, jsonb)",
@@ -274,6 +308,10 @@ def upgrade() -> None:
         op.execute(f"ALTER FUNCTION {signature} OWNER TO {FN_OWNER}")
         op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
         op.execute(f"GRANT EXECUTE ON FUNCTION {signature} TO utinix_worker")
+    op.execute(PURGE)
+    for _, _, signature in TRIGGERS:
+        op.execute(f"ALTER FUNCTION {signature} OWNER TO {FN_OWNER}")
+        op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
     op.execute(f"REVOKE ALL ON FUNCTION {SEARCH} FROM PUBLIC")
     op.execute(f"GRANT EXECUTE ON FUNCTION {SEARCH} TO utinix_api")
     for column, comment in COMMENTS.items():
@@ -281,6 +319,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    for trigger, table, signature in TRIGGERS:
+        op.execute(f"DROP TRIGGER {trigger} ON {table}")
+        op.execute(f"DROP FUNCTION {signature}")
+    op.execute(f"REVOKE UPDATE (deleted_at) ON conversation.attachment FROM {FN_OWNER}")
     op.execute(f"DROP FUNCTION {SEARCH}")
     for signature in DEFINERS:
         op.execute(f"DROP FUNCTION {signature}")
