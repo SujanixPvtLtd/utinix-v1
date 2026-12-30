@@ -13,9 +13,9 @@ chat composer menu ──GET /api/v1/models──► api/chat.py list_models   (
                                                    ▼
                                     Conduit gateway (conduit/config.py: caps, route)
                                                    ▼
-                                    LiteLLM proxy (generated from deploy/cortex/catalogue.yaml)
+                                    LiteLLM proxy, only with UTINIX_GATEWAY_ENGINE=litellm (ADR 0027)
                                                    ▼
-                                    Forge vLLM server (ours)  or  provider API (external)
+                    Forge `reason` server (via vllm-relay)  or  Anthropic (via anthropic-relay)
 ```
 
 - The web app has no model list of its own. It shows whatever `GET /api/v1/models` returns
@@ -27,6 +27,11 @@ chat composer menu ──GET /api/v1/models──► api/chat.py list_models   (
   step that prevents this.
 - `deploy/cortex/catalogue.yaml` is the single source of truth for models. The LiteLLM configs
   are generated from it, and `conduit/config.py` mirrors it, with unit tests that fail on drift.
+- Only the `reason` server goes through the LiteLLM proxy, and only when
+  `UTINIX_GATEWAY_ENGINE=litellm`: `utinix_server/gateway_engine.py` overrides
+  `UTINIX_CORTEX_URL_REASON` and nothing else (ADR 0027). Every other Forge server is called
+  directly. So the easy path is a new **alias on the `reason` server** (same model, different
+  settings); a new **server** needs the extra steps in "A new model server" below.
 
 ## Before you start
 
@@ -34,22 +39,25 @@ chat composer menu ──GET /api/v1/models──► api/chat.py list_models   (
    sheet". Every Spark keeps 30 GiB free, and `make forge-check` enforces it. Agree the GiB with
    the Cortex lead first (ADR 0004).
 2. **Outside models need an ADR.** A model outside our network (any provider API) changes where
-   user questions go. ADR 0030 allows exactly one, Claude Haiku. `cortex/catalogue.py`
-   (`_ALLOWED_EXTERNAL`) refuses any other model, and a larger Claude such as Opus is refused
-   too. Adding one is an amendment to ADR 0030 first, then the code.
+   user questions go. ADR 0030 (still *Proposed*, not accepted) allows exactly one, Claude Haiku,
+   and only once its conditions are met. `cortex/catalogue.py` (`_ALLOWED_EXTERNAL`) refuses any
+   other model, and a larger Claude such as Opus is refused too. Adding one needs ADR 0030
+   accepted and amended first, then the code.
 3. **Licence.** The model's licence must pass `docs/adr/0002-licence-policy.md`. Record it in
    the catalogue (`licence:`).
 4. **One issue, one PR per layer.** The steps below cross four code-owner areas. Use one PR
    each, in this order, so each owner reviews only their part. Keep each under 400 lines.
 
-## Steps for one of our own models (served by Forge)
+## Steps for a new alias on the `reason` server (recommended)
 
-Example: a new model `reason-hi` that users can pick for harder questions.
+Example: `reason-hi`, the same Forge model as `reason` with more output and thinking, that users
+can pick for harder questions. It needs no new server, no memory budget change, and goes through
+LiteLLM like `reason` does.
 
 | # | File | Change | Reviewer |
 |---|---|---|---|
-| 1 | `deploy/cortex/catalogue.yaml` | Add the server under `servers:` (model, pinned `revision`, `licence`, port, `gpu_memory_utilization`, `memory_limit_gib`, `max_model_len`, args). Add the alias under `aliases:` (`server`, `thinking`, `max_tokens`, `temperature`, timeouts). Copy `reason` as a template. | cortex-forge |
-| 2 | — | `make forge-check` (budget and catalogue), then start it locally and run `make forge-smoke`. | cortex-forge |
+| 1 | `deploy/cortex/catalogue.yaml` | Add the alias under `aliases:` with `server: reason` (`thinking`, `thinking_budget`, `max_tokens`, `temperature`, timeouts). Copy `draft` as a template. | cortex-forge |
+| 2 | — | `make forge-check` (catalogue), then `make forge-smoke` against the running `reason` server. | cortex-forge |
 | 3 | `backend/src/utinix/cortex/ports.py` | Add the alias to `ChatAlias` (`REASON_HI = "reason-hi"`), with a one-line comment saying what it is for. | cortex-forge |
 | 4 | `backend/src/utinix/conduit/config.py` | Mirror the catalogue: `CATALOGUE_MAX_TOKENS`, `CATALOGUE_SERVER` and, if it thinks, `CATALOGUE_THINKING_BUDGET`. Add it to `QUESTION_ALIASES` so each question counts once against the per-user limit. The drift tests (`backend/tests/unit/conduit/test_config.py`) fail until this matches step 1. | conduit |
 | 5 | `deploy/litellm/litellm-config*.yaml` | Regenerate, never hand-edit: `uv run python -m utinix_server.litellm_config > ../deploy/litellm/litellm-config.yaml`, and the same with `--claude` for `litellm-config.claude.yaml`. | cortex-forge / bedrock |
@@ -59,6 +67,21 @@ Example: a new model `reason-hi` that users can pick for harder questions.
 | 9 | — | Run the Proof gate on the answer path (AGENTS.md, definition of done 4). A new answering model is an answer-path change. | shield-proof |
 
 After step 7 the model appears in the composer menu. The web app needs no change.
+
+## A new model server (a different model)
+
+Everything above, plus:
+
+- **Budget first.** Add the server under `servers:` (model, pinned `revision`, `licence`, port,
+  `gpu_memory_utilization`, `memory_limit_gib`, `max_model_len`, args) and point the alias at it.
+  `make forge-check` must stay green: every Spark keeps 30 GiB free (ADR 0004).
+- **The LiteLLM path.** `gateway_engine.py` only overrides the `reason` URL, so with
+  `UTINIX_GATEWAY_ENGINE=litellm` a new server would skip the proxy entirely.
+  Either add its URL override there (with a test, as for `REASON_OVERRIDE_ENV`), or decide in the
+  PR that it is called directly. Link ADR 0027 either way.
+- **The relay.** The proxy reaches vLLM only through `vllm-relay` (`deploy/litellm/relay.Caddyfile`
+  and `docker-compose.yaml`). A new server routed through the proxy needs a route there too
+  (bedrock review).
 
 ## What the user sees
 
@@ -79,13 +102,22 @@ The same table, with these differences:
 - **Step 6:** an outside pick must be refused (`None`) when the server has it switched off, never
   swapped silently for our model. Follow the Claude branch of `answer_alias`.
 - **Step 7:** set `external: true`, so the menu warns that the question leaves the network.
+- **Egress.** In Claude mode the proxy's only way out is `anthropic-relay`
+  (`deploy/litellm/anthropic-relay.conf`, nginx SNI passthrough), which forwards
+  `api.anthropic.com` and refuses every other name. Another provider needs its host added there,
+  as the ADR allows (bedrock review).
+- **The switch.** Outside models are off unless the operator turns them on:
+  `cli/utinix litellm claude on` starts the proxy with the Claude override, and the API runs with
+  `UTINIX_CLAUDE=on` (`gateway_engine.claude_enabled`, which refuses it without the LiteLLM
+  engine). A second outside model needs its own switch or a rename of this one, decided in the ADR.
 - **Keys:** the lead writes the provider key on the server. It never goes in the repo, a PR, a chat
   or an agent's prompt.
 
 ## Checklist for the PR description
 
-- [ ] Budget agreed and `make forge-check` green (our own model)
-- [ ] ADR link (outside model)
+- [ ] `make forge-check` green; budget agreed if it is a new server
+- [ ] New server: LiteLLM URL override and relay route, or a stated reason it is called directly
+- [ ] Outside model: ADR link, egress relay host, operator switch
 - [ ] Catalogue, `ChatAlias`, Conduit mirrors and LiteLLM configs agree (drift tests green)
 - [ ] `answer_alias` maps the new id, with a test
 - [ ] `GET /api/v1/models` lists it, and the contract describes it
