@@ -999,7 +999,8 @@ paths:
       operationId: getMonitoringUsage
       summary: Questions, active staff and helpful ratings by day, department and assistant (AD-MO-01)
       description: |
-        Counts only, never one person's use. Days are India's calendar and today is the last one.
+        Counts only. A department where fewer than 5 people asked is not shown on its own: small
+        ones are added up as "Other departments", or left out if that is under 5 too. Days are India's calendar and today is the last one.
         An answer may be up to five minutes old. `offices` is empty until the directory holds
         offices. Needs the view-dashboards permission.
       parameters:

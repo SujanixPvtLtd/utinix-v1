@@ -3,6 +3,7 @@
 `contracts/openapi/admin.yaml` is the source of truth; a contract test asserts these models match.
 
 - `GET /admin/v1/monitoring/usage`: counts only, for every role with view-dashboards.
+  Vault adds up departments where fewer than 5 people asked.
 - `GET /admin/v1/monitoring/feedback`: thumbs-down to review, with the comment as it was masked
   when given (I-6). It needs edit-assistants, and Vault then shows an assistant's owner only
   that assistant's feedback (I-5).
