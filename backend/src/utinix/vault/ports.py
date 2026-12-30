@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Final, Literal, Protocol, cast, get_args
+from typing import BinaryIO, Final, Literal, Protocol, cast, get_args
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -153,12 +153,25 @@ class ChunkRepository(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class JobHold:
-    """The ingestion job to set `held` in the same transaction as its draft, and why."""
+    """The ingestion job to set `held` in the same transaction as its draft, and why: the
+    doubtful tables of a digit mismatch, or none at all for a document held because its
+    collection holds personal data for review (`personal_data`)."""
 
     job_id: UUID
     worker: str
     chunk_count: int
     findings: Sequence[HeldFinding]
+    personal_data: bool = False
+
+
+def check_job_hold(hold: JobHold) -> None:
+    """Shared by the Postgres adapter and its fake: a personal-data hold has no findings, a
+    digit-mismatch hold has 1 to `MAX_HELD_FINDINGS`."""
+    if hold.personal_data:
+        if hold.findings:
+            raise ValueError("a personal-data hold carries no findings")
+        return
+    check_held_findings(hold.findings)
 
 
 class HeldVersions(Protocol):
@@ -294,7 +307,7 @@ class GatewayRequestRepository(Protocol):
     async def write(self, record: GatewayRequestRow) -> None: ...
 
 
-GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day"]
+GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day", "hour"]
 MAX_GATEWAY_PAGE: Final = 500  # rows in one page of the request log
 
 
@@ -342,8 +355,9 @@ class GatewayRequestQuery:
 @dataclass(frozen=True, slots=True)
 class GatewayRequestGroup:
     """Totals for one (group, alias) pair in a time window. `key` is the group's value (the
-    alias, department, outcome, or the day as YYYY-MM-DD in India time); `None` for a request
-    with no department. Percentiles are over the pair's rows; `None` when it has none."""
+    alias, department, outcome, the day as YYYY-MM-DD or the hour as YYYY-MM-DDTHH, in India
+    time); `None` for a request with no department. Percentiles are over the pair's rows; `None`
+    when it has none. `last_started_at` is the pair's newest request."""
 
     key: str | None
     alias: str
@@ -353,6 +367,7 @@ class GatewayRequestGroup:
     p50_latency_ms: int | None
     p95_latency_ms: int | None
     p95_first_token_ms: int | None
+    last_started_at: datetime | None = None
 
 
 class GatewayRequestReader(Protocol):
@@ -366,6 +381,10 @@ class GatewayRequestReader(Protocol):
     async def page(
         self, caller: Caller, query: GatewayRequestQuery
     ) -> list[GatewayRequestEntry]: ...
+
+    async def one(self, caller: Caller, request_id: UUID) -> GatewayRequestEntry | None:
+        """One row by its id; None when there is none or the caller may not see it."""
+        ...
 
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
@@ -660,6 +679,9 @@ class CollectionRef:
     name: str
     privacy_class: PrivacyClass
     audience: frozenset[str]
+    # The collection holds a document in which anything was masked for an owner's review
+    # instead of publishing it (`knowledge.collection.personal_data = 'hold'`, AD-KN-02).
+    hold_personal_data: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -869,7 +891,9 @@ class IngestionQueue(Protocol):
         ...
 
 
-OwnerKind = Literal["document_version", "message", "project", "artifact", "test_set", "export"]
+OwnerKind = Literal[
+    "document_version", "message", "project", "artifact", "test_set", "export", "user_space"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -898,12 +922,17 @@ class ObjectUsage:
     bytes: int
 
 
+# What `put` stores: bytes, or a seekable binary file read from its start in blocks, so a large
+# upload is never held in memory. The caller closes the file.
+Upload = bytes | BinaryIO
+
+
 class ObjectStore(Protocol):
     """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
 
     async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1122,6 +1151,306 @@ class HeldReview(Protocol):
         ...
 
 
+# Knowledge collections for the admin console (AD-KN-01/02/03): list, create and one in detail.
+
+COLLECTION_WRITERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin"})
+COLLECTION_READERS: frozenset[str] = COLLECTION_WRITERS | {"auditor"}
+COLLECTION_NAME_MAX: Final = 120
+COLLECTION_DESCRIPTION_MAX: Final = 500
+COLLECTION_GROUPS_MAX: Final = 64
+COLLECTION_DOCUMENTS_MAX: Final = 500  # rows in one collection's document list
+_GROUP_NAME = re.compile(r"^[^,]{1,120}$")  # identity.user_group's own CHECK
+# What a document row of a collection is. A published document is `live` (in force now),
+# `scheduled` (in force later) or `retired` (no version in force); an ingestion job not yet a
+# document is `processing`, `held` (ADR 0032), `quarantined` or `failed`.
+CollectionDocumentState = Literal[
+    "live", "scheduled", "retired", "processing", "held", "quarantined", "failed"
+]  # fmt: skip
+
+
+# What a collection admits and how it reads (AD-KN-02, migration 0034).
+PersonalDataRule = Literal["mask", "hold"]
+EffectiveFromRule = Literal["document", "upload", "per_file"]
+ReadingProfile = Literal["knowledge"]
+COLLECTION_MAX_FILE_BYTES: Final = 200 * 1024 * 1024  # one Vault object's cap
+COLLECTION_EXTENSIONS_MAX: Final = 32
+COLLECTION_PATTERNS_MAX: Final = 20
+COLLECTION_PATTERN_CHARS: Final = 100
+_EXTENSION = re.compile(r"^[a-z0-9]{1,10}$")
+_PATTERN = re.compile(r"^[^,\x00-\x1f\x7f]+$")
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionSettings:
+    """What the wizard stores on a collection. The defaults are a collection made before the
+    wizard stored anything: every type, no patterns, Vault's cap, duplicates kept, masked
+    documents published, the Knowledge profile and the document's own date."""
+
+    include_extensions: tuple[str, ...] = ()  # lower-case, no dot; empty: every type
+    exclude_patterns: tuple[str, ...] = ()  # globs on the file name, case-insensitive
+    max_file_bytes: int | None = None  # None: COLLECTION_MAX_FILE_BYTES
+    skip_duplicates: bool = False
+    personal_data: PersonalDataRule = "mask"
+    reading_profile: ReadingProfile = "knowledge"
+    effective_from_rule: EffectiveFromRule = "document"
+
+
+def check_collection_settings(settings: CollectionSettings) -> None:
+    """Shared by the Postgres adapter and its fake: what migration 0034's checks accept."""
+    extensions = settings.include_extensions
+    if len(extensions) > COLLECTION_EXTENSIONS_MAX or len(set(extensions)) != len(extensions):
+        raise ValueError(f"at most {COLLECTION_EXTENSIONS_MAX} distinct extensions")
+    if not all(_EXTENSION.fullmatch(ext) for ext in extensions):
+        raise ValueError("an extension is 1 to 10 lower-case letters or digits")
+    patterns = settings.exclude_patterns
+    if len(patterns) > COLLECTION_PATTERNS_MAX:
+        raise ValueError(f"at most {COLLECTION_PATTERNS_MAX} leave-out patterns")
+    if not all(len(p) <= COLLECTION_PATTERN_CHARS and _PATTERN.fullmatch(p) for p in patterns):
+        raise ValueError(
+            f"a leave-out pattern is 1 to {COLLECTION_PATTERN_CHARS} characters, no comma"
+        )
+    size = settings.max_file_bytes
+    if size is not None and not 1 <= size <= COLLECTION_MAX_FILE_BYTES:
+        raise ValueError(f"the largest file is 1 to {COLLECTION_MAX_FILE_BYTES} bytes")
+    if settings.personal_data not in get_args(PersonalDataRule):
+        raise ValueError("unknown personal-data rule")
+    if settings.reading_profile not in get_args(ReadingProfile):
+        raise ValueError("unknown reading profile")
+    if settings.effective_from_rule not in get_args(EffectiveFromRule):
+        raise ValueError("unknown effective-date rule")
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionSummary:
+    """One collection as the list shows it. `owner_name` is "" when the owner is unknown, and
+    `department_name` when it has no department."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    owner_user_id: UUID | None
+    owner_name: str
+    documents: int  # documents with a published (not draft) version
+    last_activity: datetime  # the newest ingestion job's creation, else the collection's
+    reading: bool  # an ingestion job is queued or running
+    department_id: UUID | None = None
+    department_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDocumentRow:
+    """One row of a collection's documents: a published document or a job not yet one."""
+
+    name: str  # the document's title, or the upload's masked display name; "" if neither
+    source_ext: str | None
+    version_no: int | None
+    state: CollectionDocumentState
+    effective_from: date | None  # India's calendar day
+    page_count: int | None
+    failure_code: str | None  # the job's reason code when held, quarantined or failed
+    at: datetime  # when the version or the job was made; the list is newest first
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDetailRow:
+    summary: CollectionSummary
+    description: str
+    audience: tuple[str, ...]  # `default_audience`: the groups every chunk is published to
+    documents: tuple[CollectionDocumentRow, ...]
+    settings: CollectionSettings = CollectionSettings()
+
+
+@dataclass(frozen=True, slots=True)
+class NewCollection:
+    """A collection to create. The creator is the caller, never a field (I-2). The knowledge
+    owner is the creator unless `owner_user_id` names another user, whom the store checks is
+    an active knowledge owner or platform admin of the organisation."""
+
+    name: str
+    privacy_class: PrivacyClass
+    audience: tuple[str, ...]
+    description: str | None = None
+    department_id: UUID | None = None
+    owner_user_id: UUID | None = None
+    settings: CollectionSettings = CollectionSettings()
+
+
+@dataclass(frozen=True, slots=True)
+class GroupInfo:
+    name: str
+    members: int
+
+
+@dataclass(frozen=True, slots=True)
+class DepartmentInfo:
+    id: UUID
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerInfo:
+    """A user who may own a collection: active, with a writer's role (`COLLECTION_WRITERS`).
+    `department` is the name of the user's department, or ""."""
+
+    id: UUID
+    name: str
+    department: str
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionIntake:
+    """What the API needs to admit one stored object into a collection (AD-KN-02): the
+    collection's settings, the object's size and sniffed type, and whether a file with the
+    same SHA-256 is already in the collection (a job that is not failed, quarantined or
+    rejected)."""
+
+    collection_id: UUID
+    settings: CollectionSettings
+    size_bytes: int
+    media_type: str
+    duplicate: bool
+
+
+class CollectionNameTakenError(Exception):
+    """Another collection of the organisation has this name, compared case-insensitively."""
+
+
+class UnknownGroupsError(ValueError):
+    """Audience groups that are not the organisation's. Carries a count, never the names (I-1)."""
+
+    def __init__(self, missing: int) -> None:
+        super().__init__(f"{missing} audience group(s) are not this organisation's")
+        self.missing = missing
+
+
+class UnknownDepartmentError(ValueError):
+    """The department is not one of the organisation's."""
+
+
+class InvalidOwnerError(ValueError):
+    """The chosen owner is not an active user of the organisation with a writer's role."""
+
+
+def check_new_collection(new: NewCollection) -> None:
+    """Shared by the Postgres adapter and its fake, so both refuse the same input."""
+    if new.name != new.name.strip() or not 1 <= len(new.name) <= COLLECTION_NAME_MAX:
+        raise ValueError(f"name must be 1 to {COLLECTION_NAME_MAX} characters, trimmed")
+    if new.description is not None and len(new.description) > COLLECTION_DESCRIPTION_MAX:
+        raise ValueError(f"description must be at most {COLLECTION_DESCRIPTION_MAX} characters")
+    if not 1 <= len(new.audience) <= COLLECTION_GROUPS_MAX:
+        # An empty audience would make every ingestion into the collection fail.
+        raise ValueError(f"audience must name 1 to {COLLECTION_GROUPS_MAX} groups")
+    if len(set(new.audience)) != len(new.audience):
+        raise ValueError("audience must not repeat a group")
+    if not all(_GROUP_NAME.fullmatch(group) for group in new.audience):
+        raise ValueError("an audience group name is 1 to 120 characters without a comma")
+    check_collection_settings(new.settings)
+
+
+class CollectionAdmin(Protocol):
+    """Knowledge collections for the admin console (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). Every call runs under its organisation and roles,
+    and row-level security decides (I-5): reading needs one of `COLLECTION_READERS`, and anyone
+    else sees nothing; creating needs one of `COLLECTION_WRITERS` and a user, and anyone else
+    gets `PermissionError`. Storage outages raise `ConnectionError`.
+    """
+
+    async def collections(self, caller: Caller) -> list[CollectionSummary]:
+        """The organisation's active collections, newest first."""
+        ...
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> CollectionDetailRow | None:
+        """One collection with its documents (at most `COLLECTION_DOCUMENTS_MAX`, newest
+        first); None when there is none or the caller may not see it."""
+        ...
+
+    async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
+        """Create an active collection publishing to `new.audience`, with its settings and an
+        `upload` source row. Owned by `new.owner_user_id`, else the caller. Raises
+        `CollectionNameTakenError`, `UnknownGroupsError` (a group the organisation does not
+        have), `UnknownDepartmentError`, `InvalidOwnerError` or `PermissionError`. Leaves an
+        `ops.outbox` audit row of ids and codes in the same transaction, never the name."""
+        ...
+
+    async def groups(self, caller: Caller) -> list[GroupInfo]:
+        """The organisation's groups with their member counts, by name."""
+        ...
+
+    async def departments(self, caller: Caller) -> list[DepartmentInfo]:
+        """The organisation's departments, by name."""
+        ...
+
+    async def owners(self, caller: Caller) -> list[OwnerInfo]:
+        """The organisation's active users with a role in `COLLECTION_WRITERS` that has not
+        expired, by name."""
+        ...
+
+    async def intake(
+        self, caller: Caller, collection_ref: str, object_id: UUID
+    ) -> CollectionIntake | None:
+        """What admitting `object_id` into the active collection `collection_ref` (an id or
+        an exact name) is judged on; None when either is unknown to the caller."""
+        ...
+
+
+# Knowledge collections an employee may read, for the chat app's Knowledge section. Visibility
+# is the audience, as for retrieval (I-5): a collection whose `default_audience` overlaps the
+# groups of the caller's session. Roles give no extra reach here.
+
+KNOWLEDGE_DOCUMENTS_MAX: Final = 500  # rows in one collection's published-document list
+
+
+@dataclass(frozen=True, slots=True)
+class ReadableCollection:
+    """An active collection the caller may read. `owner_name` is "" when the owner is unknown."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    owner_user_id: UUID | None
+    owner_name: str
+    documents: int  # documents with a version in force now
+    updated_at: datetime  # the newest such version's creation, else the collection's
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedDocument:
+    """A document of a readable collection, by its version in force now."""
+
+    id: UUID
+    title: str
+    version_no: int
+    effective_from: datetime
+    page_count: int | None
+    published_at: datetime  # when that version was made; the list is newest first
+
+
+class KnowledgeReader(Protocol):
+    """Readable knowledge collections and their published documents (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2), and its `groups` decide: every call runs under the
+    caller's organisation and groups, and row-level security shows a collection only when its
+    audience overlaps them (I-5). A caller with no groups sees nothing (fail closed). A draft
+    or superseded version is never shown. Storage outages raise `ConnectionError`.
+    """
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        """The readable active collections, by name."""
+        ...
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> ReadableCollection | None:
+        """One readable collection; None when there is none or the caller may not read it."""
+        ...
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID
+    ) -> list[PublishedDocument] | None:
+        """The collection's documents with a version in force now, newest first (at most
+        `KNOWLEDGE_DOCUMENTS_MAX`); None when the caller may not read the collection."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).
@@ -1252,6 +1581,130 @@ def check_new_attachment(new: NewAttachment) -> None:
         raise ValueError(f"size_bytes must be in (0, {MAX_ATTACHMENT_BYTES}]")
 
 
+# The Lens file flow (UTINIX_FILE_FLOW=lens, migration 0027): what Lens read from a chat file,
+# so the next answer in that chat can quote it. Only the chat's owner can search it (I-5).
+
+CHAT_FILE_SEARCH_MAX = 50  # the search function's own cap on k
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedFile:
+    """A file this person uploaded (`POST /api/v1/uploads`), as attaching it to a chat needs."""
+
+    object_id: UUID
+    sha256: str
+    size_bytes: int
+    mime: str
+    display_name: MaskedText  # masked at upload (I-6)
+    blocked: bool  # the scanner refused it: never attach it
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedChatFile:
+    """A chat file one worker now holds. No filename and no user: the worker needs neither."""
+
+    attachment_id: UUID
+    object_id: UUID
+    kind: AttachmentKind
+    mime: str
+    created_at: datetime  # when it was attached: the start of "time until usable"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileChunk:
+    """One chunk Lens read from a chat file. Its text and breadcrumb are already masked."""
+
+    ordinal: int
+    content: str
+    breadcrumb: tuple[str, ...]
+    page: int | None
+    embedding: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileHit:
+    """A chunk of the caller's own chat file that matched a question."""
+
+    chunk_id: UUID
+    attachment_id: UUID
+    filename: MaskedText
+    content: str
+    page: int | None
+    breadcrumb: tuple[str, ...]
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileOutline:
+    """A chat's ready files at a glance, for a question about "this file".
+
+    `ready`: at least one ready, live file of the chat has a chunk. `chunks`: every chunk of those
+    files in document order (first attached file first, then by ordinal) when they hold at most
+    the asked number together, else empty. A chunk here was not ranked, so its `score` is 0.
+    """
+
+    ready: bool
+    chunks: tuple[ChatFileHit, ...]
+
+
+class ChatFileStore(Protocol):
+    """Chunks of chat files (migration 0027).
+
+    The API (`utinix_api`) finds a person's upload and searches their own chat's files; row
+    level security decides what it sees, so another person's chat gives `[]` (I-5). The Lens
+    worker (`utinix_worker`, one organisation) claims, stores, releases and reaps through
+    functions that check its claim; it never reads a chunk back.
+    """
+
+    async def uploaded_file(self, who: Requester, object_id: UUID) -> UploadedFile | None:
+        """The upload, if `who` made it in their organisation and it is not deleted."""
+        ...
+
+    async def search(
+        self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
+    ) -> list[ChatFileHit]:
+        """Keyword and vector search over the chat's ready files, best first."""
+        ...
+
+    async def outline(self, who: Requester, chat_id: UUID, limit: int) -> ChatFileOutline:
+        """Whether the chat has a ready file, and all its chunks in order if at most `limit`."""
+        ...
+
+    async def claim_next(self, worker: str) -> ClaimedChatFile | None:
+        """The oldest pending file whose scan has a verdict, now `ingesting` for `worker`."""
+        ...
+
+    async def store_chunks(
+        self, worker: str, attachment_id: UUID, chunks: Sequence[ChatFileChunk]
+    ) -> bool:
+        """Replace the file's chunks. False: `worker` does not hold it any more."""
+        ...
+
+    async def release(self, worker: str, attachment_id: UUID) -> bool:
+        """Back to `pending`, chunks dropped (a service the read needs is down)."""
+        ...
+
+    async def reap(self, older_than: timedelta) -> int:
+        """Claims older than `older_than` go back to `pending`; how many did."""
+        ...
+
+
+MAX_CHAT_FILE_CHUNKS = 2000  # per chat file; a longer file is refused as too_large
+
+
+def check_chat_file_chunks(chunks: Sequence[ChatFileChunk]) -> None:
+    """Shared by the Postgres store and its fake, so both refuse the same input."""
+    if len(chunks) > MAX_CHAT_FILE_CHUNKS:
+        raise ValueError(f"a chat file has at most {MAX_CHAT_FILE_CHUNKS} chunks")
+    for chunk in chunks:
+        if chunk.ordinal < 0 or not chunk.content or len(chunk.content) > 20000:
+            raise ValueError("chunk ordinal or content out of range")
+        if len(chunk.embedding) != 1024:
+            raise ValueError("embedding must have 1024 dimensions")
+        if chunk.page is not None and chunk.page < 1:
+            raise ValueError("page starts at 1")
+
+
 # Sessions for Keystone: the server side of the BFF cookie (migration 0014).
 
 
@@ -1345,6 +1798,7 @@ class Caller:
     org_id: UUID
     user_id: UUID | None
     roles: frozenset[str] = frozenset()
+    groups: frozenset[str] = frozenset()  # directory groups in the session (file shares)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1592,3 +2046,331 @@ class WorkflowStepLog(Protocol):
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
         ...
+
+
+# --- personal file space (web/files, Utinix Files) -------------------------------------------
+# Each user's own tree of folders and files; shared with people or directory groups, view or
+# edit. The bytes are stored objects owned by `user_space`/<owner>, scanned before download.
+
+FileAccess = Literal["owner", "edit", "view"]
+EntryKind = Literal["folder", "file"]
+ScanState = Literal["pending", "clean", "blocked"]
+# How far Lens has read the file into the caller's own chats (the lens file flow, ADR 0035):
+# `reading` while any attachment waits, `read` once one is ready, `failed` when none could be.
+ReadState = Literal["reading", "read", "failed"]
+DEFAULT_QUOTA_BYTES = 5 * 1024**3  # 5 GB a user unless a platform admin sets another limit
+TRASH_DAYS = 30
+
+
+class FileExistsInFolderError(Exception):
+    """Another live entry in this folder already has that name (case-insensitive)."""
+
+
+class QuotaExceededError(Exception):
+    """The upload would take the owner's space past their limit."""
+
+
+class FileNotReadyError(Exception):
+    """The file is still being scanned; it can be downloaded once it is clean."""
+
+
+@dataclass(frozen=True, slots=True)
+class FileEntry:
+    id: UUID
+    owner_id: UUID
+    parent_id: UUID | None
+    kind: EntryKind
+    name: MaskedText
+    access: FileAccess  # what the caller may do with it
+    created_at: datetime
+    updated_at: datetime
+    size_bytes: int | None = None  # files only
+    mime: str | None = None
+    scan: ScanState | None = None
+    trashed_at: datetime | None = None
+    shared: bool = False  # has at least one share (shown to the owner)
+    object_id: UUID | None = None  # the stored bytes; files only, never sent to a browser
+    reading: ReadState | None = None  # None: never attached to one of the caller's chats
+
+
+@dataclass(frozen=True, slots=True)
+class FileShare:
+    id: UUID
+    entry_id: UUID
+    access: Literal["view", "edit"]
+    created_at: datetime
+    user_id: UUID | None = None
+    group: str | None = None
+    user_name: str | None = None  # the person's directory name, when known
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceUsage:
+    files: int
+    bytes: int
+    trashed_bytes: int
+    bytes_limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class UserSpaceUsage:
+    """One person's totals for the admin page: counts and bytes, never file names (I-1)."""
+
+    user_id: UUID
+    files: int
+    bytes: int
+    trashed_bytes: int
+    bytes_limit: int
+    name: str | None = None  # the person's directory name, when known
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryMatch:
+    """Someone or a group to share with: a person's id and name, or a group's name."""
+
+    kind: Literal["person", "group"]
+    name: str
+    id: UUID | None = None  # people only
+
+
+class FileSpace(Protocol):
+    """A person's files. Every call is for one `Caller` (org, user, groups, roles)."""
+
+    async def children(self, who: Caller, parent: UUID | None) -> list[FileEntry]:
+        """Folders first, then files, by name. `parent=None` is the caller's own top level.
+        `LookupError` when the folder is not one the caller can see."""
+        ...
+
+    async def get(self, who: Caller, entry_id: UUID) -> FileEntry | None: ...
+
+    async def path(self, who: Caller, entry_id: UUID) -> list[FileEntry]:
+        """The visible folders from the top down to `entry_id`, for breadcrumbs."""
+        ...
+
+    async def create_folder(self, who: Caller, parent: UUID | None, name: MaskedText) -> UUID: ...
+
+    async def add_file(
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
+    ) -> UUID:
+        """Stores the bytes (quarantined until scanned) and adds the entry. Into a folder shared
+        with `edit`, the new file belongs to the folder's owner and counts against their quota.
+        `mime` comes from the bytes, never from the client. `ValueError` for a bad name or
+        `mime`; `LookupError` when the folder is gone, or it or a folder above it is in the
+        trash."""
+        ...
+
+    async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
+        """`FileNotReadyError` while scanning, `PermissionError` when blocked."""
+        ...
+
+    async def rename(self, who: Caller, entry_id: UUID, name: MaskedText) -> bool: ...
+
+    async def move(self, who: Caller, entry_id: UUID, parent: UUID | None) -> bool:
+        """Owner only, within their own space."""
+        ...
+
+    async def trash(self, who: Caller, entry_id: UUID) -> bool: ...
+
+    async def restore(self, who: Caller, entry_id: UUID) -> bool:
+        """Back where it was, or to the top level when any folder above it is in the trash.
+        `FileExistsInFolderError` if the name is taken there now."""
+        ...
+
+    async def trashed(self, who: Caller) -> list[FileEntry]: ...
+
+    async def share(
+        self,
+        who: Caller,
+        entry_id: UUID,
+        access: Literal["view", "edit"],
+        *,
+        user_id: UUID | None = None,
+        group: str | None = None,
+    ) -> UUID:
+        """Owner only. Sharing again with the same person or group changes the access."""
+        ...
+
+    async def unshare(self, who: Caller, share_id: UUID) -> bool: ...
+
+    async def shares(self, who: Caller, entry_id: UUID) -> list[FileShare]: ...
+
+    async def shared_with_me(self, who: Caller) -> list[FileEntry]:
+        """Entries shared directly with the caller or their groups, not their own."""
+        ...
+
+    async def directory(self, who: Caller, query: str, limit: int = 10) -> list[DirectoryMatch]:
+        """Active people (by name or email) and groups (by name) in the caller's organisation
+        whose name contains `query`, for the share dialog. Never the caller."""
+        ...
+
+    async def usage(self, who: Caller) -> SpaceUsage: ...
+
+    async def usage_by_user(self, who: Caller) -> list[UserSpaceUsage]:
+        """`platform_admin` and `auditor` only; everyone else gets an empty list."""
+        ...
+
+    async def set_quota(self, who: Caller, user_id: UUID, bytes_limit: int) -> None:
+        """`platform_admin` only (`PermissionError` otherwise)."""
+        ...
+
+    async def purge_trash(self, now: datetime, limit: int = 100) -> int:
+        """Worker: delete entries trashed more than `TRASH_DAYS` ago and release bytes no
+        entry uses any more. Returns how many trashed entries were purged."""
+        ...
+
+
+# ---------------------------------------------------------------- ADR 0029 artifacts
+
+# Document is a block answer kept under the same I-4 rules as a chat answer; Code is plain
+# source from the general lane (ADR 0021), may not state utility rules.
+ArtifactType = Literal["Document", "Code"]
+
+# Per-version body cap. ADR 0029 decision 3 (as amended on #169): the body is a column of its
+# ``conversation.artifact_version`` row, in Postgres like chat message text; no object store.
+# 64 KiB covers a long document or a code file comfortably; anything larger is a sign the model
+# is streaming prose that should be chunked, not stored as one artifact.
+MAX_ARTIFACT_VERSION_BYTES = 64 * 1024
+# Title cap in characters; mirrors the ``length(title) <= 200`` CHECK on conversation.artifact.
+MAX_ARTIFACT_TITLE_CHARS = 200
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactCitation:
+    """One citation stored with an artifact version. Mirrors ``NewCitation`` on a chat reply:
+    the artifact's body references these quotes the same way a chat answer does."""
+
+    chunk_id: UUID
+    document_version_id: UUID
+    title: str
+    quote: MaskedText  # masked at verify-time, as per I-6; stored as-is
+
+
+@dataclass(frozen=True, slots=True)
+class NewArtifact:
+    """A body Weave has already produced and checked (I-4), ready to be stored. The caller
+    passes ``body`` already Shield-masked (I-6); Vault stores it verbatim."""
+
+    chat_id: UUID
+    message_id: UUID
+    type: ArtifactType
+    title: MaskedText  # masked (I-6); may be empty — the model does not always name them
+    body: MaskedText  # ≤ MAX_ARTIFACT_VERSION_BYTES bytes utf-8
+    citations: tuple[ArtifactCitation, ...]  # may be empty for a Code artifact
+
+
+@dataclass(frozen=True, slots=True)
+class StoredArtifact:
+    """One row of ``conversation.artifact`` + the ``current_version`` from
+    ``conversation.artifact_version``, as a reader sees it. The body itself is not here —
+    the reader fetches it with ``get_version(..., with_body=True)``."""
+
+    id: UUID
+    chat_id: UUID
+    message_id: UUID
+    type: ArtifactType
+    title: MaskedText
+    current_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactVersion:
+    """One row of ``conversation.artifact_version``. ``body`` is included only when the
+    caller asked for it: the list route returns metadata, the single-version route the body."""
+
+    artifact_id: UUID
+    version: int
+    size_bytes: int
+    citations: tuple[ArtifactCitation, ...]
+    created_at: datetime
+    created_by: UUID  # the Keystone user_id of the author (I-1: logs use HMAC, not this)
+    body: MaskedText | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactPage:
+    """A page of ``list_mine``. ``cursor`` is opaque and, when not None, is the token the
+    next call passes as ``cursor`` to continue; None means no more rows."""
+
+    items: tuple[StoredArtifact, ...]
+    cursor: str | None
+
+
+class ArtifactRepository(Protocol):
+    """Document / Code artifacts (ADR 0029). Owner-only reads and writes (I-5).
+
+    Weave's flow: ``create`` after the body has passed its I-4 + I-6 checks, then emit the
+    ``block {type:"art", artifactId}``. Nothing reaches the SSE wire before the row is
+    stored and checked (ADR 0029 decision 4).
+
+    Cross-user reads are indistinguishable from "not found": methods return ``None`` or
+    ``[]``, never raise, so the API can map them to 404 without leaking existence (I-5)."""
+
+    async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
+        """Insert the artifact and its version 1 (body included) in one transaction, return
+        the stored row. Raises ``LookupError`` when the chat is not this user's (the API
+        maps that to 404, same as every other chat read). ``ValueError`` for a malformed
+        body, a title that is not ``MaskedText`` or is over ``MAX_ARTIFACT_TITLE_CHARS``, or a
+        body over the size cap."""
+        ...
+
+    async def get(
+        self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None
+    ) -> StoredArtifact | None:
+        """Return the stored row, or ``None`` if not this user's or missing. The body is
+        fetched separately via ``get_version`` so the list and the single-version routes
+        share one metadata read. ``with_body_version`` is accepted and ignored."""
+        ...
+
+    async def get_version(
+        self, who: Requester, artifact_id: UUID, version: int, *, with_body: bool = False
+    ) -> ArtifactVersion | None:
+        """One version's metadata, optionally with the body (read from its version row).
+        ``None`` for not-this-user or missing version."""
+        ...
+
+    async def list_versions(self, who: Requester, artifact_id: UUID) -> list[ArtifactVersion]:
+        """All versions of one artifact, newest first, without bodies. ``[]`` for
+        not-this-user or missing."""
+        ...
+
+    async def list_mine(
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
+    ) -> ArtifactPage:
+        """The caller's artifacts, newest first. ``limit`` clamped to ``[1, 200]``;
+        ``cursor`` opaque. ``artifact_type`` filters by ``Document`` or ``Code`` (anything
+        else matches nothing — a client bug returns an empty page rather than a 400).
+        ``q`` is a case-insensitive substring match on the masked title (I-6: the title is
+        already masked at ingress, so no raw PII reaches the search). Covers the
+        ``GET /api/v1/artifacts`` route's ``mine`` scope."""
+        ...
+
+
+def check_new_artifact(new: NewArtifact) -> None:
+    """Shared by the Postgres repository and its fake, so both refuse the same input.
+
+    Does NOT verify citations against sources — that is Weave's I-4 check, done before the
+    body ever reaches Vault. This function only enforces the storage-shape invariants."""
+    require_masked(new.title, "artifact title")
+    require_masked(new.body, "artifact body")
+    body_bytes = new.body.value.encode("utf-8")
+    if not body_bytes:
+        raise ValueError("artifact body must not be empty")
+    if "\x00" in new.body.value or "\x00" in new.title.value:
+        raise ValueError("artifact title and body must not contain NUL")  # Postgres text cannot
+    if len(new.title.value) > MAX_ARTIFACT_TITLE_CHARS:
+        raise ValueError(f"artifact title is over {MAX_ARTIFACT_TITLE_CHARS} characters")
+    if len(body_bytes) > MAX_ARTIFACT_VERSION_BYTES:
+        raise ValueError(
+            f"artifact body is {len(body_bytes)} bytes, "
+            f"over the {MAX_ARTIFACT_VERSION_BYTES}-byte cap"
+        )
+    for c in new.citations:
+        require_masked(c.quote, "artifact citation quote")
