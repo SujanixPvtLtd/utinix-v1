@@ -7,8 +7,10 @@ scan is not done)."""
 from __future__ import annotations
 
 import io
+import logging
 import zipfile
 from collections.abc import Sequence
+from typing import NoReturn
 from uuid import UUID, uuid4
 
 import pytest
@@ -152,6 +154,33 @@ async def test_a_file_clamav_passed_but_shield_refuses_is_quarantined_unread(
     assert (row.status, row.error_code) == ("quarantined", "blocked_by_scan")
     assert file_id not in files.chunks
     assert _count("quarantined") == before + 1
+
+
+async def test_a_file_shield_cannot_scan_is_quarantined_unread_not_left_claimed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fail closed (#644 review): an error inside Shield's scan must not leave the file claimed,
+    reaped and retried for ever, and must never let Lens read it. The log names the error type,
+    never its message, which could quote the file (I-1)."""
+    reader, files, chat, file_id = await _world()
+
+    async def broken_scan(payload: bytes, mime: str) -> NoReturn:
+        del payload, mime
+        raise OverflowError("entry 'secret-name.xml' could not be read")
+
+    monkeypatch.setattr(chat_file_reader, "scan_upload", broken_scan)
+    before = _count("quarantined")
+    with caplog.at_level(logging.ERROR, logger="utinix.vault.chat_files"):
+        assert await read_next_chat_file(reader) == "quarantined"
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert (row.status, row.error_code) == ("quarantined", "blocked_by_scan")
+    assert file_id not in files.chunks
+    assert _count("quarantined") == before + 1
+    [record] = [r for r in caplog.records if r.getMessage() == "vault.chat_file.scan_error"]
+    assert getattr(record, "error.type") == "OverflowError"
+    assert "secret-name" not in caplog.text
+    assert await read_next_chat_file(reader) is None, "not claimed again"
 
 
 async def test_a_file_waiting_for_its_scan_is_not_claimed() -> None:

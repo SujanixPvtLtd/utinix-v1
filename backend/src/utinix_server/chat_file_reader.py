@@ -10,7 +10,7 @@ It never sees the file's name or owner (I-6), and logs codes only (I-1).
 Outcomes, also counted in Pulse (``utinix_chat_files``):
     ready        chunks stored; the next answer in that chat may quote them
     failed       Lens refused the file (a typed reason, shown to the user)
-    quarantined  ClamAV or Shield's file scan blocked it
+    quarantined  ClamAV or Shield's file scan blocked it, or the scan could not finish
     released     a service was down; the file waits for the next try. After
                  ``MAX_RELEASES`` tries in a row it fails as ``dependency_unavailable``
                  instead of being retried for ever (Lens review of #575)
@@ -124,11 +124,7 @@ async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  #
         await reader.files.release(reader.worker, file_id)
         return "released"
     METRICS.store_op(reader.store, "get", time.perf_counter() - fetching)
-    # ClamAV, at the store, finds known malware. Shield refuses what we never read whatever
-    # ClamAV says: DOCX macros, PDF JavaScript, embedded or encrypted files (#594).
-    verdict = await scan_upload(payload, ATTACHMENT_MIME[claimed.kind])
-    if verdict.blocked():
-        _log.warning("vault.chat_file.refused", extra={"utinix.reason": verdict.reason})
+    if not await _shield_passes(payload, claimed):
         await reader.attachments.mark_quarantined(
             reader.worker, file_id, error_code="blocked_by_scan"
         )
@@ -165,6 +161,26 @@ async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  #
     if not await reader.attachments.mark_ready(reader.worker, file_id, chunk_count=len(chunks)):
         return "released"
     return "ready"
+
+
+async def _shield_passes(payload: bytes, claimed: ClaimedChatFile) -> bool:
+    """Shield's file scan; ``False`` means quarantine the file unread.
+
+    ClamAV, at the store, finds known malware. Shield refuses what we never read whatever
+    ClamAV says: DOCX macros, PDF JavaScript, embedded or encrypted files (#594). A scan that
+    cannot finish fails closed: the file is not read, and it is quarantined rather than left
+    claimed, reaped and retried for ever (#644 review). Logs carry codes only (I-1).
+    """
+    try:
+        verdict = await scan_upload(payload, ATTACHMENT_MIME[claimed.kind])
+    except Exception as error:  # noqa: BLE001 - converted to a quarantine, see the docstring
+        # The type only: a parser's message can quote the file's own entry names (I-1).
+        _log.error("vault.chat_file.scan_error", extra={"error.type": type(error).__name__})
+        return False
+    if verdict.blocked():
+        _log.warning("vault.chat_file.refused", extra={"utinix.reason": verdict.reason})
+        return False
+    return True
 
 
 async def reap_chat_files(reader: ChatFileReader) -> int:
