@@ -12,7 +12,7 @@ Existing `idp` groups hold a bare `external_id` (`hr`); it becomes the path Keyc
 `identity.replace_idp_groups` holds the membership change on its own, for the directory sync that
 follows (0032). Only functions of its owner may call it.
 
-Revision number: chains from `0026_lexical_word_marks`, the head on `main`; 0025 and 0027 to 0030
+Revision number: chains from `0027_chat_file_chunks`, the head on `main`; 0025 and 0028 to 0030
 are taken by open pull requests.
 """
 
@@ -21,7 +21,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "0031_group_paths"
-down_revision: str | None = "0026_lexical_word_marks"
+down_revision: str | None = "0027_chat_file_chunks"
 branch_labels: str | None = None
 depends_on: str | None = None
 
