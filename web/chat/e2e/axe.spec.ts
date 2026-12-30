@@ -25,6 +25,20 @@ test("signed-out page has no serious axe violations", async ({ page }) => {
   expect(await seriousViolations(page)).toEqual([]);
 });
 
+test("sign-in page says when choosing a workspace fails", async ({ page }) => {
+  await page.goto("/sign-in");
+  await expect(page.getByRole("combobox", { name: "Workspace" })).toBeVisible(); // the list has loaded
+  // Fails in the page: the mock API's service worker would answer before a Playwright route does.
+  await page.evaluate(() => {
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest) {
+      this.dispatchEvent(new ProgressEvent("error"));
+    };
+  });
+  await page.getByRole("button", { name: /continue with workspace sso/i }).click();
+  await expect(page.getByRole("alert")).toHaveText("That did not work. Please try again.");
+  await expect(page).toHaveURL(/\/sign-in$/);
+});
+
 for (const path of ["/", "/chats", "/settings"]) {
   test(`${path} has no serious axe violations`, async ({ page }) => {
     await signIn(page);

@@ -32,7 +32,7 @@ const SignInPage = (): JSX.Element => {
     }
   };
   return (
-    <AuthLayout title="Log in">
+    <AuthLayout title="Sign in">
       <Typography sx={{ color: "text.secondary", mb: 4 }}>
         Use your office account. New here? Your Utinix administrator sets up your access.
       </Typography>
