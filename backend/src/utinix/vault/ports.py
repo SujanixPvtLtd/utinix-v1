@@ -38,6 +38,9 @@ class RetrievedChunk:
     page_start: int | None = None
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
+    # The source document, so an answer can name it (0029). ORG data, never a person.
+    document_id: UUID | None = None
+    title: str | None = None
 
 
 class RetrievalPort(Protocol):
@@ -295,6 +298,13 @@ class GatewayRequestRow(Protocol):
     def outcome(self) -> str: ...
     @property
     def message_id(self) -> UUID | None: ...
+    # ADR 0033 (#579): who served it, its cost at the catalogue price, LiteLLM's call id.
+    @property
+    def provider(self) -> str | None: ...
+    @property
+    def cost_inr(self) -> float | None: ...
+    @property
+    def litellm_call_id(self) -> str | None: ...
 
 
 class GatewayRequestRepository(Protocol):
@@ -305,6 +315,54 @@ class GatewayRequestRepository(Protocol):
     """
 
     async def write(self, record: GatewayRequestRow) -> None: ...
+
+
+class ShieldLogRow(Protocol):
+    """What Vault stores per guardrail decision (AD-SF-11): codes, a score and ids; no content.
+
+    Structural, so `shield.api.DecisionLogRow` fits without Vault importing Shield (Vault sits
+    below Shield). `request_id` is the chat message id as text; the table keeps it as a uuid.
+    """
+
+    @property
+    def at(self) -> datetime: ...
+    @property
+    def request_id(self) -> str: ...
+    @property
+    def stage(self) -> str: ...
+    @property
+    def rule(self) -> str: ...
+    @property
+    def action(self) -> str: ...
+    @property
+    def mode(self) -> str: ...
+    @property
+    def score(self) -> float | None: ...
+    @property
+    def rule_version(self) -> str: ...
+
+
+class ShieldDecisionRepository(Protocol):
+    """Shield's decision log (`governance.shield_decision`, I-11 keeps it 180 days in India).
+
+    Runs as `utinix_api`. One call writes one stage's rows in one transaction: all or none.
+    Rows are append-only. A naive `at` or a `request_id` that is not a uuid raises `ValueError`
+    before any query; storage errors raise, and the caller decides what to do.
+    """
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None: ...
+
+
+def check_decision_rows(rows: Sequence[ShieldLogRow]) -> list[UUID]:
+    """The request ids as uuids, after the checks both the adapter and the fake run."""
+    ids: list[UUID] = []
+    for row in rows:
+        require_aware(row.at)
+        try:
+            ids.append(UUID(row.request_id))
+        except ValueError:
+            raise ValueError("decision request_id must be a uuid") from None
+    return ids
 
 
 class PolicyValueReader(Protocol):
@@ -1760,10 +1818,14 @@ class SessionRecord:
 
 
 class SessionStore(Protocol):
-    """Sessions in `identity.session`, only through migration 0014's functions (`utinix_api`)."""
+    """Sessions in `identity.session`, only through the functions of migrations 0014 and 0031
+    (`utinix_api`)."""
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
-        """Sync the user and their directory groups, open a session. None: user not active."""
+        """Sync the user and their directory groups, open a session. None: user not active.
+
+        A group starting with `/` is a full path and matches `external_id`; a bare one matches
+        the group's name, until Keystone sends paths. Unknown groups map to nothing."""
         ...
 
     async def resolve(self, session_hash: bytes) -> SessionRecord | None:
