@@ -32,6 +32,7 @@ from utinix.api.wiring import (
     _LANE_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the draft-lane scope
     _STRIP_S_LABEL_RE,  # pyright: ignore[reportPrivateUsage] - pin #510 item 6 strip regex
     IST,
+    LANE_RULES_ENV,
     ChatServices,
     GatewayGenerator,
     GatewayLaneClassifier,
@@ -42,6 +43,7 @@ from utinix.api.wiring import (
     _hint_message,  # pyright: ignore[reportPrivateUsage] - covered to pin the hint wording (#77)
     _strip_s_labels,  # pyright: ignore[reportPrivateUsage] - direct cover of the helper
     as_of_time,
+    lane_rules_from_env,
 )
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
@@ -1007,7 +1009,9 @@ class _FixedWhenClock:
         return self._when
 
 
-async def test_classifier_system_message_carries_todays_date() -> None:
+async def test_classifier_system_message_carries_todays_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A bare month without a year (e.g. "meter reading accuracy for December") used to
     resolve as ``as_of = 2023-12-01`` on the live run, which went into retrieval as the
     "in force on" date and refused on no evidence. The classifier now includes the real
@@ -1022,6 +1026,8 @@ async def test_classifier_system_message_carries_todays_date() -> None:
 
     clock = _FixedWhenClock(datetime(2026, 12, 29, 10, 0, tzinfo=UTC))
     classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()), clock=cast("Any", clock))
+    # #694: new prompt is off by default; turn it on for this assertion.
+    monkeypatch.setenv("UTINIX_WEAVE_LANE_RULES", "on")
     await classifier.classify("meter reading accuracy for December")
 
     assert model.calls, "the classifier should have called the model"
@@ -1036,7 +1042,9 @@ async def test_classifier_system_message_carries_todays_date() -> None:
     assert user_turn.content == "meter reading accuracy for December"
 
 
-async def test_classifier_system_message_anchors_today_to_ist_not_utc() -> None:
+async def test_classifier_system_message_anchors_today_to_ist_not_utc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Regression for #656 Lourdu re-review: between 00:00 and 05:30 IST the UTC date is
     yesterday in India, and on the 1st of a month the UTC "today" is still last month. The
     utility works in IST, so the classifier must anchor "today" to IST before it reaches
@@ -1053,6 +1061,7 @@ async def test_classifier_system_message_anchors_today_to_ist_not_utc() -> None:
     # 22:00 UTC on 2026-12-29 is 03:30 IST on 2026-12-30 — UTC date and IST date disagree.
     clock = _FixedWhenClock(datetime(2026, 12, 29, 22, 0, tzinfo=UTC))
     classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()), clock=cast("Any", clock))
+    monkeypatch.setenv("UTINIX_WEAVE_LANE_RULES", "on")  # #694
     await classifier.classify("a question")
 
     system = model.calls[-1][1][0]
@@ -1060,7 +1069,9 @@ async def test_classifier_system_message_anchors_today_to_ist_not_utc() -> None:
     assert "Today: 2026-12-29." not in system.content
 
 
-async def test_classifier_defaults_clock_to_utc_when_not_wired() -> None:
+async def test_classifier_defaults_clock_to_utc_when_not_wired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A test that hands only ``gateway`` and ``caller`` must still work: the default
     ``UtcClock`` means the production wiring is the only place that has to think about
     clocks. We assert the presence of a well-formed ``Today:`` line, not its value."""
@@ -1073,10 +1084,48 @@ async def test_classifier_defaults_clock_to_utc_when_not_wired() -> None:
         department: str | None = None
 
     classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()))
+    monkeypatch.setenv("UTINIX_WEAVE_LANE_RULES", "on")  # #694
     await classifier.classify("a question")
 
     system = model.calls[-1][1][0]
     assert re.search(r"Today: \d{4}-\d{2}-\d{2}\.", system.content)
+
+
+async def test_classifier_uses_legacy_prompt_when_lane_rules_env_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#694: default (env unset or anything other than ``on``) — the classifier uses the
+    legacy keyword-list prompt from main and does not append a ``Today:`` line, matching
+    main's pre-#512 behaviour. Keeps the answer path unmeasured-change-free until #133's
+    Proof gate measures the new prompt."""
+    model = FakeChatModel(script=['{"lane": "policy", "as_of": null}'])
+    gateway = FakeGateway(model=model)
+
+    class _Caller:
+        user_id = "user-1"
+        groups: frozenset[str] = frozenset()
+        department: str | None = None
+
+    monkeypatch.delenv("UTINIX_WEAVE_LANE_RULES", raising=False)
+    classifier = GatewayLaneClassifier(gateway, cast("Any", _Caller()))
+    await classifier.classify("a question")
+
+    system = model.calls[-1][1][0]
+    assert "the utility's own information" not in system.content  # new prompt phrasing
+    assert "AT&C" in system.content  # legacy prompt keyword
+    assert "Today:" not in system.content
+
+
+def test_lane_rules_env_off_by_default() -> None:
+    """#694: ``on`` turns the rule-based classifier on; anything else keeps the legacy
+    prompt. The flag stays off until the Proof gate (#133) can measure the new prompt."""
+    assert LANE_RULES_ENV == "UTINIX_WEAVE_LANE_RULES"
+    assert lane_rules_from_env({}) is False
+    assert lane_rules_from_env({LANE_RULES_ENV: ""}) is False
+    assert lane_rules_from_env({LANE_RULES_ENV: "true"}) is False
+    assert lane_rules_from_env({LANE_RULES_ENV: "on"}) is True
+    assert lane_rules_from_env({LANE_RULES_ENV: "ON"}) is True
+    assert lane_rules_from_env({LANE_RULES_ENV: " on "}) is True
 
 
 # ----- #510 item 6: strip internal (S<n>) source labels from the answer body ------------

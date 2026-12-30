@@ -186,6 +186,22 @@ _LANE_SCHEMA = OutputSchema(
         },
     },
 )
+# #694: the rule-based lane classifier ships off by default until the Proof gate (#133)
+# measures it. Env ``UTINIX_WEAVE_LANE_RULES=on`` turns the new prompt on and anchors
+# today's date to IST; anything else keeps the legacy keyword-list prompt from main.
+LANE_RULES_ENV: Final = "UTINIX_WEAVE_LANE_RULES"
+
+
+def lane_rules_from_env(env: Mapping[str, str]) -> bool:
+    """#694: off-by-default switch for the rule-based lane classifier (#512 follow-up).
+
+    ``on`` turns the new prompt on and appends an IST-anchored ``Today: YYYY-MM-DD``
+    line so relative dates in the question can be resolved. Anything else (unset
+    included) keeps the legacy prompt from main.
+    """
+    return env.get(LANE_RULES_ENV, "").strip().lower() == "on"
+
+
 # #512 follow-up: Lourdu's candidate prompt from the 28 Dec review. Measured on 60 questions
 # at temperature 0 (3 runs): 99% on 40 tuned, 100% on 20 new, vs 90%/85% with the previous
 # prompt. The rule states policy by *what the answer depends on* (the utility's own
@@ -221,6 +237,28 @@ _LANE_PROMPT = (
     "user did not state.\n"
     "Reply with JSON only."
 )
+# Legacy prompt kept on main: the lane classifier falls back to this when
+# ``UTINIX_WEAVE_LANE_RULES`` is not ``on`` (#694). Remove after the Proof gate
+# (#133) measures the new prompt as an improvement at or above the P0 gates.
+_LANE_PROMPT_LEGACY = (
+    "Classify a question from a staff member of an Indian electricity distribution utility.\n"
+    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says, "
+    "or any fact about working at the utility or serving its consumers: leave, holidays, pay, "
+    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT, and "
+    "the date of a holiday or festival; a question that names a person (or shows a hidden "
+    "[NAME]) is still policy when it asks a rule; asking to show an answer as a table or list "
+    "is policy; loss figures (AT&C), bid comparisons (QCBS, L1), OCR or system-accuracy "
+    "numbers are policy, not general knowledge; "
+    "draft = asks for a letter, note or message to be written from the utility's own "
+    "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
+    "the assistant itself: what it can do, how to use it, or an example question to ask; "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
+    "requests to write something that is not based on the utility's documents. When unsure "
+    "between policy and out_of_scope, choose policy.\n"
+    "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
+    "Reply with JSON only."
+)
 
 
 @dataclass
@@ -239,16 +277,23 @@ class GatewayLaneClassifier:
     message_id: UUID | None = None
 
     async def classify(self, query: str) -> LaneDecision:
-        # The clock is ``UtcClock`` by default; between 00:00 and 05:30 IST a UTC date would
-        # be yesterday in India, and on the 1st of a month the UTC "today" is still in last
-        # month. The utility works in IST, so anchor "today" to IST before it reaches the
-        # model.
-        today = self.clock.now().astimezone(IST).date().isoformat()
+        # #694: off by default until the Proof gate (#133) measures the new prompt. When
+        # off we use the legacy keyword-list prompt from main and omit the ``Today:`` line
+        # (legacy prompt never referred to it, so adding the line would be a change too).
+        # When on: the clock is ``UtcClock`` by default; between 00:00 and 05:30 IST a UTC
+        # date would be yesterday in India, and on the 1st of a month the UTC "today" is
+        # still in last month. The utility works in IST, so anchor "today" to IST before
+        # it reaches the model.
+        if lane_rules_from_env(os.environ):
+            today = self.clock.now().astimezone(IST).date().isoformat()
+            system = f"{_LANE_PROMPT}\nToday: {today}."
+        else:
+            system = _LANE_PROMPT_LEGACY
         result = await self.gateway.complete(
             self.caller,
             ChatAlias.SWIFT,
             [
-                Message("system", f"{_LANE_PROMPT}\nToday: {today}."),
+                Message("system", system),
                 Message("user", query),
             ],
             output=_LANE_SCHEMA,
