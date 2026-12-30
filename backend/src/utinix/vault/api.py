@@ -27,6 +27,7 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.departments import PostgresDepartmentDirectory
 from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
@@ -38,6 +39,7 @@ from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.knowledge import PostgresKnowledgeReader
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
@@ -52,6 +54,7 @@ from utinix.vault.ports import (
     ChunkRepository,
     CollectionAdmin,
     ConnectionStore,
+    DepartmentDirectory,
     FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
@@ -59,6 +62,7 @@ from utinix.vault.ports import (
     HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
+    KnowledgeReader,
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
@@ -128,6 +132,13 @@ def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
     return PostgresCollectionAdmin(engine)
 
 
+def create_knowledge_reader(engine: AsyncEngine) -> KnowledgeReader:
+    """The knowledge collections an employee may read in chat, by audience. The engine's user
+    must be in `utinix_api`; each call takes the verified caller, and row-level security shows
+    only collections whose audience overlaps the caller's groups (I-5)."""
+    return PostgresKnowledgeReader(engine)
+
+
 def create_gateway_request_repository(
     engine: AsyncEngine, org_id: uuid.UUID
 ) -> GatewayRequestRepository:
@@ -139,6 +150,11 @@ def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
     """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
     each call takes the verified caller, and row-level security decides what it sees."""
     return PostgresGatewayRequestReader(engine)
+
+
+def create_department_directory(engine: AsyncEngine) -> DepartmentDirectory:
+    """The org's department codes for the LiteLLM team sync (#577); runs as `utinix_api`."""
+    return PostgresDepartmentDirectory(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
