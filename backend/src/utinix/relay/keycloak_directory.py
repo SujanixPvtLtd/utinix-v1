@@ -11,9 +11,8 @@ every answer that is not clearly one or the other is an error. A 404 counts only
 words, since a proxy that hides the Admin API says 404 too. `LookupError` is a doubt about a single
 person, such as two users with the same subject: the sync passes over them and goes on.
 
-While its LDAP server is down Keycloak still answers 200, but may call people disabled or leave out
-their groups. Reading an LDAP person's credentials then fails (500 on 26.8.2; undocumented, so check
-it at each upgrade), so nothing about them is believed without it.
+With LDAP down Keycloak still answers 200, but may call people disabled or leave out their groups.
+Only reading their credentials fails (500 on 26.8.2; undocumented, so check it at each upgrade).
 
 Owner: Relay (Joel), for Keystone (Rajesh).
 """
@@ -72,10 +71,16 @@ class KeycloakDirectory:
         key, enabled = user.get("id"), user.get("enabled")
         if not isinstance(key, str) or not isinstance(enabled, bool):
             raise self._odd("user")
-        groups = await self._groups(key) if enabled else None
-        if user.get("federationLink"):  # last, so an outage during the reads above shows too
-            self._list(await self._get(f"{self._users}/{key}/credentials"))
+        await self._ldap_answers(user, key)  # before: Keycloak would cache an outage's empty list
+        if not enabled:
+            return None
+        groups = await self._groups(key)
+        await self._ldap_answers(user, key)  # after: an outage during that read shows too
         return groups
+
+    async def _ldap_answers(self, user: Mapping[str, object], key: str) -> None:
+        if user.get("federationLink"):
+            self._list(await self._get(f"{self._users}/{key}/credentials"))
 
     async def _by_id(self, subject: str) -> Mapping[str, object] | None:
         response = await self._get(f"{self._users}/{quote(subject, safe='')}")

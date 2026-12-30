@@ -80,14 +80,16 @@ async def test_a_disabled_or_missing_person_is_none() -> None:
     assert await directory(Keycloak(users=[OTHER])).groups_of("KP1") is None
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-async def test_with_ldap_down_only_a_local_person_is_believed(enabled: bool) -> None:
-    def ldap_down(request: httpx.Request) -> httpx.Response | None:
-        return httpx.Response(500) if request.url.path.endswith("/credentials") else None
+@pytest.mark.parametrize(("enabled", "good"), [(True, 0), (True, 1), (False, 0)])
+async def test_with_ldap_down_only_a_local_person_is_believed(enabled: bool, good: int) -> None:
+    def ldap_down(request: httpx.Request) -> httpx.Response | None:  # after `good` reads
+        reads = [r for r in keycloak.seen if r.url.path.endswith("/credentials")]
+        return httpx.Response(500) if request in reads[good:] else None
 
     keycloak = Keycloak([{**PERSON, "enabled": enabled}], groups=[], answer=ldap_down)
     with pytest.raises(ConnectionError):
         await directory(keycloak).groups_of("KP1")
+    assert any(r.url.path.endswith("/groups") for r in keycloak.seen) == (good > 0)
     keycloak.users = [{**LOCAL, "enabled": enabled}]
     assert await directory(keycloak).groups_of("KP1") == (frozenset() if enabled else None)
 
