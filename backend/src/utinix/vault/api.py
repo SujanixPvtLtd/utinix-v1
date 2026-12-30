@@ -32,6 +32,7 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.departments import PostgresDepartmentDirectory
 from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
@@ -61,6 +62,7 @@ from utinix.vault.ports import (
     ChunkRepository,
     CollectionAdmin,
     ConnectionStore,
+    DepartmentDirectory,
     FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
@@ -158,6 +160,11 @@ def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
     """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
     each call takes the verified caller, and row-level security decides what it sees."""
     return PostgresGatewayRequestReader(engine)
+
+
+def create_department_directory(engine: AsyncEngine) -> DepartmentDirectory:
+    """The org's department codes for the LiteLLM team sync (#577); runs as `utinix_api`."""
+    return PostgresDepartmentDirectory(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
