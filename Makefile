@@ -195,7 +195,7 @@ mock-api: ## Prism mock of the chat contract on :4010 for web work before endpoi
 # ------------------------------------------------------------------ eval (Proof)
 # recall@20 of the golden retrieval cases, through the real ingest + search + rerank path on a
 # throwaway Postgres. Needs Docker and the two Forge models of deploy/cortex/catalogue.yaml
-# (start them with `make forge-up`). Not a CI gate: ADR 0034 records it as a before/after on
+# (start them with `make forge-up`). Not a CI gate: ADR 0038 records it as a before/after on
 # every retrieval change. Baseline: docs/lens/retrieval-recall.md. Pass extra args with
 # ARGS="--out ../narasimha/recall --documents ../fixtures/pdf".
 .PHONY: eval-retrieval

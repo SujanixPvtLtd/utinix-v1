@@ -41,4 +41,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0031](0031-docling-parser-licences.md) | Docling parser stack: licences, pinned weights, one importer | Proposed (counsel review pending) | Lens (Narasimha) |
 | [0032](0032-held-ingestions.md) | Held ingestions: a draft version an owner accepts or rejects | Proposed | Lens (Narasimha) + Vault (Indra) |
 | [0033](0033-litellm-database-conduit-control-plane.md) | The AI gateway for production: LiteLLM with its own database, Conduit as the control plane | Proposed | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
-| [0034](0034-retrieval-upgrades-through-the-recall-harness.md) | Retrieval upgrades land through the recall harness | Proposed | Vault (Indra) + Lens (Narasimha) |
+| [0038](0038-retrieval-upgrades-through-the-recall-harness.md) | Retrieval upgrades land through the recall harness | Proposed | Vault (Indra) + Lens (Narasimha) |

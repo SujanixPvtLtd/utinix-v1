@@ -1,4 +1,4 @@
-# 0034. Retrieval upgrades land through the recall harness
+# 0038. Retrieval upgrades land through the recall harness
 
 - Status: Proposed
 - Date: 2026-12-29
