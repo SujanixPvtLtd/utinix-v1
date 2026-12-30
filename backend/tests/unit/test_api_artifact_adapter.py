@@ -68,8 +68,10 @@ class _RaisingRepo:
         *,
         limit: int = 50,
         cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
-        del who, limit, cursor
+        del who, limit, cursor, artifact_type, q
         return ArtifactPage(items=(), cursor=None)
 
 
@@ -124,8 +126,10 @@ class _OkRepo:
         *,
         limit: int = 50,
         cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
-        del who, limit, cursor
+        del who, limit, cursor, artifact_type, q
         return ArtifactPage(items=(), cursor=None)
 
 
