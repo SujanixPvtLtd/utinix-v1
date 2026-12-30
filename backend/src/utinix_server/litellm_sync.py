@@ -170,6 +170,11 @@ async def sync(  # noqa: PLR0913 - the run's parts, injected so it can be tested
         raise SyncSettingsError(
             "the directory returned no departments for this org; check UTINIX_ORG_ID"
         )
+    unknown = sorted(set(outside) - set(departments))
+    if unknown:  # checked first, so the delete count below is right (Dasharatha, #642)
+        raise SyncSettingsError(
+            f"outside_departments not in the directory: {unknown}; update the budgets file"
+        )
     await _check_deletes(admin, departments, outside, allow_delete=allow_delete)
     keys = await sync_department_teams(
         admin,

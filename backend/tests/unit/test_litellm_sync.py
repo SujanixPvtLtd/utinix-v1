@@ -113,17 +113,30 @@ async def test_removing_more_than_one_team_needs_the_allow_flag(tmp_path: Path) 
     admin, keys = FakeLiteLLMAdmin(), tmp_path / "keys.json"
     await _run(admin, ["Billing", "HR", "IT"], keys)
     writes = admin.writes
-    with pytest.raises(SyncSettingsError, match="would remove 3 teams"):
-        await _run(admin, ["Billing"], keys)
+    with pytest.raises(SyncSettingsError, match="would remove 2 teams"):
+        await _run(admin, ["IT"], keys)  # Billing and HR go; IT keeps both its teams
     assert admin.writes == writes  # nothing changed before the stop
-    counts = await _run(admin, ["Billing"], keys, allow_delete=True)
-    assert counts["keys"] == 1
+    counts = await _run(admin, ["IT"], keys, allow_delete=True)
+    assert counts["keys"] == 2
 
 
 async def test_removing_one_team_needs_no_flag(tmp_path: Path) -> None:
     admin, keys = FakeLiteLLMAdmin(), tmp_path / "keys.json"
     await _run(admin, ["Billing", "HR", "IT"], keys)
     assert (await _run(admin, ["Billing", "IT"], keys))["departments"] == 2
+
+
+async def test_an_outside_department_gone_from_the_directory_stops_first(tmp_path: Path) -> None:
+    """#642 review: IT left the directory but is still listed for outside models. The lead
+    gets one clear message before anything changes, not a wrong count and then a crash."""
+    admin, keys = FakeLiteLLMAdmin(), tmp_path / "keys.json"
+    await _run(admin, ["Billing", "HR", "IT"], keys)
+    writes = admin.writes
+    with pytest.raises(
+        SyncSettingsError, match=r"outside_departments not in the directory: \['IT'\]"
+    ):
+        await _run(admin, ["Billing", "HR"], keys, allow_delete=True)
+    assert admin.writes == writes
 
 
 @pytest.mark.parametrize("amount", ["0", "-5"])
