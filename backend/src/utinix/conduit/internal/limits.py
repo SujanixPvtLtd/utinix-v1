@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -29,6 +30,9 @@ POLICY_FAILED_EVENT = "conduit.policy_failed"
 MAX_LIMIT = 10**12
 
 _log = logging.getLogger(__name__)
+# governance.change_request.scope is CHECK (scope ~ '^[a-z][a-z0-9_:.-]{0,119}$') (migration
+# 0009): a scope outside it could never get a ChangeRequest, so it would deny forever.
+_NOT_IN_SCOPE = re.compile(r"[^a-z0-9_.-]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +77,12 @@ def _per_minute(count: int) -> BucketSpec:
 
 
 def department_scope(department: str | None) -> str:
-    """Policy scope for a department. Callers without one share the ``unassigned`` scope."""
-    name = department.strip() if department else ""
+    """Policy scope for a department. Callers without one share the ``unassigned`` scope.
+
+    Lower case, with any other character run as ``_``, so the scope matches the ChangeRequest
+    scope CHECK: the seeded codes are upper case (``BILL`` is ``department:bill``).
+    """
+    name = _NOT_IN_SCOPE.sub("_", department.strip().lower()).strip("_") if department else ""
     return f"department:{name or UNASSIGNED}"
 
 

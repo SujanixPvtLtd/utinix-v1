@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping
 
 import pytest
@@ -56,10 +57,18 @@ def test_parse_rejects_each_invalid_form(key: str, bad: object) -> None:
         (None, "department:unassigned"),
         ("", "department:unassigned"),
         ("   ", "department:unassigned"),
+        ("BILL", "department:bill"),  # seeded codes are upper case
+        (" Mgmt ", "department:mgmt"),
+        ("O&M", "department:o_m"),
+        ("Field Ops", "department:field_ops"),
+        ("&&", "department:unassigned"),
     ],
 )
 def test_department_scope(department: str | None, scope: str) -> None:
+    """Every scope matches governance.change_request's scope CHECK (migration 0009), so a
+    ChangeRequest can exist for it; otherwise that department would get 503 forever."""
     assert department_scope(department) == scope
+    assert re.fullmatch(r"[a-z][a-z0-9_:.-]{0,119}", scope)
 
 
 def test_ttl_must_be_positive() -> None:
