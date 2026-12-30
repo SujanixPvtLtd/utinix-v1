@@ -278,11 +278,10 @@ async def test_code_intent_without_writer_leaves_general_chat_alone() -> None:
     assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
 
 
-async def test_code_intent_refuses_with_unsafe_output_when_shield_would_redact() -> None:
-    """Lead ADR 0029 decision 3: Code is never rewritten, since that would corrupt
-    literals. A Shield PII hit on a Code reply refuses the whole message with
-    ``unsafe_output`` BEFORE any text is emitted — so nothing PII-shaped reaches the
-    chat or the artifact store."""
+async def test_code_shield_masked_is_shown_but_never_saved() -> None:
+    """Shield review on #549: masked code is broken code, so it is never saved as a Code
+    artifact; the chat still shows Shield's masked reply, as with artifacts off, and a
+    notice says why the chip is missing. The raw literal reaches neither."""
     writer = FakeArtifactWriter()
     safety = FakeSafetyGate(answer_mask=lambda s: s.replace("98765", "[REDACTED]"))
     ports = make_ports(
@@ -306,12 +305,14 @@ async def test_code_intent_refuses_with_unsafe_output_when_shield_would_redact()
 
     assert writer.calls == []
     assert not any(isinstance(e, BlockEvent) and e.block_type == "art" for e in events)
-    # No text leaves, since the whole reply would have carried the masked literal.
-    assert not any(isinstance(e, TextDelta) for e in events)
+    shown = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert "98765" not in shown
+    assert "[REDACTED]" in shown
+    notices = [e for e in events if isinstance(e, BlockEvent) and e.block_type == "notice"]
+    assert any("wasn't saved" in str(n.block["text"]) for n in notices)
     completed = [e for e in events if isinstance(e, MessageCompleted)]
     assert completed
-    assert completed[0].outcome == "refused"
-    assert completed[0].refusal_type == "unsafe_output"
+    assert completed[0].outcome == "answered"
 
 
 async def test_document_title_and_body_come_from_shields_masked_text() -> None:
