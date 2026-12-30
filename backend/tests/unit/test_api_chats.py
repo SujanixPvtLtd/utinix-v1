@@ -15,6 +15,8 @@ import pytest
 import yaml
 
 from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
+from utinix.api import chat as chat_api
+from utinix.api import chats as chats_api
 from utinix.api.app import create_app
 from utinix.api.chat import prior_turns
 from utinix.api.chats import shown_title, title_from
@@ -486,3 +488,17 @@ async def test_export_markdown_reports_a_refusal_turn_as_no_answer() -> None:
     body = export.text
     assert "## Utinix" in body
     assert "no answer" in body
+
+
+@pytest.mark.parametrize("sse_type", sorted(chat_api._REASONS))  # pyright: ignore[reportPrivateUsage]  # the two maps must agree
+def test_every_stored_refusal_reopens_with_its_own_type(sse_type: str) -> None:
+    """#549 Shield review: a refusal ``chat.py`` stores comes back from a reopened chat with
+    the same ``refusalType``, so the chat app shows its own wording, never the generic
+    "couldn't answer" or a stream error. ``unsafe_output`` was the last one added."""
+    reason = chat_api._REASONS[sse_type]  # pyright: ignore[reportPrivateUsage]  # see above
+    message = StoredMessage(
+        MessageRef(uuid4(), datetime.now(UTC)), "assistant", None, "refused", reason, ()
+    )
+    reopened = chats_api._message_json(message)  # pyright: ignore[reportPrivateUsage]  # see above
+    assert reopened["outcome"] == "refused"
+    assert reopened["refusalType"] == sse_type
