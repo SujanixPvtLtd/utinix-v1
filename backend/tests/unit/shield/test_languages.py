@@ -104,12 +104,37 @@ def test_english_with_look_alike_words_stays_english(text: str) -> None:
         ("Mera bill kyun zyada aaya, please check karo and tell me the reason", "hi-Latn"),
         ("Mera leave balance check karo please", "hi-Latn"),
         ("amar electricity bill keno eto beshi hobe, please check the meter", "bn-Latn"),
+        ("mera bill kitna hai, can you check it for me", "hi-Latn"),
+        ("Is my bill paid? nahi hua kya", "hi-Latn"),
     ],
 )
 def test_code_mixed_romanised_text_keeps_its_language(text: str, code: str) -> None:
     """#617 review: code-mixed Hinglish was guessed as English once English words outnumbered
     the cue words, so the user got the English refusal and handover."""
     assert guess_language(prepare(text)).code == code
+
+
+_MAIN_HINGLISH = frozenset(
+    {"hai", "hain", "nahi", "kya", "mera", "meri", "mujhe", "kyun", "karo", "kaise", "batao", "aur"}
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mera bill kitna hai can you check it for me",
+        "Is my bill paid? nahi hua kya",
+        "What is my leave balance? kya pata, mujhe batao",
+        "The meter reading was wrong and the bill is high, kya karo",
+        "please check my bill aur meter, it is not right, kaise hoga",
+        "Kya the bill for this month is paid or nahi",
+    ],
+)
+def test_two_hinglish_cue_words_still_decide_hindi_as_on_main(text: str) -> None:
+    """#617 review: main's rule was two Hinglish cue words -> hi-Latn, with no English-word guard.
+    Hinglish cue words are not English look-alikes, so the registry must not take that away."""
+    assert len(set(text.lower().split()) & _MAIN_HINGLISH) >= 2  # main said hi-Latn
+    assert guess_language(prepare(text)).code == "hi-Latn"
 
 
 def test_pick_needs_an_english_text() -> None:
