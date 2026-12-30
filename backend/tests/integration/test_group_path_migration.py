@@ -20,7 +20,7 @@ from utinix_synth.world.config import ORG_ID
 
 pytestmark = pytest.mark.integration
 
-BEFORE, AFTER = "0026_lexical_word_marks", "0031_group_paths"
+BEFORE, AFTER = "0027_chat_file_chunks", "0031_group_paths"
 
 
 @pytest.fixture
