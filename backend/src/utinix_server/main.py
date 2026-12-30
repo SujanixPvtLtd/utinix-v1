@@ -445,12 +445,14 @@ def files_from_env(env: Mapping[str, str]) -> FileServices | None:
         return None
     engine = vault.create_engine(database_url)
     root = default_object_root(env)
+    spool = root / "spool"  # beside the stored files: on disk, and private like them (I-6)
+    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def space_for(org_id: uuid.UUID) -> FileSpace:
         objects = vault.create_object_store_from_env(engine, org_id, env, root)
         return vault.create_file_space(engine, org_id, objects)
 
-    return FileServices(space_for, vault.object_store_kind(env), file_flow(env))
+    return FileServices(space_for, vault.object_store_kind(env), file_flow(env), spool)
 
 
 class _NoSink:

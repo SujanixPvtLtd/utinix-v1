@@ -1248,6 +1248,7 @@ paths:
         "404": { $ref: '#/components/responses/NotFound' }
         "409": { $ref: '#/components/responses/NameTaken' }
         "413": { description: "`too_large` (over 200 MB) or `quota_exceeded`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "422": { description: "`invalid_name` (empty, over 255 characters, slashes or control characters)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/files/folders:
     post:
       tags: [files]

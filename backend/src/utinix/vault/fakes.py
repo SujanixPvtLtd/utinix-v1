@@ -99,6 +99,7 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    Upload,
     UploadedFile,
     UserSpaceUsage,
     VersionChangedError,
@@ -1427,7 +1428,7 @@ class FakeObjectStore:
 
     async def put(  # noqa: PLR0913 - mirrors the port
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1440,6 +1441,9 @@ class FakeObjectStore:
             raise ValueError("mime must look like type/subtype")
         if display_name is not None:
             require_masked(display_name, "file name")
+        if not isinstance(data, bytes):
+            data.seek(0)
+            data = data.read()
         same = (owner, privacy_class, hashlib.sha256(data).hexdigest())
         for object_id, identity in self.identity.items():
             if identity == same and object_id in self.objects:
@@ -1942,6 +1946,7 @@ class FakeFileSpace:
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     people: dict[UUID, str] = field(default_factory=lambda: {})  # directory: id -> name
     groups: set[str] = field(default_factory=set[str])
+    mimes: dict[UUID, str] = field(default_factory=lambda: {})  # entry id -> type
 
     def _access(self, who: Caller, entry_id: UUID) -> FileAccess | None:
         e = self.entries.get(entry_id)
@@ -1977,7 +1982,7 @@ class FakeFileSpace:
             id=e.id, owner_id=e.owner_id, parent_id=e.parent_id, kind=e.kind,
             name=MaskedText(e.name), access=access, created_at=e.created_at,
             updated_at=e.updated_at, size_bytes=None if data is None else len(data),
-            mime="application/octet-stream" if e.object_id else None,
+            mime=self.mimes.get(e.id),
             scan=cast("ScanState", self.objects.status[e.object_id]) if e.object_id else None,
             trashed_at=e.trashed_at,
             shared=any(s.entry_id == e.id for s, _ in self.shares_.values()),
@@ -1995,7 +2000,17 @@ class FakeFileSpace:
         v = name.value
         if not 1 <= len(v) <= 255 or "/" in v or "\\" in v or v in {".", ".."}:
             raise ValueError("a name is 1 to 255 characters, without slashes")
+        if any(ord(c) < 0x20 for c in v):
+            raise ValueError("a name has no control characters")
         return v
+
+    def _in_trash(self, folder: UUID | None) -> bool:
+        while folder is not None:
+            e = self.entries[folder]
+            if e.trashed_at is not None:
+                return True
+            folder = e.parent_id
+        return False
 
     def _owner_of(self, who: Caller, parent: UUID | None, *, add: bool) -> UUID:
         if parent is None:
@@ -2006,6 +2021,8 @@ class FakeFileSpace:
             raise LookupError("no such folder")
         if add and access == "view":
             raise PermissionError("this folder is shared with you to view only")
+        if add and self._in_trash(parent):
+            raise LookupError("that folder is in the trash")
         return p.owner_id
 
     def _taken(self, owner: UUID, parent: UUID | None, name: str, but: UUID | None = None) -> bool:
@@ -2068,9 +2085,12 @@ class FakeFileSpace:
         return SpaceUsage(files, live, trashed, limit)
 
     async def add_file(
-        self, who: Caller, parent: UUID | None, name: MaskedText, data: bytes, mime: str
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
     ) -> UUID:
         value = self._name(name)
+        if not isinstance(data, bytes):
+            data.seek(0)
+            data = data.read()
         owner = self._owner_of(who, parent, add=True)
         if self._taken(owner, parent, value):
             raise FileExistsInFolderError(value)
@@ -2081,7 +2101,9 @@ class FakeFileSpace:
             data, mime=mime, privacy_class="PER", owner=ObjectOwner("user_space", owner),
             display_name=name, created_by=self._me(who),
         )  # fmt: skip
-        return self._add(who, owner, parent, "file", value, object_id)
+        entry_id = self._add(who, owner, parent, "file", value, object_id)
+        self.mimes[entry_id] = mime
+        return entry_id
 
     async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
         found = await self.get(who, entry_id)
@@ -2122,7 +2144,7 @@ class FakeFileSpace:
             target = self.entries.get(parent)
             if target is None or target.kind != "folder" or target.owner_id != me:
                 raise LookupError("no such folder of yours")
-            if target.trashed_at is not None:
+            if self._in_trash(parent):
                 raise LookupError("that folder is in the trash")
             up: UUID | None = parent
             while up is not None:
@@ -2147,8 +2169,7 @@ class FakeFileSpace:
         e = self.entries.get(entry_id)
         if e is None or e.owner_id != self._me(who) or e.trashed_at is None:
             return False
-        parent = self.entries.get(e.parent_id) if e.parent_id else None
-        target = None if parent is None or parent.trashed_at is not None else e.parent_id
+        target = None if self._in_trash(e.parent_id) else e.parent_id
         if self._taken(e.owner_id, target, e.name, but=e.id):
             raise FileExistsInFolderError(e.name)
         self._touch(e, trashed_at=None, parent_id=target)

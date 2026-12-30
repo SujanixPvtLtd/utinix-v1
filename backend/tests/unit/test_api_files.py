@@ -4,19 +4,30 @@ shares, trash and admin totals. Identity comes from the session only (I-2)."""
 from __future__ import annotations
 
 import json
+import os
+import tracemalloc
+import zipfile
+from collections.abc import AsyncIterator
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid5
 
 import httpx
+import pytest
 
+from utinix.api import files as files_route
 from utinix.api.app import create_app
 from utinix.api.files import FileServices
+from utinix.contracts.text import MaskedText
 from utinix.keystone import Principal
 from utinix.vault.api import scan_uploads
 from utinix.vault.fakes import EICAR, FakeFileSpace, FakeVirusScanner
+from utinix.vault.ports import Caller, Upload
 
 ORG = UUID("0192f000-0000-7000-8000-00000000f11e")
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 class Client:
@@ -179,3 +190,85 @@ async def test_admins_see_which_store_and_file_flow_the_server_runs() -> None:
     assert seen == [(200, "seaweedfs"), (403, "forbidden")]
     default = FileServices(lambda _org: space)
     assert (default.store, default.file_flow) == ("local", "normal")
+
+
+@pytest.mark.parametrize("name", ["a\x01b.txt", "a/b.txt", "a\\b.txt", "..", " "])
+async def test_a_bad_name_is_refused_before_the_file_is_read(name: str) -> None:
+    space = FakeFileSpace()
+    read = False
+
+    async def body() -> AsyncIterator[bytes]:
+        nonlocal read
+        read = True
+        yield b"hello"
+
+    answer = await Client(space, person("alice")).http.post(
+        "/api/v1/files", content=body(), headers={"X-File-Name": quote(name, safe="")}
+    )
+    assert (answer.status_code, answer.json()["code"]) == (422, "invalid_name")
+    assert not read
+    assert space.entries == {}
+
+
+def _docx() -> bytes:
+    made = BytesIO()
+    with zipfile.ZipFile(made, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<w:document/>")
+    return made.getvalue()
+
+
+async def test_the_type_comes_from_the_bytes_not_from_the_client() -> None:
+    alice = Client(FakeFileSpace(), person("alice"))  # `upload` always claims text/plain
+    for name, data, mime in (
+        ("notes.txt", b"%PDF-1.7\n%fake", "application/pdf"),
+        ("report.bin", _docx(), DOCX),
+        ("a.txt", b"hello", "text/plain"),
+        ("odd", b"\x00\x01\x02\x03", "application/octet-stream"),
+    ):
+        made = await alice.upload(name, data)
+        assert (made.status_code, made.json()["mime"]) == (201, mime), name
+
+
+async def test_a_large_upload_is_spooled_to_disk_and_refused_past_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The API never holds the file: peak memory stays far below its size."""
+    block, blocks = b"x" * (1024 * 1024), 48
+    sizes: list[int] = []
+
+    class Sink(FakeFileSpace):
+        async def add_file(
+            self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
+        ) -> UUID:
+            assert not isinstance(data, bytes)
+            sizes.append(data.seek(0, 2))
+            return await super().add_file(who, parent, name, b"stored", mime)
+
+    async def body() -> AsyncIterator[bytes]:
+        for _ in range(blocks):
+            yield block
+
+    space = Sink()
+    app = create_app(None, files=FileServices(lambda _org: space, spool=tmp_path))
+    app.state.dev_principal = person("alice")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        tracemalloc.start()
+        try:
+            made = await http.post(
+                "/api/v1/files", content=body(), headers={"X-File-Name": "big.bin"}
+            )
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert made.status_code == 201
+        assert sizes == [blocks * len(block)]
+        assert peak < 12 * len(block)
+
+        monkeypatch.setattr(files_route, "MAX_UPLOAD_BYTES", 2 * len(block))
+        refused = await http.post(
+            "/api/v1/files", content=body(), headers={"X-File-Name": "big2.bin"}
+        )
+    assert (refused.status_code, refused.json()["code"]) == (413, "too_large")
+    assert os.listdir(tmp_path) == [], "nothing is left behind"

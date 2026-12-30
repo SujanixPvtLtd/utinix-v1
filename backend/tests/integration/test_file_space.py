@@ -4,8 +4,11 @@ adds, renames, moves and shares; bytes go through the scanned object store."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Engine, text
@@ -24,8 +27,10 @@ from utinix.vault.ports import (
     FileExistsInFolderError,
     FileNotReadyError,
     FileSpace,
+    ManagedObjectStore,
     QuotaExceededError,
     ScannerStore,
+    Upload,
 )
 
 pytestmark = pytest.mark.integration
@@ -285,3 +290,88 @@ async def test_directory_finds_active_people_and_groups(
     found = await world.files.directory(alice, "priya")
     assert [(m.kind, m.name) for m in found] == [("person", "Priya Shah"), ("group", "priya-team")]
     assert await world.files.directory(alice, "%") == []
+
+
+async def test_restore_leaves_a_folder_whose_parent_is_in_the_trash(world: World) -> None:
+    """Restored under a trashed grandparent, the file would stay hidden and then be purged."""
+    alice = world.person()
+    a = await world.files.create_folder(alice, None, n("A"))
+    b = await world.files.create_folder(alice, a, n("B"))
+    c = await world.files.add_file(alice, b, n("c.txt"), b"c", "text/plain")
+    assert await world.files.trash(alice, c)
+    assert await world.files.trash(alice, a)
+    assert await world.files.restore(alice, c)
+    assert [e.id for e in await world.files.children(alice, None)] == [c]
+    # Nothing is added to, or moved into, a folder that is itself inside the trash.
+    with pytest.raises(LookupError):
+        await world.files.add_file(alice, b, n("d.txt"), b"d", "text/plain")
+    with pytest.raises(LookupError):
+        await world.files.create_folder(alice, b, n("D"))
+    with pytest.raises(LookupError):
+        await world.files.move(alice, c, b)
+    # With its folders live, a file goes back where it was.
+    assert await world.files.restore(alice, a)
+    assert await world.files.move(alice, c, b)
+    assert await world.files.trash(alice, c)
+    assert await world.files.restore(alice, c)
+    assert [e.id for e in await world.files.children(alice, b)] == [c]
+
+
+class _PurgedAfterPut:
+    """The org's object store, with a trash purge that runs right after the first `put`."""
+
+    def __init__(self, inner: ManagedObjectStore, purge: Callable[[], Awaitable[int]]) -> None:
+        self._inner, self._purge, self.puts = inner, purge, 0
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
+
+    async def put(self, data: Upload, **row: Any) -> uuid.UUID:
+        object_id = await self._inner.put(data, **row)
+        self.puts += 1
+        if self.puts == 1:
+            await self._purge()
+        return object_id
+
+
+async def test_uploading_a_file_again_survives_a_purge_of_its_old_copy(
+    world: World, api_engine: AsyncEngine, migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """`put` hands back the old, unused copy of the same bytes; the purge must not take it."""
+    alice = world.person()
+    old = await world.files.add_file(alice, None, n("a.txt"), b"same bytes", "text/plain")
+    await world.files.trash(alice, old)
+    later = datetime.now(UTC) + timedelta(days=40)
+    with migrated_engine.begin() as conn:  # the entry is gone, its bytes not yet released
+        conn.execute(text("DELETE FROM storage.file_entry WHERE id = :i"), {"i": old})
+    objects = create_object_store_from_env(api_engine, world.org, {}, tmp_path)
+    racing = _PurgedAfterPut(objects, lambda: world.purger.purge_trash(later))
+    files = create_file_space(api_engine, world.org, cast("ManagedObjectStore", racing))
+    new = await files.add_file(alice, None, n("b.txt"), BytesIO(b"same bytes"), "text/plain")
+    assert racing.puts == 2
+    await world.clean(world.files, alice, new)
+    assert (await world.files.read(alice, new))[1] == b"same bytes"
+    await world.purger.purge_trash(later)
+    assert (await world.files.read(alice, new))[1] == b"same bytes", "bytes in use are kept"
+
+
+async def test_a_purge_releases_more_files_than_one_batch(
+    world: World, migrated_engine: Engine
+) -> None:
+    alice = world.person()
+    folder = await world.files.create_folder(alice, None, n("Old"))
+    for i in range(5):
+        await world.files.add_file(alice, folder, n(f"{i}.txt"), b"%d" % i, "text/plain")
+    await world.files.trash(alice, folder)
+    later = datetime.now(UTC) + timedelta(days=31)
+    assert await world.purger.purge_trash(later, limit=2) == 1
+    with migrated_engine.connect() as conn:
+        left = conn.execute(
+            text(
+                "SELECT count(*) FROM storage.stored_object "
+                "WHERE org_id = :o AND deleted_at IS NULL"
+            ),
+            {"o": world.org},
+        ).scalar_one()
+    assert left == 0
+    assert (await world.files.usage(alice)).trashed_bytes == 0

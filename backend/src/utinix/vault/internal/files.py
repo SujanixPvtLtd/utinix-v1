@@ -9,6 +9,7 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.contracts.text import MaskedText
+from utinix.vault.internal.objects import upload_size
 from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import (
     MIME,
@@ -35,6 +37,7 @@ from utinix.vault.ports import (
     ObjectOwner,
     QuotaExceededError,
     SpaceUsage,
+    Upload,
     UserSpaceUsage,
     require_masked,
 )
@@ -51,6 +54,17 @@ _ENTRY = (
     "EXISTS (SELECT 1 FROM storage.file_share s WHERE s.entry_id = e.id) AS shared "
     "FROM storage.file_entry e LEFT JOIN storage.stored_object o ON o.id = e.object_id "
 )
+# Whether `:p` or any folder above it is in the trash. Only the entry the user trashed carries
+# `trashed_at`, so checking the nearest folder alone misses a trashed grandparent. `UNION` ends
+# the walk even if folders ever formed a loop.
+_IN_TRASH = (
+    "WITH RECURSIVE up AS (SELECT id, parent_id, trashed_at FROM storage.file_entry "
+    "WHERE id = :p UNION SELECT f.id, f.parent_id, f.trashed_at FROM storage.file_entry f "
+    "JOIN up ON f.id = up.parent_id) SELECT 1 FROM up WHERE trashed_at IS NOT NULL LIMIT 1"
+)
+# One owner's stored bytes: held while an entry starts to use them and while the purge releases
+# them, so the purge never takes bytes that a repeated upload has just been given.
+_LOCK_BYTES = "SELECT pg_advisory_xact_lock(hashtextextended('file_space:' || :o, 0))"
 _ORDER = " ORDER BY e.kind = 'file', lower(e.name), e.id"
 
 
@@ -104,6 +118,14 @@ def _entry(r: Row[Any]) -> FileEntry:
     )
 
 
+class _BytesGoneError(Exception):
+    """The purge released these bytes between `put` and adding the entry."""
+
+
+async def _in_trash(conn: AsyncConnection, folder: uuid.UUID | None) -> bool:
+    return (await conn.execute(sql(_IN_TRASH), {"p": folder})).first() is not None
+
+
 def _is(error: IntegrityError, state: str) -> bool:
     return getattr(error.orig, "sqlstate", None) == state
 
@@ -136,6 +158,8 @@ class PostgresFileSpace:
             raise LookupError("no such folder")
         if add and row.access not in {"owner", "edit"}:
             raise PermissionError("this folder is shared with you to view only")
+        if add and await _in_trash(conn, parent):
+            raise LookupError("that folder is in the trash")
         return cast("uuid.UUID", row.owner_id)
 
     async def children(self, who: Caller, parent: uuid.UUID | None) -> list[FileEntry]:
@@ -211,7 +235,7 @@ class PostgresFileSpace:
             raise
 
     async def add_file(
-        self, who: Caller, parent: uuid.UUID | None, name: MaskedText, data: bytes, mime: str
+        self, who: Caller, parent: uuid.UUID | None, name: MaskedText, data: Upload, mime: str
     ) -> uuid.UUID:
         self._check(who)
         value = _name(name)
@@ -231,22 +255,46 @@ class PostgresFileSpace:
             room = (
                 await conn.execute(sql("SELECT * FROM storage.space_usage(:o)"), {"o": owner})
             ).one()
-            if int(room.bytes) + int(room.trashed_bytes) + len(data) > int(room.bytes_limit):
+            if int(room.bytes) + int(room.trashed_bytes) + upload_size(data) > int(
+                room.bytes_limit
+            ):
                 raise QuotaExceededError
-        object_id = await self._objects.put(
-            data,
-            mime=mime,
-            privacy_class="PER",
-            owner=ObjectOwner("user_space", owner),
-            display_name=name,
-            created_by=_user(who),
-        )
+        for _attempt in range(3):
+            object_id = await self._objects.put(
+                data,
+                mime=mime,
+                privacy_class="PER",
+                owner=ObjectOwner("user_space", owner),
+                display_name=name,
+                created_by=_user(who),
+            )
+            try:
+                return await self._add_stored(who, owner, parent, value, object_id)
+            except _BytesGoneError:
+                continue  # `put` had returned an old, unused copy; store them again
+        raise ConnectionError("the stored bytes kept being released")
+
+    async def _add_stored(
+        self,
+        who: Caller,
+        owner: uuid.UUID,
+        parent: uuid.UUID | None,
+        name: str,
+        object_id: uuid.UUID,
+    ) -> uuid.UUID:
         try:
             async with _as(self._engine, who) as conn:
-                return await self._insert(conn, who, owner, parent, "file", value, object_id)
-        except IntegrityError as clash:  # a concurrent upload took the name; the sweep
+                await conn.execute(sql(_LOCK_BYTES), {"o": str(owner)})
+                live = await conn.execute(
+                    sql("SELECT 1 FROM storage.stored_object WHERE id = :i AND deleted_at IS NULL"),
+                    {"i": object_id},
+                )
+                if live.first() is None:
+                    raise _BytesGoneError
+                return await self._insert(conn, who, owner, parent, "file", name, object_id)
+        except IntegrityError as clash:  # a concurrent upload took the name; the purge
             if _is(clash, _UNIQUE):  # releases the unused bytes
-                raise FileExistsInFolderError(value) from None
+                raise FileExistsInFolderError(name) from None
             raise
 
     async def read(self, who: Caller, entry_id: uuid.UUID) -> tuple[FileEntry, bytes]:
@@ -289,8 +337,9 @@ class PostgresFileSpace:
             target = await self.get(who, parent)
             if target is None or target.kind != "folder" or target.access != "owner":
                 raise LookupError("no such folder of yours")
-            if target.trashed_at is not None:
-                raise LookupError("that folder is in the trash")
+            async with _as(self._engine, who) as conn:
+                if await _in_trash(conn, parent):
+                    raise LookupError("that folder is in the trash")
         return await self._update(
             who,
             "UPDATE storage.file_entry SET parent_id = :p WHERE id = :i AND owner_id = :me "
@@ -309,14 +358,19 @@ class PostgresFileSpace:
 
     async def restore(self, who: Caller, entry_id: uuid.UUID) -> bool:
         self._check(who)
-        # Back into its folder, or to the top level when that folder is itself in the trash.
+        me = _user(who)
+        async with _as(self._engine, who) as conn:
+            row = await self._row(conn, entry_id)
+            if row is None or row.owner_id != me or row.trashed_at is None:
+                return False
+            buried = await _in_trash(conn, row.parent_id)
+        # Back into its folder, or to the top level when any folder above it is in the trash:
+        # there it would stay hidden and be purged with that folder.
         return await self._update(
             who,
-            "UPDATE storage.file_entry e SET trashed_at = NULL, parent_id = CASE WHEN "
-            "EXISTS (SELECT 1 FROM storage.file_entry p WHERE p.id = e.parent_id "
-            "AND p.trashed_at IS NOT NULL) THEN NULL ELSE e.parent_id END "
-            "WHERE e.id = :i AND e.owner_id = :me AND e.trashed_at IS NOT NULL",
-            {"i": entry_id, "me": _user(who)},
+            "UPDATE storage.file_entry SET trashed_at = NULL, parent_id = :p "
+            "WHERE id = :i AND owner_id = :me AND trashed_at IS NOT NULL",
+            {"i": entry_id, "p": None if buried else row.parent_id, "me": me},
         )
 
     async def trashed(self, who: Caller) -> list[FileEntry]:
@@ -496,25 +550,46 @@ class PostgresFileSpace:
     async def purge_trash(self, now: datetime, limit: int = 100) -> int:
         if not 1 <= limit <= MAX_PURGE:
             raise ValueError(f"limit must be 1 to {MAX_PURGE}")
-        worker = Caller(self._org, None)
-        async with _as(self._engine, worker) as conn:
+        async with _as(self._engine, Caller(self._org, None)) as conn:
             purged = await conn.execute(
                 sql(
-                    "DELETE FROM storage.file_entry WHERE id IN (SELECT id FROM "
-                    "storage.file_entry WHERE trashed_at < :t ORDER BY trashed_at LIMIT :n)"
+                    # The age is checked again on the locked row: a file restored meanwhile stays.
+                    "DELETE FROM storage.file_entry WHERE trashed_at < :t AND id IN (SELECT id "
+                    "FROM storage.file_entry WHERE trashed_at < :t ORDER BY trashed_at LIMIT :n)"
                 ),
                 {"t": now - timedelta(days=TRASH_DAYS), "n": limit},
             )  # descendants go with them (ON DELETE CASCADE)
-            unused = await conn.execute(
-                sql(
-                    "SELECT o.id FROM storage.stored_object o WHERE o.owner_kind = 'user_space' "
-                    "AND o.deleted_at IS NULL AND NOT o.legal_hold AND o.created_at < :t "
-                    "AND NOT EXISTS (SELECT 1 FROM storage.file_entry e WHERE e.object_id = o.id) "
-                    "LIMIT :n"
-                ),
-                {"t": now - timedelta(days=1), "n": limit},
-            )
-            unused_ids = [cast("uuid.UUID", r.id) for r in unused]
-        for object_id in unused_ids:
-            await self._objects.release(object_id)
+        await self._release_unused(now - timedelta(days=1), limit)
         return purged.rowcount
+
+    async def _release_unused(self, before: datetime, limit: int) -> None:
+        """Release every stored file older than `before` that no entry uses, `limit` at a time."""
+        worker, last = Caller(self._org, None), uuid.UUID(int=0)
+        while True:
+            async with _as(self._engine, worker) as conn:
+                found = await conn.execute(
+                    sql(
+                        "SELECT o.id, o.owner_id FROM storage.stored_object o WHERE o.id > :last "
+                        "AND o.owner_kind = 'user_space' AND o.deleted_at IS NULL "
+                        "AND NOT o.legal_hold AND o.created_at < :t AND NOT EXISTS "
+                        "(SELECT 1 FROM storage.file_entry e WHERE e.object_id = o.id) "
+                        "ORDER BY o.id LIMIT :n"
+                    ),
+                    {"last": last, "t": before, "n": limit},
+                )
+                unused = [(cast("uuid.UUID", r.id), str(r.owner_id)) for r in found]
+            for object_id, owner in unused:
+                async with _as(self._engine, worker) as conn:
+                    await conn.execute(sql(_LOCK_BYTES), {"o": owner})
+                    used = await conn.execute(
+                        sql("SELECT 1 FROM storage.file_entry WHERE object_id = :i"),
+                        {"i": object_id},
+                    )
+                    if used.first() is not None:  # the same file was uploaded again meanwhile
+                        continue
+                    with contextlib.suppress(PermissionError, LookupError):
+                        # Put under a legal hold, or released, since the select.
+                        await self._objects.release(object_id)
+            if len(unused) < limit:
+                return
+            last = unused[-1][0]
