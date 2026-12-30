@@ -6,6 +6,10 @@
 /** Mock Service Worker answers the admin API (development, or a build made for a demo). */
 export const mocksOn: boolean = __API_MOCKS__;
 
+/** The AI gateway pages show demo data: mocks on, unless VITE_GATEWAY_LIVE=1 asks for the real API
+ *  for those pages while every other page keeps its demo data. */
+export const gatewayMock: boolean = mocksOn && !__GATEWAY_LIVE__;
+
 /**
  * Routes backed by real /admin/v1 endpoints, as route patterns. The first is where "/" goes. The
  * collection page is live on its overview and documents tabs only; its other tabs are not built.
@@ -18,6 +22,13 @@ const liveRoutes: readonly string[] = [
   "/collection/:id/documents",
   "/knowledge/ingestions",
   "/knowledge/quarantine",
+  // AI gateway (Conduit): read routes only, through src/api/live/gateway.ts.
+  "/gateway/overview",
+  "/gateway/routing",
+  "/gateway/budgets",
+  "/gateway/keys",
+  "/gateway/requests",
+  "/gateway/policies",
 ];
 
 /** A route pattern against a pattern or a real path: `:name` stands for one non-empty segment. */
@@ -31,6 +42,13 @@ export function matchesRoute(pattern: string, path: string): boolean {
 export const isLiveRoute = (path: string): boolean => liveRoutes.some((pattern) => matchesRoute(pattern, path));
 
 export const isLive = (path: string): boolean => mocksOn || isLiveRoute(path);
+
+/** Change endpoints (PATCH, POST) the backend serves. With mocks off, controls bound to any other
+ *  endpoint show their value read-only and action buttons are hidden ("Hidden, not mocked"). Gateway
+ *  changes wait for the four-eyes ChangeRequest flow (I-9) and the ActionRequest flow (I-8). */
+const liveWrites: readonly string[] = [];
+
+export const canWrite = (ep: { id: string }): boolean => (ep.id.startsWith("gateway.") ? gatewayMock : mocksOn) || liveWrites.includes(ep.id);
 
 /** Where "/" goes when the overview is hidden. */
 export const firstLiveRoute = liveRoutes[0] ?? "/";
