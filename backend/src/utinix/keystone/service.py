@@ -138,7 +138,8 @@ class Keystone:
         """Whether this browser holds an unexpired login cookie this API signed.
 
         Only then is a refused callback a sign-in worth auditing: anyone can call the callback
-        without one (#432).
+        without one (#432). An expired cookie does not count, so `login_expired` is logged but
+        never audited: an old cookie could be sent again for ever.
         """
         if not login_cookie:
             return False

@@ -55,7 +55,7 @@ trail.
 |---|---|---|---|
 | O1 | Security headers on the API's HTML and the web apps: `Content-Security-Policy` with `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` | Converse (Ajith, Joel) and Bedrock for the proxy | XSS cannot read the session cookie, but it can still act as the user; a CSP narrows that. The callback landing page can be framed today |
 | O2 | ~~Check `Origin` on mutating requests as well as the CSRF token~~ Done (#283) | Keystone (Rajesh) | Defence in depth if the CSRF cookie is ever readable cross-site |
-| O3 | Rate-limit `/auth/login` and `/auth/callback` per client address | Keystone with Bedrock | D1. Also R1: one login cookie can still write refusal rows for its 10 minutes (#432) |
+| O3 | Rate-limit `/auth/login` and `/auth/callback` per client address | Keystone with Bedrock | D1. Also R1: `/auth/login` gives anyone a valid login cookie, so a script can write refusal rows without limit; clearing the cookie would not stop it, because the script keeps its own copy (#432) |
 | O4 | Verify the ID token signature with JWKS | Keystone | S5; required before Keycloak runs off the API's host |
 | O5 | End the Keycloak session at sign-out by default | Converse (follow `logout_url`) | Signing out of Utinix leaves the Keycloak session alive on a shared machine |
 | O6 | Playwright check that no token or HR data is in `localStorage`, `sessionStorage` or a readable cookie. Done for the chat app with its mock sign-in (#498); still to do: a real Keystone sign-in, and the admin console | Keystone with Converse chat (Ajith) | I-3 needs a browser-level test, not only the API test |
