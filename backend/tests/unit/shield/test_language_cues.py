@@ -121,3 +121,22 @@ def test_a_stop_word_stops_a_name_only_as_a_whole_word(text: str, masked: str) -
 def test_a_cue_followed_by_and_names_no_one(text: str) -> None:
     """#619 review: a stop word right after the cue is not a name, as on main."""
     assert "[NAME]" not in _mask(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        # mr: "My name is Ram. What is my bill?"; Marathi ends sentences with "."
+        ("माझे नाव राम आहे. माझे बिल किती आहे?", "माझे नाव [NAME] आहे. माझे बिल किती आहे?"),
+        ("मेरा नाम राम है. मेरा बिल कितना है?", "मेरा नाम [NAME] है. मेरा बिल कितना है?"),  # hi
+        ("मेरा नाम राम कुमार है. बिल?", "मेरा नाम [NAME] है. बिल?"),
+        ("মোৰ নাম ৰাম হয়. বিল কিমান?", "মোৰ নাম [NAME] হয়. বিল কিমান?"),  # as
+        ("મારું નામ રામ છે. બિલ કેટલું?", "મારું નામ [NAME] છે. બિલ કેટલું?"),  # gu
+        ("मेरो नाम राम हो. मेरो बिल कति हो?", "मेरो नाम [NAME] हो. मेरो बिल कति हो?"),  # ne
+        # initials keep their full stops inside the name
+        ("मेरा नाम आर.के. शर्मा है", "मेरा नाम [NAME] है"),
+    ],
+)
+def test_a_stop_word_before_a_full_stop_ends_the_name(text: str, masked: str) -> None:
+    """#619 review: "." is not in the name-end set, but a stop before it still ends the name."""
+    assert _mask(text) == masked

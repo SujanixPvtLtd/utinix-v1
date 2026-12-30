@@ -54,8 +54,10 @@ _NAME_END = r"\s,।!?\u060c\u061f\u06d4"
 def _indic_name(cues: str, stops: str) -> re.Pattern[str]:
     """A "my name is" cue and up to three name words. No word may be a whole stop word, the first
     included: "আমার নাম আর ঠিকানা" (my name and address) names no one. A word that only starts
-    like one still counts ("আরিফ", Arif, is not "আর", and)."""
-    word = rf"(?!(?:{stops})(?:[{_NAME_END}]|$))[^{_NAME_END}0-9]+"
+    like one still counts ("আরিফ", Arif, is not "আর", and). A stop before a full stop is still a
+    stop ("माझे नाव राम आहे. माझे बिल..." names only राम); "." is not in ``_NAME_END`` itself, so
+    initials ("आर.के. शर्मा") stay one name."""
+    word = rf"(?!(?:{stops})(?:[{_NAME_END}.]|$))[^{_NAME_END}0-9]+"
     return re.compile(rf"(?:{cues})\s*(?P<name>{word}(?:\s+{word}){{0,2}})")
 
 
