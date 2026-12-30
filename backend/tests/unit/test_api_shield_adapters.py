@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import pytest
 
 from utinix.api.shield_adapters import DROPPED_EVENT, FAILED_EVENT, VaultDecisionSink
+from utinix.pulse.attributes import ALLOWED_KEYS
 from utinix.shield.api import Shield, ShieldPorts, mask
 from utinix.shield.fakes import FakeClock, FakeTextScorer
 from utinix.shield.ports import (
@@ -38,6 +39,11 @@ def _rows(repo: FakeShieldDecisionRepository) -> list[tuple[object, ...]]:
         (r.at, r.request_id, r.stage, r.rule, r.action, r.mode, r.score, r.rule_version)
         for r in repo.rows
     ]
+
+
+def _extras(record: logging.LogRecord) -> dict[str, object]:
+    """What the log call added, by its dotted keys."""
+    return {key: value for key, value in vars(record).items() if "." in key}
 
 
 async def test_each_decision_becomes_one_row() -> None:
@@ -79,8 +85,7 @@ async def test_a_rule_the_table_rejects_is_dropped_and_logged(
     with caplog.at_level(logging.WARNING):
         await VaultDecisionSink(repo).record([replace(RECORD, rail="Bad Rule!"), RECORD])
     assert [r.rule for r in repo.rows] == ["harm"]
-    dropped = [r for r in caplog.records if r.message == DROPPED_EVENT]
-    assert [getattr(r, "utinix.stage") for r in dropped] == ["input"]
+    assert [_extras(r) for r in caplog.records if r.message == DROPPED_EVENT] == [{}]
 
 
 async def test_a_storage_failure_is_logged_not_raised(caplog: pytest.LogCaptureFixture) -> None:
@@ -89,8 +94,8 @@ async def test_a_storage_failure_is_logged_not_raised(caplog: pytest.LogCaptureF
         await VaultDecisionSink(repo).record([RECORD])
     failed = [r for r in caplog.records if r.message == FAILED_EVENT]
     assert len(failed) == 1
-    assert getattr(failed[0], "error.type") == "ConnectionError"
-    assert getattr(failed[0], "utinix.rows") == 1
+    assert _extras(failed[0]) == {"error.type": "ConnectionError", "utinix.items": 1}
+    assert set(_extras(failed[0])) <= ALLOWED_KEYS  # Pulse drops every other key
     assert MESSAGE not in caplog.text
 
 

@@ -49,7 +49,7 @@ class VaultDecisionSink:
             try:
                 rows.append(to_log_row(record))
             except ValueError:
-                self._logger.warning(DROPPED_EVENT, extra={"utinix.stage": record.stage.value})
+                self._logger.warning(DROPPED_EVENT)
         if not rows:
             return
         try:
@@ -58,5 +58,5 @@ class VaultDecisionSink:
         except Exception as exc:
             self._logger.exception(
                 FAILED_EVENT,
-                extra={"error.type": type(exc).__name__, "utinix.rows": len(rows)},
+                extra={"error.type": type(exc).__name__, "utinix.items": len(rows)},
             )
