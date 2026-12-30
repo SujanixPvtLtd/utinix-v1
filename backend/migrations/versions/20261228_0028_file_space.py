@@ -72,6 +72,8 @@ CREATE INDEX file_entry_parent ON storage.file_entry (parent_id);
 CREATE INDEX file_entry_object ON storage.file_entry (object_id);
 CREATE INDEX file_entry_trash ON storage.file_entry (org_id, trashed_at)
     WHERE trashed_at IS NOT NULL;
+-- A file's listing says whether Lens is reading it into one of the caller's chats.
+CREATE INDEX attachment_object ON conversation.attachment (object_id) WHERE deleted_at IS NULL;
 
 CREATE TABLE storage.file_share (
     id uuid PRIMARY KEY DEFAULT ops.uuid7(),
@@ -312,6 +314,7 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION storage.file_usage()")
     op.execute("DROP FUNCTION storage.space_usage(uuid)")
     op.execute("DROP TABLE storage.file_quota, storage.file_share, storage.file_entry")
+    op.execute("DROP INDEX conversation.attachment_object")
     op.execute("DROP FUNCTION storage.file_access(uuid)")
     op.execute("DROP FUNCTION storage.guard_file_entry()")
     op.execute("DROP POLICY object_files_guard ON storage.stored_object")

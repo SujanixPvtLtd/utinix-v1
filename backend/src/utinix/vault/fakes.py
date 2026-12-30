@@ -81,6 +81,7 @@ from utinix.vault.ports import (
     PersonalToolPolicy,
     PrivacyClass,
     QuotaExceededError,
+    ReadState,
     Requester,
     RetrievalScope,
     RetrievedChunk,
@@ -1947,6 +1948,8 @@ class FakeFileSpace:
     people: dict[UUID, str] = field(default_factory=lambda: {})  # directory: id -> name
     groups: set[str] = field(default_factory=set[str])
     mimes: dict[UUID, str] = field(default_factory=lambda: {})  # entry id -> type
+    # object id -> how far Lens read it into the owner's chats (conversation.attachment)
+    readings: dict[UUID, ReadState] = field(default_factory=lambda: {})
 
     def _access(self, who: Caller, entry_id: UUID) -> FileAccess | None:
         e = self.entries.get(entry_id)
@@ -1986,6 +1989,8 @@ class FakeFileSpace:
             scan=cast("ScanState", self.objects.status[e.object_id]) if e.object_id else None,
             trashed_at=e.trashed_at,
             shared=any(s.entry_id == e.id for s, _ in self.shares_.values()),
+            object_id=e.object_id,
+            reading=self.readings.get(e.object_id) if e.object_id and access == "owner" else None,
         )  # fmt: skip
 
     @staticmethod

@@ -1722,6 +1722,9 @@ class WorkflowStepLog(Protocol):
 FileAccess = Literal["owner", "edit", "view"]
 EntryKind = Literal["folder", "file"]
 ScanState = Literal["pending", "clean", "blocked"]
+# How far Lens has read the file into the caller's own chats (the lens file flow, ADR 0035):
+# `reading` while any attachment waits, `read` once one is ready, `failed` when none could be.
+ReadState = Literal["reading", "read", "failed"]
 DEFAULT_QUOTA_BYTES = 5 * 1024**3  # 5 GB a user unless a platform admin sets another limit
 TRASH_DAYS = 30
 
@@ -1753,6 +1756,8 @@ class FileEntry:
     scan: ScanState | None = None
     trashed_at: datetime | None = None
     shared: bool = False  # has at least one share (shown to the owner)
+    object_id: UUID | None = None  # the stored bytes; files only, never sent to a browser
+    reading: ReadState | None = None  # None: never attached to one of the caller's chats
 
 
 @dataclass(frozen=True, slots=True)

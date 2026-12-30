@@ -51,7 +51,13 @@ _ENTRY = (
     "SELECT e.id, e.owner_id, e.parent_id, e.kind, e.name, e.object_id, e.created_at, "
     "e.updated_at, e.trashed_at, storage.file_access(e.id) AS access, o.size_bytes, "
     "o.sniffed_mime AS mime, o.scan_status AS scan, "
-    "EXISTS (SELECT 1 FROM storage.file_share s WHERE s.entry_id = e.id) AS shared "
+    "EXISTS (SELECT 1 FROM storage.file_share s WHERE s.entry_id = e.id) AS shared, "
+    # Row-level security on conversation.attachment shows only the caller's own chats (I-5),
+    # so someone a file is shared with never learns where its owner attached it.
+    "(SELECT CASE WHEN bool_or(a.status IN ('pending', 'ingesting')) THEN 'reading' "
+    "WHEN bool_or(a.status = 'ready') THEN 'read' WHEN count(*) > 0 THEN 'failed' END "
+    "FROM conversation.attachment a WHERE a.object_id = e.object_id AND a.deleted_at IS NULL) "
+    "AS reading "
     "FROM storage.file_entry e LEFT JOIN storage.stored_object o ON o.id = e.object_id "
 )
 # Whether `:p` or any folder above it is in the trash. Only the entry the user trashed carries
@@ -115,6 +121,8 @@ def _entry(r: Row[Any]) -> FileEntry:
         scan=r.scan,
         trashed_at=r.trashed_at,
         shared=bool(r.shared),
+        object_id=r.object_id,
+        reading=r.reading,
     )
 
 
