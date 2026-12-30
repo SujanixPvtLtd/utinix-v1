@@ -12,8 +12,9 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { Link as RouterLink } from "react-router";
+import { Link as RouterLink, useLocation } from "react-router";
 import { ApiError } from "../api/client";
+import { signInHref } from "../session/session";
 import { Icon } from "./Icon";
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string | undefined; actions?: ReactNode }) {
@@ -100,8 +101,26 @@ export function CodeBlock({ children }: { children: string }) {
   return <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: "#272424", color: "#E7E5E5", fontSize: 12.5, overflowX: "auto" }}>{children}</Box>;
 }
 
-export function Callout({ children }: { children: ReactNode }) {
-  return <Alert severity="info" icon={<Icon name="info" fontSize="small" />}>{children}</Alert>;
+/** A note in the page (.callout). "error" is the red variant for something that needs attention. */
+export function Callout({ children, severity = "info" }: { children: ReactNode; severity?: "info" | "error" }) {
+  return <Alert severity={severity} icon={<Icon name={severity === "error" ? "alert" : "info"} fontSize="small" />}>{children}</Alert>;
+}
+
+/** A page shown for information only: who makes the changes, and that the console cannot. */
+export function ViewOnly({ children }: { children: ReactNode }) {
+  return (
+    <Card variant="outlined">
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: "center", px: 2, py: 1.25 }}>
+        <Icon name="lock" fontSize="small" sx={{ color: "text.secondary" }} />
+        <Typography variant="body2" sx={{ flex: 1 }}>{children}</Typography>
+      </Stack>
+    </Card>
+  );
+}
+
+/** The Deployment pages share one note: the infrastructure team changes the environment, not the console. */
+export function DeploymentViewOnly() {
+  return <ViewOnly>View only. Changes to the environment are made by your IT infrastructure team on the servers, under your change process, and every change is recorded in the audit log.</ViewOnly>;
 }
 
 export function Loading() {
@@ -110,9 +129,10 @@ export function Loading() {
 
 /** A failed call. Signed out and not allowed are states of their own, not errors to retry. */
 export function LoadError({ error }: { error: Error }) {
+  const { pathname, search } = useLocation();
   if (error instanceof ApiError && error.status === 401) {
     return (
-      <Alert severity="warning" action={<Button color="inherit" size="small" href="/auth/login">Sign in</Button>}>
+      <Alert severity="warning" action={<Button color="inherit" size="small" href={signInHref(pathname + search)}>Sign in</Button>}>
         You are signed out. Sign in to see this page.
       </Alert>
     );
