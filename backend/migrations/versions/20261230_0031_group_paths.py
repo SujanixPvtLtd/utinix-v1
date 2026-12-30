@@ -12,8 +12,8 @@ Existing `idp` groups hold a bare `external_id` (`hr`); it becomes the path Keyc
 `identity.replace_idp_groups` holds the membership change on its own, for the directory sync that
 follows (0032). Only functions of its owner may call it.
 
-Revision number: kept as 0031, chained after `0034_collection_settings` (#713), the head on
-`main`; 0025, 0029, 0030 and 0035 are taken by open pull requests.
+Revision number: kept as 0031, chained after `0030_gateway_request_cost` (#638), the head on
+`main`; 0025 and 0035 are taken by open pull requests.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from __future__ import annotations
 from alembic import op
 
 revision: str = "0031_group_paths"
-down_revision: str | None = "0034_collection_settings"
+down_revision: str | None = "0030_gateway_request_cost"
 branch_labels: str | None = None
 depends_on: str | None = None
 
