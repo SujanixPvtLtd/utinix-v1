@@ -134,37 +134,46 @@ class CallTag:
     key: str | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class CallOptions:
+    """Per-call overrides for ``ChatModelPort.stream`` / ``complete`` (Lourdu's #533 point).
+
+    Grouping the per-call keyword options into one frozen dataclass keeps the port under
+    PLR0913's five-parameter limit without a noqa, and lets a caller pass only the fields
+    it cares about: ``CallOptions(output=schema)`` or ``CallOptions(sampling=…)``.
+
+    - ``output``: a structured-output schema the model must obey.
+    - ``max_tokens``: a tokens cap (default is the alias's).
+    - ``tag``: LiteLLM proxy tag for per-user budgets (ADR 0033).
+    - ``sampling``: temperature + seed override for retry attempts (#510 item 7).
+    """
+
+    output: OutputSchema | None = None
+    max_tokens: int | None = None
+    tag: CallTag | None = None
+    sampling: Sampling | None = None
+
+
+DEFAULT_CALL_OPTIONS = CallOptions()
+"""Shared no-op ``CallOptions`` instance for parameter defaults (ruff B008)."""
+
+
 @runtime_checkable
 class ChatModelPort(Protocol):
-    def stream(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
+    def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        """Yield visible text as it is generated, then exactly one ``Finished``.
-
-        ``sampling`` is already a single frozen dataclass (``temperature``, ``seed``)
-        passed as one argument; the four kw-only options here are each independent
-        concerns (structured output, tokens cap, LiteLLM tag, sampling override), so
-        bundling them into a shared container would obscure that. The signature
-        mirrors ``GatewayPort`` in ``conduit/ports.py``, which carries the same noqa.
-        """
+        """Yield visible text as it is generated, then exactly one ``Finished``."""
         ...
 
-    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
+    async def complete(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult: ...
 
 

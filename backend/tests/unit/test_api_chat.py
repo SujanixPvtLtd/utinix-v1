@@ -46,14 +46,13 @@ from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
 from utinix.cortex.ports import (
-    CallTag,
+    DEFAULT_CALL_OPTIONS,
+    CallOptions,
     ChatAlias,
     ChatEvent,
     Finished,
     Message,
-    OutputSchema,
     RerankHit,
-    Sampling,
     TextDelta,
     Usage,
 )
@@ -559,21 +558,15 @@ class _BlockingModel(FakeChatModel):
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
-        async for event in super().stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag, sampling=sampling
-        ):
+        async for event in super().stream(alias, messages, options):
             yield event
 
 
@@ -1082,19 +1075,14 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
 class _CountingModel(FakeChatModel):
     """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        del max_tokens, tag
-        self.calls.append((alias, tuple(messages), output))
-        self.sampling_calls.append(sampling)
+        self.calls.append((alias, tuple(messages), options.output))
+        self.sampling_calls.append(options.sampling)
         text = self._next()
         yield TextDelta(text)
         yield Finished(

@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from utinix.cortex.ports import (
+    DEFAULT_CALL_OPTIONS,
+    CallOptions,
     CallTag,
     ChatAlias,
     ChatEvent,
@@ -43,20 +45,15 @@ class FakeChatModel:
     def _next(self) -> str:
         return self.script.pop(0) if self.script else self.default
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        del max_tokens
-        self.calls.append((alias, tuple(messages), output))
-        self.tags.append(tag)
-        self.sampling_calls.append(sampling)
+        self.calls.append((alias, tuple(messages), options.output))
+        self.tags.append(options.tag)
+        self.sampling_calls.append(options.sampling)
         text = self._next()
         for piece in re.findall(r"\S+\s*|\s+", text):
             yield TextDelta(piece)
@@ -69,21 +66,15 @@ class FakeChatModel:
             model=f"fake-{alias.value}",
         )
 
-    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
+    async def complete(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag, sampling=sampling
-        ):
+        async for event in self.stream(alias, messages, options):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:

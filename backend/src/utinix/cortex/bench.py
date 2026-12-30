@@ -20,7 +20,7 @@ from utinix import __version__
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.errors import CortexError
-from utinix.cortex.ports import CallRecord, ChatAlias, Message, OutputSchema
+from utinix.cortex.ports import CallOptions, CallRecord, ChatAlias, Message, OutputSchema
 from utinix.cortex.telemetry import PulseObserver
 from utinix.pulse import PulseSettings, configure, flush, span
 
@@ -155,7 +155,7 @@ async def run(catalogue_path: str, runs: int = 10) -> int:
             )
         ]
         t = time.perf_counter()
-        doc = await cortex.complete(ChatAlias.DRAFT, draft, output=FILE_SCHEMA)
+        doc = await cortex.complete(ChatAlias.DRAFT, draft, CallOptions(output=FILE_SCHEMA))
         parsed = json.loads(doc.text)
         out.append(
             f"draft file: format={parsed['format']} blocks={len(parsed['blocks'])} "

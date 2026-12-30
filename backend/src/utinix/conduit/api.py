@@ -74,6 +74,7 @@ from utinix.cortex.errors import (
     ModelUnavailable,
 )
 from utinix.cortex.ports import (
+    CallOptions,
     CallTag,
     ChatAlias,
     ChatEvent,
@@ -303,10 +304,12 @@ class Gateway:
             upstream = self._model.stream(
                 alias_ok,
                 messages,
-                output=output,
-                max_tokens=output_cap,
-                tag=attempt.tag,
-                sampling=sampling,
+                CallOptions(
+                    output=output,
+                    max_tokens=output_cap,
+                    tag=attempt.tag,
+                    sampling=sampling,
+                ),
             )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.

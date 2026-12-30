@@ -18,13 +18,14 @@ from utinix.conduit.fakes import FakeClock, FakePolicy, FakeRequestSink
 from utinix.conduit.ports import DepartmentKeys, GatewayRequestRecord, GatewayRequestSink
 from utinix.cortex.errors import CortexError
 from utinix.cortex.ports import (
+    DEFAULT_CALL_OPTIONS,
+    CallOptions,
     CallTag,
     ChatAlias,
     ChatEvent,
     ChatResult,
     Finished,
     Message,
-    OutputSchema,
     Sampling,
     TextDelta,
     Usage,
@@ -64,20 +65,16 @@ class ScriptedModel:
     closed: int = 0
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        del messages, output
-        self.calls.append((alias, max_tokens))
-        self.tags.append(tag)
-        self.sampling_calls.append(sampling)
+        del messages
+        self.calls.append((alias, options.max_tokens))
+        self.tags.append(options.tag)
+        self.sampling_calls.append(options.sampling)
         self.running += 1
         if self.running == self.started_target:
             self.started.set()
@@ -97,15 +94,11 @@ class ScriptedModel:
         if self.fail is not None and index == self.fail_at:
             raise self.fail
 
-    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def complete(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult:  # pragma: no cover - the gateway builds complete() on stream()
         raise NotImplementedError
 

@@ -16,6 +16,7 @@ from utinix.cortex.errors import (
 )
 from utinix.cortex.ports import (
     CallObserver,
+    CallOptions,
     CallRecord,
     ChatAlias,
     ChatEvent,
@@ -37,6 +38,7 @@ from utinix.cortex.ports import (
 
 __all__ = [
     "CallObserver",
+    "CallOptions",
     "CallRecord",
     "CatalogueError",
     "ChatAlias",

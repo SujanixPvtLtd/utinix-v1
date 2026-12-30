@@ -40,6 +40,7 @@ from utinix.api.dev_identity import Principal
 from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
+    CallOptions,
     ChatAlias,
     CortexError,
     Message,
@@ -300,7 +301,9 @@ class CortexSafetyClassifier:
             else [Message("user", text)]
         )
         try:
-            result = await self.cortex.complete(ChatAlias.GUARD, messages, max_tokens=64)
+            result = await self.cortex.complete(
+                ChatAlias.GUARD, messages, CallOptions(max_tokens=64)
+            )
         except CortexError as exc:
             raise RailUnavailable(str(exc)) from exc
         return _parse_guard(result.text)

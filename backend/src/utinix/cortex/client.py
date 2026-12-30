@@ -32,7 +32,9 @@ from utinix.cortex.errors import (
     UnknownAlias,
 )
 from utinix.cortex.ports import (
+    DEFAULT_CALL_OPTIONS,
     CallObserver,
+    CallOptions,
     CallRecord,
     CallTag,
     ChatAlias,
@@ -259,21 +261,19 @@ class VLLMCortex:
             }
         return body
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
         name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
         url = f"{self._cat.base_url(name)}/v1/chat/completions"
-        body = self._chat_body(name, cfg, messages, output, max_tokens, sampling)
+        body = self._chat_body(
+            name, cfg, messages, options.output, options.max_tokens, options.sampling
+        )
         # The tag goes to the LiteLLM proxy only (#578): its user field and the department key.
-        proxy_tag = tag if self._via_proxy(url) else None
+        proxy_tag = options.tag if self._via_proxy(url) else None
         headers: dict[str, str] = {}
         if proxy_tag is not None:
             body["user"] = proxy_tag.user
@@ -325,21 +325,15 @@ class VLLMCortex:
                 completion_tokens=state.usage.completion_tokens,
             )
 
-    async def complete(  # noqa: PLR0913 - ChatModelPort's keyword options (mirrors GatewayPort)
+    async def complete(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        sampling: Sampling | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag, sampling=sampling
-        ):
+        async for event in self.stream(alias, messages, options):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:
@@ -347,7 +341,7 @@ class VLLMCortex:
         if finished is None:  # pragma: no cover - stream always ends with Finished or raises
             raise InvalidModelOutput("stream ended without a finish event")
         text = "".join(parts)
-        if output is not None:
+        if options.output is not None:
             if finished.finish_reason == "length":
                 raise InvalidModelOutput(f"{alias.value}: output cut at max_tokens")
             try:

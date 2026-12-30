@@ -19,6 +19,7 @@ from utinix.conduit.internal.limits import LIMITS_KEY
 from utinix.conduit.ports import Caller, GatewayRequestRecord, KeyCoverage
 from utinix.cortex.fakes import FakeChatModel
 from utinix.cortex.ports import (
+    CallOptions,
     ChatAlias,
     ChatEvent,
     ChatModelPort,
@@ -239,7 +240,9 @@ class FakeGateway:
         if self.deny is not None:
             raise self.deny
         async for event in self.model.stream(
-            alias, messages, output=output, max_tokens=max_tokens, sampling=sampling
+            alias,
+            messages,
+            CallOptions(output=output, max_tokens=max_tokens, sampling=sampling),
         ):
             yield event
 
