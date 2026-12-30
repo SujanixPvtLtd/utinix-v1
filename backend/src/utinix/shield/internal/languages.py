@@ -79,8 +79,12 @@ _DEVANAGARI_WORDS: Mapping[str, frozenset[str]] = MappingProxyType({
     "brx": frozenset({"आं", "नोंथां", "नोंथांनि", "जोंनि", "नङा"}),
 })  # fmt: skip
 # Romanised cue words. Words that are also English words or common names ("ache", "mane", "tame",
-# "mala", "kashi", "naan", "ide", "ami") are left out, and a guess needs more cue words than
-# English function words, so "The tame horse had a long mane" stays English.
+# "mala", "kashi", "naan", "ide", "ami") are left out. Three cue words decide the language even
+# in code-mixed text ("Mera leave balance kya hai, please check and tell me..."); two decide it
+# only if they outnumber English function words, so "Amar and Hobe paid the bill" stays English.
+# Hinglish is the exception: none of its cue words is an English word or name, so two of them
+# decide it whatever else the message holds, as before the registry ("Is my bill paid? nahi hua
+# kya" is hi-Latn).
 _LATIN_WORDS: Mapping[str, frozenset[str]] = MappingProxyType({
     "hi-Latn": frozenset({"hai", "hain", "nahi", "kya", "mera", "meri", "mujhe", "kyun", "karo",
                           "kaise", "batao", "aur"}),
@@ -116,11 +120,18 @@ def _best(words: set[str], table: Mapping[str, frozenset[str]]) -> str | None:
     return code if count >= 2 else None
 
 
+_DECIDING_CUES = 3
+_NO_LOOK_ALIKES = frozenset({"hi-Latn"})  # two cue words always decide these (see above)
+
+
 def _romanised(words: set[str]) -> str:
     code = _best(words, _LATIN_WORDS)
-    if code is None or len(words & _LATIN_WORDS[code]) <= len(words & _ENGLISH):
+    if code is None:
         return "en"
-    return code
+    if code in _NO_LOOK_ALIKES:
+        return code
+    cues = len(words & _LATIN_WORDS[code])
+    return code if cues >= _DECIDING_CUES or cues > len(words & _ENGLISH) else "en"
 
 
 def guess(script: str, text: str) -> str:
