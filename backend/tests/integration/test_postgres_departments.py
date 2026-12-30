@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from utinix.vault import api as vault
+
+pytestmark = pytest.mark.integration
 
 
 def _org_with(migrated_engine: Engine, codes: list[str]) -> uuid.UUID:
