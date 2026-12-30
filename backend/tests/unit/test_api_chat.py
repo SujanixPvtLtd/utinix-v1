@@ -981,9 +981,11 @@ def test_policy_lane_places_drafting_verbs_in_the_draft_lane() -> None:
     assert "mis in the usual format" in prompt
 
 
-def test_out_of_scope_lane_names_creative_writing_and_translation() -> None:
+def test_out_of_scope_lane_names_creative_writing() -> None:
     """#512 follow-up: creative writing (poems, stories) and news/weather/recipes land
-    in out_of_scope so they do not reach retrieval and refuse not_found."""
+    in out_of_scope so they do not reach retrieval and refuse not_found. Translation
+    is left to #649 to handle alongside the 22 scheduled languages, so the prompt
+    does not yet name it."""
     prompt = _LANE_PROMPT.lower()
     assert "general knowledge" in prompt
     assert "news" in prompt
