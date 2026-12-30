@@ -1,4 +1,4 @@
-# 0037. `/api/v1/connectors`: chat-user connector listing and OAuth linking
+# 0041. `/api/v1/connectors`: chat-user connector listing and OAuth linking
 
 - Status: Proposed
 - Date: 2026-12-29

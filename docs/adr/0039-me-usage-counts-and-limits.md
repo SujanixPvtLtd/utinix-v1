@@ -1,4 +1,4 @@
-# 0035. `/me/usage`: counts from Vault, limits from one policy row
+# 0039. `/me/usage`: counts from Vault, limits from one policy row
 
 - Status: Proposed
 - Date: 2026-12-29
@@ -42,7 +42,7 @@ Four open questions, settled:
    ADR amends with the switch date.
 2. **What counts as `files.used`.** Chat attachments uploaded by the user this period, from
    `conversation.chat_attachment` (migration 0020). Knowledge-ingestion uploads belong to the
-   Knowledge collection owner and are counted on the admin Knowledge screen (ADR 0036), not
+   Knowledge collection owner and are counted on the admin Knowledge screen (ADR 0040), not
    here.
 3. **Where limits live.** One row of a new `ops.user_usage_policy` table, admin-only (seeded
    from a migration default; changes need the four-eyes `ChangeRequest` of ADR 0024). Columns:

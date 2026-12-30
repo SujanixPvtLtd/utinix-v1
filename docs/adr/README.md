@@ -44,6 +44,6 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0034](0034-indian-languages-in-every-layer.md) | The 22 scheduled languages and English in every layer | Proposed | Shield + Proof (Kartick) |
 | [0035](0035-file-flows-switch.md) | Two file flows behind one switch: `normal` (kept) and `lens` (read into the chat) | Proposed | Vault (Indra) |
 | [0038](0038-retrieval-upgrades-through-the-recall-harness.md) | Retrieval upgrades land through the recall harness | Proposed | Vault (Indra) + Lens (Narasimha) |
-| [0035](0035-me-usage-counts-and-limits.md) | `/me/usage`: counts from Vault, limits from one policy row | Proposed | Weave (Madhan) + Vault (Indra) |
-| [0036](0036-knowledge-chat-user-visibility.md) | `/api/v1/knowledge`: what the chat user sees and may do | Proposed | Vault (Indra) + Weave (Madhan) |
-| [0037](0037-connectors-chat-user-visibility.md) | `/api/v1/connectors`: chat-user connector listing and OAuth linking | Proposed | Conduit (Dasharatha) + Weave (Madhan) |
+| [0039](0039-me-usage-counts-and-limits.md) | `/me/usage`: counts from Vault, limits from one policy row | Proposed | Weave (Madhan) + Vault (Indra) |
+| [0040](0040-knowledge-chat-user-visibility.md) | `/api/v1/knowledge`: what the chat user sees and may do | Proposed | Vault (Indra) + Weave (Madhan) |
+| [0041](0041-connectors-chat-user-visibility.md) | `/api/v1/connectors`: chat-user connector listing and OAuth linking | Proposed | Conduit (Dasharatha) + Weave (Madhan) |

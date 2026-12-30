@@ -1,4 +1,4 @@
-# 0036. `/api/v1/knowledge`: what the chat user sees and may do
+# 0040. `/api/v1/knowledge`: what the chat user sees and may do
 
 - Status: Proposed
 - Date: 2026-12-29
