@@ -158,6 +158,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     wants_code = artifact_intent(request.query) == "Code"
                     if (
                         wants_code
+                        and ports.artifact_writer is not None
                         and response_gate.text is not None
                         and response_gate.text != "".join(reply)
                     ):
@@ -428,13 +429,16 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     artifact_intent(request.query) == "Document"
                     and ports.artifact_writer is not None
                 ):
+                    # Title and body come from Shield's masked text, never the model's raw
+                    # answer (I-6), in the wording the chat shows (no placeholders).
+                    readable = without_placeholders(shown)
                     try:
                         artifact_id = await ports.artifact_writer.store(
                             chat_id=request.chat_id,
                             message_id=request.message_id,
                             type="Document",
-                            title=_artifact_title_from(request.query, answer_text),
-                            body=shown,
+                            title=_artifact_title_from(request.query, readable),
+                            body=readable,
                             citations=tuple(
                                 ArtifactCitationRef(
                                     chunk_id=chunk.chunk_id,

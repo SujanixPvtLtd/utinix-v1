@@ -306,6 +306,7 @@ _REASONS: dict[str, RefusalReason] = {
     "not_found": "not_found",
     "not_permitted": "no_permission",
     "out_of_scope": "out_of_scope",
+    "unsafe_output": "unsafe_output",  # #549: a Code reply Shield would rewrite
 }
 
 

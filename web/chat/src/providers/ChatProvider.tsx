@@ -382,7 +382,7 @@ const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : 
 
 const isAbort = (e: unknown): boolean => e instanceof DOMException && e.name === "AbortError";
 
-const REFUSALS = new Set(["not_found", "not_permitted", "out_of_scope"]);
+const REFUSALS = new Set(["not_found", "not_permitted", "out_of_scope", "unsafe_output"]);
 
 const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const [state, dispatch] = useReducer(reducer, initial);

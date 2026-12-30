@@ -23,6 +23,12 @@ describe("refusalCopy", () => {
     expect(hint.length).toBeGreaterThan(0);
   });
 
+  test("unsafe_output says why and what to do, without the raw code", () => {
+    const { title, hint } = refusalCopy("unsafe_output");
+    expect(`${title} ${hint}`).not.toMatch(/unsafe.?output/i);
+    expect(hint).toMatch(/personal detail/i);
+  });
+
   test("undefined falls back to a safe generic message", () => {
     const { title, hint } = refusalCopy(undefined);
     expect(title).not.toMatch(/undefined|refused/i);

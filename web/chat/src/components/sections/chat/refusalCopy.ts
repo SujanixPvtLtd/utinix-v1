@@ -19,6 +19,11 @@ export const refusalCopy = (type: RefusalType | undefined): RefusalCopy => {
         title: "That's outside what I can help with.",
         hint: "Try the team or system that owns this topic — I'm not set up to answer it.",
       };
+    case "unsafe_output":
+      return {
+        title: "I can't show this reply.",
+        hint: "It would have included a personal detail such as a phone or ID number, and code can't be shown with parts hidden. Ask again without personal details.",
+      };
     case "not_found":
       return {
         title: "I couldn't find anything that answers this.",

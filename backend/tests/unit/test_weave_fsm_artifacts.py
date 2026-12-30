@@ -312,3 +312,60 @@ async def test_code_intent_refuses_with_unsafe_output_when_shield_would_redact()
     assert completed
     assert completed[0].outcome == "refused"
     assert completed[0].refusal_type == "unsafe_output"
+
+
+async def test_document_title_and_body_come_from_shields_masked_text() -> None:
+    """#549 review (I-6): the title was built from the model's raw answer, so a number Shield
+    masks on the first line was stored unmasked as the artifact title."""
+    writer = FakeArtifactWriter()
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict": ...}')],
+            outputs=[good_output()],  # "Eligible staff get 180 days of maternity leave."
+        ),
+    )
+    ports = dataclasses.replace(
+        ports,
+        artifact_writer=writer,
+        safety=FakeSafetyGate(answer_mask=lambda s: s.replace("180", "XXX")),
+    )
+    req = make_request(
+        query="Save the maternity leave rule as a document.", lane_override=Lane.POLICY
+    )
+
+    _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert len(writer.calls) == 1
+    title, body = str(writer.calls[0]["title"]), str(writer.calls[0]["body"])
+    assert "180" not in title
+    assert "XXX" in title
+    assert "180" not in body
+
+
+async def test_code_intent_without_writer_is_not_refused() -> None:
+    """#549 review: with artifacts off, a Code-looking question is ordinary chat: Shield's
+    masked reply is shown, not an ``unsafe_output`` refusal."""
+    ports = make_ports(
+        classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+        retriever=FakeRetriever(),
+        generator=FakeGenerator(),
+    )
+    ports = dataclasses.replace(
+        ports,
+        general=FakeGeneralResponder(parts=("SELECT * FROM users WHERE phone='98765';",)),
+        safety=FakeSafetyGate(answer_mask=lambda s: s.replace("98765", "[REDACTED]")),
+        rich_answers=False,
+    )
+    req = make_request(
+        query="Write the SQL that joins our customer phone 98765.",
+        lane_override=Lane.CHIT_CHAT,
+    )
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    completed = [e for e in events if isinstance(e, MessageCompleted)]
+    assert completed[0].outcome != "refused"
+    shown = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert "98765" not in shown
