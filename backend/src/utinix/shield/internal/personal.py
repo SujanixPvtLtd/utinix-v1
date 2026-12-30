@@ -157,12 +157,15 @@ def name_token(number: int) -> str:
     return f"[NAME_{number}]"
 
 
-def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -> str:
+def mask_names_and_addresses(
+    text: str, hit: Hit, own_name: str | None = None, numbers: dict[str, int] | None = None
+) -> str:
     # Distinct names numbered in order of first appearance, for this call only (#260): the dict
     # dies with the call, so there is no key, no hash and nothing kept between texts (ADR 0007).
+    # ``Shield.mask_message`` passes its own ``numbers`` for the detector; that call's local.
     # Numbers carry on after any ``[NAME_n]`` already in the text: the answer path masks model
     # output that echoes the prompt's tokens, and two people must never share one.
-    numbers: dict[str, int] = {}
+    numbers = {} if numbers is None else numbers
     first = max((int(n) for n in NAME_TOKEN.findall(text)), default=0) + 1
 
     def masked_name(original: str) -> str:

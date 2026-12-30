@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from utinix.shield.api import mask, mask_document, mask_with_report
+from utinix.shield.api import Shield, ShieldPorts, mask, mask_document, mask_with_report
+from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeEntityDetector
 from utinix.shield.internal.entities import apply_spans
 from utinix.shield.ports import EntitySpan, IdentifierKind
 
@@ -104,3 +105,18 @@ def test_detector_names_continue_the_numbering() -> None:
     out = apply_spans(report, spans, threshold=0.6)
     assert out.text.value == "Shri [NAME_1] met [NAME_2] and then [NAME_2] met [NAME_3]"
     assert dict(out.counts) == {K.NAME: 4}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # #492 review: rules mask the 2nd mention, the detector the 1st; one person, in order.
+        ("Ravi Kumar here, my name is Ravi Kumar", "[NAME_1] here, my name is [NAME_1]"),
+        ("Sita called. My name is Ravi Kumar", "[NAME_1] called. My name is [NAME_2]"),
+    ],
+)
+async def test_rule_and_detector_names_are_numbered_in_one_pass(text: str, expected: str) -> None:
+    detector = FakeEntityDetector({"Ravi Kumar": K.NAME, "Sita": K.NAME})
+    shield = Shield(ShieldPorts(FakeDecisionSink(), FakeClock(), entities=detector))
+    report = await shield.mask_message(text)
+    assert report.text.value == expected
