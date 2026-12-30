@@ -8,18 +8,21 @@ import dataclasses
 import io
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 from uuid import UUID, uuid4
 
 import httpx
 import jsonschema
 import pytest
 import yaml
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.unit.test_api_chat import ORG, services
 from utinix.api.app import create_app
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
+from utinix.vault import api as vault
 from utinix.vault.fakes import FakeAuditReader, FakeAuditRepository, FakeStaffDirectory
 from utinix.vault.ports import (
     ActorKind,
@@ -142,6 +145,41 @@ async def test_a_lost_audit_store_answers_503() -> None:
     assert (response.status_code, response.json()["code"]) == (503, "audit_unavailable")
 
 
+class LostEngine:
+    """An engine whose server is gone: SQLAlchemy raises its own error, not ConnectionError."""
+
+    def begin(self) -> NoReturn:
+        raise OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+
+
+LOST = cast("AsyncEngine", LostEngine())
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/admin/v1/monitoring/audit"),
+        ("POST", "/admin/v1/monitoring/audit/actions/siem-status"),
+        ("POST", "/admin/v1/monitoring/audit/actions/export"),
+    ],
+)
+async def test_a_database_outage_through_the_real_reader_answers_503(
+    method: str, path: str
+) -> None:
+    w = await world(records=1)
+    chat = dataclasses.replace(w.chat, audit_reader=vault.create_audit_reader(LOST))
+    response = await call(chat, method, path)
+    assert (response.status_code, response.json()["code"]) == (503, "audit_unavailable")
+    assert w.audit.events == [], "no export is recorded when none was made"
+
+
+async def test_an_outage_while_reading_names_answers_503() -> None:
+    w = await world(records=1)
+    chat = dataclasses.replace(w.chat, staff=vault.create_staff_directory(LOST))
+    response = await call(chat, "GET", "/admin/v1/monitoring/audit")
+    assert (response.status_code, response.json()["code"]) == (503, "audit_unavailable")
+
+
 # ------------------------------------------------------------------------------------ listing
 
 
@@ -243,6 +281,7 @@ async def test_names_are_looked_up_once_for_several_reads() -> None:
     [
         (SiemState(0, 0, None, None, None), True, "No audit events yet"),
         (SiemState(9, 9, NOW - timedelta(minutes=1), None, None), True, "every audit event"),
+        (SiemState(9, 9, None, None, None), True, "Nothing has been sent yet"),
         (SiemState(9, 5, NOW - timedelta(minutes=2), None, None), True, "4 events on their way"),
         (SiemState(9, 5, NOW - timedelta(hours=2), NOW, "siem_unreachable"), False,
          "Last error: siem_unreachable"),

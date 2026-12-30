@@ -9,7 +9,8 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -17,6 +18,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import (
     AUDIT_COUNT_CAP,
     ActorKind,
@@ -35,6 +37,13 @@ _COLUMNS = (
     "org_id, seq, at, actor_kind, actor_hmac, action, object_type, object_id, outcome, "
     "request_id, details, prev_hash, hash"
 )
+
+
+@asynccontextmanager
+async def _begin(engine: AsyncEngine) -> AsyncGenerator[AsyncConnection]:
+    with outages_as_connection_error():  # a lost database is a 503 to the caller, not a bug
+        async with engine.begin() as conn:
+            yield conn
 
 
 async def _as_org(conn: AsyncConnection, org_id: UUID) -> None:
@@ -100,7 +109,7 @@ class PostgresAuditReader:
             f"SELECT count(*) FROM (SELECT 1 FROM audit.audit_event WHERE {count_where} "  # noqa: S608 - constant fragments, values bound
             "LIMIT :cap) AS matched"
         )
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await _as_org(conn, query.org_id)
             await conn.execute(text("SET TRANSACTION READ ONLY"))
             rows = await conn.execute(rows_sql, {**params, "limit": query.limit})
@@ -112,7 +121,7 @@ class PostgresAuditReader:
         return AuditPage(records, min(counted, AUDIT_COUNT_CAP), capped)
 
     async def siem_state(self, org_id: UUID) -> SiemState:
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await _as_org(conn, org_id)
             head = (
                 await conn.execute(
@@ -134,7 +143,7 @@ class PostgresAuditReader:
                          cursor.last_error_code)  # fmt: skip
 
     async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await _as_org(conn, org_id)
             await conn.execute(text("SET TRANSACTION READ ONLY"))
             rows = await conn.execute(
@@ -163,7 +172,7 @@ class PostgresTraceStore:
     async def model_calls(
         self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
     ) -> Sequence[ModelCallRow]:
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await self._context(conn, org_id, roles)
             rows = await conn.execute(
                 text(
@@ -183,7 +192,7 @@ class PostgresTraceStore:
     async def shield_decisions(
         self, org_id: UUID, roles: frozenset[str], message_id: UUID
     ) -> Sequence[ShieldDecisionRow]:
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await self._context(conn, org_id, roles)
             rows = await conn.execute(
                 text(
@@ -200,7 +209,7 @@ class PostgresStaffDirectory:
         self._engine = engine
 
     async def names(self, org_id: UUID) -> Sequence[StaffName]:
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await _as_org(conn, org_id)
             rows = await conn.execute(
                 text("SELECT id::text AS id, display_name FROM identity.app_user ORDER BY id")

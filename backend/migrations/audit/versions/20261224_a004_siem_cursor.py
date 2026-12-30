@@ -104,6 +104,8 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON audit.chain_head TO {ROLE}")
     op.execute(f"CREATE POLICY chain_head_ship ON audit.chain_head FOR SELECT TO {ROLE} "
                "USING (true)")  # fmt: skip
+    # Rows retention removed before an org had a cursor can never be sent: start after them.
+    op.execute(f"GRANT SELECT ON audit.chain_anchor TO {ROLE}")
     op.execute(f"GRANT SELECT, INSERT, UPDATE ON audit.siem_cursor TO {ROLE}")
     op.execute("GRANT SELECT ON audit.siem_cursor TO utinix_auditor")
     # ENABLE without FORCE: the retention function (SECURITY DEFINER, run as the owner) must see
@@ -121,6 +123,7 @@ def downgrade() -> None:
     op.execute("DROP POLICY audit_event_ship ON audit.audit_event")
     op.execute("DROP TABLE audit.siem_cursor")
     op.execute("DROP FUNCTION audit.siem_cursor_forward()")
-    op.execute(f"REVOKE ALL ON audit.chain_head, audit.audit_event FROM {ROLE}")
+    op.execute(f"REVOKE ALL ON audit.chain_head, audit.chain_anchor, audit.audit_event "
+               f"FROM {ROLE}")  # fmt: skip
     op.execute(f"REVOKE ALL ON SCHEMA audit FROM {ROLE}")
     # Roles are cluster-wide and may be shared by other databases: the role stays.

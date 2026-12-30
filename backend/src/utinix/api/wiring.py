@@ -60,7 +60,9 @@ from utinix.lens.fakes import (
 from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
+    ArtifactRepository,
     AuditEvent,
+    AuditOutcome,
     AuditReader,
     AuditRepository,
     ChatRepository,
@@ -1114,6 +1116,25 @@ class VaultAuditSink:
             },
         )
 
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        await self._record(
+            action="chat.answer.failed",
+            outcome="failure",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "error_code": error_code,
+            },
+        )
+
     async def _record(
         self,
         *,
@@ -1121,13 +1142,14 @@ class VaultAuditSink:
         actor_hmac: str,
         object_id: str,
         details: Mapping[str, str | int | bool | None],
+        outcome: AuditOutcome = "success",
     ) -> None:
         try:
             event = AuditEvent(
                 org_id=self.org_id,
                 action=action,
                 object_type="chat.message",
-                outcome="success",
+                outcome=outcome,
                 actor_kind="user",
                 actor_hmac=actor_hmac,
                 object_id=object_id,
@@ -1182,6 +1204,9 @@ class ChatServices:
     # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
+    # Document and Code artifacts (ADR 0029). ``None`` means the artifacts capability is off;
+    # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
+    artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
     # The audit log's readers (Monitoring & audit > Audit log). ``audit_reader`` is a login in
     # ``utinix_auditor`` on ``utinix_audit``: read only, and separate from the ``audit`` writer.

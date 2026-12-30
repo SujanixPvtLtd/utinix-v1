@@ -70,7 +70,8 @@ async def work(
             _log.error("audit.siem.error", extra={"error.type": type(error).__name__})
         else:
             failures = 0
-            if result.behind == 0:
+            # Behind with nothing sent: the rows are missing, so asking again at once cannot help.
+            if result.behind == 0 or result.sent == 0:
                 await _pause(stop, IDLE_SECONDS)
             continue
         await _pause(stop, BACKOFF_SECONDS[min(failures, len(BACKOFF_SECONDS) - 1)])
