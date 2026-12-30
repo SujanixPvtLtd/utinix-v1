@@ -15,7 +15,9 @@ from utinix.relay.keycloak_directory import KeycloakDirectory
 
 ISSUER = "https://idp.test/realms/utinix"
 USERS = "/admin/realms/utinix/users"
-PERSON: dict[str, object] = {"id": "kc-1", "enabled": True, "attributes": {"employee_id": ["KP1"]}}
+LOCAL: dict[str, object] = {"id": "kc-1", "enabled": True, "attributes": {"employee_id": ["KP1"]}}
+PERSON: dict[str, object] = {**LOCAL, "federationLink": "ldap-1"}
+OTHER: dict[str, object] = {"id": "kc-9", "attributes": {"employee_id": ["KP9"]}}
 
 
 @dataclass
@@ -44,10 +46,11 @@ class Keycloak:
             first = int(query["first"])
             page = self.groups[first : first + int(query["max"])]
             return httpx.Response(200, json=[{"path": p} for p in page])
-        for user in self.users:
-            if path == f"{USERS}/{user['id']}":
-                return httpx.Response(200, json=user)
-        return httpx.Response(404, json={"error": "User not found"})
+        if path.endswith("/credentials"):
+            return httpx.Response(200, json=[])
+        found = [u for u in self.users if path == f"{USERS}/{u['id']}"]
+        gone = httpx.Response(404, json={"error": "User not found"})
+        return httpx.Response(200, json=found[0]) if found else gone
 
 
 def directory(keycloak: Keycloak, attribute: str | None = "employee_id") -> KeycloakDirectory:
@@ -74,7 +77,24 @@ async def test_the_subject_can_be_keycloaks_own_id() -> None:
 
 async def test_a_disabled_or_missing_person_is_none() -> None:
     assert await directory(Keycloak(users=[{**PERSON, "enabled": False}])).groups_of("KP1") is None
-    assert await directory(Keycloak(users=[{"id": "kc-9"}])).groups_of("KP1") is None
+    assert await directory(Keycloak(users=[OTHER])).groups_of("KP1") is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_with_ldap_down_only_a_local_person_is_believed(enabled: bool) -> None:
+    def ldap_down(request: httpx.Request) -> httpx.Response | None:
+        return httpx.Response(500) if request.url.path.endswith("/credentials") else None
+
+    keycloak = Keycloak([{**PERSON, "enabled": enabled}], groups=[], answer=ldap_down)
+    with pytest.raises(ConnectionError):
+        await directory(keycloak).groups_of("KP1")
+    keycloak.users = [{**LOCAL, "enabled": enabled}]
+    assert await directory(keycloak).groups_of("KP1") == (frozenset() if enabled else None)
+
+
+async def test_a_misspelt_attribute_is_an_error_not_everyone_gone() -> None:
+    with pytest.raises(ConnectionError):
+        await directory(Keycloak(users=[OTHER]), "employe_id").groups_of("KP1")
 
 
 @pytest.mark.parametrize("held", [{"employee_id": ["KP10"]}, {"employee_id": ["KP1", "KP2"]}, {}])
@@ -135,17 +155,8 @@ def unreachable(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
 
 
-@pytest.mark.parametrize(
-    ("where", "attribute"),
-    [
-        ("/token", "employee_id"),
-        (USERS, "employee_id"),
-        ("/groups", "employee_id"),
-        ("/token", None),
-        ("/kc-1", None),
-        ("/groups", None),
-    ],
-)
+@pytest.mark.parametrize("attribute", ["employee_id", None])
+@pytest.mark.parametrize("where", ["/token", "the user", "/groups", "/credentials"])
 @pytest.mark.parametrize(
     "answer",
     [
@@ -165,7 +176,8 @@ async def test_any_unclear_answer_is_an_error_and_logs_nobody(
     answer: Callable[[httpx.Request], httpx.Response],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    keycloak = Keycloak(answer=lambda r: answer(r) if r.url.path.endswith(where) else None)
+    end = where if where != "the user" else USERS if attribute else "/kc-1"
+    keycloak = Keycloak(answer=lambda r: answer(r) if r.url.path.endswith(end) else None)
     with caplog.at_level(logging.DEBUG, logger="utinix"), pytest.raises(ConnectionError):
         await directory(keycloak, attribute).groups_of("KP1" if attribute else "kc-1")
     logged = " ".join(repr(vars(record)) for record in caplog.records)

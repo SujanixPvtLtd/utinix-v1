@@ -11,8 +11,9 @@ every answer that is not clearly one or the other is an error. A 404 counts only
 words, since a proxy that hides the Admin API says 404 too. `LookupError` is a doubt about a single
 person, such as two users with the same subject: the sync passes over them and goes on.
 
-Keycloak also answers `enabled: false` for anyone not in its cache while its LDAP server is down.
-One answer cannot show that, so the sync signs nobody out when too many look gone at once.
+While its LDAP server is down Keycloak still answers 200, but may call people disabled or leave out
+their groups. Reading an LDAP person's credentials then fails (500 on 26.8.2; undocumented, so check
+it at each upgrade), so nothing about them is believed without it.
 
 Owner: Relay (Joel), for Keystone (Rajesh).
 """
@@ -71,7 +72,10 @@ class KeycloakDirectory:
         key, enabled = user.get("id"), user.get("enabled")
         if not isinstance(key, str) or not isinstance(enabled, bool):
             raise self._odd("user")
-        return await self._groups(key) if enabled else None
+        groups = await self._groups(key) if enabled else None
+        if user.get("federationLink"):  # last, so an outage during the reads above shows too
+            self._list(await self._get(f"{self._users}/{key}/credentials"))
+        return groups
 
     async def _by_id(self, subject: str) -> Mapping[str, object] | None:
         response = await self._get(f"{self._users}/{quote(subject, safe='')}")
@@ -107,9 +111,10 @@ class KeycloakDirectory:
         return cast("dict[str, object]", attributes).get(self._attribute or "")
 
     async def _sees_anyone(self) -> bool:
-        """Whether this account can see users at all. Without the right role Keycloak may answer
-        with an empty list, which must not read as "everyone has left"."""
-        return bool(self._list(await self._get(self._users, {"max": 1})))
+        """Whether this account can see users, and the attribute on one of them. Without the right
+        role, or with a misspelt attribute, an empty list must not read as "everyone has left"."""
+        users = self._list(await self._get(self._users, {"max": _PAGE}))
+        return any(not self._attribute or self._attribute_of(u) for u in users)
 
     async def _groups(self, key: str) -> frozenset[str]:
         paths: list[str] = []
