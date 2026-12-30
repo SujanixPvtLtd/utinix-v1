@@ -31,7 +31,17 @@ Isolation is in SQL (I-5): the API searches through a SECURITY INVOKER function 
 caller's row-level security; the worker writes only through SECURITY DEFINER functions that
 check its claim, and never sees a filename or user. Lens masks text and headings (I-6). A
 passage from a chat file is titled "Your uploaded file: <name>", and the answer prompt says it
-is not one of the utility's documents (#466). Every stage is timed: answer first text and
+is not one of the utility's documents (#466).
+
+Policy answers never search chat files (I-4): the quote verifier proves that a quote is in its
+source, not that the source is the utility's, so a doctored "tariff order" would pass. Only the
+draft lane searches them. Opening this to policy questions needs a citation that says its source
+is the user's file, a labelled answer, and Weave's and Proof's approval (#592).
+
+Removing a file or a chat deletes the passages and embeddings read from it in the same
+transaction, by triggers in migration 0027.
+
+Every stage is timed: answer first text and
 total, search by stage, store put/get by store, chat file read and attach-to-usable
 (Grafana "Utinix / Speed", alerts `SearchSlow` and `ChatFilesNotRead`).
 

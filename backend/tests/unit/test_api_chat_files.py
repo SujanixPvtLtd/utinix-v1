@@ -123,13 +123,13 @@ async def test_an_answer_searches_the_chats_own_files_labelled_as_the_users() ->
     ports = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id)
     evidence = await ports.retriever.retrieve(
         query="night shift allowance",
-        lane=Lane.POLICY,
+        lane=Lane.DRAFT,
         user_hash=b"h",
         groups=frozenset(),  # no collections at all: the user's own file still answers
         collections=frozenset(),
     )
     titles = [e.title for e in evidence]
-    assert UPLOAD_TITLE + "leave-rules.pdf" in titles, "never passes for policy (#466)"
+    assert UPLOAD_TITLE + "leave-rules.pdf" in titles, "labelled as the user's own (#466)"
     mine = next(e for e in evidence if e.title.startswith(UPLOAD_TITLE))
     assert mine.page == 2
     assert "300 rupees" in mine.text
@@ -137,12 +137,39 @@ async def test_an_answer_searches_the_chats_own_files_labelled_as_the_users() ->
     theirs = chat.ports_for(stranger, request_id=uuid4(), chat_id=chat_id)
     evidence = await theirs.retriever.retrieve(
         query="night shift allowance",
-        lane=Lane.POLICY,
+        lane=Lane.DRAFT,
         user_hash=b"h",
         groups=frozenset({"billing"}),
         collections=frozenset(),
     )
     assert not any(e.title.startswith(UPLOAD_TITLE) for e in evidence), "I-5"
+
+
+async def test_a_policy_answer_never_quotes_an_uploaded_file() -> None:
+    """I-4: a doctored "tariff order" a user attached must not be cited as the utility's rule."""
+    chat, files, file_id = await _world()
+    chat_id = await _ready(chat, files, file_id)
+    assert chat.principal is not None
+    ports = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id)
+    for lane in set(Lane) - {Lane.DRAFT}:
+        for groups in (frozenset[str](), frozenset({"billing"})):
+            evidence = await ports.retriever.retrieve(
+                query="night shift allowance",
+                lane=lane,
+                user_hash=b"h",
+                groups=groups,
+                collections=frozenset(),
+            )
+            assert not any(e.title.startswith(UPLOAD_TITLE) for e in evidence), lane
+
+
+async def test_removing_a_file_drops_what_was_read_from_it() -> None:
+    chat, files, file_id = await _world()
+    chat_id = await _ready(chat, files, file_id)
+    [attachment] = files.chunks
+    path = f"/api/v1/chats/{chat_id}/attachments/{attachment}"
+    assert (await _call(chat, "DELETE", path)).status_code == 204
+    assert files.chunks == {}
 
 
 async def test_with_the_normal_flow_answers_never_search_chat_files() -> None:
@@ -169,7 +196,7 @@ async def test_every_search_stage_and_the_answer_are_timed() -> None:
     ports = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id)
     await ports.retriever.retrieve(
         query="night shift allowance",
-        lane=Lane.POLICY,
+        lane=Lane.DRAFT,
         user_hash=b"h",
         groups=frozenset(),
         collections=frozenset(),
