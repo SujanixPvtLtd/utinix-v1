@@ -206,7 +206,60 @@ _LANE_SCHEMA = OutputSchema(
         },
     },
 )
+# #694: the rule-based lane classifier ships off by default until the Proof gate (#133)
+# measures it. Env ``UTINIX_WEAVE_LANE_RULES=on`` turns the new prompt on and anchors
+# today's date to IST; anything else keeps the legacy keyword-list prompt from main.
+LANE_RULES_ENV: Final = "UTINIX_WEAVE_LANE_RULES"
+
+
+def lane_rules_from_env(env: Mapping[str, str]) -> bool:
+    """#694: off-by-default switch for the rule-based lane classifier (#512 follow-up).
+
+    ``on`` turns the new prompt on and appends an IST-anchored ``Today: YYYY-MM-DD``
+    line so relative dates in the question can be resolved. Anything else (unset
+    included) keeps the legacy prompt from main.
+    """
+    return env.get(LANE_RULES_ENV, "").strip().lower() == "on"
+
+
+# #512 follow-up: Lourdu's candidate prompt from the 28 Dec review. Measured on 60 questions
+# at temperature 0 (3 runs): 99% on 40 tuned, 100% on 20 new, vs 90%/85% with the previous
+# prompt. The rule states policy by *what the answer depends on* (the utility's own
+# information) instead of listing test keywords, so new utility questions (SAIFI, cable
+# tenders, substation outages, feeder outages, billing runs) classify as policy without
+# per-topic patches. Drafting verbs (minutes, MIS, "make this more formal") land in draft;
+# creative writing sits in out_of_scope. Translation is not named here yet.
 _LANE_PROMPT = (
+    "Classify a question from a staff member of an Indian electricity distribution utility.\n"
+    "lane: policy = the answer depends on the utility's own information: its rules, "
+    "circulars, tariffs, procedures and documents, or its own records, reports, figures, "
+    "systems, vendors, tenders, staff and consumers. That includes leave, holidays, pay, "
+    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases and IT, "
+    "and also the utility's performance, incidents, failures, outages, losses, collections, "
+    "accuracy numbers and bid or quotation comparisons, even when the question sounds "
+    'general (for example "why did collections drop in Puri", "which division has the '
+    'highest arrears", "compare the two cable bids"). A question that names a person '
+    "(or shows a hidden [NAME]) is still policy when it asks a rule; asking to show an "
+    "answer as a table or list is policy; "
+    "draft = asks for a letter, note, reply, order, notice, minutes, report or message to "
+    "be written or reworked from the utility's own documents or records, including \"make "
+    'this more formal" and "prepare the MIS in the usual format"; '
+    "chit_chat = a greeting, thanks or small talk, or a question about the assistant "
+    "itself: what it can do, how to use it, or an example question to ask; "
+    "out_of_scope = needs none of the utility's information: general knowledge, news, "
+    "sport, weather, recipes, coding help, creative writing such as poems or stories, and "
+    "the status of a ticket, request or application (no ticket system is connected yet). "
+    "When unsure between policy and out_of_scope, choose policy.\n"
+    "as_of: a date the question asks about, as YYYY-MM-DD, or null. Use today's date (below) "
+    'to resolve relative dates such as "this month" or "last quarter"; if the question '
+    "names a bare month without a year, assume today's year — never invent a past year the "
+    "user did not state.\n"
+    "Reply with JSON only."
+)
+# Legacy prompt kept on main: the lane classifier falls back to this when
+# ``UTINIX_WEAVE_LANE_RULES`` is not ``on`` (#694). Remove after the Proof gate
+# (#133) measures the new prompt as an improvement at or above the P0 gates.
+_LANE_PROMPT_LEGACY = (
     "Classify a question from a staff member of an Indian electricity distribution utility.\n"
     "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says, "
     "or any fact about working at the utility or serving its consumers: leave, holidays, pay, "
@@ -234,14 +287,34 @@ class GatewayLaneClassifier:
     gateway: GatewayPort
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # #512 follow-up: classifier reads today's date from the clock so "this month" and a
+    # bare month without a year (e.g. "December") can be anchored. Before this, the model
+    # invented years ("meter reading accuracy for December" → as_of = 2023-12-01), which
+    # went straight into retrieval as the "in force on" date and refused on no evidence.
+    clock: Clock = field(default_factory=UtcClock)
     # The chat answer these calls serve, stored on the gateway request log (#560).
     message_id: UUID | None = None
 
     async def classify(self, query: str) -> LaneDecision:
+        # #694: off by default until the Proof gate (#133) measures the new prompt. When
+        # off we use the legacy keyword-list prompt from main and omit the ``Today:`` line
+        # (legacy prompt never referred to it, so adding the line would be a change too).
+        # When on: the clock is ``UtcClock`` by default; between 00:00 and 05:30 IST a UTC
+        # date would be yesterday in India, and on the 1st of a month the UTC "today" is
+        # still in last month. The utility works in IST, so anchor "today" to IST before
+        # it reaches the model.
+        if lane_rules_from_env(os.environ):
+            today = self.clock.now().astimezone(IST).date().isoformat()
+            system = f"{_LANE_PROMPT}\nToday: {today}."
+        else:
+            system = _LANE_PROMPT_LEGACY
         result = await self.gateway.complete(
             self.caller,
             ChatAlias.SWIFT,
-            [Message("system", _LANE_PROMPT), Message("user", query)],
+            [
+                Message("system", system),
+                Message("user", query),
+            ],
             output=_LANE_SCHEMA,
             message_id=self.message_id,
         )
@@ -1460,7 +1533,11 @@ class ChatServices:
         safety = ShieldSafetyGate(shield=self.shield_engine) if self.shield_engine else None
         return WeavePorts(
             classifier=GatewayLaneClassifier(
-                self.gateway, caller, usage=usage, message_id=request_id
+                self.gateway,
+                caller,
+                usage=usage,
+                clock=self.clock,
+                message_id=request_id,
             ),
             retriever=VaultRetriever(
                 self.retrieval,
