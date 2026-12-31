@@ -243,7 +243,7 @@ def leave_rules() -> list[Document]:
     v1 = Document(
         key=RULES_KEY,
         title=RULES_TITLE,
-        collection="HR",
+        collection="HR Policies",
         audience=(ALL_STAFF,),
         effective_from=RULES_V1_FROM,
         language="en",
@@ -254,7 +254,7 @@ def leave_rules() -> list[Document]:
     v2 = Document(
         key=RULES_KEY,
         title=RULES_TITLE,
-        collection="HR",
+        collection="HR Policies",
         audience=(ALL_STAFF,),
         effective_from=CIRCULAR_FROM,
         language="en",
@@ -321,7 +321,7 @@ verifies the qualifying service from attendance records and sanctions the leave.
     return Document(
         key="hr-circular-c17-2025",
         title=CIRCULAR_TITLE,
-        collection="HR",
+        collection="HR Policies",
         audience=(ALL_STAFF,),
         effective_from=CIRCULAR_FROM,
         language="en",
@@ -381,7 +381,7 @@ def hindi_rules() -> Document:
     return Document(
         key="hr-leave-rules-hi",
         title=HINDI_TITLE,
-        collection="HR",
+        collection="HR Policies",
         audience=(ALL_STAFF,),
         effective_from=CIRCULAR_FROM,
         language="hi",

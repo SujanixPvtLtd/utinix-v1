@@ -32,10 +32,19 @@ from utinix_synth.world.staff import DEPARTMENTS
 
 DOCS_DIR = Path(__file__).parent / "docs"
 LANGUAGES = frozenset({"en", "hi", "or", "bn"})
+# Collections split by who may read them. #91 (I-5 leak): the HR collection used to hold
+# staff-facing leave rules, holiday lists and circulars alongside HR-internal procedures.
+# The synth publisher then set HR's ``default_audience`` to the union ``{all-staff, hr}``,
+# and ``lens add --collection HR`` — the admin-ingest path — read that default and published
+# new files to every employee. The staff-facing docs now live in ``HR Policies``
+# (``default_audience = {all-staff}``); the ``HR`` collection holds HR-only docs
+# (``default_audience = {hr}``). A new file added to HR through ``lens add`` therefore
+# inherits ``{hr}`` and is not readable by the rest of the organisation.
 COLLECTIONS: dict[str, tuple[str, str]] = {  # name -> (privacy class, description)
     "Commercial and Tariff": ("PUB", "Tariff orders and the supply code."),
     "Regulatory": ("ORG", "Regulatory circulars and compliance instructions."),
-    "HR": ("RST", "Leave rules, HR circulars and HR-internal procedures."),
+    "HR": ("RST", "HR-internal procedures (disciplinary, case files)."),
+    "HR Policies": ("ORG", "Leave rules, HR circulars and holiday lists for staff."),
     "Safety": ("ORG", "Safety procedures, PPE and field safety guidance."),
     "Operations": ("ORG", "Office procedures, formats, checklists and field operations."),
     "IT": ("ORG", "IT service desk and information security."),
@@ -91,6 +100,15 @@ def validate(doc: Document) -> list[str]:
     unknown = set(doc.audience) - KNOWN_GROUPS
     if not doc.audience or unknown:
         problems.append(f"audience must be known groups, got {sorted(unknown) or 'none'}")
+    # #91: the HR collection holds HR-only procedures. Putting an ``all-staff`` doc here
+    # widens the collection's ``default_audience`` to ``{all-staff, hr}`` and the admin
+    # ingest path (``lens add --collection HR``) then publishes new files to every
+    # employee — an I-5 leak. Staff-facing HR circulars belong in ``HR Policies``.
+    if doc.collection == "HR" and set(doc.audience) - {"hr"}:
+        problems.append(
+            f"HR collection is HR-only (audience={sorted(doc.audience)}); "
+            "staff-facing docs belong in HR Policies"
+        )
     if doc.language not in LANGUAGES:
         problems.append(f"unknown language {doc.language!r}")
     if doc.version < 1:
