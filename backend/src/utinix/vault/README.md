@@ -34,9 +34,10 @@ Factories live in `vault.api`; fakes with the same rules live in `vault.fakes`. 
 | `GatewayRequestRepository.write(record)`: Conduit's `GatewayRequestSink` | `create_gateway_request_repository` | `utinix_api` | Conduit |
 | `PolicyValueReader.read(key, scope)`: current `governance.policy_value`, read only (I-9) | `create_policy_value_reader` | `utinix_api` (SELECT only) | Policy |
 | `AuditRepository.record(event)`, `.record_tool_call(call)`: separate `utinix_audit` database, INSERT only | `create_audit_repository` | `utinix_audit_writer` | API, workers, agents |
+| `AuditOutbox.deliver_one(audit)`, `.state()`: admin decisions from `ops.outbox` into `utinix_audit` | `create_audit_outbox` | `utinix_worker` | `utinix-audit-relay` |
 
 Not built yet: `BlobStore` over SeaweedFS (ADR 0014; the `storage.stored_object` table exists), the
-partition and retention job, source provenance for citations, and the `audit.*` outbox relay.
+partition and retention job, and source provenance for citations.
 
 ## P0 scope
 
