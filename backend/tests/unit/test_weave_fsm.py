@@ -609,6 +609,7 @@ async def test_fsm_out_of_scope_refuses_when_trial_retrieval_finds_nothing() -> 
         audit=FakeAuditSink(),
     )
     req = make_request()
+    before = _lane_promoted("out_of_scope", "policy")
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
@@ -616,6 +617,8 @@ async def test_fsm_out_of_scope_refuses_when_trial_retrieval_finds_nothing() -> 
     # The trial retrieval ran once; a second one is not paid.
     assert counting.calls == 1
     assert isinstance(events[-1], MessageCompleted)
+    # #657: a question that stays out_of_scope is not counted as promoted.
+    assert _lane_promoted("out_of_scope", "policy") == pytest.approx(before)
 
 
 async def test_fsm_chit_chat_refuses_without_retrieval() -> None:
@@ -678,6 +681,7 @@ async def test_fsm_out_of_scope_falls_through_to_general_when_trial_below_thresh
         general=general,
     )
     req = make_request()
+    before = _lane_promoted("out_of_scope", "policy")
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
@@ -686,6 +690,8 @@ async def test_fsm_out_of_scope_falls_through_to_general_when_trial_below_thresh
     assert not any(isinstance(e, CitationEvent) for e in events)
     assert counting.calls == 1  # trial only; no policy retrieval after fall-through
     assert general.queries == [req.query]
+    # #657: falling through to general chat is not a promotion either.
+    assert _lane_promoted("out_of_scope", "policy") == pytest.approx(before)
 
 
 async def test_fsm_out_of_scope_promotes_to_policy_when_trial_is_sufficient() -> None:
