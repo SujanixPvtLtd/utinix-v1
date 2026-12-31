@@ -310,6 +310,56 @@ async def test_small_talk_whose_file_quote_fails_verify_gets_the_general_reply()
     assert general.queries == ["Thanks, that helps"]
 
 
+async def test_a_general_question_the_file_does_not_answer_gets_the_general_reply() -> None:
+    """ "What is the capital of France?" in a chat with a tariff PDF: the model says the file
+    does not answer it, so general chat replies as it would without the file (#706 review),
+    still behind Shield's output rails. No citation and no user-file notice."""
+    general = FakeGeneralResponder()
+    refused = ModelOutput(
+        verdict=Refused(kind="refused", refusal_type="not_found", reason="not in the file")
+    )
+    safety = FakeSafetyGate()
+    ports = dataclasses.replace(
+        _ports(Lane.OUT_OF_SCOPE, [_user_file()], [refused, refused], general=general),
+        safety=safety,
+    )
+
+    events = await _run(ports, "What is the capital of France?")
+
+    assert_answered(events)
+    assert not _citations(events)
+    assert not _notices(events)
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Hello! How can I help?"
+    assert general.queries == ["What is the capital of France?"]
+    assert safety.response_calls, "the general reply passed Shield's output rails (I-4)"
+
+
+async def test_a_general_question_whose_file_quote_fails_verify_stays_refused() -> None:
+    """ "Summarise this" where the model answers from the file but its quotes fail verify: the
+    question is about the file, so general chat (which never read it) does not reply."""
+    general = FakeGeneralResponder()
+    ports = _ports(Lane.OUT_OF_SCOPE, [_user_file()], [_made_up(), _made_up()], general=general)
+
+    events = await _run(ports, "Summarise this file")
+
+    assert_refused(events, "not_found")
+    assert not _citations(events)
+    assert not [e for e in events if isinstance(e, TextDelta)], "I-4: nothing unverified"
+    assert general.queries == []
+
+
+async def test_without_general_chat_a_question_the_file_does_not_answer_is_refused() -> None:
+    refused = ModelOutput(
+        verdict=Refused(kind="refused", refusal_type="not_found", reason="not in the file")
+    )
+    ports = _ports(Lane.OUT_OF_SCOPE, [_user_file()], [refused, refused])
+
+    events = await _run(ports, "What is the capital of France?")
+
+    assert_refused(events, "not_found")
+    assert not [e for e in events if isinstance(e, TextDelta)]
+
+
 async def test_a_policy_question_never_asks_for_the_chats_files() -> None:
     """Sufficient utility documents: answered from them, the chat's ready file unused."""
     before = _fallbacks("policy")
