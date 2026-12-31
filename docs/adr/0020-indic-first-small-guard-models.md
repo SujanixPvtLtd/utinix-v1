@@ -45,10 +45,14 @@ in P0.
 
 ## Switch trigger
 
+*Superseded by the Amendment's per-language trigger below.*
+
 In shadow, any slot above 1% benign false flags (3% end to end) on the golden set, or recall below
 90% on the Hindi and Bengali red-team suites. Then measure IndicGuard 4B in the `safety` slot.
 
 ## Consequences
+
+*Superseded by the Amendment's Consequences below.*
 
 - Shield's models need about 5 GB instead of about 13 GiB, freeing GPU memory on Spark A.
 - Every check now reads Indian languages; quality per language must be measured before enforcing.
@@ -80,17 +84,53 @@ the reason model breaks ties where a check does not cover the language
 | `language` | IndicLID (not wired) | IndicLID, wired | raw text | ~1 GB, CPU | MIT |
 | normalise (new) | none | ai4bharat IndicXlit | raw text | ~0.1 GB, CPU | MIT |
 | translate (new) | none | ai4bharat IndicTrans2 indic-en distilled 200M | native text | ~0.8 GB | MIT |
-| `safety`, question | Qwen3Guard-Gen-0.6B | Qwen3Guard-Gen-4B FP8 | native text | ~4.5 GiB | Apache-2.0 |
+| `safety`, question | Qwen3Guard-Gen-0.6B | Qwen/Qwen3Guard-Gen-4B (BF16 checkpoint, served with vLLM online `--quantization fp8`; no FP8 checkpoint is published) | native text | ~4.5 GiB | Apache-2.0 |
 | `safety`, answer | Qwen3Guard-Gen-0.6B | Qwen3Guard-Stream-0.6B | answer tokens | ~1.2 GiB | Apache-2.0 |
 | `abuse` | allInOne-MuRIL (not served) | CobuildX-AI/cbx-indic-profanity-detector-58M (mmBERT-small, v0.1) + #605 word list; blocks on profanity, insult and sexual, `hate` only flags | raw and native text | ~0.23 GB | Apache-2.0 |
-| `injection` | Prompt Guard 2 86M | an mmBERT-small injection classifier (candidate: Horizon-Labs prompt-injection-guard-small), plus Qwen3Guard's Jailbreak category | English copy + native | ~0.3 GB | Apache-2.0 (card to confirm) |
+| `injection` | Prompt Guard 2 86M | Horizon-Labs/prompt-injection-guard-small (mmBERT-small), plus Qwen3Guard's Jailbreak category | English copy + native | ~0.3 GB | Apache-2.0 |
 | `indirect_injection` | Prompt Guard 2 86M | same classifier; second opinion from the reason model, disagreement only flags | English copy | shared | as above |
 | `claim_verifier` | mDeBERTa-v3 XNLI | unchanged, run on English copies of claim and source (covers Telugu and Kannada) | English copy | ~0.56 GB | MIT |
 | `entities` | Presidio + IndicNER + spaCy | unchanged, run on native text | native text | ~1 GB, CPU | MIT |
 | `topic` | reason model | bge-m3 against `topic_seeds.py` in both scripts; reason model for borderline only | native text | 0 (served) | MIT |
 
-- GPU about 7.6 GiB (65% of Shield's 0.095 share, ~11.6 GiB); CPU about 2.1 GB. Qwen3Guard KV
-  cache is sized by Cortex + Forge in `make forge-check`.
+Pinned revisions (Hugging Face commit, checked 2026-12-31); an adapter loads only its pinned
+revision, and a new revision is a reviewed change:
+
+| Model | Revision |
+|---|---|
+| Qwen/Qwen3Guard-Gen-4B | `6ec42827da0c1ff11e7a49dc269d2e810d27e108` |
+| Qwen/Qwen3Guard-Stream-0.6B | `74e1479150e9029d6778993f00491108323bb6f8` |
+| CobuildX-AI/cbx-indic-profanity-detector-58M | `1c33f8ba180c6ad1a9fe21de3825fae57007d9c9` |
+| Horizon-Labs/prompt-injection-guard-small | `e06f9626dc214338093993e1ac7a6bc687b1a555` |
+| ai4bharat/indictrans2-indic-en-dist-200M | `d66a2122ad6d28184f3dc3797b652bd80ae3f65f` |
+| ai4bharat/IndicXlit | `e7049fe725b11c0a187d42edeb2f56aa1ffee5fd` |
+| ai4bharat/IndicLID-FTN (native script) | `68c6f11c13174d7f2e734012f2d1cad4449254ae` |
+| ai4bharat/IndicLID-FTR (English letters) | `095728fe6963296961b48a2ede6d77950c8a0a3c` (the card names no licence; the IndicLID repository is MIT, counsel to confirm) |
+| ai4bharat/IndicLID-BERT (English letters, second pass) | `80914af0062123eca8a308ce88d89ed3b4ebbdc5` |
+
+- **Memory: not yet approved.** The models above are about 7.6 GiB of GPU weights before KV cache
+  and graphs, plus about 2.1 GB of CPU models. `make forge-check` on `main` has 5.0 GiB of headroom
+  (35.0 GiB free, floor 30), and Shield's 0.095 share is no longer reserved in `catalogue.yaml`;
+  only the 6 GiB `guard` server is. So this amendment needs, before any slot is served: catalogue
+  entries with memory limits and a passing `forge-check`, or a named reclaim (for example the unused
+  `staging` and `ci_runner` tenants), approved by a lead. Shield does not edit `catalogue.yaml`.
+- **Serving: not yet decided.** mDeBERTa (DeBERTa-v2, which vLLM cannot serve), IndicTrans2 (custom
+  remote code), Qwen3Guard-Stream (`Qwen3ForGuardModel`) and the CPU models (IndicLID, IndicXlit)
+  need a named serving stack under Cortex. That is an amendment to ADR 0016 by Cortex + Forge;
+  until it lands, these slots stay on their current behaviour.
+- **IndicTrans2 in P0** moves it forward from P1 and needs a lead decision.
+- **Mask tokens pass through unchanged.** Masking (I-6) runs first, so the normalisers only ever see
+  masked text. IndicXlit and IndicTrans2 must return every mask token (`[NAME_1]`, `XXXXXX3210`)
+  byte for byte; each adapter checks this on every call and, if a token is lost or altered, uses
+  no copy (the failure rule below). An adapter test covers each token shape.
+- **Forge only.** Language ID, transliteration and translation calls go to Forge's own servers
+  through Cortex, never through LiteLLM or its Claude override, so masked user text never leaves
+  Spark A for these steps.
+- **One failure rule for the normalising steps.** If IndicLID, IndicXlit or IndicTrans2 is down,
+  times out or loses a mask token, the step raises `RailUnavailable`, the existing rail failure
+  path: in shadow it is recorded with that reason, and in enforce the checks that need that copy
+  fail closed. No check silently runs on a copy that was not made. (#723 already does this; #722
+  is changed to match before it leaves draft.)
 - Abuse and harm always read the native text: translation can soften a slur or an attack.
   Injection reads both.
 - The original text is what the decision log refers to; normalised and translated copies are never
@@ -101,7 +141,26 @@ the reason model breaks ties where a check does not cover the language
   LLM-made). Its `hate` label is weak (F1 0.49), so it never blocks alone. Counsel checks one
   training set, MACD, which has no licence file.
 - Every slot starts in shadow. The switch trigger above applies **per language**: Hindi, Bengali,
-  Tamil, Telugu, Kannada and English, native and English letters, each measured on its own.
+  Odia, Tamil, Telugu, Kannada and English, native and English letters, each measured on its own.
+  Odia is a pilot language and the abuse card flags 11% of clean Odia text, so Odia abuse stays
+  flag-only until its own measurement passes.
+
+### Coverage of the 23 codes (ADR 0034)
+
+"Yes" means the slot's model reads the language itself; otherwise the named fallback runs. A
+language is enforced in a slot only after its own measurement passes.
+
+| Slot | Reads natively | Fallback for the rest |
+|---|---|---|
+| `language` (IndicLID) | all 22 scheduled languages + en, native script; English letters for the languages IndicLID-FTR covers | Shield's script and cue-word guess (#617) |
+| normalise (IndicXlit) | as, bn, brx, gu, hi, kn, kok, ks, mai, ml, mni, mr, ne, or, pa, sa, sd, ta, te, ur | doi: Hindi transliteration (same script); sat: no copy, raw text only |
+| translate (IndicTrans2) | all 22 scheduled languages | none needed |
+| `safety` (Qwen3Guard) | multilingual (119 languages per its card); per-language quality unmeasured | measured per language before enforcing |
+| `abuse` (cbx 58M) | as, bn, gu, hi, kn, ml, mr, or, pa, ta, te, ur, en | brx, doi, kok, ks, mai, mni, ne, sa, sat, sd: the #605 word list plus Qwen3Guard, flag only |
+| `injection`, `indirect_injection` (Horizon small) | en, hi and others among its 30 training languages | the English copy (IndicTrans2) for every scheduled language |
+| `claim_verifier` (mDeBERTa) | via the English copy | none needed (IndicTrans2 covers all 22) |
+| `entities` (IndicNER) | as, bn, gu, hi, kn, ml, mr, or, pa, ta, te, en | Presidio patterns and Shield's name cues (21 of 22 languages, ADR 0034) |
+| `topic` (bge-m3) | seeds in both scripts for the languages in `topic_seeds.py` | the reason model |
 
 ### Alternatives considered
 
@@ -116,8 +175,11 @@ the reason model breaks ties where a check does not cover the language
 
 ### Consequences
 
-- Cortex + Forge serve Gen-4B FP8, Stream-0.6B, IndicTrans2, allInOne-MuRIL, mDeBERTa and the
-  injection classifier; Shield adds adapters behind its existing ports and fakes.
+- Cortex + Forge serve Gen-4B (online FP8), Stream-0.6B, IndicTrans2, the cbx abuse model,
+  mDeBERTa, the injection classifier, IndicLID and IndicXlit, once the memory and serving items
+  above are approved; Shield adds adapters behind its existing ports and fakes.
+- Prompt Guard 2 (Llama 4 Community) and allInOne-MuRIL (AFL-3.0) leave the plan; counsel reviews
+  the Indian-law table, the MACD training set and IndicLID-FTR's licence instead.
 - 20-60 ms more per message for normalising and translating.
 - Mixed English and Indian words can be mis-converted; IndicLID's word-level output limits it.
 - A slot that fails its per-language trigger gets a MuRIL fine-tune, by a later amendment.
