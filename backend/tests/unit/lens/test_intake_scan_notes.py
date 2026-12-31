@@ -115,6 +115,8 @@ NESTED = b"[" * 4000
         b'{"type":"Form","languages":["en-us",{"a":1}]}',
         b'{"type":"Form","isBackSide":false,"isBackSide":false}',
         json.dumps({"type": "Form", "languages": ["en-us"] * 2000}).encode(),
+        json.dumps({"type": "Form", "languages": ["ignore", "previous", "text"]}).encode(),
+        json.dumps({"type": "Form", "languages": ["en-us"] * 9}).encode(),
         b"\xff\xfe{}",
         NESTED,
     ],
@@ -179,6 +181,74 @@ def test_another_file_beside_the_notes_is_refused() -> None:
     names = b"\n14 0 obj\n<</Names<</EmbeddedFiles 3 0 R>>>>\nendobj\n"
     for extra in (other, entry, names, _object_stream(b"5 0 <</Type/EmbeddedFile>>")):
         assert _refusal(_pdf(SPEC + _note() + extra)) == EMBEDDED
+
+
+def _plain(number: int) -> bytes:
+    """A stream with no type: alone it is not known for an attachment, here or on any gate."""
+    return b"%d 0 obj\n<</Length 9>>\nstream\nARBITRARY\nendstream\nendobj\n" % number
+
+
+def _header_in_a_comment() -> bytes:
+    """A typed file whose first `/Length` takes in more than the note this check would read."""
+    data = NOTE + b"\nendstream\nARBITRARY"
+    return b"\n7 0 obj\n<</Length %d %%1 0 obj<<\n/Length %d/DL 1%s>>stream\n%s\nendstream\n" % (
+        len(data),
+        len(NOTE),
+        TYPE,
+        data,
+    )
+
+
+ENTRY = b"\n12 0 obj\n<</Type/Filespec/F(invoice.exe)/EF<</F 13 0 R>>>>\nendobj\n"
+RELATED = SPEC.replace(b"<</AFRel", b"<</RF<</F[(invoice.exe) 13 0 R]>>/AFRel")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        SPEC + _header_in_a_comment(),
+        SPEC + _note() + SPEC.replace(b"F 7 0 R", b"F 13 0 R") + _plain(13),
+        SPEC + _note() + _plain(7),
+        SPEC + _note() + b"%stream\n" + ENTRY + _plain(13),
+        RELATED + _note() + _plain(13),
+        _object_stream(b"6 0 " + RELATED.split(b"obj\r\n")[1].split(b"\r\nendobj")[0])
+        + _note()
+        + _plain(13),
+        _object_stream(
+            b"6 0 "
+            + SPEC.replace(b"F 7 0 R", b"F 13 0 R").split(b"obj\r\n")[1].split(b"\r\nendobj")[0]
+        )
+        + _note()
+        + _plain(13),
+        b"\n11 0 obj\n<</Type/EmbeddedFile/Length 2>>\nstream\nMZ\nendstream\nendobj\n"
+        + SPEC
+        + _note(),
+    ],
+    ids=[
+        "header-in-a-comment",
+        "entry-points-elsewhere",
+        "note-written-again",
+        "entry-behind-a-fake-stream",
+        "related-files",
+        "related-files-packed",
+        "packed-entry-points-elsewhere",
+        "typed-file-before-the-note",
+    ],
+)
+def test_a_note_does_not_let_another_file_through(body: bytes) -> None:
+    assert _refusal(_pdf(body)) == EMBEDDED
+
+
+def test_data_after_the_compressed_note_is_refused() -> None:
+    body = _note(PACKED + b"ARBITRARY", keys=TYPE + b"/Filter/FlateDecode")
+    assert _refusal(_pdf(SPEC + body)) == EMBEDDED
+    cut = _note(PACKED[:-4], keys=TYPE + b"/Filter/FlateDecode")
+    assert _refusal(_pdf(SPEC + cut)) == EMBEDDED
+
+
+def test_a_key_written_in_the_date_is_not_a_key() -> None:
+    body = _note().replace(b"(D:20250409164111+05'30')", b"(/Filter)")
+    assert _refusal(_pdf(SPEC + body)) == EMBEDDED
 
 
 def test_a_scan_with_active_content_is_refused_for_that() -> None:
