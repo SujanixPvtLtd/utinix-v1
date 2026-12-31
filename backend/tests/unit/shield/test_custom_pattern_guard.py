@@ -13,11 +13,13 @@ import pytest
 SRC = Path(__file__).parents[3] / "src"
 SHIELD = Path("utinix/shield")
 APPROVALS = Path("utinix/weave/approvals")
+ROOT = Path("utinix_server")  # the composition root: builds the refresher over policy.get
 # guarded name -> the packages outside Shield that may name it
 GUARDED: dict[str, tuple[Path, ...]] = {
     "apply_pattern_change": (APPROVALS,),
     "ApprovedPatternChange": (APPROVALS,),
     "CustomPatternRegistry": (),
+    "PatternRefresher": (ROOT,),
 }
 
 
@@ -64,6 +66,8 @@ def test_only_shield_and_the_change_request_applier_can_change_live_patterns() -
         ("utinix_server/main.py", "from utinix.shield.api import CustomPatternRegistry as R"),
         ("utinix/weave/approvals/x.py", "from utinix.shield.api import CustomPatternRegistry"),
         ("utinix/weave/x.py", "from utinix.shield.api import apply_pattern_change"),
+        ("utinix/api/x.py", "from utinix.shield.api import PatternRefresher"),
+        ("utinix/policy/x.py", "PatternRefresher(source)"),
     ],
 )
 def test_the_guard_catches_a_way_in_from_outside(path: str, source: str) -> None:
@@ -77,6 +81,7 @@ def test_the_guard_catches_a_way_in_from_outside(path: str, source: str) -> None
             "utinix/weave/approvals/x.py",
             "from utinix.shield.api import ApprovedPatternChange, apply_pattern_change",
         ),
+        ("utinix_server/main.py", "from utinix.shield.api import PatternRefresher"),
         ("utinix/shield/api.py", "_LIVE = CustomPatternRegistry()"),
         ("utinix/api/x.py", "from utinix.shield.api import live_patterns"),
     ],

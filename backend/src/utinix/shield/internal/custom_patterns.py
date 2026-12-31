@@ -14,6 +14,10 @@ and logs always mask (I-1). There is no tokenise: a reversible token is an unmas
 Removing a pattern is publishing a newer set without it; from then on it masks and blocks
 nothing.
 
+The approved set is stored as the policy value ``shield.custom_patterns`` (``set_to_value`` and
+``set_from_value``), which only ``governance.apply_change_request()`` writes, after four-eyes
+approval in the database (I-9).
+
 Owner: Shield + Proof (Kartick).
 """
 
@@ -24,6 +28,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import cast
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.pii_policy import DEFAULT_POLICY, LOG, Audience, PiiAction, PiiRule
@@ -32,6 +37,7 @@ from utinix.shield.ports import IdentifierKind
 
 MAX_PATTERNS = 50
 MAX_REGEX = 200
+MAX_NAME = 60
 KEEP_VERSIONS = 5
 _LABEL = re.compile(r"[A-Z][A-Z0-9_]{1,19}")
 # Ids go into rail reasons (``custom:<id>``) and so into the decision log: a slug only, so an
@@ -52,6 +58,11 @@ class CustomPattern:
     prompt: PiiAction = PiiAction.MASK  # in the question the model reads: mask or allow
     answer: PiiAction = PiiAction.MASK  # in the answer the user reads: mask, allow or block
     log: PiiAction = PiiAction.MASK  # in a log: always mask (I-1)
+    name: str = ""  # shown in the console, e.g. "Employee number"; the label when empty
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.label
 
     def action(self, audience: Audience) -> PiiAction:
         return {"prompt": self.prompt, "answer": self.answer, "log": self.log}[audience]
@@ -84,6 +95,8 @@ def _pattern_errors(p: CustomPattern) -> list[str]:
     errors: list[str] = []
     if not _LABEL.fullmatch(p.label):
         errors.append("bad_label")
+    if len(p.name) > MAX_NAME or not p.name.isprintable():
+        errors.append("bad_name")
     if not 0 <= p.keep_last <= 4:  # the built-in masks keep at most 4 too
         errors.append("keep_last_out_of_range")
     if compiled.fullmatch(""):
@@ -215,6 +228,104 @@ class CustomPatternRegistry:
         if match:
             self.live = match[0]
         return bool(match)
+
+
+class PatternValueError(ValueError):
+    """A stored ``shield.custom_patterns`` value Shield cannot use. Carries codes only, never an
+    expression, example or name (I-1)."""
+
+    def __init__(self, codes: list[str]) -> None:
+        super().__init__(", ".join(codes))
+        self.codes = tuple(codes)
+
+
+_PATTERN_KEYS = frozenset(
+    {"id", "name", "label", "regex", "keepLast", "shouldMatch", "shouldNotMatch"}
+    | {"inPrompts", "inAnswers", "inLogs"}
+)
+
+
+def set_to_value(patterns: CustomPatternSet) -> dict[str, object]:
+    """The policy value for ``patterns``: what a ChangeRequest's ``after`` holds."""
+    return {
+        "version": patterns.version,
+        "patterns": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "label": p.label,
+                "regex": p.regex,
+                "keepLast": p.keep_last,
+                "shouldMatch": list(p.should_match),
+                "shouldNotMatch": list(p.should_not_match),
+                "inPrompts": str(p.prompt),
+                "inAnswers": str(p.answer),
+                "inLogs": str(p.log),
+            }
+            for p in patterns.patterns
+        ],
+    }
+
+
+def _strings(value: object, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(
+        isinstance(v, str) for v in cast("list[object]", value)
+    ):
+        raise PatternValueError([f"{where}:not_a_list_of_strings"])
+    return tuple(cast("list[str]", value))
+
+
+def _pattern_from_value(raw: object, n: int) -> CustomPattern:
+    if not isinstance(raw, dict):
+        raise PatternValueError([f"#{n}:not_an_object"])
+    item = cast("dict[str, object]", raw)
+    if set(item) - _PATTERN_KEYS or not {"id", "label", "regex"} <= set(item):
+        raise PatternValueError([f"#{n}:bad_keys"])
+    text = {k: item.get(k, "") for k in ("id", "name", "label", "regex")}
+    keep = item.get("keepLast", 0)
+    if not all(isinstance(v, str) for v in text.values()) or type(keep) is not int:
+        raise PatternValueError([f"#{n}:bad_type"])
+    try:
+        actions = [
+            PiiAction(cast("str", item.get(k, "mask")))
+            for k in ("inPrompts", "inAnswers", "inLogs")
+        ]
+    except ValueError:
+        raise PatternValueError([f"#{n}:bad_action"]) from None
+    return CustomPattern(
+        id=cast("str", text["id"]),
+        label=cast("str", text["label"]),
+        regex=cast("str", text["regex"]),
+        keep_last=keep,
+        should_match=_strings(item.get("shouldMatch", []), f"#{n}"),
+        should_not_match=_strings(item.get("shouldNotMatch", []), f"#{n}"),
+        prompt=actions[0],
+        answer=actions[1],
+        log=actions[2],
+        name=cast("str", text["name"]),
+    )
+
+
+def set_from_value(value: object) -> CustomPatternSet:
+    """Read a stored ``shield.custom_patterns`` value, refusing anything ``validate`` would.
+
+    Raises ``PatternValueError`` (codes only) on an unknown key, a wrong type or an invalid
+    pattern, so a bad row can never go live."""
+    if not isinstance(value, dict):
+        raise PatternValueError(["set:not_an_object"])
+    raw = cast("dict[str, object]", value)
+    version, items = raw.get("version"), raw.get("patterns")
+    if set(raw) != {"version", "patterns"} or type(version) is not int or version < 1:
+        raise PatternValueError(["set:bad_shape"])
+    if not isinstance(items, list):
+        raise PatternValueError(["set:bad_shape"])
+    rows = cast("list[object]", items)
+    parsed = CustomPatternSet(
+        version, tuple(_pattern_from_value(r, n) for n, r in enumerate(rows, 1))
+    )
+    if errors := validate(parsed):
+        raise PatternValueError(errors)
+    return parsed
 
 
 @dataclass(frozen=True, slots=True)

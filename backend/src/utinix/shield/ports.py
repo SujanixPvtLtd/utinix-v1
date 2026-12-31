@@ -392,6 +392,16 @@ class Clock(Protocol):
     def now(self) -> datetime: ...
 
 
+class PatternSource(Protocol):
+    """The approved custom pattern set (AD-SF-06): the policy value ``shield.custom_patterns``,
+    which only ``governance.apply_change_request()`` writes after four-eyes approval (I-9).
+
+    Returns ``None`` when no ChangeRequest has set it yet. Raises ``ConnectionError`` when the
+    store is down and ``ValueError`` when the stored value is not a valid set."""
+
+    async def read(self) -> object | None: ...
+
+
 # Chat-attached upload scanning (ADR 0023). An upload reaches Shield after the port layer
 # has size-capped it and the Lens MIME sniffer has confirmed the declared type; Shield
 # refuses the file when a known signature or policy rule fires.

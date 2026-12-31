@@ -41,8 +41,11 @@ from utinix.shield.internal.custom_patterns import (
     CustomPatternSet,
     DetectorInfo,
     MaskPreview,
+    PatternValueError,
     compile_set,
     mask_all,
+    set_from_value,
+    set_to_value,
     validate,
 )
 from utinix.shield.internal.decision_log import (
@@ -108,6 +111,7 @@ from utinix.shield.ports import (
     MaskReport,
     OutputRequest,
     PassageScan,
+    PatternSource,
     RailMode,
     RailUnavailable,
     SafetyClassifier,
@@ -137,6 +141,48 @@ def apply_pattern_change(change: ApprovedPatternChange) -> list[str]:
     Errors carry codes and pattern ids only (I-1).
     """
     return change.errors() or _LIVE_PATTERNS.publish(change.after)
+
+
+class PatternRefresher:
+    """Loads the approved custom pattern set from the store into the live patterns (AD-SF-06).
+
+    Run at start-up and then every ``every`` seconds, in every API process, so all of them
+    serve the version the last approved ChangeRequest wrote. The store row is written only by
+    ``governance.apply_change_request()`` after four-eyes approval in the database (I-9), so a
+    set read from it needs no approver here. Only the composition root may build one
+    (``test_custom_pattern_guard.py``).
+
+    Never logs: ``refresh`` returns a code the caller logs or counts (I-1). A store outage or an
+    invalid row keeps the last good set live; an older or equal version changes nothing.
+    """
+
+    def __init__(self, source: PatternSource, *, _registry: CustomPatternRegistry | None = None):
+        self._source = source
+        self._registry = _LIVE_PATTERNS if _registry is None else _registry
+
+    async def refresh(self) -> str:
+        """One read: ``published``, ``unchanged``, ``unset``, ``unavailable`` or
+        ``invalid:<code>``."""
+        try:
+            value = await self._source.read()
+            patterns = None if value is None else set_from_value(value)
+        except ConnectionError:
+            return "unavailable"
+        except PatternValueError as exc:
+            return f"invalid:{exc.codes[0]}"
+        except ValueError:  # the policy reader refused the row before Shield saw it
+            return "invalid:policy"
+        if patterns is None:
+            return "unset"
+        live = self._registry.live
+        newer = live is None or patterns.version > live.version
+        return "published" if newer and not self._registry.publish(patterns) else "unchanged"
+
+    async def run(self, every: float = 30.0) -> None:
+        """Refresh forever; cancel the task to stop."""
+        while True:
+            await self.refresh()
+            await asyncio.sleep(every)
 
 
 def live_patterns() -> CustomPatternSet | None:
@@ -584,6 +630,8 @@ __all__ = [
     "LanguageIdentifierAdapter",
     "MalwareScanner",
     "MaskPreview",
+    "PatternRefresher",
+    "PatternValueError",
     "PiiAction",
     "PiiRow",
     "PiiRule",
@@ -614,6 +662,8 @@ __all__ = [
     "scan_for_identifiers",
     "scan_upload",
     "seed_topic_rails",
+    "set_from_value",
+    "set_to_value",
     "summarise",
     "to_log_row",
     "topic_rail_sets",

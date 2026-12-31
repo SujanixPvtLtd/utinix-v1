@@ -49,6 +49,21 @@ class FakeDecisionSink:
 
 
 @dataclass
+class FakePatternSource:
+    """Implements ``PatternSource``: returns ``value``, or raises when ``down``."""
+
+    value: object | None = None
+    down: bool = False
+    reads: int = 0
+
+    async def read(self) -> object | None:
+        self.reads += 1
+        if self.down:
+            raise ConnectionError("pattern store down")
+        return self.value
+
+
+@dataclass
 class FakeClock:
     """Implements ``Clock``. Time changes only when a test sets it."""
 
