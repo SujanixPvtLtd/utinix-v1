@@ -127,10 +127,10 @@ revision, and a new revision is a reviewed change:
   through Cortex, never through LiteLLM or its Claude override, so masked user text never leaves
   Spark A for these steps.
 - **One failure rule for the normalising steps.** If IndicLID, IndicXlit or IndicTrans2 is down,
-  times out or loses a mask token, the step raises `RailUnavailable`, the existing rail failure
-  path: in shadow it is recorded with that reason, and in enforce the checks that need that copy
-  fail closed. No check silently runs on a copy that was not made. (#723 already does this; #722
-  is changed to match before it leaves draft.)
+  times out or loses a mask token, each check that needs that copy raises `RailUnavailable`, the
+  existing path for a down model: it is recorded as `rail_unavailable`, and the rail's own fail
+  mode (`fail_closed`) decides the outcome in enforce. No check silently runs on a copy that was
+  not made. #722 and #723 both follow this rule.
 - Abuse and harm always read the native text: translation can soften a slur or an attack.
   Injection reads both.
 - The original text is what the decision log refers to; normalised and translated copies are never
