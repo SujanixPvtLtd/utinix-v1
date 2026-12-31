@@ -850,6 +850,8 @@ export interface KnowledgeCollection {
   sensitivity?: "internal" | "restricted";
   noAccess?: boolean;
   count?: number;
+  /** The newest published version's time, else the collection's creation (ISO). */
+  updatedAt?: string;
   quality?: number[];
   docs?: KnowledgeDoc[];
   review?: KnowledgeDoc[];
@@ -860,11 +862,15 @@ export interface KnowledgeDoc {
   type?: string;
   by?: UserRef;
   effectiveAt?: string;
+  /** When the version in force was published (ISO). */
+  updatedAt?: string;
   status: "live" | "superseded" | "review" | "held" | "rejected" | "processing";
   quality?: number;
   pages?: number;
   stage?: string;
   reason?: string;
+  /** A file waiting for review: its name is in force, being read or waiting too. */
+  replaces?: boolean;
 }
 export interface KnowledgeSearchHit {
   snippet: string;

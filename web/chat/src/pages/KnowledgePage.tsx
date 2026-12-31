@@ -14,9 +14,16 @@ import EmptyState from "components/common/EmptyState";
 import KnowledgeCard from "components/sections/knowledge/KnowledgeCard";
 import NewCollectionDialog from "components/sections/knowledge/NewCollectionDialog";
 import ReviewCard from "components/sections/knowledge/ReviewCard";
+import { decided, openSuggestion } from "pages/knowledge/decide";
 import { paths } from "routes/paths";
-import { createKnowledge, review, type KnowledgeDocItem, type KnowledgeItem } from "services/api/knowledge";
-import type { Page } from "services/api/types";
+import {
+  createKnowledge,
+  knowledgeEdits,
+  review,
+  type KnowledgeDocItem,
+  type KnowledgeItem,
+} from "services/api/knowledge";
+import type { ApiError, Page } from "services/api/types";
 
 const steps = [
   { icon: "material-symbols:upload-rounded", tone: "primary", title: "1 - Add", text: "Upload files, or suggest them if you're not an editor." },
@@ -35,24 +42,31 @@ const Group = ({ title, items }: { title: string; items: KnowledgeItem[] }): JSX
     </Stack>
   );
 
-// One collection's pending suggestions (owner only).
+// One collection's files waiting for this person's decision.
 const CollectionReview = ({ k }: { k: KnowledgeItem }): JSX.Element => {
-  const { data } = useSWR<Page<KnowledgeDocItem>>(`/knowledge/${k.id}/review`);
+  const { data } = useSWR<KnowledgeItem>(`/knowledge/${k.id}`);
   const { mutate } = useSWRConfig();
   const { enqueueSnackbar } = useSnackbar();
   const decide = async (d: KnowledgeDocItem, decision: "approve" | "reject"): Promise<void> => {
-    await review(k.id, d.id, { decision });
+    try {
+      await review(k.id, d.id, { decision });
+      enqueueSnackbar(decided(decision), { variant: "success" });
+    } catch (e) {
+      const why = (e as Partial<ApiError>).detail;
+      enqueueSnackbar(why ?? "Something went wrong. Try again.", { variant: "error" });
+    }
     await mutate((key) => typeof key === "string" && key.startsWith("/knowledge"));
-    enqueueSnackbar(decision === "approve" ? `Added to ${k.name}` : "Not added", { variant: "success" });
   };
   return (
     <>
-      {(data?.items ?? []).map((d) => (
-        <ReviewCard key={d.id} doc={d} collectionName={k.name} onDecide={(dec) => decide(d, dec)} />
+      {(data?.review ?? []).map((d) => (
+        <ReviewCard key={d.id} doc={d} collectionName={k.name} onDecide={(dec) => decide(d, dec)} onOpen={() => openSuggestion(k.id, d)} />
       ))}
     </>
   );
 };
+
+const NO_COLLECTIONS = "You don't have access to any knowledge collections yet";
 
 const KnowledgePage = (): JSX.Element => {
   const onReview = useMatch("/knowledge/review") !== null;
@@ -60,10 +74,11 @@ const KnowledgePage = (): JSX.Element => {
   const { mutate } = useSWRConfig();
   const { enqueueSnackbar } = useSnackbar();
   const [dialogOpen, setDialogOpen] = useState(false);
-  const { data, isLoading } = useSWR<Page<KnowledgeItem>>("/knowledge");
+  const { data, error, isLoading } = useSWR<Page<KnowledgeItem>, Error>("/knowledge");
   const all = data?.items ?? [];
+  const empty = !isLoading && error === undefined && data !== undefined && all.length === 0;
   const mine = all.filter((k) => k.role === "owner" || k.role === "editor");
-  const toReview = all.filter((k) => k.role === "owner" && k.reviewCount > 0);
+  const toReview = all.filter((k) => k.canReview && k.reviewCount > 0);
   const totalReview = toReview.reduce((n, k) => n + k.reviewCount, 0);
 
   return (
@@ -72,41 +87,55 @@ const KnowledgePage = (): JSX.Element => {
         title={onReview ? "Waiting for my review" : "Knowledge"}
         description={
           onReview
-            ? "Documents other people suggested for collections you own. Lens has already read and checked them."
-            : "The collections assistants answer from. Add documents to the ones you look after, suggest documents for others, and give collections to assistants you own."
+            ? knowledgeEdits
+              ? "Documents other people suggested for collections you own. Lens has already read and checked them."
+              : "Files other people sent in. Nobody can find them until an owner approves."
+            : knowledgeEdits
+              ? "The collections assistants answer from. Add documents to the ones you look after, suggest documents for others, and give collections to assistants you own."
+              : "The collections assistants answer from. Open one to see its documents, or to suggest a new one."
         }
         actions={
-          <Button variant="contained" startIcon={<Icon icon="material-symbols:add-rounded" width={18} />} onClick={() => { setDialogOpen(true); }}>
-            New collection
-          </Button>
+          knowledgeEdits ? (
+            <Button variant="contained" startIcon={<Icon icon="material-symbols:add-rounded" width={18} />} onClick={() => { setDialogOpen(true); }}>
+              New collection
+            </Button>
+          ) : undefined
         }
       />
-      <Tabs
-        value={onReview ? "review" : "all"}
-        onChange={(v) => void navigate(v === "review" ? "/knowledge/review" : paths.knowledge())}
-        items={[
-          { value: "all", label: `All collections (${String(all.filter((k) => !k.noAccess).length)})` },
-          { value: "review", label: totalReview > 0 ? `Waiting for my review (${String(totalReview)})` : "Waiting for my review" },
-        ]}
-      />
+      {(knowledgeEdits || onReview || all.some((k) => k.canReview)) && (
+        <Tabs
+          value={onReview ? "review" : "all"}
+          onChange={(v) => void navigate(v === "review" ? "/knowledge/review" : paths.knowledge())}
+          items={[
+            { value: "all", label: `All collections (${String(all.filter((k) => !k.noAccess).length)})` },
+            { value: "review", label: totalReview > 0 ? `Waiting for my review (${String(totalReview)})` : "Waiting for my review" },
+          ]}
+        />
+      )}
 
       {!onReview && (
         <Stack spacing={3} sx={{ mt: 3 }}>
-          <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" } }}>
-            {steps.map((s) => (
-              <Stack key={s.title} spacing={0.75} sx={{ p: 2, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
-                <Box sx={{ width: 40, height: 40, borderRadius: 1.5, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: `var(--color-${s.tone}-l)`, color: `var(--color-${s.tone}-t)` }}>
-                  <Icon icon={s.icon} width={20} />
-                </Box>
-                <Typography variant="body2" sx={{ fontWeight: 700 }}>{s.title}</Typography>
-                <Typography variant="caption" sx={{ color: "text.secondary" }}>{s.text}</Typography>
-              </Stack>
-            ))}
-          </Box>
+          {knowledgeEdits && (
+            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" } }}>
+              {steps.map((s) => (
+                <Stack key={s.title} spacing={0.75} sx={{ p: 2, borderRadius: 3, border: "1px solid var(--color-line)", bgcolor: "var(--color-surface)" }}>
+                  <Box sx={{ width: 40, height: 40, borderRadius: 1.5, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: `var(--color-${s.tone}-l)`, color: `var(--color-${s.tone}-t)` }}>
+                    <Icon icon={s.icon} width={20} />
+                  </Box>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{s.title}</Typography>
+                  <Typography variant="caption" sx={{ color: "text.secondary" }}>{s.text}</Typography>
+                </Stack>
+              ))}
+            </Box>
+          )}
           {isLoading && (
             <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" } }}>
               {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} variant="rounded" height={170} />)}
             </Box>
+          )}
+          {empty && <EmptyState title={NO_COLLECTIONS} icon="material-symbols:menu-book-outline-rounded" />}
+          {error !== undefined && data === undefined && (
+            <EmptyState title="Knowledge collections cannot be loaded now. Try again later." icon="material-symbols:cloud-off-outline-rounded" />
           )}
           <Group title="Collections I look after" items={mine} />
           <Group title="Other collections I can read" items={all.filter((k) => k.role === "reader")} />
@@ -123,16 +152,18 @@ const KnowledgePage = (): JSX.Element => {
         </Stack>
       )}
 
-      <NewCollectionDialog
-        open={dialogOpen}
-        onClose={() => { setDialogOpen(false); }}
-        onCreate={async (values) => {
-          const created = await createKnowledge(values);
-          await mutate((key) => typeof key === "string" && key.startsWith("/knowledge"));
-          enqueueSnackbar("Collection created", { variant: "success" });
-          void navigate(paths.knowledgeDetail(created.id));
-        }}
-      />
+      {knowledgeEdits && (
+        <NewCollectionDialog
+          open={dialogOpen}
+          onClose={() => { setDialogOpen(false); }}
+          onCreate={async (values) => {
+            const created = await createKnowledge(values);
+            await mutate((key) => typeof key === "string" && key.startsWith("/knowledge"));
+            enqueueSnackbar("Collection created", { variant: "success" });
+            void navigate(paths.knowledgeDetail(created.id));
+          }}
+        />
+      )}
     </Box>
   );
 };

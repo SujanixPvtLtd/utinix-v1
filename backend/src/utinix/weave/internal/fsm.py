@@ -12,17 +12,20 @@ State flow:
                          ``ports.user_files`` has any; else general chat
                          or REFUSE out_of_scope. chit_chat the file does
                          not answer goes to general chat, never a refusal)
-         → RETRIEVE  → (empty?        REFUSE not_found)
-         → SUFFICIENCY → (no score or below? REFUSE not_found; skipped for
-                          the user's files, which the verifier alone judges)
+         → RETRIEVE  → SUFFICIENCY (no score or below? one reworded search)
+             ↳ still empty or below: policy or draft in a chat with a ready
+               file answers from that file only (cited as the user's file,
+               with the notice, ADR 0035 amendment of 30 Dec); else REFUSE
+               not_found. Skipped for the user's files, which the verifier
+               alone judges.
          → GENERATE (buffer tokens) → PARSE
              ↳ Refused                 → FINAL refused with its type
              ↳ Answered + verify.ok    → emit text + citations → FINAL answered
              ↳ Answered + verify.fail  → discard buffer → one REGENERATE
                                            second fail → FINAL refused not_found
          Evidence is kept per lane (``_search``): a file the user attached
-             never backs a policy answer (I-4, ADR 0035); a general question
-             answered from one cites it as the user's file, with a notice.
+             never backs a policy answer (I-4, ADR 0035); a question answered
+             from one cites it as the user's file, with a notice.
          on a port exception (`PortFailure`) at any point → `error` event,
              then FINAL refused (not_found for retrieval, not_permitted
              elsewhere).
@@ -39,6 +42,7 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 
 from pydantic import ValidationError
 
+from utinix.pulse import METRICS
 from utinix.weave.api import (
     AnswerBlock,
     Answered,
@@ -71,6 +75,10 @@ from utinix.weave.ports import GatewayFailure, PortFailure
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
+# Lanes whose question, when the utility's documents have nothing sufficient, is answered from
+# the chat's ready file instead of refused (ADR 0035, amendment of 30 Dec). The file is never
+# policy evidence: the answer cites it only as the user's file, with the notice.
+FILE_FALLBACK_LANES: frozenset[Lane] = frozenset({Lane.POLICY, Lane.DRAFT})
 
 # Shown before an answer that quotes a file the user attached (ADR 0035): it is their file,
 # not the utility's document, whatever the file claims to be.
@@ -133,6 +141,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     request=request, ports=ports, query=query, lane=Lane.POLICY, as_of=as_of
                 )
                 if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
+                    # #512 / #657: pin how often the guard actually promotes, so a classifier
+                    # regression or a prompt change that pushes questions into OUT_OF_SCOPE is
+                    # visible without reading content — labels are lane enums only (I-1).
+                    METRICS.lane_promoted_hit(Lane.OUT_OF_SCOPE.value, Lane.POLICY.value)
                     lane = Lane.POLICY
                     evidence_from_guard = trial
             # The Lens file flow (ADR 0035): in a chat with a ready file, a general or
@@ -177,17 +189,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             evidence = evidence_from_guard or await _search(
                 request=request, ports=ports, query=query, lane=lane, as_of=as_of
             )
-            if not evidence:
-                await _record_refused(request, ports, RefusalType.NOT_FOUND)
-                yield emitter.message_completed(
-                    outcome="refused",
-                    refusal_type=RefusalType.NOT_FOUND,
-                    usage=ports.usage.totals,
-                )
-                return
-
-            if not from_user_files and not _retrieval_is_sufficient(
-                evidence, request.sufficiency_threshold
+            if (
+                evidence
+                and not from_user_files
+                and not _retrieval_is_sufficient(evidence, request.sufficiency_threshold)
             ):
                 # The question may use other words than the documents ("documents needed" for
                 # "a complete application has"): search once more in their words. The gate and
@@ -196,6 +201,20 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     request=request, ports=ports, query=query, lane=lane, as_of=as_of,
                     first=evidence,
                 )  # fmt: skip
+            # Generated with the file-only prompt when the answer comes from the chat's file
+            # after the utility's documents had nothing (a POLICY or DRAFT follow-up).
+            answer_lane = lane
+            if not from_user_files and not _retrieval_is_sufficient(
+                evidence, request.sufficiency_threshold
+            ):
+                # ADR 0035, amendment of 30 Dec: a follow-up about the chat's file ("what rating
+                # does it ask for?") reads like a utility rule, and the utility's documents have
+                # nothing on it. Before refusing, answer from the chat's ready file only: cited
+                # as the user's file with the notice, never as the utility's rule; the quote
+                # verifier still decides (I-4). Without a ready file this refuses as before.
+                mine = await _user_file_fallback(ports=ports, query=query, lane=lane)
+                if mine:
+                    evidence, from_user_files, answer_lane = mine, True, Lane.OUT_OF_SCOPE
             if not from_user_files and not _retrieval_is_sufficient(
                 evidence, request.sufficiency_threshold
             ):
@@ -213,7 +232,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 async for tok in ports.generator.stream(
                     query=query,
                     evidence=evidence,
-                    lane=lane,
+                    lane=answer_lane,
                     as_of=as_of,
                     mode="chat",
                     regenerate_hint=regenerate_hint,
@@ -587,6 +606,13 @@ async def _standalone_query(*, request: ChatAnswerRequest, ports: WeavePorts) ->
         # "What was my first question?" rewritten into that question: it asks about the chat,
         # which the general reply answers from the history, so it goes as typed.
         return request.query
+    if detect_language(rewritten) != detect_language(request.query):
+        # #76: the rewriter is told to keep the language but sometimes translates (Spark A,
+        # 31 Dec: a Hindi follow-up after English turns came back in English). The answer is
+        # then pinned to English while the body check compares it with the Hindi question, so
+        # every attempt failed and the user got not_found. The question as typed goes instead:
+        # search is multilingual (bge-m3), and the answer stays in the user's language.
+        return request.query
     return rewritten
 
 
@@ -656,6 +682,26 @@ async def _search(
     if lane in OUT_OF_SCOPE_LANES:
         return tuple(chunk for chunk in found if chunk.source == "user_file")
     return tuple(chunk for chunk in found if chunk.source != "user_file")
+
+
+async def _user_file_fallback(
+    *, ports: WeavePorts, query: str, lane: Lane
+) -> tuple[EvidenceChunk, ...]:
+    """The chat's ready file for a POLICY or DRAFT question the utility's documents could not
+    answer; empty when the lane has no fallback or the chat has no ready file.
+
+    ``query`` is the standalone question (rewritten for a follow-up). Small files come whole,
+    larger ones as the best matches with no threshold (``UserFiles``). Only passages marked
+    ``source="user_file"`` are kept, so the answer can only cite them as the user's file. Each
+    fallback taken is counted in Pulse by lane, never with content (I-1).
+    """
+    if lane not in FILE_FALLBACK_LANES or ports.user_files is None:
+        return ()
+    found = await ports.user_files.evidence(query=query)
+    mine = tuple(chunk for chunk in found if chunk.source == "user_file")
+    if mine:
+        METRICS.user_file_fallback(lane.value)
+    return mine
 
 
 def _user_file_notice(chunks: Iterable[EvidenceChunk | None]) -> str | None:

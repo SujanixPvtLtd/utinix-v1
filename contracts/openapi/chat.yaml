@@ -137,8 +137,9 @@ paths:
       summary: >
         Starter questions and the caller's scope line, chosen by their verified groups (#542).
         Nothing is read from the request body, a query, or the model (I-2). The home page and
-        a `not_found` refusal both read the same `scope_line`. The `starters` list is empty
-        until #133 lands the Proof case behind each entry.
+        a `not_found` refusal both read the same `scope_line`. `starters` holds only questions
+        for the caller's own departments, written from the documents those departments can read;
+        a Proof case behind each one comes with the golden set (#133).
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Suggestions' } } } }
         "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
@@ -1045,17 +1046,31 @@ paths:
       responses: { "200": { description: ok } }
 
   # ----- knowledge collections ---------------------------------------
+  # The three reads below are served (Vault, row-level security): a collection is visible when
+  # its audience groups overlap the groups of the caller's session (I-2, I-5), and only documents
+  # with a version in force now are listed. Sending a file in (`docs:suggest`) and deciding on it
+  # (`review`) are served too (ADR 0042). The other knowledge operations are not built yet; the
+  # chat app hides what calls them.
   /api/v1/knowledge:
     get:
       tags: [knowledge]
       operationId: listKnowledge
-      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } } } } } }
+      summary: The knowledge collections the caller may read, by name
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgePage' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "`knowledge_unavailable`: no database, or it cannot be read now", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
       tags: [knowledge]
       operationId: getKnowledge
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } } }
+      summary: One readable collection, with its published documents in `docs`
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "503": { description: "`knowledge_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}/search:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
@@ -1065,6 +1080,15 @@ paths:
       responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeSearchHit' } } } } } }
   /api/v1/knowledge/{id}/docs:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [knowledge]
+      operationId: listKnowledgeDocs
+      summary: A readable collection's published documents, newest first
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeDocPage' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "503": { description: "`knowledge_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       tags: [knowledge]
       operationId: addKnowledgeDoc
@@ -1075,15 +1099,57 @@ paths:
     post:
       tags: [knowledge]
       operationId: suggestKnowledgeDoc
-      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary }, reason: { type: string } } } } } }
-      responses: { "202": { description: queued } }
+      summary: Send a file in for a collection; a knowledge owner decides before anyone can find it
+      description: >
+        For anyone who can open the collection. `reason` is optional and comes before `file` in
+        the form. The file is checked as an upload in the console is. One person may have 20 files
+        waiting at once.
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, required: [file], properties: { reason: { type: string, maxLength: 500 }, file: { type: string, format: binary } } } } } }
+      responses:
+        "202": { description: Waiting for an owner, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeDoc' } } } }
+        "400": { description: "`invalid_form`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: "`file_blocked`: the virus scanner blocked these bytes before", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "408": { description: "`upload_timeout`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "413": { description: "`too_large`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "415": { description: The file's type is not taken, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "422": { description: The file was refused; `code` says why, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "429": { description: "`too_many_waiting` or `upload_in_progress` (one file at a time)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "`knowledge_unavailable` or `storage_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}/review/{did}:
     parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: did, in: path, required: true, schema: { type: string } }]
     post:
       tags: [knowledge]
       operationId: reviewKnowledgeDoc
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approve, reject] }, comment: { type: string } } } } } }
-      responses: { "200": { description: ok } }
+      summary: Approve or refuse a file that was sent in (knowledge owner, never its sender)
+      description: >
+        An approved file is read by Lens and found once that is done. A decision is final. A file
+        the collection's own settings do not admit (AD-KN-02) stays waiting, and `code` says why.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approve, reject] } } } } } }
+      responses:
+        "200": { description: Decided, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeReviewed' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: "`forbidden`: not a knowledge owner", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { description: "`self_approval`, `already_decided`, `file_blocked` or `collection_duplicate`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "413": { description: "`collection_file_too_large`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "415": { description: "`collection_file_type`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "422": { description: "The body is not a decision, `collection_file_excluded` or `effective_date_required`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "`knowledge_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/knowledge/{id}/review/{did}/content:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }, { name: did, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [knowledge]
+      operationId: downloadKnowledgeSuggestion
+      summary: The waiting file itself, for the owner who decides and for its sender
+      responses:
+        "200": { description: 'The file, always as an attachment', content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: "`file_blocked`: the virus scanner blocked it", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { description: "`file_not_ready`: the virus scan has not finished", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "`knowledge_unavailable` or `storage_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}:requestAccess:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     post:
@@ -1723,12 +1789,6 @@ components:
       required: [jobId]
       properties:
         jobId: { type: string }
-    Suggestions:
-      type: object
-      properties:
-        starters: { type: array, items: { type: object, required: [text], properties: { text: { type: string }, icon: { type: string } } } }
-        recentProjects: { type: array, items: { $ref: '#/components/schemas/ProjectSummary' } }
-        recentArtifacts: { type: array, items: { $ref: '#/components/schemas/ArtifactSummary' } }
     Banner:
       type: object
       required: [id, tone, text]
@@ -2302,9 +2362,36 @@ components:
         mcpUrl: { type: string }
         auth: { type: string, enum: [sso, none] }
         audience: { type: string }
+    KnowledgePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } }
+        nextCursor: { type: string }
+    KnowledgeDocPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
+        nextCursor: { type: string }
+    KnowledgeSource:
+      type: object
+      required: [icon, name, path, schedule]
+      properties:
+        icon: { type: string }
+        name: { type: string }
+        path: { type: string }
+        schedule: { type: string }
     KnowledgeCollection:
       type: object
-      required: [id, name]
+      description: >
+        `role` is the caller's: `owner` for the collection's owner, else `reader`. Fields the
+        server has no data for yet are empty (`sources`, `usedBy`, `editors`, `quality`), never
+        made up. `docs` and `review` come with the single-collection read only. `review` and
+        `reviewCount` are the files a knowledge owner has to decide on: never their own.
+        `mySuggestions` names the caller's own that wait; one refused in the last 30 days is in
+        `docs` as `rejected`, for its sender only.
+      required: [id, name, role, sources, usedBy, reviewCount, canReview, mySuggestions]
       properties:
         id: { type: string }
         name: { type: string }
@@ -2314,6 +2401,13 @@ components:
         sensitivity: { type: string, enum: [internal, restricted] }
         noAccess: { type: boolean }
         count: { type: integer }
+        updatedAt: { type: string, format: date-time, description: The newest published version's time, else the collection's creation }
+        role: { type: string, enum: [owner, editor, reader, none] }
+        sources: { type: array, items: { $ref: '#/components/schemas/KnowledgeSource' } }
+        usedBy: { type: array, items: { type: string } }
+        reviewCount: { type: integer }
+        canReview: { type: boolean, description: The caller is a knowledge owner and may decide on files sent in }
+        mySuggestions: { type: array, items: { type: string } }
         quality: { type: array, items: { type: number } }
         docs: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
         review: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
@@ -2326,11 +2420,18 @@ components:
         type: { type: string }
         by: { $ref: '#/components/schemas/UserRef' }
         effectiveAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time, description: When the version in force was published }
         status: { type: string, enum: [live, superseded, review, held, rejected, processing] }
         quality: { type: number }
         pages: { type: integer }
         stage: { type: string }
         reason: { type: string }
+        replaces: { type: boolean, description: 'For a file in review: the same name is in force, being read or waiting too. The last one approved is the one people find' }
+    KnowledgeReviewed:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [approved, rejected] }
     KnowledgeSearchHit:
       type: object
       required: [snippet, docId]
@@ -2440,7 +2541,39 @@ components:
         size: { type: integer }
         status: { type: string, enum: [pending, ingesting, ready, failed, quarantined] }
         chunks: { type: [integer, "null"], description: set when ready }
-        error: { type: [string, "null"], description: a reason code when failed or quarantined }
+        error:
+          type: [string, "null"]
+          description: |
+            Why the file is failed or quarantined; null otherwise. The Lens refusal reasons
+            (as IngestionFailure.reason in admin.yaml) and the worker's own last four. Show a
+            message for the code, and a general one for a code this build does not know.
+          enum:
+            - unsupported_type
+            - empty_document
+            - corrupt
+            - encrypted
+            - too_large
+            - undecodable
+            - injection_suspected
+            - extraction_failed
+            - dependency_unavailable
+            - malware_found
+            - scanner_unavailable
+            - signatures_stale
+            - type_not_allowed
+            - type_mismatch
+            - macros_present
+            - too_many_pages
+            - archive_not_supported
+            - no_text_found
+            - low_quality
+            - timeout
+            - personal_data
+            - blocked_by_scan
+            - file_missing
+            - file_corrupt
+            - chunk_invalid
+            - null
 
 security:
   - session: []

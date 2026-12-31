@@ -37,6 +37,8 @@ Helpers: `ops.current_org()`, `ops.current_user_id()`, `ops.current_groups()`,
 | `utinix_retrieval_owner` | no | owns `retrieval.search_chunks()`; reads `knowledge.chunk` |
 | `utinix_storage_guard` | no | owns `storage.bytes_releasable()`; reads key and hold columns of every org's `stored_object` |
 | `utinix_held_reviewer` | no | owns `knowledge.accept_held_ingestion()` and `reject_held_ingestion()`; within the caller's org it may change only the status, period and approval columns of a draft version, its clauses and chunks, the decision columns of the job, and add an outbox row (0021, ADR 0032) |
+| `utinix_suggestion_desk` | no | owns `knowledge.suggest_document()`, `decide_suggestion()` and `waiting_suggestions()` (only `utinix_api` may run them); within the caller's org it may add a suggestion, change its decision columns, insert the approved file's `ingestion_job` and add an outbox row (0037, ADR 0042) |
+| `utinix_monitor_guard` | no | owns the Monitoring functions `conversation.usage_totals()`, `usage_by()`, `feedback_totals()`, `feedback_reviews()` and `close_feedback()` (only `utinix_api` may run them; each checks the caller's role and org itself); in every org it reads only `id`, `org_id`, `chat_id`, `user_id`, `role`, `created_at` of `message` (never `text`), `id`, `org_id`, `assistant_id` of `chat`, all of `feedback`, `id`, `org_id`, `display_name`, `department_id`, `status` of `app_user`, `id`, `org_id`, `name` of `department`, and `id`, `org_id`, `name`, `owner_user_id` of `assistant`; may update only `feedback.closed_at`, `closed_by` (0035, AD-MO-01) |
 | `utinix_audit_writer` | API, worker | `INSERT` only on `utinix_audit.audit.*` |
 | `utinix_auditor` | console audit pages | `SELECT` only on `utinix_audit` |
 
@@ -64,7 +66,7 @@ roles; nobody grants to themselves. Context-only roles (never assigned): `direct
 | `org` | `name`, `slug`, `release_gate_pct`, `second_approver_threshold` | plan 03 §4.6; no API write: settings change only by applying an approved ChangeRequest (I-9) |
 | `department` | `code`, `name` | |
 | `app_user` | `idp_subject`, `display_name` PER, `email` PER, `department_id`, `status` | unique `(org_id, idp_subject)`; never keyed by email |
-| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group |
+| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group; `external_id` is the full path (`/north/billing`) and is what a claim matches (0031, #83) |
 | `group_member` | `group_id`, `user_id`, `source` | |
 | `role_assignment` | `user_id`, `role`, `granted_by`, `expires_at` | role from the seeded list |
 | `access_template` | P1 (AD-US JML) | |
@@ -76,6 +78,7 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | Table / column | Notes |
 |---|---|
 | `collection` + `description`, `status`, `owner_user_id`, `default_audience text[]` | AD-KN-01/02/10 wizard and access step |
+| `collection` + `department_id` (FK with `org_id` to `identity.department`), `include_extensions text[]`, `exclude_patterns text[]`, `max_file_bytes`, `skip_duplicates`, `personal_data` (`mask`, `hold`), `reading_profile` (`knowledge`), `effective_from_rule` (`document`, `upload`, `per_file`) (0034) | AD-KN-02 wizard steps; the API enforces them at `POST /admin/v1/ingestions` before a job exists. Defaults keep a collection made before 0034 as it was |
 | `collection_source` | `kind` (`upload`, `smb`; P1 `sharepoint`, `web`), `config jsonb` without secrets, `enabled` |
 | `document` + `source_id`, `external_ref` | where the file came from |
 | `document_version` + `sha256`, `byte_size`, `mime_type`, `page_count`, `uploaded_by`, `approved_by`, `approved_at` | four-eyes: uploader never approves (Verity V0012) |
@@ -83,6 +86,24 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | `chunk` + `page_start`, `page_end` (1-based, NULL without pages), `breadcrumb text[]` (masked heading path, at most 16 segments and 500 characters; replaces `section_path`), `bboxes jsonb` | citations show the page; source drawer (MR-14) highlights the quote |
 | `ingestion_job` | `status`, `attempts`, `run_after`, `locked_by`, `locked_at`, `error_code` | AD-KN-13 first-read pipeline; claim with `FOR UPDATE SKIP LOCKED`, heartbeat, backoff, stale-lock reaper (Verity V0005) |
 | `ingestion_job` + `findings jsonb`, `decision`, `decided_by`, `decided_at`; `status` also `held`, `rejected` (0022) | a held document (ADR 0032): `findings` is 1 to 500 doubtful tables as page, box and counts, numbers and one boolean only (`valid_held_findings()` refuses any string, so no document text fits, I-1); the decision columns are filled by accept or reject, from the session's user (I-2) |
+
+Readers by audience (0033). Besides the admin and auditor roles (0006), `utinix_api` reads an
+active `collection` whose `default_audience` overlaps the session's groups, that collection's
+`document` rows and their `effective` `document_version` rows, never drafts, chunks or clauses.
+It backs the chat app's Knowledge section (`KnowledgeReader`); the groups come only from the
+verified session (I-2), and no groups means no rows (I-5).
+
+Files sent in for a collection (0037, ADR 0042). `suggestion` holds a file someone sent for a
+collection they can read: its masked name and reason, who sent it, and the decision. Only two
+functions write it, both owned by `utinix_suggestion_desk` (no login):
+
+- `suggest_document()`: the collection must be readable to the session's groups; at most 20
+  waiting for each person. The same file sent twice is one row.
+- `decide_suggestion()`: a `knowledge_owner` who can read the collection and is not the sender.
+  Approving inserts the `ingestion_job` in the same transaction; until then there is none, so
+  Lens never sees the file.
+
+`utinix_api` reads its own rows and, as a knowledge owner, every waiting one it may decide on.
 
 Held documents (0022, ADR 0032). Lens holds a document whose table numbers two OCR readers did
 not agree on instead of refusing it:
@@ -107,6 +128,17 @@ not agree on instead of refusing it:
   (I-5), and each decision adds an `ops.outbox` row (`audit.ingestion_accepted` or
   `audit.ingestion_rejected`: ids and counts only) in the same transaction.
 
+Held for personal data (0034, AD-KN-02). In a collection whose `personal_data` is `hold`, a
+document in which Shield masked anything is held the same way, with NULL `findings`,
+`error_code` `personal_data` and `failure_detail` `personal_data_review`; the held-draft check
+allows NULL findings for exactly that pair. Accept and reject are unchanged. It is still masked
+(I-6): the hold is a review, not an unmask.
+
+**Read Quality** (KN-06, migration 0036): `read_report` has one row for each ingestion job: counts,
+page numbers and problem codes, never text. Owners, admins and auditors read it. `accept_reading()`
+and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outbox` row;
+`ingestion_job.replaces_version` marks a re-read, which replaces the passages of that version.
+
 ### `retrieval` (P0): functions only
 
 `search_chunks()` (ADR 0006). No tables, ever.
@@ -122,9 +154,9 @@ not agree on instead of refusing it:
 | Table | Key columns | Notes |
 |---|---|---|
 | `chat` | `user_id`, `assistant_id`, `title` PER masked, `pinned`, `deleted_at` | |
-| `message` | `chat_id`, `user_id`, `role`, `text` PER/CPI masked, `status`, `refusal_reason`, `model`, `latency_ms`, `request_id` | monthly partitions; PK `(id, created_at)` |
+| `message` | `chat_id`, `user_id`, `role`, `text` PER/CPI masked, `status`, `refusal_reason`, `model`, `latency_ms`, `request_id`, `question_flagged` | monthly partitions; PK `(id, created_at)`; append-only, so Shield's flag on a question sits on its reply (#534) |
 | `citation` | `message_id`, `chunk_id`, `document_version_id`, `clause_id`, `quote` ORG, `ordinal` | CH-32: the verified quote |
-| `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked | CH-25/26 |
+| `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked, `closed_at`, `closed_by` | CH-25/26; admins read it only through `conversation.feedback_reviews()`, usage only as counts through `usage_totals()` and `usage_by()` (AD-MO-01) |
 | `user_preference` | `user_id`, `key`, `value jsonb` | SH-37 |
 | `artifact` | `user_id`, `chat_id`, `message_id`, `type` (Document, Code), `title` PER masked, `current_version`, `deleted_at` | ADR 0029; owner-only RLS |
 | `artifact_version` | `artifact_id`, `version`, `body` PER masked (≤ 64 KiB, `size_bytes` checked against it), `citations jsonb`, `created_by` | ADR 0029 as amended on #169: bodies in Postgres, append-only |
@@ -156,7 +188,7 @@ not agree on instead of refusing it:
 |---|---|
 | `model_register` | AD-MD-01: alias, kind (`reason`, `embed`, `rerank`), served model, digest, status |
 | `model_route` | AD-GW-02: one read-only `general` route in P0 |
-| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content |
+| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content. 0030 adds `provider`, `cost_inr`, `litellm_call_id` (ADR 0033, #579) |
 | `budget`, `app_key` (hashed) | P1 |
 
 ### `integration` (connector, connection, sync_cursor; built for #178)

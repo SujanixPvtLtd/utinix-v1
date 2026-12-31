@@ -22,6 +22,7 @@ OUTCOMES = frozenset(
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "partial", "refused", "stopped", "error"})
 CITATION_RESULTS = frozenset({"verified", "failed"})
+SIEM_FAILURES = frozenset({"unreachable", "tls", "store", "error"})
 PARSERS = frozenset({"docling", "pypdf", "docx", "other"})
 PARSE_OUTCOMES = frozenset(
     {"ok", "failed", "timeout", "memory_cap", "crashed", "bad_reply", "unavailable"}
@@ -35,6 +36,8 @@ QUALITY_FINDINGS = frozenset(
         "ocr_page_read",
         "ocr_page_empty",
         "digit_mismatch_held",
+        "second_opinion_missed",
+        "read_report_lost",
         "picture_read",
         "picture_without_text",
         "picture_unread",
@@ -63,6 +66,15 @@ STORES = frozenset({"seaweedfs", "local"})
 STORE_OPS = frozenset({"put", "get"})
 FILE_FLOWS = frozenset({"lens", "normal"})
 CHAT_FILE_OUTCOMES = frozenset({"ready", "failed", "quarantined", "released"})
+# Lanes whose question may fall back to the chat's own file when the utility's documents have
+# nothing (ADR 0035, amendment of 30 Dec).
+USER_FILE_FALLBACK_LANES = frozenset({"policy", "draft"})
+# I-4 fail-closed lane-promotion guard (#512): a mis-routed OUT_OF_SCOPE question whose policy
+# retrieval exceeds the sufficiency threshold is answered as POLICY instead of refused. Today
+# only ``out_of_scope → policy`` is defined; the labels stay open for future promotions
+# (``out_of_scope → draft`` or ``chit_chat → policy``).
+LANE_PROMOTED_FROM = frozenset({"out_of_scope"})
+LANE_PROMOTED_TO = frozenset({"policy"})
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
 _PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
@@ -137,6 +149,22 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        self.siem_rows_sent = Counter(
+            "utinix_siem_rows_sent", "Audit rows sent to the SIEM", registry=r
+        )
+        self.siem_failures = Counter(
+            "utinix_siem_send_failures", "Failed SIEM sends by reason", ["reason"], registry=r
+        )
+        self.siem_lag_rows = Gauge(
+            "utinix_siem_lag_rows", "Audit rows not yet sent to the SIEM, all orgs", registry=r
+        )
+        self.siem_last_success = Gauge(
+            "utinix_siem_last_success_timestamp_seconds",
+            "When the SIEM last accepted a batch (Unix time)",
+            registry=r,
+        )
+        for reason in SIEM_FAILURES:
+            self.siem_failures.labels(reason)
         self.lens_parses = Counter(
             "utinix_lens_parse",
             "Document parses by parser and outcome",
@@ -221,6 +249,19 @@ class Metrics:
             buckets=_PARSE,
             registry=r,
         )
+        self.user_file_fallbacks = Counter(
+            "utinix_user_file_fallbacks",
+            "Questions answered from the chat's own file after the utility's documents had "
+            "nothing, by lane (counts only)",
+            ["lane"],
+            registry=r,
+        )
+        self.lane_promoted = Counter(
+            "utinix_weave_lane_promoted",
+            "Questions the I-4 fail-closed guard promoted to a grounded lane (#512)",
+            ["from_lane", "to_lane"],
+            registry=r,
+        )
         self.file_flow = Gauge(
             "utinix_file_flow_info",
             "The file flow and object store this process runs with (value 1)",
@@ -261,6 +302,11 @@ class Metrics:
         for outcome in CHAT_FILE_OUTCOMES:
             self.chat_files.labels(outcome)
             self.chat_file_read.labels(outcome)
+        for lane in USER_FILE_FALLBACK_LANES:
+            self.user_file_fallbacks.labels(lane)
+        for from_lane in LANE_PROMOTED_FROM:
+            for to_lane in LANE_PROMOTED_TO:
+                self.lane_promoted.labels(from_lane, to_lane)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -310,11 +356,31 @@ class Metrics:
         if ready_after_s is not None:
             self.chat_file_ready.observe(ready_after_s)
 
+    def user_file_fallback(self, lane: str) -> None:
+        """A question in ``lane`` that took the chat's own file after the documents had nothing."""
+        self.user_file_fallbacks.labels(label(lane, USER_FILE_FALLBACK_LANES)).inc()
+
+    def lane_promoted_hit(self, from_lane: str, to_lane: str) -> None:
+        """The I-4 fail-closed guard moved a question from ``from_lane`` to ``to_lane`` (#512)."""
+        self.lane_promoted.labels(
+            label(from_lane, LANE_PROMOTED_FROM), label(to_lane, LANE_PROMOTED_TO)
+        ).inc()
+
     def file_flow_info(self, flow: str, store: str) -> None:
         self.file_flow.labels(label(flow, FILE_FLOWS), label(store, STORES)).set(1)
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()
+
+    def siem_sent(self, rows: int, *, at: float) -> None:
+        self.siem_rows_sent.inc(rows)
+        self.siem_last_success.set(at)
+
+    def siem_lag(self, rows: int) -> None:
+        self.siem_lag_rows.set(rows)
+
+    def siem_failure(self, reason: str) -> None:
+        self.siem_failures.labels(label(reason, SIEM_FAILURES)).inc()
 
     def lens_parse(self, parser: str, outcome: str, seconds: float) -> None:
         p, o = label(parser, PARSERS), label(outcome, PARSE_OUTCOMES)

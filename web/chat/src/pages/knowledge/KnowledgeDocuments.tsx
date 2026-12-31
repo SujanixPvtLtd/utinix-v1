@@ -18,12 +18,11 @@ import StatusChip from "components/common/StatusChip";
 import IngestionStageChip, {
   type IngestionStage,
 } from "components/sections/assistants/IngestionStageChip";
-import type { KnowledgeDocItem } from "services/api/knowledge";
+import { formatDay, type KnowledgeDocItem } from "services/api/knowledge";
 
 export interface KnowledgeDocumentsProps {
   docs: KnowledgeDocItem[];
   canEdit: boolean;
-  ownerName: string;
   mySuggestions: string[];
   onPickFiles: (files: File[]) => void;
   onUseSamples: () => void;
@@ -73,7 +72,6 @@ const QualityBar = ({ q }: { q: number | undefined }): JSX.Element =>
 const KnowledgeDocuments = ({
   docs,
   canEdit,
-  ownerName,
   mySuggestions,
   onPickFiles,
   onUseSamples,
@@ -130,7 +128,7 @@ const KnowledgeDocuments = ({
           <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
             <Icon icon="material-symbols:info-outline-rounded" width={20} />
             <Typography variant="body2" sx={{ flex: 1 }}>
-              You can read this collection. Have a document that should be in it? Suggest it and {ownerName} will review it.
+              You can read this collection. Have a document that should be in it? Suggest it, and an owner will review it.
             </Typography>
             <Button variant="contained" size="small" onClick={onSuggest}>Suggest a document</Button>
           </Stack>
@@ -144,7 +142,7 @@ const KnowledgeDocuments = ({
             <Stack key={n} direction="row" spacing={1.5} sx={{ alignItems: "center", py: 0.5 }}>
               <Icon icon="material-symbols:schedule-outline-rounded" width={16} />
               <Typography variant="body2" sx={{ flex: 1 }}>{n}</Typography>
-              <StatusChip tone="warn" label={`Waiting for ${ownerName.split(" ")[0] ?? ""}'s review`} />
+              <StatusChip tone="warn" label="Waiting for review" />
             </Stack>
           ))}
         </Paper>
@@ -168,7 +166,7 @@ const KnowledgeDocuments = ({
                 <TableCell>
                   <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                     <Box sx={{ width: 30, height: 30, borderRadius: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9.5, fontWeight: 700, flexShrink: 0, bgcolor: d.type === "XLS" ? "var(--color-ok-l)" : d.type === "DOC" ? "var(--color-secondary-l)" : "var(--color-primary-l)", color: d.type === "XLS" ? "var(--color-ok-t)" : d.type === "DOC" ? "var(--color-secondary-t)" : "var(--color-primary-t)" }}>
-                      {d.type ?? "PDF"}
+                      {d.type ?? <Icon icon="material-symbols:description-outline-rounded" width={16} aria-hidden />}
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="body2">{d.name}</Typography>
@@ -186,7 +184,7 @@ const KnowledgeDocuments = ({
                     </Stack>
                   )}
                 </TableCell>
-                <TableCell>{d.effectiveAt}</TableCell>
+                <TableCell>{formatDay(d.effectiveAt)}</TableCell>
                 <TableCell><QualityBar q={d.quality} /></TableCell>
                 <TableCell><StatusCell d={d} canEdit={canEdit} onMask={() => { onMask(d); }} /></TableCell>
                 {canEdit && (
