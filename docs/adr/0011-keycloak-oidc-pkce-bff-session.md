@@ -48,8 +48,9 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    `user_group.external_id`, which the directory sync fills with the same path. `user_group.name`
    stays the label retrieval audiences use and is unique per organisation, so the sync gives
    `/north/billing` and `/south/billing` distinct names. Two branches' groups with the same leaf
-   are never one group. Rollout: a Vault migration matches full paths and still accepts bare
-   leaf names; Keystone then sends full paths; a later Vault migration drops the leaf names.
+   are never one group. Rollout: migration 0031 matches full paths and still accepts bare
+   names; Keystone now sends full paths, so the realm's group mapper needs "Full group path" on
+   (with it off, Keycloak sends only the leaf); a later Vault migration drops the bare names.
 9. **Revocation reaches the next request (#83).** `identity.resolve_session` re-reads the
    user's memberships and status on every request, so a change to those rows applies at once.
    A Keystone directory sync job (`keystone/directory.py`) looks up everyone with a live session

@@ -37,7 +37,7 @@ Still to do, and what each waits for:
 
 | Item | Waits for |
 |---|---|
-| Full group paths, then the directory sync job (#83, ADR 0011 decisions 8-9) | Vault: the `sign_in` migration and `identity.sync_user` |
+| Run the directory sync job (`directory.py`; #83, ADR 0011 decision 9) | The Keycloak client (#666), then the wiring in `utinix_server` |
 | Discovered endpoints must match the issuer; JWKS signature check (#81) | Relay's agreement; for JWKS, also a lead's (new dependency) |
 | Per-address rate limit on `/auth/*` (threat model O3) | A decision with Bedrock: in the API or at the proxy |
 | Console sign-in with `app=console`, sign-out and the security-key step-up (#570) | Converse admin |

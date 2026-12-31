@@ -23,11 +23,12 @@ from dataclasses import dataclass
 from typing import Final, cast
 
 from utinix.keystone.access import WORKSPACE, Level
+from utinix.keystone.directory import group_paths
 from utinix.keystone.ports import KeystoneConfig
 
 LOGIN_STATE_SECONDS: Final = 600
 CLOCK_SKEW_SECONDS: Final = 60
-_GROUP: Final = re.compile(r"^[^,]{1,120}$")  # identity.user_group's name rule
+_GROUP: Final = re.compile(r"^[^,/]{1,120}$")  # identity.user_group's name rule
 _EMAIL: Final = re.compile(r"^[^@\s]+@[^@\s]+$")  # identity.app_user's email CHECK
 
 
@@ -161,11 +162,14 @@ def _claims(id_token: str) -> Mapping[str, object]:
 
 
 def _groups(raw: object) -> frozenset[str]:
-    """Group names from the directory. Keycloak may send paths ("/hr"); the leaf is the name."""
+    """The directory groups in the claim (ADR 0011 decision 8). A full path stays whole, so that
+    `/north/billing` and `/south/billing` are two groups (#83, I-5). A bare name, from a realm that
+    does not send paths, still counts until Vault stops matching names. The rest maps to nothing.
+    """
     if not isinstance(raw, list):
         return frozenset()
-    names = (str(g).rstrip("/").rsplit("/", 1)[-1] for g in cast("list[object]", raw))
-    return frozenset(n for n in names if _GROUP.fullmatch(n))
+    groups = [g for g in cast("list[object]", raw) if isinstance(g, str)]
+    return group_paths(groups) | {g for g in groups if _GROUP.fullmatch(g)}
 
 
 def verify_id_token(
