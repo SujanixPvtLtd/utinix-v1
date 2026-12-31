@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from tests.unit.test_api_chat import answer
+from tests.unit.fixtures.chat import answer
 from tests.unit.test_api_chats import as_user, call, new_chat, stored
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText

@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from tests.unit.test_api_chat import services
+from tests.unit.fixtures.chat import services
 from utinix.api.wiring import UPLOAD_TITLE, ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.shield.api import Shield, ShieldPorts

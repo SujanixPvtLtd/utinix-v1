@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import httpx
 
-from tests.unit.test_api_chat import LANE, ORG, QUESTION, answer, events, services
+from tests.unit.fixtures.chat import LANE, ORG, QUESTION, answer, events, services
 from tests.unit.test_keystone import CLIENT, CONFIG, ISSUER, sign_in
 from utinix.api.app import create_app
 from utinix.api.auth import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE

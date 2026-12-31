@@ -14,7 +14,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.unit.test_api_chat import ORG, services
+from tests.unit.fixtures.chat import ORG, services
 from tests.unit.test_api_chats import REPO
 from utinix.api import uploads
 from utinix.api.app import create_app
