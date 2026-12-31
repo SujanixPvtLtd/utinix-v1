@@ -113,6 +113,8 @@ ignore = ["PLR2004"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
+# Dev-only CLIs print to stdout by design (the report is their output).
+"scripts/**" = ["T201"]
 # Deliberate non-ASCII characters (NFC fold table, Unicode-trap fixtures):
 "src/utinix/weave/internal/verification.py" = ["RUF001"]
 "tests/unit/fixtures/unicode_quotes.py" = ["RUF001"]
