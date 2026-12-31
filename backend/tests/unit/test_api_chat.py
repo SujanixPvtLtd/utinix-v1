@@ -831,9 +831,7 @@ async def test_language_gate_off_still_catches_mismatched_script(
     hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
     always_english = answer(body="Three times the assessed energy charge [1].")
     chat = await _services_with(reranker=_OneScoreReranker())
-    chat.gateway = FakeGateway(
-        model=FakeChatModel(script=[LANE, always_english, always_english])
-    )
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, always_english, always_english]))
     response = await post(chat, {"content": hindi_question})
     assert response.status_code == 200
     got = events(response)
