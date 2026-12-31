@@ -979,6 +979,23 @@ def test_strip_s_labels_removes_internal_source_tokens() -> None:
     assert _strip_s_labels("before (S1) (S2) after") == "before after"
 
 
+def test_bracketed_source_labels_become_citation_markers() -> None:
+    """Spark A, 31 Dec: list answers carried "[S6]" as plain text. ``S<n>`` is
+    ``evidence[n-1]``, so it is the ``[n]`` marker the FSM checks and the chat links."""
+    assert _strip_s_labels("Meters not read are billed on average [S6].") == (
+        "Meters not read are billed on average [6]."
+    )
+    assert (
+        _strip_s_labels("Two teams need two permits [S1, S3].")
+        == "Two teams need two permits [1][3]."
+    )
+    assert _strip_s_labels("both [S2][S4] and (S5) gone") == "both [2][4] and gone"
+    assert _strip_s_labels("[ S7 ]") == "[7]"
+    # A plain marker and other brackets are left alone.
+    assert _strip_s_labels("12 days a year [2]") == "12 days a year [2]"
+    assert _strip_s_labels("section [Sales] stays") == "section [Sales] stays"
+
+
 def test_strip_s_labels_edge_cases_including_whitespace_and_adjacent_tokens() -> None:
     """Adjacent labels collapse to empty; a leading label leaves no leading whitespace;
     uneven whitespace does not leak into double-spaces."""

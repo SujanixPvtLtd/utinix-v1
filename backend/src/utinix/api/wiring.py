@@ -1072,11 +1072,23 @@ class GatewayGeneralResponder:
 # whitespace; a second pass collapses horizontal double-spaces that can remain when the
 # label was surrounded by spaces, and ``.strip()`` trims any border whitespace.
 _STRIP_S_LABEL_RE = re.compile(r"\s*\(S\d+\)")
+# The model sometimes cites with the source label itself, "[S6]" or "[S1, S3]", instead of "[6]".
+# Source label S<n> is evidence[n-1], which is what "[n]" means to the FSM, so it becomes "[n]"
+# (one marker per label) and is then checked, kept or pruned like any other marker.
+_BRACKET_S_LABEL_RE = re.compile(r"\[\s*S\d+(?:\s*,\s*S\d+)*\s*\]")
+_S_NUMBER_RE = re.compile(r"S(\d+)")
+
+
+def _bracket_labels_as_markers(text: str) -> str:
+    return _BRACKET_S_LABEL_RE.sub(
+        lambda m: "".join(f"[{n}]" for n in _S_NUMBER_RE.findall(m.group(0))), text
+    )
 
 
 def _strip_s_labels(text: str) -> str:
-    """Return ``text`` with every ``(S<n>)`` source label removed and whitespace tidied."""
-    stripped = _STRIP_S_LABEL_RE.sub("", text)
+    """Return ``text`` with every ``(S<n>)`` source label removed, every ``[S<n>]`` written as
+    the ``[n]`` marker it stands for, and whitespace tidied."""
+    stripped = _STRIP_S_LABEL_RE.sub("", _bracket_labels_as_markers(text))
     stripped = re.sub(r"[ \t]{2,}", " ", stripped)
     return stripped.strip()
 
