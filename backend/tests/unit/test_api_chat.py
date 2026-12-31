@@ -860,7 +860,7 @@ async def test_a_marathi_question_with_a_short_marathi_answer_lands_answered() -
     # Only one generator call: no regenerate hint, no wasted retry.
     reason_calls = [
         messages
-        for _, messages, _ in cast("FakeChatModel", cast("FakeGateway", chat.gateway).model).calls
+        for _, messages, _ in cast("FakeChatModel", chat.gateway.model).calls
         if any("Sources:" in m.content for m in messages)
     ]
     assert len(reason_calls) == 1
@@ -882,7 +882,7 @@ async def test_a_romanised_hindi_question_prompts_for_latin_script_and_answers()
     # The system message carries the "in Latin script" hint for the romanised Indic query.
     reason_calls = [
         messages
-        for _, messages, _ in cast("FakeChatModel", cast("FakeGateway", chat.gateway).model).calls
+        for _, messages, _ in cast("FakeChatModel", chat.gateway.model).calls
         if any("Sources:" in m.content for m in messages)
     ]
     assert reason_calls
