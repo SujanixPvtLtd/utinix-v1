@@ -204,6 +204,19 @@ async def test_the_newest_files_masked_name_tells_two_untitled_scans_apart(world
     assert _errors("ReadQualityDocuments", body) == []
 
 
+async def test_the_reading_in_force_names_its_own_job_when_a_newer_file_waits(world: World) -> None:
+    # The page accepts the reading by this id: the newest job's would accept the wrong file.
+    published = await world.ingest()
+    world.deps = world.worker(held.two_readers())
+    newer = await world.ingest(held.PDF + b"\n% next edition")
+    assert newer.state is JobState.HELD
+    body = await _get(world.api("knowledge_owner"), f"{COLLECTIONS}/{held.TARIFFS.id}")
+    (document,) = body["items"]
+    assert document["job"]["job_id"] == newer.job_id
+    assert document["reading"]["job_id"] == published.job_id
+    assert document["reading"]["quality"] == 100
+
+
 async def test_an_empty_collection_has_no_quality_rather_than_zero(world: World) -> None:
     body = await _get(world.api("knowledge_owner"), COLLECTIONS)
     assert body["items"][0]["documents"] == 0
