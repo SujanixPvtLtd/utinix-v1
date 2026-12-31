@@ -26,7 +26,7 @@ class PromptHarmRail:
     fail_closed: bool = False
 
     async def check(self, request: PreparedInput) -> RailResult:
-        text = "\n".join([request.prepared.scan_text, *request.prepared.hidden])
+        text = "\n".join([*request.views(), *request.prepared.hidden])
         decision = decide(await self.classifier.classify(text, role="prompt"), text)
         refusal = message(decision.outcome, request.language.code)
         return RailResult(
