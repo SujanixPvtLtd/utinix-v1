@@ -70,7 +70,8 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    must stay off until `external_id` holds full paths, or everyone loses their directory groups.
    It reads the Admin API (`relay/keycloak_directory.py`) as a service account that holds only
    `view-users`, with `kc-admin-api` as a default client scope (Keycloak 26.8.2 and later refuse
-   it otherwise). Until the job runs, the rows change only at sign-in.
+   it otherwise). It is one task in the API process, off unless `UTINIX_DIRECTORY_SYNC=on`
+   (docs/runbooks/directory-sync.md). Until the job runs, the rows change only at sign-in.
 10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
     (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
     asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the

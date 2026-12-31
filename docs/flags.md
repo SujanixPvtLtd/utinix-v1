@@ -8,6 +8,14 @@ done, item 9). A flag is removed by its removal condition or by its expiry, whic
 | `UTINIX_LENS_DOCLING` | off | Narasimha | 2027-03-31 | when OCR lands or by the expiry, whichever is first; on Spark A only after a budget-sheet entry |
 | `UTINIX_LENS_OCR` | off | Narasimha | 2027-03-31 | when the OCR models have a budget-sheet entry and run on Spark A, or by the expiry |
 | `VITE_FEATURE_SIGN_IN_LAYOUT` | off | Ajith | 2027-03-31 | when a lead approves the split layout (it then becomes the only one), or by the expiry (the split layout is removed) |
+| `UTINIX_DIRECTORY_SYNC` | off | Rajesh | 2027-03-31 | when it has run on the customer's Keycloak and LDAP for a month with no wrong sign-out (it is then always on with Keycloak), or by the expiry |
+
+`UTINIX_DIRECTORY_SYNC` (`on` or `off`) makes the API read signed-in people's groups from Keycloak
+every `UTINIX_DIRECTORY_SYNC_MINUTES` (5), so that a removal does not wait for the next sign-in
+(#83). It needs a Keycloak service account of its own. Keep it off until
+`identity.user_group.external_id` holds full paths, or everyone loses their directory groups. The
+API reads it once, at start-up; any other value stops it. See
+[runbooks/directory-sync.md](runbooks/directory-sync.md).
 
 `UTINIX_LENS_OCR` (`on` or `off`) makes the Lens worker read scanned pages and pictures through
 the OCR service at `UTINIX_OCR_URL` (required when on). Off, a scan is refused as `needs_ocr`. The
