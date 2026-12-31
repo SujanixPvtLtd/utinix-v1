@@ -38,6 +38,9 @@ class RetrievedChunk:
     page_start: int | None = None
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
+    # The source document, so an answer can name it (0029). ORG data, never a person.
+    document_id: UUID | None = None
+    title: str | None = None
 
 
 class RetrievalPort(Protocol):
@@ -130,7 +133,7 @@ class ChunkRepository(Protocol):
         nothing."""
         ...
 
-    async def replace_chunks(
+    async def replace_chunks(  # noqa: PLR0913 - keyword-only options after the chunks
         self,
         org_id: UUID,
         version_id: UUID,
@@ -138,14 +141,18 @@ class ChunkRepository(Protocol):
         *,
         sha256: str,
         complete: JobCompletion,
+        reread: bool = False,
     ) -> None:
-        """Give a published version new chunks of the same text, cut or labelled better.
+        """Give a published version new chunks of the same text, cut or labelled better. With
+        `reread` the text may be another one too: an owner had the file read again, and the
+        version takes the new text's `sha256`.
 
         The version keeps its id, number and period in force. Its old chunks and clauses become
         `superseded` in the same transaction: retrieval stops returning them and the rows stay,
         so an answer that cited one keeps its source.
 
-        `VersionChangedError` when the version's period is over or its text is not `sha256`;
+        `VersionChangedError` when the version's period is over or (not a re-read) its text is
+        not `sha256`;
         `ClaimLostError` as for a publish; `ValueError` for chunks a publish would refuse. All
         three write nothing."""
         ...
@@ -295,6 +302,13 @@ class GatewayRequestRow(Protocol):
     def outcome(self) -> str: ...
     @property
     def message_id(self) -> UUID | None: ...
+    # ADR 0033 (#579): who served it, its cost at the catalogue price, LiteLLM's call id.
+    @property
+    def provider(self) -> str | None: ...
+    @property
+    def cost_inr(self) -> float | None: ...
+    @property
+    def litellm_call_id(self) -> str | None: ...
 
 
 class GatewayRequestRepository(Protocol):
@@ -305,6 +319,66 @@ class GatewayRequestRepository(Protocol):
     """
 
     async def write(self, record: GatewayRequestRow) -> None: ...
+
+
+class ShieldLogRow(Protocol):
+    """What Vault stores per guardrail decision (AD-SF-11): codes, a score and ids; no content.
+
+    Structural, so `shield.api.DecisionLogRow` fits without Vault importing Shield (Vault sits
+    below Shield). `request_id` is the chat message id as text; the table keeps it as a uuid.
+    """
+
+    @property
+    def at(self) -> datetime: ...
+    @property
+    def request_id(self) -> str: ...
+    @property
+    def stage(self) -> str: ...
+    @property
+    def rule(self) -> str: ...
+    @property
+    def action(self) -> str: ...
+    @property
+    def mode(self) -> str: ...
+    @property
+    def score(self) -> float | None: ...
+    @property
+    def rule_version(self) -> str: ...
+
+
+class ShieldDecisionRepository(Protocol):
+    """Shield's decision log (`governance.shield_decision`, I-11 keeps it 180 days in India).
+
+    Runs as `utinix_api`. One call writes one stage's rows in one transaction: all or none.
+    Rows are append-only. A naive `at` or a `request_id` that is not a uuid raises `ValueError`
+    before any query; storage errors raise, and the caller decides what to do.
+    """
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None: ...
+
+
+def check_decision_rows(rows: Sequence[ShieldLogRow]) -> list[UUID]:
+    """The request ids as uuids, after the checks both the adapter and the fake run."""
+    ids: list[UUID] = []
+    for row in rows:
+        require_aware(row.at)
+        try:
+            ids.append(UUID(row.request_id))
+        except ValueError:
+            raise ValueError("decision request_id must be a uuid") from None
+    return ids
+
+
+class PolicyValueReader(Protocol):
+    """Reads `governance.policy_value` for one org (migration 0009). Read only, by design.
+
+    Only `governance.apply_change_request()` writes a policy value, after four-eyes approval
+    (I-9), so this port has no write method. `read` returns the stored JSON value, or None when
+    no ChangeRequest has set this key for this scope (a stored JSON `null` reads the same).
+    Storage failures raise (`ConnectionError` for an outage); the caller denies.
+    """
+
+    async def read(self, key: str, scope: str) -> object | None: ...
 
 
 GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day", "hour"]
@@ -479,6 +553,167 @@ class AuditRepository(Protocol):
     async def record(self, event: AuditEvent) -> None: ...
 
     async def record_tool_call(self, call: ToolCall) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class AuditRecord:
+    """A stored audit event with its place in the org's chain, as the SIEM shipper reads it."""
+
+    org_id: UUID
+    seq: int
+    at: datetime
+    actor_kind: ActorKind
+    actor_hmac: str | None
+    action: str
+    object_type: str
+    object_id: str | None
+    outcome: AuditOutcome
+    request_id: UUID | None
+    details: Mapping[str, DetailValue]
+    prev_hash: str
+    hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChainPosition:
+    """Where an org's chain ends (`head`) and how far the SIEM has been sent (`sent`)."""
+
+    org_id: UUID
+    head: int
+    sent: int
+
+    @property
+    def behind(self) -> int:
+        return max(self.head - self.sent, 0)
+
+
+class AuditFeed(Protocol):
+    """Reads `utinix_audit` in chain order for the SIEM, as `utinix_audit_shipper`. Errors raise.
+
+    The cursor only moves forward, and the database refuses to drop a month that still holds
+    rows past an org's cursor, so whatever `read_after` returns stays until it is acknowledged.
+    `positions` starts an org after the rows retention removed before it had a cursor.
+    """
+
+    async def positions(self) -> Sequence[ChainPosition]: ...
+
+    async def read_after(self, org_id: UUID, seq: int, limit: int) -> Sequence[AuditRecord]: ...
+
+    async def acknowledge(self, org_id: UUID, seq: int) -> None: ...
+
+    async def note_failure(self, org_id: UUID, code: str) -> None: ...
+
+
+AUDIT_COUNT_CAP = 10_000
+
+
+@dataclass(frozen=True, slots=True)
+class AuditQuery:
+    """One page of an org's audit log, newest first.
+
+    `text` matches the action, the object type or the object id (case-insensitive substring);
+    `actors` adds rows by these actor HMACs (a name search, resolved by the caller).
+    """
+
+    org_id: UUID
+    since: datetime
+    limit: int = 50
+    before_seq: int | None = None
+    text: str | None = None
+    actors: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        require_aware(self.since)
+        if not 1 <= self.limit <= 50_000:
+            raise ValueError("limit must be 1 to 50000")
+        if self.text is not None and not 1 <= len(self.text) <= 80:
+            raise ValueError("text must be 1 to 80 characters")
+
+
+@dataclass(frozen=True, slots=True)
+class AuditPage:
+    records: Sequence[AuditRecord]
+    total: int  # matching rows, counted up to AUDIT_COUNT_CAP
+    total_capped: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SiemState:
+    """The SIEM shipper's progress for one org, as an auditor may see it."""
+
+    head: int
+    sent: int
+    sent_at: datetime | None
+    failed_at: datetime | None
+    last_error_code: str | None
+
+    @property
+    def behind(self) -> int:
+        return max(self.head - self.sent, 0)
+
+
+class AuditReader(Protocol):
+    """Reads one org's audit log as `utinix_auditor` (RLS by org). Errors raise."""
+
+    async def page(self, query: AuditQuery) -> AuditPage: ...
+
+    async def siem_state(self, org_id: UUID) -> SiemState: ...
+
+    async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
+        """Events for one request (or one chat message id), in chain order."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCallRow:
+    """One gateway request-log row, read back for a trace. Numbers, enums and codes only."""
+
+    started_at: datetime
+    alias: str
+    model: str | None
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: int
+    first_token_ms: int | None
+    outcome: str
+
+
+@dataclass(frozen=True, slots=True)
+class ShieldDecisionRow:
+    at: datetime
+    stage: str
+    rule: str
+    action: str
+    mode: str
+
+
+class TraceStore(Protocol):
+    """Reads the request log and Shield's decision log for a trace, as `utinix_api`.
+
+    RLS checks the caller's roles again: the request log is readable by platform admins,
+    budget owners and auditors; Shield decisions by security admins and auditors. Shield's
+    decisions are keyed by the chat message id (its `request_id` column holds that id).
+    """
+
+    async def model_calls(
+        self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
+    ) -> Sequence[ModelCallRow]: ...
+
+    async def shield_decisions(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ShieldDecisionRow]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class StaffName:
+    user_id: str
+    display_name: str
+
+
+class StaffDirectory(Protocol):
+    """The org's people by id, for display labels only. Runs as `utinix_api` (RLS by org)."""
+
+    async def names(self, org_id: UUID) -> Sequence[StaffName]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -816,6 +1051,7 @@ class IngestionJobRow:
     findings: tuple[HeldFinding, ...] = ()  # why the job is, or was, held; else empty
     decision: HeldDecision | None = None  # set once a knowledge owner decided a held job
     decided_at: datetime | None = None
+    replaces_version: UUID | None = None  # an owner asked for this version to be read again
 
 
 class IdempotencyKeyReusedError(Exception):
@@ -1448,6 +1684,284 @@ class KnowledgeReader(Protocol):
     ) -> list[PublishedDocument] | None:
         """The collection's documents with a version in force now, newest first (at most
         `KNOWLEDGE_DOCUMENTS_MAX`); None when the caller may not read the collection."""
+
+
+UsageGroupBy = Literal["day", "department", "assistant"]
+
+
+@dataclass(frozen=True, slots=True)
+class UsageTotals:
+    """Counts for one window. `weekly_people` are active staff who asked in its last 7 days."""
+
+    questions: int = 0
+    people: int = 0
+    weekly_people: int = 0
+    staff: int = 0
+    up: int = 0
+    down: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class UsageGroup:
+    """Counts for one day (`key` YYYY-MM-DD, India time), department or assistant. `key` is None
+    for people with no department and for chats with no assistant, and `other` for the departments
+    too small to show on their own."""
+
+    key: str | None
+    name: str | None
+    questions: int
+    people: int
+    up: int
+    down: int
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackTotals:
+    up: int = 0
+    down: int = 0
+    open: int = 0
+    median_close_seconds: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackReview:
+    """A thumbs-down to review. `comment` was masked when it was given (I-6)."""
+
+    message_id: UUID
+    assistant: str | None
+    reason: str | None
+    comment: str | None
+    person: str | None
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class MonitoringStore(Protocol):
+    """Usage totals and feedback review for Monitoring & audit (runs as `utinix_api`).
+
+    Every call runs under the caller's organisation and roles, and the database checks them
+    (I-5). Totals are for the roles that view dashboards; anyone else gets zeros and no groups.
+    Feedback is for platform admins, and for an assistant's owner about that assistant; anyone
+    else sees none. Storage outages raise `ConnectionError`.
+    """
+
+    async def usage(self, caller: Caller, since: datetime, until: datetime) -> UsageTotals: ...
+
+    async def usage_by(
+        self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
+    ) -> list[UsageGroup]:
+        """Days in order; departments and assistants by most questions first. Departments where
+        fewer than 5 people asked are added up as one row, or left out if that is under 5 too."""
+        ...
+
+    async def feedback(
+        self, caller: Caller, since: datetime, limit: int = 100
+    ) -> tuple[FeedbackTotals, list[FeedbackReview]]:
+        """Ratings since `since`; every open review first, then those closed since then."""
+        ...
+
+    async def close_feedback(self, caller: Caller, message_id: UUID) -> bool:
+        """Close the review of the rating on this message. False when there is none the caller
+        may close; closing twice is fine. A new rating by the person opens it again."""
+        ...
+
+
+# Read Quality: how well each file was read (migration 0036, docs/lens/read-quality.md).
+
+ReadingKind = Literal["typed", "scanned", "spreadsheet", "document"]
+ReadingProblem = Literal[
+    "not_read", "script_not_read", "unsure", "table_numbers", "table_unchecked", "picture_not_read"
+]
+READING_OWNERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin"})
+MAX_READING_CONCERNS = 500  # migration 0036's bound
+RereadOutcome = Literal["queued", "not_found", "busy", "version_ended"]
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingConcern:
+    page: int | None  # None when the file has no pages to name
+    problem: ReadingProblem
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """How well one file was read. Counts, page numbers and codes; the database refuses any
+    other text in the stored form (I-1)."""
+
+    kind: ReadingKind
+    pages: int | None
+    parts: int
+    clean: int
+    tables: int = 0
+    tables_clean: int = 0
+    scripts: tuple[str, ...] = ()
+    concerns: tuple[ReadingConcern, ...] = ()
+
+
+class ReadingStore(Protocol):
+    """Where the Lens worker keeps each job's reading (runs as `utinix_worker`)."""
+
+    async def save(self, job_id: UUID, reading: Reading) -> None:
+        """Keep a job's reading; saving again replaces it and clears an acceptance."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionReading:
+    """One active collection and the readings of its documents, added up."""
+
+    id: UUID
+    name: str
+    documents: int
+    parts: int
+    clean: int
+    tables: int
+    tables_clean: int
+    to_check: int  # documents with a concern nobody has accepted
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentReading:
+    """One document of a collection: its newest job, and how what people search was read.
+
+    While the document is `in_force`, `reading` is of the last job that filled the version people
+    search, and None when that job left none: never of a file that was refused or is not in force
+    yet. Otherwise it is of the newest job that has one. `reading_job` is that job, the one to
+    accept."""
+
+    job: IngestionJobRow
+    title: str | None  # None when nothing was ever stored for it
+    file_name: str | None  # masked at upload (I-6); of the newest job's file
+    version_no: int | None  # of the version in force
+    in_force: bool
+    reading: Reading | None = None
+    reading_job: UUID | None = None
+    accepted_at: datetime | None = None
+
+
+class ReadingReview(Protocol):
+    """Readings, for the people who answer them (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). Reading needs one of `HELD_READERS`: anyone else
+    sees nothing. Answering needs a `READING_OWNERS` role and a user, else `PermissionError`.
+    Both are checked in SQL (I-5), and each answer leaves an audit row."""
+
+    async def collections(self, caller: Caller) -> list[CollectionReading]: ...
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID, limit: int
+    ) -> list[DocumentReading] | None:
+        """The collection's documents, last ingested first; None for a collection the caller
+        cannot see."""
+        ...
+
+    async def accept(self, caller: Caller, job_id: UUID) -> bool:
+        """Mark a job's reading as looked at. False when there is no such reading."""
+        ...
+
+    async def reread(self, caller: Caller, job_id: UUID) -> tuple[RereadOutcome, UUID | None]:
+        """Queue the job's file to be read again, with the new job's id when `queued`. What
+        people search is replaced only if the new reading succeeds."""
+        ...
+
+
+# Files sent in for a knowledge collection (ADR 0042): anyone who can open the collection may
+# send one, and a knowledge owner who is not the sender decides. Until then it is no document.
+
+SUGGESTIONS_WAITING_MAX: Final = 20  # files one person may have waiting at once
+SUGGESTIONS_SHOWN_MAX: Final = 500
+SUGGESTION_REASON_MAX: Final = 500  # characters
+SUGGESTION_REJECTED_SHOWN = timedelta(days=30)  # how long the sender is told of a refusal
+
+SuggestionOutcome = Literal[
+    "approved", "rejected", "not_found", "already_decided", "self_approval", "blocked"
+]  # fmt: skip
+
+
+class TooManySuggestionsError(ValueError):
+    """The caller already has `SUGGESTIONS_WAITING_MAX` files waiting for an owner."""
+
+
+class BlockedFileError(ValueError):
+    """The virus scanner blocked these bytes."""
+
+
+@dataclass(frozen=True, slots=True)
+class NewSuggestion:
+    """`object_id` is a file this server has just stored for the caller, never one a request
+    named. `doc_family_id`, `source_ext` and `max_attempts` go into the ingestion job as they are
+    when it is approved."""
+
+    collection_id: UUID
+    object_id: UUID
+    doc_family_id: str
+    source_ext: str | None
+    file_name: MaskedText
+    reason: MaskedText | None
+    max_attempts: int
+
+
+@dataclass(frozen=True, slots=True)
+class Suggestion:
+    id: UUID
+    collection_id: UUID
+    object_id: UUID
+    file_name: str
+    source_ext: str | None
+    reason: str | None
+    sent_by: UUID
+    sent_by_name: str  # "" when unknown
+    sent_at: datetime
+    status: Literal["waiting", "rejected"]
+    mine: bool  # the caller sent it, so the caller cannot decide it
+    # The same name is in force, being read or waiting too: the last one approved is the one
+    # people find.
+    replaces: bool
+
+
+class KnowledgeSuggestions(Protocol):
+    """Files waiting for a knowledge owner (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). A collection counts only when its audience shares
+    a group with the caller; one they cannot open looks like none (I-5). Every write leaves an
+    audit row in `ops.outbox` in the same transaction (ids and codes only).
+    """
+
+    async def suggest(self, caller: Caller, new: NewSuggestion) -> UUID | None:
+        """The waiting suggestion's id; the same file sent again gives the same id. None when
+        the caller cannot open the collection or the file is unknown. Raises
+        `TooManySuggestionsError` or `BlockedFileError`."""
+        ...
+
+    async def waiting(self, caller: Caller) -> int:
+        """How many files the caller has waiting in active collections, to refuse one more
+        before it is stored."""
+        ...
+
+    async def visible(self, caller: Caller, collection_id: UUID | None = None) -> list[Suggestion]:
+        """What waits, oldest first: the caller's own, and everyone's for a knowledge owner. The
+        caller's own refused in the last `SUGGESTION_REJECTED_SHOWN` are listed too."""
+        ...
+
+    async def one(
+        self, caller: Caller, collection_id: UUID, suggestion_id: UUID
+    ) -> Suggestion | None:
+        """One that `visible` would show, however many there are."""
+        ...
+
+    async def decide(
+        self,
+        caller: Caller,
+        collection_id: UUID,
+        suggestion_id: UUID,
+        *,
+        approve: bool,
+        effective_from: date | None = None,
+    ) -> SuggestionOutcome:
+        """Approving queues the file for Lens in the same transaction, in force from
+        `effective_from` when the collection sets one. `PermissionError` for anyone but a
+        knowledge owner; `self_approval` for the sender; `blocked` for a file the virus scanner
+        stopped, which can only be refused. A refusal changes nothing."""
         ...
 
 
@@ -1748,10 +2262,14 @@ class SessionRecord:
 
 
 class SessionStore(Protocol):
-    """Sessions in `identity.session`, only through migration 0014's functions (`utinix_api`)."""
+    """Sessions in `identity.session`, only through the functions of migrations 0014, 0031 and 0032
+    (`utinix_api`). The last three are what Keystone's directory sync job needs (#83)."""
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
-        """Sync the user and their directory groups, open a session. None: user not active."""
+        """Sync the user and their directory groups, open a session. None: user not active.
+
+        A group starting with `/` is a full path and matches `external_id`; a bare one matches
+        the group's name, until Keystone sends paths. Unknown groups map to nothing."""
         ...
 
     async def resolve(self, session_hash: bytes) -> SessionRecord | None:
@@ -1759,6 +2277,19 @@ class SessionStore(Protocol):
         ...
 
     async def end(self, session_hash: bytes) -> bool: ...
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        """Subjects with at least one session that has not expired or gone idle."""
+        ...
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        """Make the user's directory groups exactly `groups`, by full path. Unknown paths and
+        bare names map to nothing; an unknown user is ignored; local groups stay."""
+        ...
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        """End every session of this user, and say how many. Their status is not changed."""
+        ...
 
 
 # Connector connections and their OAuth tokens (migrations 0016 and 0017, issue #178).
