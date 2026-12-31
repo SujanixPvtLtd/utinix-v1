@@ -1024,7 +1024,7 @@ async def test_generator_scrubs_hostile_angle_brackets_from_retrieved_chunks() -
         doc_id="d1",
         page=1,
         score=0.9,
-        source="policy",
+        source="document",
     )
     hostile_file = EvidenceChunk(
         chunk_id="c2",
