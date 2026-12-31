@@ -14,6 +14,7 @@ import { refusalCopy } from "./refusalCopy";
 import UtinixMark from "./UtinixMark";
 import ResearchCard from "./ResearchCard";
 import SourcesRow from "./SourcesRow";
+import { copyText } from "lib/clipboard";
 
 interface Props {
   message: Message;
@@ -55,12 +56,6 @@ const FileTypeBox = ({ type, size }: { type: string; size: number }): JSX.Elemen
 const formatSize = (bytes: number): string =>
   bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
 
-const copy = (text: string): void => {
-  void navigator.clipboard.writeText(text).catch(() => {
-    /* clipboard can be denied in insecure contexts; nothing else to do */
-  });
-};
-
 // The block types a grounded answer is written in (ADR 0026 section 1).
 const ANSWER_BLOCKS = new Set(["paragraph", "list", "table", "heading", "callout", "code"]);
 
@@ -70,12 +65,15 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
   const [editing, setEditing] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // copyText falls back on plain-http LAN addresses; say "Copied" only when it did copy.
   const doCopy = (text: string): void => {
-    copy(text);
-    setCopied(true);
-    window.setTimeout(() => {
-      setCopied(false);
-    }, 1500);
+    void copyText(text).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      window.setTimeout(() => {
+        setCopied(false);
+      }, 1500);
+    });
   };
 
   if (message.role === "user") {

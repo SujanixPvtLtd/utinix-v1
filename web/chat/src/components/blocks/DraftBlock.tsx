@@ -2,11 +2,12 @@ import { Icon } from "@iconify/react";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useState } from "react";
 import type { DraftBlockData } from "./types";
+import { copyText } from "lib/clipboard";
 
 const DraftBlock = ({ block }: { block: DraftBlockData }): JSX.Element => {
   const [copied, setCopied] = useState(false);
   const copy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(block.body);
+    if (!(await copyText(block.body))) return; // say "Copied" only when it did
     setCopied(true);
     window.setTimeout(() => { setCopied(false); }, 1500);
   };

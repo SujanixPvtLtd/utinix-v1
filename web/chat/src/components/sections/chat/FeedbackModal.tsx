@@ -3,10 +3,11 @@ import { useState } from "react";
 import { useChat } from "providers/ChatProvider";
 import Dialog from "components/common/Dialog";
 
-const REASONS: Array<[string, string]> = [
-  ["not-accurate", "Not accurate"],
-  ["not-helpful", "Not helpful"],
-  ["too-long", "Too long"],
+// Codes are snake_case: Vault accepts only ^[a-z][a-z_]{0,39}$ as a feedback reason.
+export const FEEDBACK_REASONS: Array<[string, string]> = [
+  ["not_accurate", "Not accurate"],
+  ["not_helpful", "Not helpful"],
+  ["too_long", "Too long"],
   ["unclear", "Unclear or hard to follow"],
   ["safety", "Safety concern"],
   ["other", "Other"],
@@ -52,7 +53,7 @@ const FeedbackModal = (): JSX.Element | null => {
     >
       <Stack spacing={1.5}>
         <Stack>
-          {REASONS.map(([k, label]) => (
+          {FEEDBACK_REASONS.map(([k, label]) => (
             <FormControlLabel
               key={k}
               control={<Checkbox size="small" checked={selected.includes(k)} onChange={() => { toggle(k); }} />}

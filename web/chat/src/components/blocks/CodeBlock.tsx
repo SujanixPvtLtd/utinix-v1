@@ -3,17 +3,14 @@ import { Box, Button, Chip, IconButton, Stack, Tooltip } from "@mui/material";
 import { useState } from "react";
 import { useChat } from "providers/ChatProvider";
 import type { CodeBlockData } from "./types";
+import { copyText } from "lib/clipboard";
 
 const CodeBlock = ({ block }: { block: CodeBlockData }): JSX.Element => {
   const { openArtifact } = useChat();
   const [copied, setCopied] = useState(false);
   const code = block.code ?? "";
   const copy = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(code);
-    } catch {
-      // Clipboard can be denied (insecure context, iframe, user choice); still show feedback.
-    }
+    if (!(await copyText(code))) return; // say "Copied" only when it did
     setCopied(true);
     window.setTimeout(() => { setCopied(false); }, 1500);
   };
