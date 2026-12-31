@@ -16,9 +16,14 @@ import os
 import secrets
 import stat
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
+from typing import Protocol
+
+from fastapi import FastAPI
 
 from utinix import __version__
 from utinix.api.app import create_app
@@ -85,6 +90,72 @@ REPO = Path(__file__).resolve().parents[3]
 _HMAC_KEY_BYTES = 32
 # Owners (root plus the process user) may read; group and world must not.
 _SECRET_BAD_PERMS = stat.S_IRWXG | stat.S_IRWXO
+
+
+class _Disposable(Protocol):
+    """``AsyncEngine.dispose()`` and the shape the lifespan calls on a registered engine."""
+
+    async def dispose(self) -> None: ...
+
+
+class _Closable(Protocol):
+    """``HttpOidcClient.aclose()`` and the shape the lifespan calls on a registered client."""
+
+    async def aclose(self) -> None: ...
+
+
+@dataclass
+class _Resources:
+    """The engines and clients the entry point opens, so the lifespan can close them (#98).
+
+    Each ``*_from_env`` here opens its own ``AsyncEngine``, and ``keystone_from_env`` opens an
+    HTTP client for the OIDC provider. Nothing closed them before #98, so shutdown left the
+    connection pool and the HTTP client open until the process ended; a test that built an
+    app and threw it away also leaked every one. The module-level instance is reset at the
+    top of ``main()`` and populated by ``_tracked_engine`` and ``keystone_from_env``; the
+    lifespan returned by ``_lifespan_from(resources)`` closes everything on shutdown.
+    """
+
+    engines: list[_Disposable] = field(default_factory=list[_Disposable])
+    oidc_clients: list[_Closable] = field(default_factory=list[_Closable])
+
+
+_RESOURCES = _Resources()
+
+
+def _tracked_engine(url: str) -> vault.AsyncEngine:
+    """``vault.create_engine(url)`` that also registers the engine with ``_RESOURCES`` so the
+    lifespan disposes it on shutdown (#98). This is the one place the entry point opens an
+    engine from."""
+    engine = vault.create_engine(url)
+    _RESOURCES.engines.append(engine)
+    return engine
+
+
+def _lifespan_from(
+    resources: _Resources,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """A FastAPI lifespan that disposes ``resources``' engines and closes their OIDC clients
+    on shutdown (#98). Closing is best-effort: one failing resource must not stop the rest
+    from closing, since a half-closed pool holds connections open across restarts."""
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        try:
+            yield
+        finally:
+            for client in resources.oidc_clients:
+                try:
+                    await client.aclose()
+                except Exception:  # noqa: BLE001 - shutdown must close everything else
+                    _log.exception("server.shutdown.oidc_close_failed")
+            for engine in resources.engines:
+                try:
+                    await engine.dispose()
+                except Exception:  # noqa: BLE001 - shutdown must close everything else
+                    _log.exception("server.shutdown.engine_dispose_failed")
+
+    return lifespan
 
 
 class StartupError(SystemExit):
@@ -161,7 +232,7 @@ def audit_repository_from_env(env: Mapping[str, str]) -> AuditRepository | None:
         raise StartupError(
             "UTINIX_AUDIT_DATABASE_URL is not set. Audit is required outside dev identity (I-11)."
         )
-    audit_engine = vault.create_engine(url)
+    audit_engine = _tracked_engine(url)
     return vault.create_audit_repository(audit_engine)
 
 
@@ -176,7 +247,7 @@ def audit_reader_from_env(env: Mapping[str, str]) -> AuditReader | None:
     if not url:
         _log.info("server.audit_reader.disabled")
         return None
-    return vault.create_audit_reader(vault.create_engine(url))
+    return vault.create_audit_reader(_tracked_engine(url))
 
 
 class DevLimits:
@@ -267,7 +338,8 @@ def keystone_from_env(env: Mapping[str, str]) -> Keystone | None:
     oidc = HttpOidcClient(
         config.issuer, config.client_id, _secret(env, "UTINIX_OIDC_CLIENT_SECRET")
     )
-    return Keystone(config, oidc, vault.create_session_store(vault.create_engine(database_url)))
+    _RESOURCES.oidc_clients.append(oidc)
+    return Keystone(config, oidc, vault.create_session_store(_tracked_engine(database_url)))
 
 
 def _org_id(env: Mapping[str, str], principal: Principal | None) -> uuid.UUID | None:
@@ -327,7 +399,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     runtime = Path(env.get("UTINIX_DEV_STATE") or Path.home() / ".local/state/utinix-dev")
     sources = Path(env.get("UTINIX_DEV_SOURCES", str(runtime / "sources.json")))
 
-    engine = vault.create_engine(database_url)
+    engine = _tracked_engine(database_url)
     cat = load_catalogue(catalogue)
     auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
     claude = claude_enabled(env)  # ADR 0030: off unless UTINIX_CLAUDE=on, with the litellm engine
@@ -424,7 +496,7 @@ def ingestion_from_env(
     org_id = _org_id(env, principal)
     if not database_url or org_id is None:
         return None, None
-    engine = vault.create_engine(database_url)
+    engine = _tracked_engine(database_url)
 
     def jobs_for(caller: Principal) -> JobStorePort:
         roles = tuple(sorted(caller.roles))
@@ -448,7 +520,7 @@ def held_review_from_env(env: Mapping[str, str]) -> HeldReview | None:
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    return vault.create_held_review(vault.create_engine(database_url))
+    return vault.create_held_review(_tracked_engine(database_url))
 
 
 def collection_admin_from_env(env: Mapping[str, str]) -> CollectionAdmin | None:
@@ -458,7 +530,7 @@ def collection_admin_from_env(env: Mapping[str, str]) -> CollectionAdmin | None:
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    return vault.create_collection_admin(vault.create_engine(database_url))
+    return vault.create_collection_admin(_tracked_engine(database_url))
 
 
 def knowledge_reader_from_env(env: Mapping[str, str]) -> KnowledgeReader | None:
@@ -468,7 +540,7 @@ def knowledge_reader_from_env(env: Mapping[str, str]) -> KnowledgeReader | None:
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    return vault.create_knowledge_reader(vault.create_engine(database_url))
+    return vault.create_knowledge_reader(_tracked_engine(database_url))
 
 
 def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
@@ -477,7 +549,7 @@ def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    return vault.create_monitoring_store(vault.create_engine(database_url))
+    return vault.create_monitoring_store(_tracked_engine(database_url))
 
 
 def knowledge_suggestions_from_env(env: Mapping[str, str]) -> KnowledgeSuggestions | None:
@@ -486,7 +558,7 @@ def knowledge_suggestions_from_env(env: Mapping[str, str]) -> KnowledgeSuggestio
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    return vault.create_knowledge_suggestions(vault.create_engine(database_url))
+    return vault.create_knowledge_suggestions(_tracked_engine(database_url))
 
 
 def alerts_from_env(env: Mapping[str, str]) -> AlertCentre | None:
@@ -506,7 +578,7 @@ def readings_from_env(env: Mapping[str, str]) -> ReadingReview | None:
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    return vault.create_reading_review(vault.create_engine(database_url))
+    return vault.create_reading_review(_tracked_engine(database_url))
 
 
 def knowledge_stores_from_env(
@@ -521,7 +593,7 @@ def knowledge_stores_from_env(
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
         return None
-    engine = vault.create_engine(database_url)
+    engine = _tracked_engine(database_url)
     root = default_object_root(env)
     vault.create_object_store_from_env(engine, uuid.UUID(int=0), env, root)  # validate once
 
@@ -542,7 +614,7 @@ def files_from_env(env: Mapping[str, str]) -> FileServices | None:
     database_url = env.get("UTINIX_DATABASE_URL")
     if env.get("UTINIX_FILES") != "1" or not database_url:
         return None
-    engine = vault.create_engine(database_url)
+    engine = _tracked_engine(database_url)
     root = default_object_root(env)
     spool = root / "spool"  # beside the stored files: on disk, and private like them (I-6)
     spool.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -565,6 +637,10 @@ def main() -> None:
     import uvicorn  # noqa: PLC0415 - only needed when run as a script
 
     configure(PulseSettings.from_env("utinix-api", __version__))
+    # Reset so repeated start-up (test runners, embedded uses) does not leak earlier runs'
+    # engines and clients into this process's lifespan (#98).
+    _RESOURCES.engines.clear()
+    _RESOURCES.oidc_clients.clear()
     ingestion, jobs_for = ingestion_from_env(os.environ)
     services = chat_services_from_env(os.environ)
     app = create_app(
@@ -582,6 +658,7 @@ def main() -> None:
         files=files_from_env(os.environ),
         readings=readings_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
+        lifespan=_lifespan_from(_RESOURCES),
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
