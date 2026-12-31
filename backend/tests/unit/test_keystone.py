@@ -137,7 +137,25 @@ async def test_me_returns_the_session_user_with_directory_groups_only() -> None:
     assert body["flags"]["groups"] == ["all-staff", "commercial"]  # made-up-group maps to nothing
 
 
-async def test_keycloak_group_paths_become_group_names() -> None:
+async def test_two_branches_groups_with_one_leaf_stay_apart_through_sign_in() -> None:
+    """I-5: north's billing staff must never read south's billing documents (#83)."""
+    paths = {"/north/billing": "north-billing", "/south/billing": "south-billing"}
+    store = FakeSessionStore(known_groups=KNOWN | {"billing"}, paths=paths)
+    users: dict[str, dict[str, object]] = {
+        side: {"sub": side, "employee_id": side, "groups": [f"/{side}/billing"], "acr": "mfa"}
+        for side in ("north", "south", "west")
+    }
+    provider = FakeOidcProvider(ISSUER, CLIENT, users=users)
+    seen: dict[str, list[str]] = {}
+    for side in users:
+        async with client(Keystone(CONFIG, provider, store)) as http:
+            await sign_in(http, provider, side)
+            seen[side] = (await http.get("/api/v1/me")).json()["flags"]["groups"]
+    # west's path is unknown: it is not the top-level "billing" either.
+    assert seen == {"north": ["north-billing"], "south": ["south-billing"], "west": []}
+
+
+async def test_top_level_group_paths_become_group_names() -> None:
     provider, _, keystone = setup()
     async with client(keystone) as http:
         await sign_in(http, provider, "hr-staff")
@@ -320,6 +338,19 @@ def _token(**overrides: object) -> str:
 def test_id_token_claims_are_checked(overrides: dict[str, object], code: str) -> None:
     with pytest.raises(SignInError, match=code):
         verify_id_token(_token(**overrides), CONFIG, nonce="n1")
+
+
+@pytest.mark.parametrize(
+    ("claim", "groups"),
+    [
+        (["/north/billing", "/hr"], {"/north/billing", "/hr"}),
+        (["hr"], {"hr"}),  # the realm's mapper has "Full group path" off
+        (["north/billing", "/", "//hr", "/hr/", "", "a,b", 7, None], set[str]()),
+        ("hr", set[str]()),
+    ],
+)
+def test_the_group_claim_keeps_full_paths(claim: object, groups: set[str]) -> None:
+    assert verify_id_token(_token(groups=claim), CONFIG, nonce="n1").groups == groups
 
 
 def test_a_malformed_id_token_is_refused() -> None:

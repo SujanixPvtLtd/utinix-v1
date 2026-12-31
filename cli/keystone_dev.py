@@ -258,7 +258,7 @@ def _client(admin: Admin) -> None:
             "name": "groups",
             "protocol": "openid-connect",
             "protocolMapper": "oidc-group-membership-mapper",
-            "config": {"claim.name": "groups", "full.path": "false", "id.token.claim": "true",
+            "config": {"claim.name": "groups", "full.path": "true", "id.token.claim": "true",
                        "access.token.claim": "false", "userinfo.token.claim": "true"},
         },
         {
