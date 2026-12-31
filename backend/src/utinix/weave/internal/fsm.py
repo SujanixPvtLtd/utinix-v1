@@ -78,6 +78,10 @@ DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
 
 _log = logging.getLogger("utinix.weave.fsm")
 _ARTIFACT_FAIL_NOTICE = "The answer couldn't be saved as an artifact."
+_CODE_NOT_SAVED_NOTICE = (
+    "This code wasn't saved as an artifact: some values in it were changed, so it may not run as "
+    "shown."
+)
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 # Lanes whose question, when the utility's documents have nothing sufficient, is answered from
@@ -528,26 +532,16 @@ async def _general_chat(  # noqa: PLR0912 - general-lane outcomes plus the Code 
         async for event in _stopped_by_shield(request, ports, emitter, response_gate):
             yield event
         return
-    # ADR 0029 step 4: Code artifacts come from the general lane only (ADR 0021). Per the
-    # lead's note on #530, Code is never rewritten (rewriting a literal would corrupt it), so a
-    # PII detector that would REDACT the reply refuses the whole message with
-    # ``unsafe_output`` instead. Checked BEFORE any text leaves, so nothing PII-shaped reaches
-    # the chat or the artifact store.
+    # ADR 0029 step 4: Code artifacts come from the general lane only (ADR 0021). Code is never
+    # rewritten into an artifact: a masked literal is broken code. So when Shield changed the
+    # reply (a number, an email it masked), the chat shows Shield's text exactly as it would
+    # with artifacts off, and no Code artifact is saved; a notice says why. Shield also masks
+    # ordinary literals that look like identifiers (1735689600, 2147483647), so refusing the
+    # message would lose a harmless answer; the artifact being wired never changes the reply.
     code_writer = (
         ports.artifact_writer if artifacts and artifact_intent(request.query) == "Code" else None
     )
-    if (
-        code_writer is not None
-        and response_gate.text is not None
-        and response_gate.text != "".join(reply)
-    ):
-        await _record_refused(request, ports, RefusalType.UNSAFE_OUTPUT)
-        yield emitter.message_completed(
-            outcome="refused",
-            refusal_type=RefusalType.UNSAFE_OUTPUT,
-            usage=ports.usage.totals,
-        )
-        return
+    code_changed = response_gate.text is not None and response_gate.text != "".join(reply)
     # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
     said = without_placeholders(
         response_gate.text if response_gate.text is not None else "".join(reply)
@@ -562,7 +556,9 @@ async def _general_chat(  # noqa: PLR0912 - general-lane outcomes plus the Code 
         yield emitter.text_delta(blocks_markdown(general_blocks))
     elif said:
         yield emitter.text_delta(said)
-    if said and code_writer is not None:
+    if said and code_writer is not None and code_changed:
+        yield emitter.notice(kind="info", text=_CODE_NOT_SAVED_NOTICE)
+    elif said and code_writer is not None:
         try:
             artifact_id = await code_writer.store(
                 chat_id=request.chat_id,
