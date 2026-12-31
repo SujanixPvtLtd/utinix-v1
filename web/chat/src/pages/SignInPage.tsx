@@ -47,7 +47,16 @@ const SignInPage = (): JSX.Element => {
           onChange={(e) => {
             setPicked(e.target.value);
           }}
-          slotProps={{ input: { disableUnderline: true, sx: { borderRadius: "8px" } } }}
+          slotProps={{
+            input: {
+              disableUnderline: true,
+              // The filled field without its underline has no focus mark of its own (WCAG 2.4.7).
+              sx: {
+                borderRadius: "8px",
+                "&.Mui-focused": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" },
+              },
+            },
+          }}
           sx={{ mb: 3 }}
         >
           {workspaces.map((w) => (

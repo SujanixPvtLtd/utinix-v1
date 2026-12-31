@@ -25,6 +25,19 @@ test("signed-out page has no serious axe violations", async ({ page }) => {
   expect(await seriousViolations(page)).toEqual([]);
 });
 
+test("sign-in page shows keyboard focus on the workspace field", async ({ page }) => {
+  await page.goto("/sign-in");
+  const field = page.getByRole("combobox", { name: "Workspace" });
+  await expect(field).toBeVisible();
+  await field.focus();
+  const outline = await field.evaluate((el) => {
+    const box = getComputedStyle(el.closest(".MuiInputBase-root") ?? el);
+    return { style: box.outlineStyle, width: parseFloat(box.outlineWidth) };
+  });
+  expect(outline.style).not.toBe("none");
+  expect(outline.width).toBeGreaterThanOrEqual(2);
+});
+
 test("sign-in page says when choosing a workspace fails", async ({ page }) => {
   await page.goto("/sign-in");
   await expect(page.getByRole("combobox", { name: "Workspace" })).toBeVisible(); // the list has loaded
