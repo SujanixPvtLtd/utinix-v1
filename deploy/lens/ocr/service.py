@@ -323,13 +323,14 @@ def _layout_failed(page: dict) -> bool:
 
 def _extra(model: Callable[..., dict], picture: Any, started: float, **options: Any) -> dict | None:
     """One more reading of a page that has one, or None: too late to start, or it failed. The
-    first reading stands then. Out of memory is the service's state and goes up."""
+    first reading stands then. Out of memory, or a second reader that is down, is the service's
+    state and goes up."""
     if time.monotonic() - started > _EXTRA_SECONDS:
         log("no_time_for_another_reading")
         return None
     try:
         return model(picture, **options)
-    except MemoryError:
+    except (MemoryError, Unavailable):
         raise
     except Exception as error:  # noqa: BLE001 - logged; the page already has a reading to return
         log("another_reading_failed", error=type(error).__name__)

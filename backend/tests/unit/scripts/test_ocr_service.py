@@ -816,6 +816,16 @@ def test_the_page_waits_for_a_second_reader_that_is_down(monkeypatch: pytest.Mon
     assert _texts(reader.read(None)) == [GUJARATI]
 
 
+def test_an_outage_in_an_extra_reading_makes_the_page_wait_too() -> None:
+    def predict(_: Any, **options: Any) -> dict[str, Any]:
+        if "repetition_penalty" in options:
+            raise service.Unavailable("second_reader")
+        return _page(("text", STUCK))
+
+    with pytest.raises(service.Unavailable):
+        service.read_page(predict, None)
+
+
 def test_health_of_the_vision_reader_is_that_of_every_server_it_uses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
