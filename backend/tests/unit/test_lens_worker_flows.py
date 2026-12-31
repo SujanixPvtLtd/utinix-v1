@@ -29,7 +29,7 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
-from utinix.vault.ports import MAX_ATTACHMENT_BYTES, IngestionQueue
+from utinix.vault.ports import MAX_ATTACHMENT_BYTES, MAX_CHAT_FILE_CHUNKS, IngestionQueue
 from utinix_server import lens_worker
 from utinix_server.chat_file_reader import ChatFileReader
 
@@ -90,13 +90,16 @@ async def _work_until_done(
 async def test_normal_reads_knowledge_files_and_no_chat_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def never(reader: ChatFileReader) -> None:
-        raise AssertionError("normal must not touch chat files")
+    touched: list[ChatFileReader | None] = []  # the worker swallows what a chat step raises
+
+    async def never(reader: ChatFileReader | None) -> None:
+        touched.append(reader)
 
     monkeypatch.setattr(lens_worker, "read_next_chat_file", never)
     monkeypatch.setattr(lens_worker, "reap_chat_files", never)
     job = await _work_until_done(await _knowledge(), None, monkeypatch)
     assert job.state is JobState.SUCCEEDED
+    assert touched == []
 
 
 async def test_a_slow_chat_file_takes_nothing_from_the_knowledge_deadline(
@@ -135,3 +138,4 @@ async def test_the_setting_decides_whether_the_worker_reads_chat_files(
 def test_every_file_vault_takes_for_a_chat_is_within_what_lens_reads() -> None:
     assert CHAT.intake.max_bytes is not None
     assert CHAT.intake.max_bytes >= MAX_ATTACHMENT_BYTES
+    assert CHAT.max_chunks == MAX_CHAT_FILE_CHUNKS
