@@ -16,9 +16,9 @@ database, the upload scanner and OCR for scans and handwriting, in containers. B
 | `stack.py` | Start-up inside the containers: passwords, migrations, logins, first collection |
 | `check.py` | Puts one document through the running stack and asks a question about it |
 
-> **Ask the lead before starting this on Spark A.** The OCR model has no entry in
-> `deploy/cortex/catalogue.yaml`, and the Spark must keep 30 GiB free. Expect about 12 GiB more in use
-> (an estimate from the PC, below): check `free -g` before and after.
+> **Ask the lead before starting this on Spark A.** The Spark must keep 30 GiB free. OCR (`vlm` and
+> `ocr`) is budgeted at 17 GiB in `deploy/cortex/catalogue.yaml` (`lens_ocr`); the database, the virus
+> scanner, the API and the workers come on top. Check `free -g` before and after.
 
 ## On the DGX Spark
 
@@ -82,7 +82,7 @@ model menu. Without the Forge servers, "Utinix Reason" still does not answer: pi
 | `UTINIX_OCR_LANGUAGES` | none | Expected languages, for example `hi,en` |
 | `UTINIX_OCR_CONCURRENCY` | 2 | Pages of one document read at once |
 | `UTINIX_VLM_KV_BYTES`, `UTINIX_VLM_GPU_FRACTION` | 2 GiB, 0.08 | The OCR model's cache, and its share of GPU memory |
-| `UTINIX_OIDC_ISSUER`, `UTINIX_OIDC_CLIENT_ID`, `_SECRET`, `_REDIRECT_URI`, `UTINIX_ORG_ID` | none | Keycloak sign-in |
+| `UTINIX_OIDC_ISSUER`, `UTINIX_OIDC_CLIENT_ID`, `_SECRET`, `_REDIRECT_URI`, `UTINIX_ORG_ID` | none | Keycloak sign-in. `UTINIX_ORG_ID` is also the organisation the workers serve: set it before the first upload, because files of another organisation are not moved |
 
 **Without `UTINIX_OIDC_ISSUER` there is no sign-in:** everyone who can reach the ports is the same
 development user, a knowledge owner. Do not publish the ports on another address before it is set.

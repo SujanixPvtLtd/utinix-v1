@@ -76,7 +76,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS app
 # A new named volume takes the owner of the folder it is mounted on.
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin utinix \
- && install -d -o utinix -g utinix -m 700 /objects /state /secrets \
+ && install -d -o utinix -g utinix -m 700 /objects /state /secrets /secrets/api /secrets/worker \
  && install -d -o utinix -g utinix -m 755 /db-secret
 COPY --from=app-build /venv /venv
 COPY backend/alembic.ini /app/backend/alembic.ini

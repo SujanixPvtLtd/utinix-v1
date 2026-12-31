@@ -32,12 +32,15 @@ AUDIT_DB = "utinix_audit"
 # Who may read what goes into the first collection. Vault refuses a chunk that nobody may read, so
 # a collection without a group cannot take a document (I-5).
 EVERYONE = "all-staff"
-# login, the role it is granted, its database
+# login, the role it is granted, the folder of the secrets volume its password is in. Each folder is
+# a volume of its own: every process has the same user, so file modes keep nothing apart, and the
+# Lens worker opens files that strangers wrote.
 LOGINS = (
-    ("utinix_stack_api", "utinix_api", "utinix"),
-    ("utinix_stack_worker", "utinix_worker", "utinix"),
-    ("utinix_stack_audit", "utinix_audit_writer", AUDIT_DB),
+    ("utinix_stack_api", "utinix_api", "api"),
+    ("utinix_stack_worker", "utinix_worker", "worker"),
+    ("utinix_stack_audit", "utinix_audit_writer", "api"),
 )
+FOLDER_OF = {login: folder for login, _, folder in LOGINS}
 DB_WAIT_SECONDS = 120
 
 
@@ -51,6 +54,24 @@ def _secrets(env: Mapping[str, str]) -> Path:
 
 def _admin_file(env: Mapping[str, str]) -> Path:
     return _folder(env, "STACK_DB_SECRET", "/db-secret") / "admin-password"
+
+
+def _login_file(env: Mapping[str, str], login: str) -> Path:
+    return _secrets(env) / FOLDER_OF[login] / login
+
+
+def _hmac_file(env: Mapping[str, str]) -> Path:
+    return _secrets(env) / "api" / "hmac-key"
+
+
+def organisation(env: Mapping[str, str]) -> str:
+    """One organisation for the API, both workers and the first collection."""
+    return env.get("UTINIX_ORG_ID") or ORG_ID
+
+
+def collection(org: str) -> str:
+    """The first collection's id: another organisation gets its own, not the development one."""
+    return COLLECTION_ID if org == ORG_ID else str(uuid.uuid5(uuid.UUID(org), "collection"))
 
 
 def _write_once(path: Path, make: Callable[[], bytes], mode: int) -> None:
@@ -74,12 +95,12 @@ def make_secrets(env: Mapping[str, str]) -> None:
     # Postgres reads this one as its own user; the volume is mounted in the database only.
     _write_once(_admin_file(env), password, 0o444)
     for login, _, _ in LOGINS:
-        _write_once(_secrets(env) / login, password, 0o600)
-    _write_once(_secrets(env) / "hmac-key", lambda: secrets.token_bytes(32), 0o600)
+        _write_once(_login_file(env, login), password, 0o600)
+    _write_once(_hmac_file(env), lambda: secrets.token_bytes(32), 0o600)
 
 
 def database_url(env: Mapping[str, str], login: str, database: str) -> str:
-    path = _admin_file(env) if login == "postgres" else _secrets(env) / login
+    path = _admin_file(env) if login == "postgres" else _login_file(env, login)
     password = path.read_text(encoding="utf-8").strip()
     host = env.get("STACK_DB_HOST", "db:5432")
     return f"postgresql+psycopg://{login}:{password}@{host}/{database}"
@@ -87,12 +108,15 @@ def database_url(env: Mapping[str, str], login: str, database: str) -> str:
 
 def process_env(role: str, env: Mapping[str, str]) -> dict[str, str]:
     """The environment of one process. What compose sets wins over the defaults here."""
-    settings = {"UTINIX_DEV_ORG_ID": ORG_ID, "UTINIX_DEV_SOURCES": "/state/sources.json"}
+    settings = {
+        "UTINIX_DEV_ORG_ID": organisation(env),
+        "UTINIX_DEV_SOURCES": "/state/sources.json",
+    }
     if role == "api":
         settings |= {
             "UTINIX_DATABASE_URL": database_url(env, "utinix_stack_api", "utinix"),
             "UTINIX_AUDIT_DATABASE_URL": database_url(env, "utinix_stack_audit", AUDIT_DB),
-            "UTINIX_HMAC_KEY_FILE": str(_secrets(env) / "hmac-key"),
+            "UTINIX_HMAC_KEY_FILE": str(_hmac_file(env)),
         }
         if not env.get("UTINIX_OIDC_ISSUER"):
             settings |= {
@@ -150,10 +174,11 @@ def setup(env: Mapping[str, str]) -> None:
     app = database_url(env, "postgres", "utinix")
     _migrate("alembic.ini", "UTINIX_MIGRATOR_URL", app)
     audit = database_url(env, "postgres", AUDIT_DB)
+    org = organisation(env)
     _migrate("migrations/audit/alembic.ini", "UTINIX_AUDIT_MIGRATOR_URL", audit)
     with create_engine(app).begin() as conn:
         for login, role, _ in LOGINS:
-            password = (_secrets(env) / login).read_text(encoding="utf-8").strip()
+            password = _login_file(env, login).read_text(encoding="utf-8").strip()
             found = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": login})
             verb = "CREATE" if found.first() is None else "ALTER"
             conn.execute(text(f"{verb} ROLE {login} LOGIN PASSWORD '{password}'"))
@@ -166,9 +191,9 @@ def setup(env: Mapping[str, str]) -> None:
                 "ON CONFLICT (id) DO UPDATE SET default_audience = excluded.default_audience "
                 "WHERE knowledge.collection.default_audience = '{}'"
             ),
-            {"id": COLLECTION_ID, "org": ORG_ID, "everyone": EVERYONE},
+            {"id": collection(org), "org": org, "everyone": EVERYONE},
         )
-    sys.stdout.write(f"stack: ready (collection {COLLECTION_ID})\n")
+    sys.stdout.write(f"stack: ready (collection {collection(org)})\n")
 
 
 PROCESSES = {

@@ -45,13 +45,14 @@ services:
     command: [secrets]
     restart: "no"
     network_mode: none
-    volumes: [secrets:/secrets, db-secret:/db-secret]
+    volumes: [api-secrets:/secrets/api, worker-secrets:/secrets/worker, db-secret:/db-secret]
 
   setup:
     <<: *app
     command: [setup]
     restart: "no"
-    volumes: [secrets:/secrets:ro, db-secret:/db-secret:ro]
+    environment: {UTINIX_ORG_ID: "${UTINIX_ORG_ID:-}"}
+    volumes: [api-secrets:/secrets/api:ro, worker-secrets:/secrets/worker:ro, db-secret:/db-secret:ro]
     networks: [core]
     depends_on:
       secrets: {condition: service_completed_successfully}
@@ -90,7 +91,7 @@ services:
       UTINIX_OIDC_REDIRECT_URI: ${UTINIX_OIDC_REDIRECT_URI:-}
       UTINIX_ORG_ID: ${UTINIX_ORG_ID:-}
       UTINIX_OTLP_ENDPOINT: ${UTINIX_OTLP_ENDPOINT:-}
-    volumes: [objects:/objects, state:/state, secrets:/secrets:ro]
+    volumes: [objects:/objects, state:/state, api-secrets:/secrets/api:ro]
     mem_limit: 2g
     networks: [core, edge]
     # The web container runs in this one's network, so its ports are published here.
@@ -122,12 +123,13 @@ services:
     command: [lens-worker]
     environment:
       <<: [*model-urls, *file-flow]
+      UTINIX_ORG_ID: ${UTINIX_ORG_ID:-}
       UTINIX_LENS_OCR: "on"
       UTINIX_OCR_URL: http://ocr:8119
       UTINIX_OCR_CONCURRENCY: ${UTINIX_OCR_CONCURRENCY:-2}
       UTINIX_OCR_LANGUAGES: ${UTINIX_OCR_LANGUAGES:-}
       UTINIX_OTLP_ENDPOINT: ${UTINIX_OTLP_ENDPOINT:-}
-    volumes: [objects:/objects, state:/state, secrets:/secrets:ro]
+    volumes: [objects:/objects, state:/state, worker-secrets:/secrets/worker:ro]
     mem_limit: 5g  # the parser child may use 3 GiB of it, the page renderer's child 1
     stop_grace_period: 14m  # a parse in flight ends first (780 s and a grace)
     networks: [core, ocr]
@@ -138,8 +140,8 @@ services:
   scan-worker:
     <<: *app
     command: [scan-worker]
-    environment: {UTINIX_CLAMD_HOST: clamav}
-    volumes: [objects:/objects, secrets:/secrets:ro]
+    environment: {UTINIX_CLAMD_HOST: clamav, UTINIX_ORG_ID: "${UTINIX_ORG_ID:-}"}
+    volumes: [objects:/objects, worker-secrets:/secrets/worker:ro]
     mem_limit: 1g
     networks: [core]
     depends_on:
@@ -232,7 +234,8 @@ networks:
 volumes:
   db-data: {}
   db-secret: {}
-  secrets: {}
+  api-secrets: {}     # the API's logins and the audit key
+  worker-secrets: {}  # the workers' login, and nothing else
   objects: {}
   state: {}
   clamav: {}

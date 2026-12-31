@@ -24,7 +24,10 @@ services:
     pids_limit: 64
     restart: unless-stopped
     depends_on: [db]  # the network, and so 172.30.28.1, exists first
+  # Stopped before the relay, so a file being read at `down` can still be embedded.
   api:
     environment: *urls
+    depends_on: [forge-relay]
   lens-worker:
     environment: *urls
+    depends_on: [forge-relay]
