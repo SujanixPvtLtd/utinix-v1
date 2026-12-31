@@ -260,8 +260,10 @@ OCR has limits of its own:
    is still refused where there is no report store, when more pages than that failed, when no
    other page holds text, when a version of the document is published already (it stays, whether the new reading is a new
    file or an owner's re-read: a clearer scan replaces it), and always in Chat. Blank pages do not
-   count towards the five. No passage runs over a missing page, and text right after the gap has no
-   clause name until the next heading or numbered line: its clause may start on the missing page.
+   count towards the five. No passage runs over a missing page, and text after the gap does not keep
+   the part and clause names from before it: the next ones may start on the missing page. With OCR
+   off no reader tries a page, so nothing is left out this way: such a page is marked `not_read`
+   and the file is published, as before.
 4. Knowledge has no file-size or page limit for now; Chat is 25 MiB and 50 pages.
 5. A type outside the allowlist is now `type_not_allowed` at the gate (was `unsupported_type`
    after routing), and a name that disagrees with the bytes is `type_mismatch`.

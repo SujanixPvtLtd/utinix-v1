@@ -247,23 +247,29 @@ def _first_body_page(items: list[_Placed]) -> int | None:
 
 def _sides(placed: list[_Placed], unread: frozenset[int]) -> list[list[_Placed]]:
     """`placed` cut wherever a page in `unread` lies between two blocks. Text after the cut loses
-    the clause it was still under before: the next one may start on the missing page, and a
-    citation must not name the wrong one (I-4)."""
+    the part and clause names it only carries over from before it: the next ones may start on the
+    missing page, and a citation must not name the wrong one (I-4)."""
     sides: list[list[_Placed]] = [[]]
     before: int | None = None
-    stale: tuple[str, ...] = ()
+    last: tuple[str, ...] = ()  # the path of the block before
+    stale: tuple[str, ...] = ()  # the names carried over
     for item in placed:
-        page = item.block.page
+        path, page = item.block.path, item.block.page
         if page is not None:
             if before is not None and any(before < missing < page for missing in unread):
-                stale = stale or sides[-1][-1].block.path
+                stale = last
                 sides.append([])
             before = page
-        if item.block.path != stale or item.block.kind is BlockKind.HEADING:
-            stale = ()
-        elif stale:
-            item = replace(item, block=replace(item.block, path=()))  # noqa: PLW2901
-        sides[-1].append(item)
+        last = path
+        if item.block.kind is BlockKind.HEADING and path == stale[: len(path)]:
+            stale = path[:-1]  # the heading itself says this name again
+        shared = 0
+        while shared < min(len(path), len(stale)) and path[shared] == stale[shared]:
+            shared += 1
+        stale = stale[:shared]  # a name that changed was said after the cut, and all below it
+        sides[-1].append(
+            replace(item, block=replace(item.block, path=path[shared:])) if shared else item
+        )
     return sides
 
 

@@ -338,6 +338,30 @@ def test_text_after_a_missing_page_is_not_cited_under_the_clause_before_it() -> 
     assert [(c.page, c.breadcrumb) for c in chunks] == [(3, ("3",)), (5, ()), (7, ()), (8, ("9",))]
 
 
+def test_a_part_named_before_a_missing_page_is_not_named_after_it() -> None:
+    """Annexure C may start on the missing page 4."""
+    part = "Annexure B - Tariff"
+    named = Block(BlockKind.HEADING, "Annexure D - Forms", 8, ("Annexure D - Forms",))
+    blocks = (
+        Block(BlockKind.PARAGRAPH, "1. Rates are in rupees.", 3, (part, "1. Rates")),
+        Block(BlockKind.PARAGRAPH, "They are for each unit.", 5, (part, "1. Rates")),
+        Block(BlockKind.HEADING, "2. Rebate", 5, (part, "2. Rebate")),
+        Block(BlockKind.PARAGRAPH, "It is five percent.", 5, (part, "2. Rebate")),
+        Block(BlockKind.PARAGRAPH, "3. It is paid monthly.", 6, (part, "3. Payment")),
+        named,
+        Block(BlockKind.PARAGRAPH, "1. Use form A.", 8, (*named.path, "1. Use")),
+    )
+    document = as_masked(meta=DocumentMeta("", ""), blocks=blocks, redaction_count=0)
+    chunks = chunk_document(document, join_pages=True, unread=frozenset({4}))
+    assert [(c.page, c.breadcrumb) for c in chunks] == [
+        (3, (part, "1. Rates")),
+        (5, ()),
+        (5, ("2. Rebate",)),
+        (6, ("3. Payment",)),
+        (8, (*named.path, "1. Use")),
+    ]
+
+
 @pytest.mark.parametrize("after", ["body", "heading", "nothing"])
 def test_a_heading_is_not_carried_over_a_page_that_is_missing(after: str) -> None:
     """The page between may hold another heading, and the text after it may belong to that."""
