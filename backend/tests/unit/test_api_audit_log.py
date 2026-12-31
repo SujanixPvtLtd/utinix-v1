@@ -18,7 +18,7 @@ import yaml
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.unit.test_api_chat import ORG, services
+from tests.unit.fixtures.chat import ORG, services
 from utinix.api.app import create_app
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices

@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 import httpx
 import yaml
 
-from tests.unit.test_api_chat import ORG, services
+from tests.unit.fixtures.chat import ORG, services
 from tests.unit.test_api_chats import REPO
 from utinix.api.app import create_app
 from utinix.api.chat import timed_answer

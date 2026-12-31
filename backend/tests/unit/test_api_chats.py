@@ -14,7 +14,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
+from tests.unit.fixtures.chat import ORG, QUESTION, answer, events, services
 from utinix.api.app import create_app
 from utinix.api.chat import prior_turns
 from utinix.api.chats import shown_title, title_from

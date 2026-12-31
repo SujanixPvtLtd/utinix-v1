@@ -6,6 +6,7 @@ the functions, which keep row-level security on by acting as `utinix_keystone_ow
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,8 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from utinix.keystone.directory import run_directory_sync, sync_directory
+from utinix.keystone.fakes import FakeDirectory
 from utinix.vault.api import create_session_store
 from utinix.vault.ports import SessionStore, SignIn
 
@@ -323,3 +326,62 @@ async def test_the_membership_helper_is_not_for_the_api(
             await conn.execute(
                 text("SELECT identity.replace_idp_groups(:o, :o, '{}'::uuid[])"), {"o": org}
             )
+
+
+# Keystone's sync job over these functions (ADR 0011 decision 9): the directory is a fake.
+
+
+async def test_a_directory_sync_run_changes_groups_and_ends_sessions(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    add_group(migrated_engine, org, "north-billing", "/north/billing")
+    add_group(migrated_engine, org, "south-billing", "/south/billing")
+    store = create_session_store(api_engine)
+    for subject in ("KP00501", "KP00502", "KP00503"):
+        await store.sign_in(sign_in(org, subject, {"/north/billing"}, subject))
+    directory = FakeDirectory(  # KP00502 has left; KP00503 cannot be read
+        {"KP00501": frozenset({"/south/billing", "/not-in-vault"})},
+        errors={"KP00503": ConnectionError()},
+    )
+
+    report = await sync_directory(org, directory, store)
+
+    assert (report.synced, report.signed_out, report.complete) == (1, 1, False)
+    assert await groups_of(store, "KP00501") == {"south-billing"}
+    assert await store.resolve(h("KP00502")) is None
+    assert await groups_of(store, "KP00503") == {"north-billing"}
+    # Enabled again in the directory, KP00502 may come back: the run did not suspend them.
+    assert await store.sign_in(sign_in(org, "KP00502", set(), "back")) is not None
+
+
+async def test_a_held_run_signs_nobody_out(api_engine: AsyncEngine, org: uuid.UUID) -> None:
+    store = create_session_store(api_engine)
+    people = [f"KP0060{n}" for n in range(4)]
+    for subject in people:
+        await store.sign_in(sign_in(org, subject, set(), subject))
+    report = await sync_directory(org, FakeDirectory(), store)
+    assert (report.signed_out, report.complete) == (0, False)
+    assert await store.live_subjects(org) == set(people)
+
+
+async def test_the_sync_job_applies_a_later_removal_and_stops(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    add_group(migrated_engine, org, "north-billing", "/north/billing")
+    store = create_session_store(api_engine)
+    await store.sign_in(sign_in(org, "KP00701", {"/north/billing"}, "job"))
+    directory = FakeDirectory({"KP00701": frozenset({"/north/billing"})})
+    stop = asyncio.Event()
+    job = asyncio.create_task(
+        run_directory_sync(org, directory, store, interval=timedelta(milliseconds=20), stop=stop)
+    )
+    try:
+        await asyncio.sleep(0.1)
+        assert await groups_of(store, "job") == {"north-billing"}
+        directory.people["KP00701"] = frozenset()
+        async with asyncio.timeout(10):
+            while await groups_of(store, "job"):  # noqa: ASYNC110 - the job gives no signal
+                await asyncio.sleep(0.02)
+    finally:
+        stop.set()
+        await asyncio.wait_for(job, 10)
