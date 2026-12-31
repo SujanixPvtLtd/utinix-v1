@@ -18,6 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
+from utinix.vault.internal.audit_reader import (
+    PostgresAuditReader,
+    PostgresStaffDirectory,
+    PostgresTraceStore,
+)
 from utinix.vault.internal.chat_files import PostgresChatFileStore
 from utinix.vault.internal.chunks import PostgresChunkRepository
 from utinix.vault.internal.collections import PostgresCollectionAdmin
@@ -40,14 +45,20 @@ from utinix.vault.internal.ingestion import (
     PostgresKnowledgeIntake,
 )
 from utinix.vault.internal.knowledge import PostgresKnowledgeReader
+from utinix.vault.internal.monitoring import PostgresMonitoringStore
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.policy_values import PostgresPolicyValueReader
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
+from utinix.vault.internal.shield_decisions import PostgresShieldDecisionRepository
+from utinix.vault.internal.siem_feed import PostgresAuditFeed
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
     ArtifactRepository,
     AttachmentRepository,
+    AuditFeed,
+    AuditReader,
     AuditRepository,
     ChatFileStore,
     ChatRepository,
@@ -66,11 +77,16 @@ from utinix.vault.ports import (
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
+    MonitoringStore,
     ObjectStore,
+    PolicyValueReader,
     RetrievalPort,
     ScannerStore,
     SessionStore,
+    ShieldDecisionRepository,
+    StaffDirectory,
     ToolPolicyStore,
+    TraceStore,
     VirusScanner,
     WorkflowStepLog,
 )
@@ -139,11 +155,29 @@ def create_knowledge_reader(engine: AsyncEngine) -> KnowledgeReader:
     return PostgresKnowledgeReader(engine)
 
 
+def create_monitoring_store(engine: AsyncEngine) -> MonitoringStore:
+    """Usage totals and feedback review for the admin console (AD-MO-01). The engine's user must
+    be in `utinix_api`; each call takes the verified caller, and the database checks its roles."""
+    return PostgresMonitoringStore(engine)
+
+
 def create_gateway_request_repository(
     engine: AsyncEngine, org_id: uuid.UUID
 ) -> GatewayRequestRepository:
     """Conduit's request-log sink. The engine's user must be in `utinix_api`."""
     return PostgresGatewayRequestRepository(engine, org_id)
+
+
+def create_shield_decision_repository(
+    engine: AsyncEngine, org_id: uuid.UUID
+) -> ShieldDecisionRepository:
+    """Shield's decision-log sink (AD-SF-11). The engine's user must be in `utinix_api`."""
+    return PostgresShieldDecisionRepository(engine, org_id)
+
+
+def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:
+    """Read-only access to the org's current policy values (I-9). The `utinix_api` engine."""
+    return PostgresPolicyValueReader(engine, org_id)
 
 
 def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
@@ -164,6 +198,26 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
     login from the application engine.
     """
     return PostgresAuditRepository(audit_engine)
+
+
+def create_audit_feed(audit_engine: AsyncEngine) -> AuditFeed:
+    """The SIEM shipper's reader for `utinix_audit`; the user must be in `utinix_audit_shipper`."""
+    return PostgresAuditFeed(audit_engine)
+
+
+def create_audit_reader(audit_engine: AsyncEngine) -> AuditReader:
+    """The audit log's reader; the user must be in `utinix_auditor` (read only, RLS by org)."""
+    return PostgresAuditReader(audit_engine)
+
+
+def create_trace_store(engine: AsyncEngine) -> TraceStore:
+    """Request-log and Shield-decision reads for a trace. The engine's user is in `utinix_api`."""
+    return PostgresTraceStore(engine)
+
+
+def create_staff_directory(engine: AsyncEngine) -> StaffDirectory:
+    """Display names by user id, for audit labels. The engine's user must be in `utinix_api`."""
+    return PostgresStaffDirectory(engine)
 
 
 def create_chat_repository(engine: AsyncEngine) -> ChatRepository:

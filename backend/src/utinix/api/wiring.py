@@ -67,6 +67,7 @@ from utinix.vault.ports import (
     AttachmentRepository,
     AuditEvent,
     AuditOutcome,
+    AuditReader,
     AuditRepository,
     ChatFileHit,
     ChatFileStore,
@@ -79,6 +80,8 @@ from utinix.vault.ports import (
     RetrievalScope,
     RetrievedChunk,
     ShareRepository,
+    StaffDirectory,
+    TraceStore,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -146,7 +149,8 @@ class Source:
 
 
 class SourceLookup(Protocol):
-    """Titles for document versions. Vault's search does not return them yet."""
+    """Titles for document versions that Vault's search returned without one. Since migration
+    0029 `search_chunks` returns each chunk's document id and title, so this is a fallback."""
 
     async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]: ...
 
@@ -155,10 +159,9 @@ class SourceLookup(Protocol):
 class ManifestSources:
     """Dev-only ``SourceLookup``: the manifest ``scripts/dev_seed.py`` writes.
 
-    Vault's ``search_chunks`` returns no title, and ordinary staff may not read
-    ``knowledge.document``. Until Vault returns provenance with each chunk, the dev seed records
-    title by version id. A version missing from the manifest has no provenance and is dropped
-    (fail closed: nothing uncitable reaches the model).
+    Only for chunks that come back without a title (a database before migration 0029, or a
+    fake). A chunk with neither a title from Vault nor a manifest entry has no provenance and is
+    dropped (fail closed: nothing uncitable reaches the model).
     """
 
     path: Path
@@ -542,14 +545,19 @@ class VaultRetriever:
             METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
         except CortexError as exc:
             raise _retrieval_unavailable(exc) from exc
-        sources = await self.sources.describe({h.document_version_id for h in hits})
+        untitled = {h.document_version_id for h in hits if h.title is None or h.document_id is None}
+        sources: Mapping[UUID, Source] = await self.sources.describe(untitled) if untitled else {}
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
             if rank.index >= len(hits):
                 evidence.append(_file_evidence(files[rank.index - len(hits)], rank.score))
                 continue
             hit = hits[rank.index]
-            source = sources.get(hit.document_version_id)
+            source = (
+                Source(hit.document_id, hit.title)
+                if hit.document_id is not None and hit.title
+                else sources.get(hit.document_version_id)
+            )
             if source is None:
                 continue
             evidence.append(
@@ -977,7 +985,7 @@ _REWRITE_SCHEMA = OutputSchema(
         "properties": {"question": {"type": "string", "maxLength": _REWRITE_MAX}},
     },
 )
-_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
+_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z0-9_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
 _REWORD_PROMPT = (
     "A search of an Indian electricity distribution utility's documents (supply code, tariff "
     "order, HR leave rules, circulars) found nothing for a staff member's question, because it "
@@ -1436,6 +1444,12 @@ class ChatServices:
     # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
     artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # The audit log's readers (Monitoring & audit > Audit log). ``audit_reader`` is a login in
+    # ``utinix_auditor`` on ``utinix_audit``: read only, and separate from the ``audit`` writer.
+    # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
+    audit_reader: AuditReader | None = None
+    staff: StaffDirectory | None = None
+    traces: TraceStore | None = None  # Monitoring & audit > Traces (request log, Shield)
     # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
     # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
     object_store: Literal["seaweedfs", "local"] = "local"
@@ -1480,9 +1494,14 @@ class ChatServices:
 
     def actor_hmac(self, principal: Principal) -> str:
         """URL-safe base64 of the keyed hash of ``user_id`` — AuditEvent's ``actor_hmac`` (I-1)."""
+        return self.actor_hmac_for(principal.user_id)
+
+    def actor_hmac_for(self, user_id: str) -> str:
+        """The same keyed hash for a staff record's id, to label audit rows on the server."""
         import base64  # noqa: PLC0415
 
-        return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
+        digest = hmac.new(self.hmac_key, user_id.encode(), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
     def ports_for(
         self,

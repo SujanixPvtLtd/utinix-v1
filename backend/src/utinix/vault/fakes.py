@@ -20,6 +20,7 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    AUDIT_COUNT_CAP,
     CHAT_FILE_SEARCH_MAX,
     COLLECTION_DOCUMENTS_MAX,
     COLLECTION_READERS,
@@ -43,9 +44,13 @@ from utinix.vault.ports import (
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
+    AuditPage,
+    AuditQuery,
+    AuditRecord,
     BlockReason,
     BufferedEvent,
     Caller,
+    ChainPosition,
     ChatFileChunk,
     ChatFileHit,
     ChatFileOutline,
@@ -65,6 +70,8 @@ from utinix.vault.ports import (
     ConnectorKind,
     DepartmentInfo,
     DirectoryMatch,
+    FeedbackReview,
+    FeedbackTotals,
     FileAccess,
     FileEntry,
     FileExistsInFolderError,
@@ -84,6 +91,7 @@ from utinix.vault.ports import (
     JobCompletion,
     JobHold,
     MessageRef,
+    ModelCallRow,
     NewArtifact,
     NewAttachment,
     NewChunk,
@@ -111,8 +119,12 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     ShareView,
+    ShieldDecisionRow,
+    ShieldLogRow,
+    SiemState,
     SignIn,
     SpaceUsage,
+    StaffName,
     StoredArtifact,
     StoredAttachment,
     StoredMessage,
@@ -122,11 +134,15 @@ from utinix.vault.ports import (
     UnknownGroupsError,
     Upload,
     UploadedFile,
+    UsageGroup,
+    UsageGroupBy,
+    UsageTotals,
     UserSpaceUsage,
     VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
     check_chat_file_chunks,
+    check_decision_rows,
     check_event,
     check_job_hold,
     check_new_artifact,
@@ -159,6 +175,8 @@ class FakeChunk:
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
     bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
+    document_id: UUID | None = None  # with `title`, what search_chunks returns since 0029
+    title: str | None = None
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -223,6 +241,8 @@ class FakeRetrieval:
                 page_start=by_id[chunk_id].page_start,
                 page_end=by_id[chunk_id].page_end,
                 breadcrumb=by_id[chunk_id].breadcrumb,
+                document_id=by_id[chunk_id].document_id,
+                title=by_id[chunk_id].title,
             )
             for chunk_id, score in top
         ]
@@ -372,8 +392,8 @@ class FakeChunkRepository:
         end: datetime | None,
     ) -> UUID:
         version = uuid.uuid4()
+        self.version_document[version] = document_id  # before the chunks, which name it
         self._write_chunks(org_id, version, chunks, status=status, start=start, end=end)
-        self.version_document[version] = document_id
         self._written.setdefault(document_id, []).append(version)
         return version
 
@@ -392,6 +412,7 @@ class FakeChunkRepository:
                 chunk_id=uuid.uuid4(),
                 org_id=org_id,
                 document_version_id=version,
+                document_id=self.version_document.get(version),
                 content=c.content,
                 embedding=tuple(c.embedding),
                 audience=c.audience,
@@ -603,6 +624,40 @@ class FakeGatewayRequestReader:
 
 
 @dataclass
+class FakeShieldDecisionRepository:
+    """Implements `ShieldDecisionRepository`. Set `broken = True` to simulate a storage error.
+
+    Rejects what the adapter rejects before a query (naive time, non-uuid request id) and keeps
+    a call's rows together, like the adapter's one transaction."""
+
+    rows: list[ShieldLogRow] = field(default_factory=list[ShieldLogRow])
+    broken: bool = False
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
+        check_decision_rows(rows)
+        if self.broken:
+            raise ConnectionError("decision log store down")
+        self.rows.extend(rows)
+
+
+@dataclass
+class FakePolicyValueReader:
+    """Implements `PolicyValueReader` for one org: `values` maps `(key, scope)` to the stored
+    JSON value, as an applied ChangeRequest would leave it. Read only, like the real table for
+    `utinix_api`. Set `broken = True` to simulate a database outage."""
+
+    values: dict[tuple[str, str], object] = field(default_factory=dict[tuple[str, str], object])
+    broken: bool = False
+    calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    async def read(self, key: str, scope: str) -> object | None:
+        self.calls.append((key, scope))
+        if self.broken:
+            raise ConnectionError("database unavailable")
+        return self.values.get((key, scope))
+
+
+@dataclass
 class FakeAuditRepository:
     """Implements `AuditRepository`. Validation lives in `AuditEvent` and `ToolCall`, so the
     fake rejects exactly what the adapter rejects before reaching the database."""
@@ -620,6 +675,142 @@ class FakeAuditRepository:
         if self.broken:
             raise ConnectionError("audit store down")
         self.tool_calls.append(call)
+
+
+@dataclass
+class FakeAuditFeed:
+    """Implements `AuditFeed` over a list of records; the cursor only moves forward, like the
+    database's trigger. `broken` makes every call raise, as a lost database connection does.
+    `heads` sets a chain head beyond the records kept, and `removed` the last seq retention
+    dropped, as `chain_head` and `chain_anchor` do."""
+
+    records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    heads: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    removed: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    sent: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    failures: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
+    broken: bool = False
+
+    def _check(self) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+
+    async def positions(self) -> Sequence[ChainPosition]:
+        self._check()
+        heads = dict(self.heads)
+        for r in self.records:
+            heads[r.org_id] = max(heads.get(r.org_id, 0), r.seq)
+        for org in heads:
+            self.sent[org] = max(self.sent.get(org, 0), self.removed.get(org, 0))
+        return [ChainPosition(o, h, self.sent[o]) for o, h in sorted(heads.items())]
+
+    async def read_after(self, org_id: UUID, seq: int, limit: int) -> Sequence[AuditRecord]:
+        self._check()
+        rows = sorted((r for r in self.records if r.org_id == org_id and r.seq > seq),
+                      key=lambda r: r.seq)  # fmt: skip
+        return rows[:limit]
+
+    async def acknowledge(self, org_id: UUID, seq: int) -> None:
+        self._check()
+        if seq < self.sent.get(org_id, 0):
+            raise ValueError("siem cursor only moves forward")
+        self.sent[org_id] = seq
+
+    async def note_failure(self, org_id: UUID, code: str) -> None:
+        self._check()
+        self.failures.append((org_id, code))
+
+
+@dataclass
+class FakeAuditReader:
+    """Implements `AuditReader` over a list of records, with the adapter's filters and order."""
+
+    records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    siem: dict[UUID, SiemState] = field(default_factory=dict[UUID, SiemState])
+    broken: bool = False
+    queries: list[AuditQuery] = field(default_factory=list[AuditQuery])
+
+    def _match(self, r: AuditRecord, q: AuditQuery, *, paged: bool) -> bool:
+        if r.org_id != q.org_id or r.at < q.since:
+            return False
+        if paged and q.before_seq is not None and r.seq >= q.before_seq:
+            return False
+        if q.text is None:
+            return True
+        needle = q.text.lower()
+        fields = (r.action, r.object_type, r.object_id or "")
+        return any(needle in f.lower() for f in fields) or r.actor_hmac in q.actors
+
+    async def page(self, query: AuditQuery) -> AuditPage:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.queries.append(query)
+        rows = sorted((r for r in self.records if self._match(r, query, paged=True)),
+                      key=lambda r: -r.seq)  # fmt: skip
+        total = sum(1 for r in self.records if self._match(r, query, paged=False))
+        return AuditPage(rows[: query.limit], min(total, AUDIT_COUNT_CAP), total > AUDIT_COUNT_CAP)
+
+    async def siem_state(self, org_id: UUID) -> SiemState:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        return self.siem.get(org_id, SiemState(0, 0, None, None, None))
+
+    async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        return sorted(
+            (r for r in self.records if r.org_id == org_id
+             and (r.request_id == request_id or r.object_id == str(request_id))),
+            key=lambda r: r.seq,
+        )  # fmt: skip
+
+
+# The roles each table's RLS policy lets read (migration 0010).
+_CALL_READERS = frozenset({"platform_admin", "budget_owner", "auditor"})
+_SHIELD_READERS = frozenset({"security_admin", "auditor"})
+
+
+@dataclass
+class FakeTraceStore:
+    """Implements `TraceStore`; like RLS, a caller without a reading role sees no rows."""
+
+    calls: dict[UUID, list[tuple[str, ModelCallRow]]] = field(
+        default_factory=dict[UUID, list[tuple[str, ModelCallRow]]]
+    )
+    decisions: dict[tuple[UUID, UUID], list[ShieldDecisionRow]] = field(
+        default_factory=dict[tuple[UUID, UUID], list[ShieldDecisionRow]]
+    )
+    broken: bool = False
+
+    async def model_calls(
+        self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
+    ) -> Sequence[ModelCallRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _CALL_READERS:
+            return []
+        rows = [c for u, c in self.calls.get(org_id, []) if u == user_hmac]
+        return sorted((c for c in rows if start <= c.started_at <= end),
+                      key=lambda c: c.started_at)[:50]  # fmt: skip
+
+    async def shield_decisions(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ShieldDecisionRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _SHIELD_READERS:
+            return []
+        return sorted(self.decisions.get((org_id, message_id), []), key=lambda d: d.at)[:100]
+
+
+@dataclass
+class FakeStaffDirectory:
+    people: dict[UUID, list[StaffName]] = field(default_factory=dict[UUID, list[StaffName]])
+    calls: int = 0
+
+    async def names(self, org_id: UUID) -> Sequence[StaffName]:
+        self.calls += 1
+        return list(self.people.get(org_id, []))
 
 
 @dataclass
@@ -1902,21 +2093,36 @@ class FakeKnowledgeIntake:
 
 @dataclass
 class FakeSessionStore:
-    """`SessionStore` in memory, with migration 0014's rules: directory groups replace the
-    user's idp groups, unknown groups map to nothing, inactive users get no session, and a
-    session ends at its expiry or after its idle timeout."""
+    """`SessionStore` in memory, with the rules of migrations 0014, 0031 and 0032: directory groups
+    replace the user's idp groups, unknown groups map to nothing, inactive users get no session,
+    and a session ends at its expiry or after its idle timeout.
+
+    `paths` maps a group's full directory path to its name, for groups such as `/north/billing`
+    (`north-billing`). A known group without an entry is at the top level: `hr` is `/hr`."""
 
     known_groups: frozenset[str]
+    paths: dict[str, str] = field(default_factory=lambda: {})  # full path -> group name
     roles: dict[str, frozenset[str]] = field(default_factory=lambda: {})  # subject -> roles
     inactive: set[str] = field(default_factory=set[str])  # subjects
     users: dict[str, UUID] = field(default_factory=lambda: {})
     sessions: dict[bytes, tuple[SignIn, UUID, datetime]] = field(default_factory=lambda: {})
+    members: dict[UUID, frozenset[str]] = field(default_factory=lambda: {})  # user -> names
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def _by_path(self, groups: frozenset[str]) -> frozenset[str]:
+        nested = set(self.paths.values())
+        known = {f"/{name}": name for name in self.known_groups - nested} | self.paths
+        return frozenset(known[g] for g in groups if g in known)
+
+    def _live(self, sign_in: SignIn, last_seen: datetime) -> bool:
+        return self.now < sign_in.expires_at and self.now < last_seen + sign_in.idle_timeout
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
         if sign_in.subject in self.inactive:
             return None
         user = self.users.setdefault(sign_in.subject, uuid.uuid4())
+        names = self.known_groups | set(self.paths.values())
+        self.members[user] = self._by_path(sign_in.groups) | (sign_in.groups & names)
         self.sessions[sign_in.session_hash] = (sign_in, user, self.now)
         return user
 
@@ -1925,11 +2131,7 @@ class FakeSessionStore:
         if found is None:
             return None
         sign_in, user, last_seen = found
-        if (
-            sign_in.subject in self.inactive
-            or self.now >= sign_in.expires_at
-            or self.now >= last_seen + sign_in.idle_timeout
-        ):
+        if sign_in.subject in self.inactive or not self._live(sign_in, last_seen):
             return None
         self.sessions[session_hash] = (sign_in, user, self.now)
         return SessionRecord(
@@ -1938,7 +2140,7 @@ class FakeSessionStore:
             subject=sign_in.subject,
             display_name=sign_in.display_name,
             department=None,
-            groups=sign_in.groups & self.known_groups,
+            groups=self.members[user],
             roles=self.roles.get(sign_in.subject, frozenset()),
             csrf_hash=sign_in.csrf_hash,
             expires_at=sign_in.expires_at,
@@ -1946,6 +2148,28 @@ class FakeSessionStore:
 
     async def end(self, session_hash: bytes) -> bool:
         return self.sessions.pop(session_hash, None) is not None
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        return frozenset(
+            s.subject
+            for s, _, seen in self.sessions.values()
+            if s.org_id == org_id and self._live(s, seen)
+        )
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        for s, user, _ in self.sessions.values():
+            if s.org_id == org_id and s.subject == subject:
+                self.members[user] = self._by_path(groups)
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        ended = [
+            h
+            for h, (s, _, _) in self.sessions.items()
+            if (s.org_id, s.subject) == (org_id, subject)
+        ]
+        for h in ended:
+            del self.sessions[h]
+        return len(ended)
 
 
 ADMINS = frozenset({"platform_admin", "security_admin"})
@@ -2756,6 +2980,78 @@ class FakeArtifactRepository:
         page = mine[:clamped]
         next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
+
+
+# The roles with view-dashboards, as migration 0035's functions check them.
+_USAGE_READERS: Final = frozenset(
+    {
+        "platform_admin",
+        "security_admin",
+        "assistant_owner",
+        "knowledge_owner",
+        "budget_owner",
+        "auditor",
+    }
+)
+
+
+@dataclass
+class FakeMonitoringStore:
+    """`MonitoringStore` over rows the test gives it, with migration 0035's role checks. The
+    window is not applied: `windows` records what was asked. `owners` maps a rated message to
+    its assistant's owner. Set `broken = True` for an outage."""
+
+    totals: UsageTotals = field(default_factory=UsageTotals)
+    groups: dict[UsageGroupBy, list[UsageGroup]] = field(default_factory=lambda: {})
+    ratings: FeedbackTotals = field(default_factory=FeedbackTotals)
+    reviews: list[FeedbackReview] = field(default_factory=lambda: [])
+    owners: dict[UUID, UUID] = field(default_factory=lambda: {})
+    windows: list[tuple[datetime, datetime]] = field(default_factory=lambda: [])
+    broken: bool = False
+
+    def _up(self) -> None:
+        if self.broken:
+            raise ConnectionError("monitoring store down")
+
+    def _may_review(self, caller: Caller, message_id: UUID) -> bool:
+        return "platform_admin" in caller.roles or (
+            "assistant_owner" in caller.roles
+            and caller.user_id is not None
+            and self.owners.get(message_id) == caller.user_id
+        )
+
+    async def usage(self, caller: Caller, since: datetime, until: datetime) -> UsageTotals:
+        self._up()
+        require_aware(since)
+        require_aware(until)
+        self.windows.append((since, until))
+        return self.totals if caller.roles & _USAGE_READERS else UsageTotals()
+
+    async def usage_by(
+        self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
+    ) -> list[UsageGroup]:
+        self._up()
+        self.windows.append((since, until))
+        return list(self.groups.get(by, [])) if caller.roles & _USAGE_READERS else []
+
+    async def feedback(
+        self, caller: Caller, since: datetime, limit: int = 100
+    ) -> tuple[FeedbackTotals, list[FeedbackReview]]:
+        self._up()
+        require_aware(since)
+        seen = [r for r in self.reviews if self._may_review(caller, r.message_id)]
+        totals = replace(self.ratings, open=sum(r.closed_at is None for r in seen))
+        return (totals if seen or "platform_admin" in caller.roles else FeedbackTotals()), seen[
+            :limit
+        ]
+
+    async def close_feedback(self, caller: Caller, message_id: UUID) -> bool:
+        self._up()
+        for i, r in enumerate(self.reviews):
+            if r.message_id == message_id and self._may_review(caller, message_id):
+                self.reviews[i] = replace(r, closed_at=r.closed_at or datetime.now(UTC))
+                return True
+        return False
 
 
 @dataclass
