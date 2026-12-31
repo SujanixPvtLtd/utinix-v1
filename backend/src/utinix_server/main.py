@@ -33,6 +33,7 @@ from utinix.api.wiring import (
     ManifestSources,
     UtcClock,
     answer_format_from_env,
+    source_fence_from_env,
 )
 from utinix.conduit.api import Gateway, department_keys_from_file
 from utinix.conduit.config import GatewayConfig, general_route
@@ -384,6 +385,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         staff=vault.create_staff_directory(engine),
         traces=vault.create_trace_store(engine),
         answer_format=answer_format_from_env(env),
+        source_fence_on=source_fence_from_env(env),
         object_store=store,
         file_flow=flow,
         attachments=vault.create_attachment_repository(engine),
