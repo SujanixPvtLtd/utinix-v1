@@ -222,6 +222,16 @@ class LanguageIdentifier(Protocol):
     async def identify(self, text: str) -> LanguageGuess: ...
 
 
+class Translator(Protocol):
+    """Translates a message in an Indian language into English (IndicTrans2, served outside
+    Shield), for the checks whose best model reads English.
+
+    Raises ``RailUnavailable`` when the model cannot answer.
+    """
+
+    async def to_english(self, text: str) -> str: ...
+
+
 class TextScorer(Protocol):
     """Scores text 0-1 for one risk (Prompt Guard 2, Indic abusive MuRIL), served by Cortex.
 

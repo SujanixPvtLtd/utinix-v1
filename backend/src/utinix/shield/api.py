@@ -116,6 +116,7 @@ from utinix.shield.ports import (
     ToolCall,
     ToolOutputRequest,
     TopicJudge,
+    Translator,
     UploadBlockReason,
     UploadVerdict,
     Verdict,
@@ -351,6 +352,45 @@ class LanguageIdentifierAdapter:
         return LanguageGuess(normalise_language_code(guess), self.confidence, self.source)
 
 
+def is_latin(text: str) -> bool:
+    """True when most letters are A-Z: English, or an Indian language typed in English letters."""
+    letters = [c for c in text if c.isalpha()]
+    return not letters or sum(c.isascii() for c in letters) >= 0.8 * len(letters)
+
+
+@dataclass(frozen=True, slots=True)
+class EnglishCopyScorer:
+    """A ``TextScorer`` that also scores an English copy and keeps the higher score (ADR 0020
+    amendment): for injection, whose best models read English. Text in English letters is
+    scored once. A down translator raises ``RailUnavailable``, so the rail records it."""
+
+    scorer: TextScorer
+    translator: Translator
+
+    async def score(self, text: str) -> float:
+        original = await self.scorer.score(text)
+        if is_latin(text):
+            return original
+        english = await self.translator.to_english(text)
+        return max(original, await self.scorer.score(english))
+
+
+@dataclass(frozen=True, slots=True)
+class EnglishCopyVerifier:
+    """A ``ClaimVerifier`` that compares English copies of the claim and the sources, so a
+    Telugu or Kannada answer is checked by an NLI model that does not read those languages."""
+
+    verifier: ClaimVerifier
+    translator: Translator
+
+    async def support(self, claim: str, evidence: Sequence[str]) -> float:
+        english = await asyncio.gather(*(self._english(t) for t in (claim, *evidence)))
+        return await self.verifier.support(english[0], english[1:])
+
+    async def _english(self, text: str) -> str:
+        return text if is_latin(text) else await self.translator.to_english(text)
+
+
 @dataclass(frozen=True, slots=True)
 class ShieldPorts:
     """What Shield needs from other layers. A rail whose model port is missing is not run."""
@@ -572,6 +612,8 @@ __all__ = [
     "DecisionLogRow",
     "DecisionSummary",
     "DetectorInfo",
+    "EnglishCopyScorer",
+    "EnglishCopyVerifier",
     "FileTarget",
     "LanguageIdentifierAdapter",
     "MalwareScanner",

@@ -71,6 +71,26 @@ class FakeLanguageIdentifier:
 
 
 @dataclass
+class FakeTranslator:
+    """Implements ``Translator``: replaces each configured phrase and counts calls.
+
+    ``unavailable`` makes it raise ``RailUnavailable`` like a down model server.
+    """
+
+    phrases: Mapping[str, str] = field(default_factory=dict[str, str])
+    unavailable: bool = False
+    calls: int = 0
+
+    async def to_english(self, text: str) -> str:
+        if self.unavailable:
+            raise RailUnavailable("translator down")
+        self.calls += 1
+        for phrase, english in self.phrases.items():
+            text = text.replace(phrase, english)
+        return text
+
+
+@dataclass
 class FakeTextScorer:
     """Implements ``TextScorer``: the highest score among rules whose phrase is in the text.
 
