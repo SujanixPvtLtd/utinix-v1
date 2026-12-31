@@ -16,17 +16,27 @@ import pytest
 CLI = Path(__file__).resolve().parents[4] / "cli"
 THEME = CLI.parent / "deploy" / "keystone" / "themes" / "utinix"
 PUBLIC = "https://192.0.2.10:18443"
-MOUNT = f"{THEME}:/opt/keycloak/themes/utinix:ro"
 
 
 @pytest.fixture
-def dev(monkeypatch: pytest.MonkeyPatch) -> Any:
+def copy(tmp_path: Path) -> Path:
+    """Where `up` copies the theme; the container mounts this, never the checkout."""
+    return tmp_path / "state" / "keycloak-theme"
+
+
+@pytest.fixture
+def dev(monkeypatch: pytest.MonkeyPatch, copy: Path) -> Any:
     monkeypatch.setattr(sys, "path", [str(CLI), *sys.path])  # the scripts import each other
     monkeypatch.setenv("UTINIX_LAN_HOST", "192.0.2.10")  # else the import probes the network
     module = importlib.import_module("keystone_dev")
     monkeypatch.setattr(module.lan_proxy, "KEYCLOAK_URL", PUBLIC)
     monkeypatch.setattr(module, "secret", "test-{}".format)
+    monkeypatch.setattr(module, "THEME_COPY", copy)
     return module
+
+
+def mount(copy: Path) -> str:
+    return f"{copy}:/opt/keycloak/themes/utinix:ro"
 
 
 def start(dev: Any, monkeypatch: pytest.MonkeyPatch, inspected: str | None) -> list[list[str]]:
@@ -44,34 +54,54 @@ def start(dev: Any, monkeypatch: pytest.MonkeyPatch, inspected: str | None) -> l
     return calls
 
 
-def test_a_new_container_has_the_theme_mounted_read_only(
-    dev: Any, monkeypatch: pytest.MonkeyPatch
+def test_a_new_container_mounts_the_theme_copy_read_only(
+    dev: Any, monkeypatch: pytest.MonkeyPatch, copy: Path
 ) -> None:
     [run] = start(dev, monkeypatch, None)
     assert run[0] == "run"
-    assert run[run.index("-v") + 1] == MOUNT
-    assert f"utinix.theme={THEME}" in run
-    assert (THEME / "login" / "theme.properties").is_file()
+    assert run[run.index("-v") + 1] == mount(copy)
+    assert f"utinix.theme={copy}" in run
+    assert (copy / "login" / "theme.properties").read_bytes() == (
+        THEME / "login" / "theme.properties"
+    ).read_bytes()
+
+
+def test_up_refreshes_the_copy_in_place(
+    dev: Any, monkeypatch: pytest.MonkeyPatch, copy: Path
+) -> None:
+    copy.mkdir(parents=True)
+    (copy / "old.ftl").write_text("left from an older theme")
+    (copy / "login").mkdir()
+    (copy / "login" / "stale.css").write_text("x")
+    folder = copy.stat().st_ino  # a running container's mount points at this folder
+    start(dev, monkeypatch, f"true|{PUBLIC}|{copy}\n")
+    assert copy.stat().st_ino == folder
+    assert not (copy / "old.ftl").exists()
+    assert not (copy / "login" / "stale.css").exists()
+    assert sorted(p.relative_to(copy) for p in copy.rglob("*")) == sorted(
+        p.relative_to(THEME) for p in THEME.rglob("*")
+    )
 
 
 @pytest.mark.parametrize(
-    "labels",
-    [f"{PUBLIC}|", f"{PUBLIC}|/another/checkout/utinix", f"https://198.51.100.1:18443|{THEME}"],
-    ids=["no theme mount", "another folder", "another address"],
+    "theme",
+    ["", str(THEME), "{copy}"],
+    ids=["no theme mount", "a checkout's folder", "another address"],
 )
 def test_a_container_made_differently_is_made_again(
-    dev: Any, monkeypatch: pytest.MonkeyPatch, labels: str
+    dev: Any, monkeypatch: pytest.MonkeyPatch, copy: Path, theme: str
 ) -> None:
-    removed, run = start(dev, monkeypatch, f"true|{labels}\n")
+    public = "https://198.51.100.1:18443" if theme == "{copy}" else PUBLIC
+    removed, run = start(dev, monkeypatch, f"true|{public}|{theme.format(copy=copy)}\n")
     assert removed == ["rm", "-f", "utinix-keycloak"]
-    assert MOUNT in run
+    assert mount(copy) in run
 
 
 @pytest.mark.parametrize(("running", "expected"), [("true", []), ("false", ["start"])])
 def test_a_matching_container_is_kept(
-    dev: Any, monkeypatch: pytest.MonkeyPatch, running: str, expected: list[str]
+    dev: Any, monkeypatch: pytest.MonkeyPatch, copy: Path, running: str, expected: list[str]
 ) -> None:
-    calls = start(dev, monkeypatch, f"{running}|{PUBLIC}|{THEME}\n")
+    calls = start(dev, monkeypatch, f"{running}|{PUBLIC}|{copy}\n")
     assert [c[0] for c in calls] == expected
 
 

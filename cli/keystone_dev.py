@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import html
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -39,6 +40,9 @@ from sqlalchemy import text
 CONTAINER = "utinix-keycloak"
 IMAGE = "quay.io/keycloak/keycloak:26.8.2"
 THEMES = Path(__file__).resolve().parent.parent / "deploy" / "keystone" / "themes"
+# The container mounts this copy, not the checkout: `up` from another checkout or worktree finds
+# the same container, and a deleted worktree cannot take the sign-in pages with it.
+THEME_COPY = RUNTIME / "keycloak-theme"
 KC_PORT = 18080
 KC_URL = f"http://127.0.0.1:{KC_PORT}"
 REALM = "utinix"
@@ -103,9 +107,24 @@ def _wait_ready(seconds: int = 120) -> None:
     )
 
 
+def _refresh_theme() -> None:
+    """Copy this checkout's theme into `THEME_COPY`, in place.
+
+    The folder itself is never replaced, so a running container's mount sees the new files, and
+    `start-dev` does not cache themes: a theme change needs no new container."""
+    THEME_COPY.mkdir(parents=True, exist_ok=True)
+    for child in THEME_COPY.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    shutil.copytree(THEMES / "utinix", THEME_COPY, dirs_exist_ok=True)
+
+
 def _start_container() -> None:
     public = lan_proxy.KEYCLOAK_URL
-    theme = str(THEMES / "utinix")
+    _refresh_theme()
+    theme = str(THEME_COPY)
     found = _docker(
         "inspect", "-f",
         '{{.State.Running}}|{{index .Config.Labels "utinix.hostname"}}'
@@ -114,7 +133,7 @@ def _start_container() -> None:
     )  # fmt: skip
     running, _, made_for = found.stdout.strip().partition("|")
     if found.returncode == 0 and made_for != f"{public}|{theme}":
-        # Made for another address, or without this theme folder: the realm is rebuilt anyway.
+        # Made for another address, or without the theme copy: the realm is rebuilt anyway.
         _docker("rm", "-f", CONTAINER)
     elif found.returncode == 0:
         if running != "true":
@@ -198,7 +217,7 @@ def _realm(admin: Admin) -> None:
         "realm": REALM,
         "enabled": True,
         "displayName": "Utinix (dev)",
-        "loginTheme": "utinix",  # deploy/keystone/themes, mounted by _start_container
+        "loginTheme": "utinix",  # deploy/keystone/themes, copied and mounted by _start_container
         "loginWithEmailAllowed": False,
         "registrationAllowed": False,
         "resetPasswordAllowed": False,
