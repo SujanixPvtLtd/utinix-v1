@@ -240,20 +240,48 @@ _MIN_LETTERS = 3  # a logo reads as "O"
 _MARKUP = re.compile(r"\$\$.*?\$\$|\$[^$]*\$|\\\[.*?\\\]|\\\(.*?\\\)", re.S)
 
 
+# A page's first reading is an answer. Another is started only this early, so that it does not
+# hold the thread, and the caller, past `ANSWER_SECONDS`.
+_EXTRA_SECONDS = ANSWER_SECONDS / 3
+_MIN_UNITS = 8
+
+
 def ran_on(text: str) -> bool:
-    """Whether the reader lost its place and repeated itself, or counted, until it was cut off."""
+    """Whether the reader lost its place and repeated itself, or counted, until it was cut off.
+    A column of equal amounts or of serial numbers, a line for each, is what the page says."""
     text = text.strip()
     if len(text) < _RUN_TAIL + _RUN_PERIOD:
         return False
     tail = text[-_RUN_TAIL:]
     for period in range(1, _RUN_PERIOD + 1):
         if tail[period:] == tail[:-period]:
-            return any(ch.isalnum() for ch in tail[:period])  # dot leaders are not a run
-    last = text.split()[-_RUN_COUNT - 1 : -1]  # without the last, which may be cut short
+            cycle = tail[:period]  # dot leaders are not a run
+            return any(ch.isalpha() if "\n" in cycle else ch.isalnum() for ch in cycle)
+    last_line = text.splitlines()[-1].split()
+    last = last_line[-_RUN_COUNT - 1 : -1]  # without the last, which may be cut short
     if len(last) < _RUN_COUNT or not all(word.isascii() and word.isdigit() for word in last):
         return False
     numbers = [int(word) for word in last]
     return all(after == before + 1 for before, after in itertools.pairwise(numbers))
+
+
+def _head(text: str) -> int:
+    """How long `text` is before the cycle it ends in (0 when it counted instead)."""
+    text = text.strip()
+    for period in range(1, _RUN_PERIOD + 1):
+        if text[-_RUN_TAIL + period :] == text[-_RUN_TAIL:-period]:
+            at = len(text) - period
+            while at > 0 and text[at - 1] == text[at - 1 + period]:
+                at -= 1
+            return at
+    return 0
+
+
+def _repeats(page: dict) -> bool:
+    """Whether most sentences of a reading are there more than once."""
+    text = "\n".join(region["block_content"] for region in _regions(page))
+    units = [unit for part in re.split(r"[\n.\u0964]", text) if (unit := part.strip())]
+    return len(units) >= _MIN_UNITS and 2 * len(set(units)) < len(units)
 
 
 def _regions(page: dict) -> list[dict]:
@@ -286,20 +314,42 @@ def _layout_failed(page: dict) -> bool:
     return all(region["block_label"] in PICTURE_LABELS for region in read)
 
 
-def _unstick(model: Callable[..., dict], picture: Any, page: dict) -> dict:
-    """Replace each region that ran on by its reading in a retry, when that one did not."""
+def _extra(model: Callable[..., dict], picture: Any, started: float, **options: Any) -> dict | None:
+    """One more reading of a page that has one, or None: too late to start, or it failed. The
+    first reading stands then. Out of memory is the service's state and goes up."""
+    if time.monotonic() - started > _EXTRA_SECONDS:
+        log("no_time_for_another_reading")
+        return None
+    try:
+        return model(picture, **options)
+    except MemoryError:
+        raise
+    except Exception as error:  # noqa: BLE001 - logged; the page already has a reading to return
+        log("another_reading_failed", error=type(error).__name__)
+        return None
+
+
+def _unstick(model: Callable[..., dict], picture: Any, page: dict, started: float) -> dict:
+    """Replace each region that ran on by its reading in a retry, when that one did not and
+    holds more than the region did before its run."""
     for penalty in RETRY_PENALTIES:
         stuck = [i for i, r in enumerate(_regions(page)) if ran_on(r["block_content"])]
         if not stuck:
             break
         log("ran_on", regions=len(stuck))
-        again = _regions(model(picture, use_ocr_for_image_block=True, repetition_penalty=penalty))
+        options = {"use_ocr_for_image_block": True, "repetition_penalty": penalty}
+        retry = _extra(model, picture, started, **options)
+        if retry is None:
+            break
+        again = _regions(retry)
         for i in stuck:
             region = _regions(page)[i]
             same = len(again) == len(_regions(page)) and (
                 again[i]["block_bbox"] == region["block_bbox"]
             )
-            if same and not ran_on(again[i]["block_content"]):
+            if not same or ran_on(again[i]["block_content"]):
+                continue
+            if len(again[i]["block_content"].strip()) > _head(region["block_content"]):
                 region["block_content"] = again[i]["block_content"]
     return page
 
@@ -309,7 +359,7 @@ def _is_better(whole: dict, page: dict) -> bool:
     readings; handwriting taken for formulas is words in the whole-page one."""
     formulas = sum(map(_is_formula, _regions(page)))
     seen = sum(len(_MARKUP.findall(region["block_content"])) for region in _regions(whole))
-    if formulas and 2 * seen >= formulas:
+    if (formulas and 2 * seen >= formulas) or _repeats(whole):
         return False
     return _letters(whole) >= max(_letters(page), _MIN_LETTERS)
 
@@ -324,11 +374,12 @@ def read_page(model: Callable[..., dict], picture: Any) -> dict:
     pages of Hindi handwriting that took the character error from 151 % to about 35 %. What
     still runs on is returned as it is, for the caller's quality gate to refuse.
     """
-    page = _unstick(model, picture, model(picture, use_ocr_for_image_block=True))
+    started = time.monotonic()
+    page = _unstick(model, picture, model(picture, use_ocr_for_image_block=True), started)
     if not _layout_failed(page):
         return page
-    whole = model(picture, use_layout_detection=False, prompt_label="ocr")
-    if not _is_better(whole, page):
+    whole = _extra(model, picture, started, use_layout_detection=False, prompt_label="ocr")
+    if whole is None or not _is_better(whole, page):
         return page
     log("read_whole")
     for region in _regions(whole):

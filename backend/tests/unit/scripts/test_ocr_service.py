@@ -436,6 +436,63 @@ def test_a_retry_with_another_layout_is_not_mixed_in() -> None:
     assert _texts(service.read_page(model, None)) == [PRINT, STUCK]
 
 
+@pytest.mark.parametrize("again", ["", "2.2 Billed"])
+def test_a_retry_that_says_less_than_the_region_did_is_not_taken(again: str) -> None:
+    model = _Model(_page(("text", PRINT), ("text", STUCK)), retries=[])
+    model.retries = [_page(("text", PRINT), ("text", again)) for _ in range(2)]
+    assert _texts(service.read_page(model, None)) == [PRINT, STUCK]
+
+
+def test_a_retry_whose_regions_lie_elsewhere_is_not_mixed_in() -> None:
+    moved = _page(("text", PRINT), ("text", "Another part of the page, read well."))
+    moved["parsing_res_list"][1]["block_bbox"] = [0, 500, 900, 600]
+    model = _Model(_page(("text", PRINT), ("text", STUCK)), retries=[moved, moved])
+    assert _texts(service.read_page(model, None)) == [PRINT, STUCK]
+
+
+@pytest.mark.parametrize("column", ["0.00\n" * 80, "\n".join(map(str, range(1, 200)))])
+def test_a_column_of_amounts_or_serial_numbers_is_not_read_again(column: str) -> None:
+    model = _Model(_page(("text", "Arrears by consumer\n" + column)))
+    assert service.read_page(model, None) is model.layout
+    assert model.asked == ["layout"]
+
+
+@pytest.mark.parametrize("text", [STUCK, ""])
+def test_a_failed_extra_reading_leaves_the_first_one(text: str) -> None:
+    first = _page(("text" if text else "image", text))
+
+    def model(_: Any, **options: Any) -> dict[str, Any]:
+        if "repetition_penalty" in options or options.get("use_layout_detection") is False:
+            raise RuntimeError("vllm")
+        return first
+
+    assert service.read_page(model, None) is first
+
+
+def test_out_of_memory_in_an_extra_reading_is_still_the_services_state() -> None:
+    def model(_: Any, **options: Any) -> dict[str, Any]:
+        if "repetition_penalty" in options:
+            raise MemoryError
+        return _page(("text", STUCK))
+
+    with pytest.raises(MemoryError):
+        service.read_page(model, None)
+
+
+def test_no_extra_reading_is_started_late(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter([0.0, service.ANSWER_SECONDS / 2])
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(clock))
+    model = _Model(_page(("text", STUCK)))
+    assert service.read_page(model, None) is model.layout
+    assert model.asked == ["layout"]
+
+
+def test_a_whole_page_reading_that_goes_round_is_not_taken() -> None:
+    layout = _page(("text", PRINT), *[("display_formula", GARBAGE)] * 4)
+    turns = (PRINT + "\nThe deposit is refunded when the connection is closed.\n") * 30
+    assert service.read_page(_Model(layout, turns), None) is layout
+
+
 def test_dot_leaders_and_long_text_have_not_run_on() -> None:
     contents = "1. Scope " + ". " * 300 + "4"
     prose = " ".join(f"Clause {n} sets the limit for case {n * 7}." for n in range(80))
