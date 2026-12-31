@@ -573,3 +573,42 @@ def test_a_server_that_gives_no_probabilities_reports_nothing() -> None:
     certainty = service.Certainty()
     _asked(certainty, SimpleNamespace(choices=[SimpleNamespace(logprobs=None)]))
     assert certainty.take() is None
+
+
+def test_a_region_taken_from_a_retry_brings_the_retrys_certainty() -> None:
+    stuck = {**_page(("text", "Read this. " + "1.1." * 200)), "certainty": {"tokens": 4000}}
+    again = {**_page(("text", "Read this. And this too.")), "certainty": {"tokens": 20}}
+    page = service.read_page(_Model(stuck, retries=[again]), None)
+    assert _texts(page) == ["Read this. And this too."]
+    assert page["certainty"] == {"tokens": 20}
+
+
+def test_the_vision_reader_asks_for_and_returns_its_certainty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class AsyncCompletions:
+        async def create(self, **options: Any) -> Any:
+            assert options["logprobs"] is True
+            return _answer(-0.01, -0.9)
+
+    class PaddleOCRVL:
+        def __init__(self, **_: Any) -> None: ...
+
+        def predict(self, picture: Any, **_: Any) -> list[Any]:
+            asyncio.run(AsyncCompletions().create(model="vlm"))
+            return [SimpleNamespace(json={"res": _page(("text", "A page of print."))})]
+
+    completions: Any = ModuleType("openai.resources.chat.completions")
+    completions.AsyncCompletions = AsyncCompletions
+    paddleocr: Any = ModuleType("paddleocr")
+    paddleocr.PaddleOCRVL = PaddleOCRVL
+    for name in ("openai", "openai.resources", "openai.resources.chat"):
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    monkeypatch.setitem(sys.modules, completions.__name__, completions)
+    monkeypatch.setitem(sys.modules, "paddleocr", paddleocr)
+
+    monkeypatch.setenv("OCR_VLM_URL", "http://127.0.0.1:9/v1")
+    read = service.build_vlm()
+
+    for _ in range(2):  # each page starts from nothing
+        assert read(None)["certainty"] == {"tokens": 2, "unsure": 1}

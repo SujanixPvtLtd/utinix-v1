@@ -352,6 +352,7 @@ def _unstick(model: Callable[..., dict], picture: Any, page: dict, started: floa
                 continue
             if len(again[i]["block_content"].strip()) > _head(region["block_content"]):
                 region["block_content"] = again[i]["block_content"]
+                page["certainty"] = retry.get("certainty")  # of the text now kept
     return page
 
 
