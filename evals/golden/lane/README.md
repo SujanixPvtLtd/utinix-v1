@@ -33,12 +33,17 @@ With `--min-lane` and `--min-as-of`, a drop below the threshold exits non-zero. 
 CI job once a baseline is set.
 
 The default gateway is `fake` so this is deterministic and runnable without a model server.
-The Spark B nightly will swap in `--gateway live` (wired in a follow-up alongside the Proof
-gate in #133).
+**Fake mode only checks the harness's own arithmetic** (loader, report shape, miss table), not
+the real `_LANE_PROMPT`: `_scripted_fake` seeds the gateway with each case's own
+`expected_lane`, so a 100% fake run says nothing about whether a prompt change on Spark A
+would reach the right lane. Fake mode is therefore not a CI gate on prompt quality.
+
+The real gate runs at `--gateway live` against the vLLM proxy at temperature 0, wired in a
+follow-up alongside the Proof gate in #133. The Spark B nightly will swap that in.
 
 ## Adding a case
 
-1. Open `cases.yaml` and append a row. Keep `id` kebab-case and prefix it with the `EX-*`
+1. Open `cases.yaml` and append a row. Keep `id` snake_case and prefix it with the `EX-*`
    number from the plan when the case tracks a specific example (e.g. `ex14_ocr_accuracy`).
 2. Set `expected_lane` to one of `policy`, `draft`, `chit_chat`, `out_of_scope`.
 3. Set `expected_as_of` to the date the question names (`YYYY-MM-DD`), or `null`.

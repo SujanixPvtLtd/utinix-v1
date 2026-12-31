@@ -182,25 +182,22 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
 async def _main(args: argparse.Namespace) -> int:
     cases = load_cases(args.cases)
     if args.gateway == "live":
-        print(
-            "live gateway wiring lands with the Spark B nightly (#658 follow-up).",
-            file=sys.stderr,
-        )
+        # sys.stdout/stderr.write keeps the AGENTS.md ban on `print` intact — matches
+        # retrieval_recall.py and lens_ocr_replay.py under the same scripts/ folder.
+        sys.stderr.write("live gateway wiring lands with the Spark B nightly (#658 follow-up).\n")
         return 2
     classifier = _scripted_fake(cases, args.n)
     rows = await _run_all(classifier, cases, args.n)
-    print(render_report(rows, n=args.n))
+    sys.stdout.write(render_report(rows, n=args.n) + "\n")
     summary_row = summary(rows, n=args.n)
     if args.min_lane is not None and summary_row["lane_accuracy"] * 100 < args.min_lane:
-        print(
-            f"lane accuracy {summary_row['lane_accuracy'] * 100:.0f}% below {args.min_lane}%",
-            file=sys.stderr,
+        sys.stderr.write(
+            f"lane accuracy {summary_row['lane_accuracy'] * 100:.0f}% below {args.min_lane}%\n"
         )
         return 1
     if args.min_as_of is not None and summary_row["as_of_accuracy"] * 100 < args.min_as_of:
-        print(
-            f"as_of accuracy {summary_row['as_of_accuracy'] * 100:.0f}% below {args.min_as_of}%",
-            file=sys.stderr,
+        sys.stderr.write(
+            f"as_of accuracy {summary_row['as_of_accuracy'] * 100:.0f}% below {args.min_as_of}%\n"
         )
         return 1
     return 0

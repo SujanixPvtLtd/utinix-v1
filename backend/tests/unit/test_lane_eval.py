@@ -28,7 +28,6 @@ from utinix.conduit.fakes import FakeCaller, FakeGateway
 from utinix.cortex.fakes import FakeChatModel
 from utinix.weave.api import Lane
 
-
 _POLICY = Case(
     id="t_policy",
     query="What is the password rotation policy?",
@@ -146,3 +145,13 @@ async def test_a_case_with_notes_stays_annotated_in_the_misses_table() -> None:
     rows = [await run_case(case, classifier=classifier, n=1)]
 
     assert "EX-14 regression" in render_report(rows, n=1)
+
+
+def test_every_golden_case_has_non_empty_notes() -> None:
+    """Every row in the real golden file has a human-readable ``notes`` string, so a YAML
+    typo like an unquoted ``#`` (which parses as a comment and loads ``null``) does not pass
+    silently. Guards against the ``notes: #510 item 3`` kind of bug Lourdu flagged on #758.
+    """
+    cases = load_cases(_DEFAULT_CASES)
+    missing = [case.id for case in cases if not case.notes]
+    assert not missing, f"cases with empty notes: {missing}"

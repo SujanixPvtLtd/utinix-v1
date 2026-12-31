@@ -20,14 +20,14 @@ cases:
 
   # EX-24 QCBS bid comparison. The classifier used to call this out_of_scope on 25 Dec.
   - id: ex24_qcbs_bid_comparison
-    query: Compare the three QCBS bids for the Nagole feeder maintenance tender and tell me L1.
+    query: Compare the three QCBS bids for the Patia feeder maintenance tender and tell me L1.
     expected_lane: policy
     expected_as_of: null
     notes: EX-24. Bid-comparison vocabulary is policy, not general knowledge.
 
   # EX-33 SAIFI / feeder outages — the third of the three.
   - id: ex33_saifi_feeder_outages
-    query: What was the SAIFI on the Jubilee Hills feeders last quarter?
+    query: What was the SAIFI on the Chandrasekharpur feeders last quarter?
     expected_lane: policy
     expected_as_of: null
     notes: EX-33. Loss figures and reliability indices are policy, not general knowledge.
@@ -122,7 +122,7 @@ cases:
     query: Show the tariff slabs for domestic consumers as a table.
     expected_lane: policy
     expected_as_of: null
-    notes: #510 item 3. A table ask stays policy, not an out-of-scope drafting.
+    notes: "#510 item 3. A table ask stays policy, not an out-of-scope drafting."
 
   # Person-named policy question — the prompt says a hidden [NAME] stays policy when the
   # question still asks a rule. Names are masked before the classifier sees them (I-6), so
@@ -131,7 +131,7 @@ cases:
     query: What leave is [NAME] entitled to as a contract hire?
     expected_lane: policy
     expected_as_of: null
-    notes: #510 item 4. A masked name does not pivot to out_of_scope.
+    notes: "#510 item 4. A masked name does not pivot to out_of_scope."
 
   # List-request wording — mirror of the table case.
   - id: list_request_is_policy
