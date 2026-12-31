@@ -82,6 +82,7 @@ from utinix.vault.ports import (
     ShareRepository,
     StaffDirectory,
     TraceStore,
+    UsageReader,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -1407,6 +1408,8 @@ class ChatServices:
     claude_enabled: bool = False
     # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
     gateway_admin: GatewayAdmin | None = None
+    # The caller's own counts for GET /me/usage (My usage). ``None``: that route answers 503.
+    usage: UsageReader | None = None
 
     def answer_alias(self, model_id: str | None) -> ChatAlias | None:
         """The alias that writes the answer for the model the user picked.

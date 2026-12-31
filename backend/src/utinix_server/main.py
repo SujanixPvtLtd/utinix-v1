@@ -378,6 +378,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
+        usage=vault.create_usage_reader(engine),
         shield_engine=_build_shield(cortex, cat, decisions),
         objects=object_stores_from_env(engine, env),
         audit_reader=audit_reader_from_env(env),

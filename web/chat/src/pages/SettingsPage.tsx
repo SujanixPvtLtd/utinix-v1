@@ -75,9 +75,6 @@ const SettingsPage = (): JSX.Element => {
     showThinking: settings.showThinkingByDefault,
   };
 
-  const cell = (c: { used: number; limit: number } | undefined): { used: number; limit: number } =>
-    c ?? { used: 0, limit: 1 };
-
   const capRows: CapabilityRow[] = CAPABILITY_ROWS.map((r) => ({
     key: r.key,
     label: r.label,
@@ -113,12 +110,7 @@ const SettingsPage = (): JSX.Element => {
       )}
       {section === "usage" && usage !== undefined && (
         <SettingsUsage
-          usage={{
-            messages: cell(usage.messages),
-            research: cell(usage.research),
-            files: cell(usage.files),
-            topAssistant: usage.topAssistantId ?? "none yet",
-          }}
+          usage={usage}
           onRequestHigher={(kind) => {
             void meApi.requestLimit({ kind, amount: 100, reason: "Requested from settings" }).then(() => {
               notify("Request sent to your administrator");

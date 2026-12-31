@@ -60,9 +60,12 @@ export interface Appearance {
 
 export interface UsageCell {
   used: number;
-  limit: number;
+  /** Absent while no limit is set for the period. */
+  limit?: number;
 }
 export interface Usage {
+  /** Start of the period counted: the 1st of this month, India time. */
+  since?: string;
   messages?: UsageCell;
   research?: UsageCell;
   files?: UsageCell;

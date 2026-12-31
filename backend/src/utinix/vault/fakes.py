@@ -3402,3 +3402,18 @@ class FakeDepartmentDirectory:
 
     async def codes(self, org_id: UUID) -> list[str]:
         return sorted(self.by_org.get(org_id, []))
+
+
+@dataclass
+class FakeUsageReader:
+    """Implements ``UsageReader`` in memory: ``asked`` holds (who, when) per question."""
+
+    asked: list[tuple[Requester, datetime]] = field(
+        default_factory=list[tuple[Requester, datetime]]
+    )
+
+    def ask(self, who: Requester, at: datetime) -> None:
+        self.asked.append((who, at))
+
+    async def user_messages_since(self, who: Requester, since: datetime) -> int:
+        return sum(1 for asker, at in self.asked if asker == who and at >= since)

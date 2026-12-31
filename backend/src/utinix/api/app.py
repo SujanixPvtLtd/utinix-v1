@@ -35,6 +35,7 @@ from utinix.api.knowledge import build_router as build_knowledge_router
 from utinix.api.knowledge_suggestions import READ_SECONDS as SUGGESTION_READ_SECONDS
 from utinix.api.knowledge_suggestions import build_router as build_suggestions_router
 from utinix.api.knowledge_uploads import KnowledgeFiles, StoresFor, build_upload_router
+from utinix.api.me_usage import router as me_usage_router
 from utinix.api.monitoring import router as monitoring_router
 from utinix.api.monitoring_alerts import build_router as build_monitoring_alerts_router
 from utinix.api.monitoring_usage import build_router as build_monitoring_usage_router
@@ -224,6 +225,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(chats_router)
     app.include_router(chat_files_router)
     app.include_router(suggestions_router)
+    app.include_router(me_usage_router)
     app.include_router(artifacts_router)
     app.include_router(uploads_router)
     app.include_router(monitoring_router)
