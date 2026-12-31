@@ -326,7 +326,7 @@ terminate the contract with 30 days' notice.
         key="proc-sla-handhelds",
         title=f"AMC and Service Level Agreement {f.SLA_CONTRACT_NO}: Handheld devices (synthetic)",
         collection=COLLECTION,
-        audience=(*PROCUREMENT_AUDIENCE, "it"),
+        audience=(*PROCUREMENT_AUDIENCE, "it", "billing"),
         effective_from=start - timedelta(days=30),
         language="en",
         body=body.strip() + "\n",
