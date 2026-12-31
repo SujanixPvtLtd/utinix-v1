@@ -394,6 +394,21 @@ async def test_the_name_and_the_reason_are_masked_and_never_logged(
     assert "please" not in logged
 
 
+@pytest.mark.parametrize("split", ["98765\n43210", "2345\r\n6789\r\n0124", "98765 \n 43210"])
+async def test_a_number_split_over_lines_is_masked_before_it_is_joined(split: str) -> None:
+    sent = (await World().send(reason=f"Asha\n{split} please")).json()
+    assert " ".join(split.split()) not in sent["reason"]
+    assert sent["reason"].startswith("Asha ")
+
+
+async def test_the_same_file_sent_again_answers_with_what_is_kept() -> None:
+    world = World()
+    first = (await world.send(name="wrong.txt", reason="old")).json()
+    again = (await world.send(name="tariff-2027.txt", reason="corrected")).json()
+    assert again == first
+    assert (again["name"], again["reason"]) == ("wrong.txt", "old")
+
+
 async def test_without_a_database_every_operation_says_so() -> None:
     app = create_app()
     app.state.dev_principal = ASHA

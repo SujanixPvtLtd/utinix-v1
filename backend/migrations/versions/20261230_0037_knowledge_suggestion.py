@@ -15,7 +15,7 @@ rejects it; the approval queues the file for Lens in the same transaction.
 `utinix_api` reads a suggestion of an active collection whose audience shares a group with the
 session: the sender their own, a knowledge owner every one.
 
-Adds only. Revision: chains from `0034_collection_settings`.
+Adds only. Revision: chains from `0036_read_quality`.
 """
 
 from __future__ import annotations
@@ -135,6 +135,7 @@ DECLARE
     v_user uuid := ops.current_user_id();
     v_decision text := CASE WHEN p_approve THEN 'approved' ELSE 'rejected' END;
     s knowledge.suggestion;
+    v_scan text;
     v_job uuid;
 BEGIN
     IF v_org IS NULL OR v_user IS NULL OR p_approve IS NULL
@@ -158,9 +159,11 @@ BEGIN
         RETURN 'self_approval';
     END IF;
     IF p_approve THEN
-        PERFORM 1 FROM storage.stored_object o
-          WHERE o.id = s.object_id AND o.org_id = v_org AND o.scan_status = 'blocked';
-        IF FOUND THEN
+        SELECT o.scan_status INTO v_scan FROM storage.stored_object o
+          WHERE o.id = s.object_id AND o.org_id = v_org AND o.deleted_at IS NULL;
+        IF NOT FOUND THEN
+            RETURN 'not_found';
+        ELSIF v_scan = 'blocked' THEN
             RETURN 'blocked';
         END IF;
         INSERT INTO knowledge.ingestion_job (org_id, collection_id, object_id, idempotency_key,

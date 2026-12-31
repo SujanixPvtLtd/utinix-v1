@@ -291,6 +291,21 @@ async def test_a_blocked_file_is_not_taken_and_can_only_be_refused(world: World)
         await store.suggest(sender, new)
 
 
+async def test_a_file_that_was_deleted_is_not_approved(world: World) -> None:
+    store = create_knowledge_suggestions(world.api)
+    sender, owner = world.person("billing"), world.person("billing", roles=(OWNER,))
+    new = world.new()
+    sent = await store.suggest(sender, new)
+    assert sent is not None
+    with world.root.begin() as conn:
+        conn.execute(
+            text("UPDATE storage.stored_object SET deleted_at = now() WHERE id = :i"),
+            {"i": new.object_id},
+        )
+    assert await store.decide(owner, world.tariffs, sent, approve=True) == "not_found"
+    assert world.jobs() == []
+
+
 async def test_an_approval_carries_the_collections_date_and_the_count_is_ones_own(
     world: World,
 ) -> None:

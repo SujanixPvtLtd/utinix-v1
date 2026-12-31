@@ -68,7 +68,9 @@ REVIEW_PATH: Final = "/api/v1/knowledge/{id}/review/{did}"
 CONTENT_PATH: Final = "/api/v1/knowledge/{id}/review/{did}/content"
 
 READ_SECONDS: Final = 300.0  # 200 MB at about 6 Mbit/s: this route is open to everyone
-_AT_ONCE: Final = 2  # files read into memory for a download at the same time
+# Files read from the store at the same time. It does not bound memory: a body is held until the
+# caller has taken it, as on `/api/v1/files/{id}/content`.
+_AT_ONCE: Final = 2
 
 _CONFLICTS: Final = {
     "self_approval": ("Someone else decides", "You sent this file, so another owner decides."),
@@ -88,10 +90,11 @@ class KnowledgeReviewed(BaseModel):
 
 
 def _masked_reason(raw: str | None) -> MaskedText | None:
-    """Masked first (I-6), then cut to the column's length. Control characters go, as Postgres
-    takes no NUL; joiners stay, as Indian scripts need them."""
+    """On one line, then masked (I-6), then cut to the column's length. In that order: a number
+    split over two lines is not seen by the masker, and joining it afterwards would show it.
+    Control characters go, as Postgres takes no NUL; joiners stay, as Indian scripts need them."""
     plain = "".join(c for c in raw or "" if c.isspace() or unicodedata.category(c) != "Cc")
-    text = " ".join(shield.mask(plain).value.split())[:SUGGESTION_REASON_MAX]
+    text = shield.mask(" ".join(plain.split())).value[:SUGGESTION_REASON_MAX].strip()
     return MaskedText(text) if text else None
 
 
@@ -117,13 +120,14 @@ def _new(collection_id: uuid.UUID, stored: StoredFile) -> NewSuggestion:
     )
 
 
-def _sent(made: uuid.UUID, new: NewSuggestion) -> KnowledgeDoc:
+def _sent(row: Suggestion) -> KnowledgeDoc:
+    """What waits, as it is kept: the same bytes sent again keep the first name and reason."""
     return KnowledgeDoc(
-        id=str(made),
-        name=new.file_name.value,
-        type=None if new.source_ext is None else new.source_ext.upper(),
+        id=str(row.id),
+        name=row.file_name,
+        type=None if row.source_ext is None else row.source_ext.upper(),
         status="review",
-        reason=None if new.reason is None else new.reason.value,
+        reason=row.reason,
     )
 
 
@@ -248,6 +252,7 @@ class _Routes:
                 return stored
             new = _new(collection_id, stored)
             made = await store.suggest(caller, new)
+            row = None if made is None else await store.one(caller, collection_id, made)
         except TooManySuggestionsError:
             return _too_many()
         except BlockedFileError:  # the same bytes were sent, and blocked, before
@@ -259,7 +264,7 @@ class _Routes:
             self.sending.discard(person)
         _log.info("api.knowledge.suggested")
         # None: the collection was archived since we looked.
-        return knowledge_not_found() if made is None else _sent(made, new)
+        return knowledge_not_found() if row is None else _sent(row)
 
     async def _admitted(
         self, who: Principal, collection_id: uuid.UUID, suggestion_id: uuid.UUID
