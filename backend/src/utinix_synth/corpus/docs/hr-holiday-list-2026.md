@@ -1,6 +1,6 @@
 ---
 title: "Holiday List 2026 for Offices (synthetic)"
-collection: HR
+collection: HR Policies
 audience: [all-staff]
 effective_from: 2025-12-15
 language: en

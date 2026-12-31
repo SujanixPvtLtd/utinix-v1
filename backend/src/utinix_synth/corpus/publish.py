@@ -125,6 +125,12 @@ def _entry(raw: object) -> _Published:
 
 
 async def _ensure_collections(engine: AsyncEngine, world: World, docs: list[Document]) -> None:
+    # #91: the HR collection now holds HR-only procedures (``default_audience = {hr}``); the
+    # staff-facing circulars live in ``HR Policies`` (``{all-staff}``). The union of
+    # document audiences stays how a collection's ``default_audience`` is derived — it
+    # reflects what the collection actually contains, so ``lens add --collection NAME``
+    # (which uses that default) publishes new files at exactly the audience the existing
+    # files show. ``validate(doc)`` forbids widening HR with an ``all-staff`` doc.
     async with engine.begin() as conn:
         for name in sorted({d.collection for d in docs}):
             privacy, description = COLLECTIONS[name]

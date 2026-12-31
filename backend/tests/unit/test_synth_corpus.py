@@ -68,7 +68,8 @@ def test_corpus_has_about_forty_documents_in_every_collection() -> None:
     keys = {d.key for d in DOCS}
     assert 35 <= len(keys) <= 50
     assert {d.collection for d in DOCS} >= {
-        "HR", "Commercial and Tariff", "Safety", "Operations", "Procurement", "IT", "Regulatory",
+        "HR", "HR Policies", "Commercial and Tariff", "Safety", "Operations", "Procurement",
+        "IT", "Regulatory",
     }  # fmt: skip
     assert {d.language for d in DOCS} >= {"en", "hi", "or"}
 
@@ -134,6 +135,35 @@ def test_audience_is_part_of_the_content_hash() -> None:
         effective_from=doc.effective_from, language=doc.language, body=doc.body,
     )  # fmt: skip
     assert content_hash(doc, chunks) != content_hash(other, chunks)
+
+
+def test_hr_collection_holds_only_hr_only_documents() -> None:
+    """#91 (I-5): ``lens add --collection HR`` must not publish new files to every employee.
+
+    The admin ingest path reads the HR collection's ``default_audience`` as the audience
+    for every chunk it writes. Before #91 the synth publisher derived that default from
+    the union of its documents' audiences, so the all-staff leave rules and holiday list
+    widened HR to ``{all-staff, hr}`` and any HR-only memo added through ``lens add``
+    became readable to every employee. The fix moves the staff-facing circulars to the
+    ``HR Policies`` collection; HR now holds HR-only docs and its derived audience is
+    exactly ``{hr}``.
+    """
+    hr_docs = [d for d in DOCS if d.collection == "HR"]
+    policies_docs = [d for d in DOCS if d.collection == "HR Policies"]
+    assert hr_docs, "HR must still have at least one document"
+    assert policies_docs, "HR Policies must hold the staff-facing HR circulars"
+    hr_audience = {g for d in hr_docs for g in d.audience}
+    assert hr_audience == {"hr"}, f"HR union audience {sorted(hr_audience)} is wider than {{hr}}"
+
+
+def test_front_matter_rejects_a_non_hr_audience_in_the_hr_collection() -> None:
+    """Regression for #91: the validator catches a staff-facing doc in HR at parse time."""
+    leaky = (
+        "---\ntitle: A (synthetic)\ncollection: HR\naudience: [all-staff]\n"
+        "effective_from: 2025-01-01\nlanguage: en\n---\n## 1. X\n\nText.\n"
+    )
+    with pytest.raises(ValueError, match="HR collection is HR-only"):
+        parse_markdown(leaky, "leaky-hr-doc.md")
 
 
 def test_no_ev_night_or_time_of_day_rate_is_stated() -> None:
