@@ -101,6 +101,7 @@ from utinix.weave import (
     VerificationResult,
     WeavePorts,
     detect_language,
+    dominant_script,
     verify_citations,
 )
 from utinix.weave.api import (
@@ -1155,8 +1156,15 @@ class GatewayGenerator:
         # #76: pin the schema's language and tell the model which language to use. English
         # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
         # catches a model that declared the right code but wrote the answer in another script.
+        # #649 Lourdu point 1: when the query is in Latin script (romanised Hindi,
+        # "mera bill kitna hai"), add "in Latin script" to the Language line so the model
+        # writes a Latin-script answer, which the body-script check then accepts. Without
+        # this, "Language: Hindi (hi)" asks for Devanagari, the body-script check refuses
+        # it, and the regenerate pass can end as not_found.
         self._language = detect_language(query)
         language_line = f"Language: {LANGUAGE_NAMES[self._language]} ({self._language})."
+        if dominant_script(query) == "latin" and self._language != "en":
+            language_line = f"{language_line[:-1]}, in Latin script."
         sources = "\n\n".join(
             f"[S{i}] {chunk.title}\n{chunk.text}" for i, chunk in enumerate(evidence, start=1)
         )

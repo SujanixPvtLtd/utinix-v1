@@ -768,9 +768,7 @@ class _OneScoreReranker:
         return [RerankHit(index=i, score=1.0) for i in range(min(len(passages), top_n))]
 
 
-async def test_a_hindi_question_that_gets_an_english_body_regenerates_and_answers_in_hindi() -> (
-    None
-):
+async def test_hindi_question_with_english_body_regenerates_and_answers_in_hindi() -> None:
     """#76: the English prompt used to let Hindi questions get Hindi answers only by chance;
     now the FSM regenerates when the body's script does not match the question's, and the
     retry has a specific hint so the second attempt can land in the right language."""
@@ -811,6 +809,84 @@ async def test_a_hindi_question_that_never_gets_a_hindi_body_refuses_rather_than
     assert [e["type"] for e in got] == ["message.started", "message.completed"]
     assert got[-1]["outcome"] == "refused"
     assert got[-1]["refusal_type"] == "not_found"
+
+
+async def test_script_check_catches_hindi_question_with_english_only_body() -> None:
+    """#610 / #649: the body-script check regenerates a Hindi question's English-only
+    body once, then refuses when the body is still English — not silently answered."""
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    always_english = answer(body="Three times the assessed energy charge [1].")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, always_english, always_english]))
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+async def test_script_check_accepts_devanagari_sibling_response_for_hindi_question() -> None:
+    """#610 / #649: Marathi, Nepali, Konkani and Maithili answers share the Devanagari
+    script with Hindi, so the script-level gate accepts them and the FSM answers. A
+    stricter code-level check would land behind a dedicated Proof gate (#133)."""
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    marathi_body = answer(body="तीन पट शुल्क [1].", language="mr")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, marathi_body]))
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert got[-1]["outcome"] == "answered"
+
+
+async def test_a_marathi_question_with_a_short_marathi_answer_lands_answered() -> None:
+    """#610 / #649 Lourdu point 4: a Marathi question written in Devanagari gets a short
+    Marathi answer back (same script); the body-script check accepts it and the FSM
+    answers in one pass with no regenerate."""
+    marathi_question = "मीटर छेडछाडीसाठी किती दंड आहे?"
+    marathi_body = answer(body="तीन पट शुल्क [1].", language="mr")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, marathi_body]))
+    response = await post(chat, {"content": marathi_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "text.delta",
+        "citation",
+        "message.completed",
+    ]
+    assert got[-1]["outcome"] == "answered"
+    # Only one generator call: no regenerate hint, no wasted retry.
+    reason_calls = [
+        messages
+        for _, messages, _ in cast("FakeChatModel", chat.gateway.model).calls
+        if any("Sources:" in m.content for m in messages)
+    ]
+    assert len(reason_calls) == 1
+
+
+async def test_a_romanised_hindi_question_prompts_for_latin_script_and_answers() -> None:
+    """#649 Lourdu point 1: a romanised Hindi question ("mera bill kitna hai") used to be
+    told "Language: Hindi (hi)", so a Devanagari answer was regenerated and could end as
+    not_found. Now the Language line adds "in Latin script" and a Latin-script answer
+    passes the body-script check in one pass."""
+    latin_question = "mera bill kitna hai"
+    latin_body = answer(body="Aapka bill 1200 rupaye hai [1].")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, latin_body]))
+    response = await post(chat, {"content": latin_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert got[-1]["outcome"] == "answered"
+    # The system message carries the "in Latin script" hint for the romanised Indic query.
+    reason_calls = [
+        messages
+        for _, messages, _ in cast("FakeChatModel", chat.gateway.model).calls
+        if any("Sources:" in m.content for m in messages)
+    ]
+    assert reason_calls
+    assert "in Latin script" in reason_calls[0][0].content
 
 
 def test_as_of_reads_dates_as_end_of_day_in_ist() -> None:

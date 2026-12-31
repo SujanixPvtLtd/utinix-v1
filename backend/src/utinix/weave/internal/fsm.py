@@ -63,7 +63,7 @@ from utinix.weave.api import (
 from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
-from utinix.weave.internal.language import detect_language
+from utinix.weave.internal.language import detect_language, dominant_script
 from utinix.weave.internal.verification import (
     fold_char,
     normalize_for_verify,
@@ -283,8 +283,13 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 # #76: the schema's ``language`` const already rejects a mismatching code.
                 # This guards the answer body's script: a model that declared "en" and wrote
                 # the body in Hindi (or vice versa) regenerates once with a specific hint.
-                question_language = detect_language(request.query)
-                if detect_language(verdict.answer) != question_language:
+                # Comparing the dominant **script** of the question and the answer (not the
+                # ISO code) keeps Marathi, Nepali, Konkani and Maithili answers (all
+                # Devanagari) from being refused as "not Hindi" — the shared Devanagari
+                # script matches the question. The generator's Language line names the
+                # script explicitly for romanised Indic questions (#649), so a correct
+                # Latin-script answer to a romanised Hindi question also passes this check.
+                if dominant_script(verdict.answer) != dominant_script(request.query):
                     regenerate_hint = "language_body_mismatch"
                     continue
 
