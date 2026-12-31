@@ -259,6 +259,43 @@ async def test_a_reread_with_a_page_missing_leaves_the_passages_people_search() 
     assert _report(deps, "j2").concerns == (Concern(4, Problem.NOT_READ),)
 
 
+async def test_a_new_file_with_a_page_missing_does_not_replace_the_one_people_search() -> None:
+    chunks = FakeChunkStore()
+    whole = _file(paged(5, 4), _unreadable(good=(4,)), chunks=chunks)
+    assert (await ingest_object(whole, JOB)).state is JobState.SUCCEEDED
+    before = list(chunks.writes)
+    deps = _file(paged(5, 4), _unreadable(4), chunks=chunks)
+    result = await ingest_object(deps, replace(JOB, job_id="j2"))
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert (result.failure.detail_code, result.failure.pages) == ("ocr_quality", (4,))
+    assert chunks.writes == before
+    # A document of its own is published: there is no version to lose.
+    other = replace(JOB, job_id="j3", doc_family_id="another")
+    assert (await ingest_object(deps, other)).state is JobState.SUCCEEDED
+
+
+async def test_blank_sheets_are_no_share_of_the_pages_that_may_be_missing() -> None:
+    """A duplex scan: 6 blank backs and 4 written pages, 2 of which nobody could read."""
+    ocr = _unreadable(2, 3, good=(1, 4))
+    with pytest.raises(IngestionError) as caught:
+        await read_pages(paged(10, *range(1, 11)), b"pdf", KNOWLEDGE, _ocr_deps(ocr))
+    assert caught.value.as_record().pages == (2, 3)
+
+
+async def test_a_file_with_too_little_left_names_the_page_nobody_read() -> None:
+    document = paged(5, 4)
+    short = tuple(replace(b, text="Page") for b in document.blocks)
+    document = replace(
+        document,
+        blocks=short,
+        pages=tuple(replace(f, text_chars=0 if f.page == 4 else 40) for f in document.pages),
+    )
+    result = await ingest_object(_file(document, _unreadable(4)), JOB)
+    assert result.failure is not None
+    assert (result.failure.reason, result.failure.pages) == (FailureReason.LOW_QUALITY, (4,))
+
+
 async def test_a_page_nobody_read_is_named_however_long_the_list_of_doubts_is() -> None:
     pages = MAX_CONCERNS + 20
     guessed = tuple(range(1, pages))
@@ -290,6 +327,15 @@ def test_no_passage_runs_over_a_page_that_is_missing() -> None:
     assert "sheet 4" in chunks[0].text
     # A blank back side is not missing: nothing was on it.
     assert len(chunk_document(document, join_pages=True)) == 1
+
+
+def test_text_after_a_missing_page_is_not_cited_under_the_clause_before_it() -> None:
+    next_clause = Block(BlockKind.PARAGRAPH, "9. Disputes go to the forum.", 8, ("9",))
+    document = as_masked(
+        meta=DocumentMeta("", ""), blocks=(*_clause(3, 5, 7), next_clause), redaction_count=0
+    )
+    chunks = chunk_document(document, join_pages=True, unread=frozenset({4, 6}))
+    assert [(c.page, c.breadcrumb) for c in chunks] == [(3, ("3",)), (5, ()), (7, ()), (8, ("9",))]
 
 
 @pytest.mark.parametrize("after", ["body", "heading", "nothing"])

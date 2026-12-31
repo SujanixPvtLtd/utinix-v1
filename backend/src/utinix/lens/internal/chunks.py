@@ -246,15 +246,23 @@ def _first_body_page(items: list[_Placed]) -> int | None:
 
 
 def _sides(placed: list[_Placed], unread: frozenset[int]) -> list[list[_Placed]]:
-    """`placed` cut wherever a page in `unread` lies between two blocks."""
+    """`placed` cut wherever a page in `unread` lies between two blocks. Text after the cut loses
+    the clause it was still under before: the next one may start on the missing page, and a
+    citation must not name the wrong one (I-4)."""
     sides: list[list[_Placed]] = [[]]
     before: int | None = None
+    stale: tuple[str, ...] = ()
     for item in placed:
         page = item.block.page
         if page is not None:
             if before is not None and any(before < missing < page for missing in unread):
+                stale = stale or sides[-1][-1].block.path
                 sides.append([])
             before = page
+        if item.block.path != stale or item.block.kind is BlockKind.HEADING:
+            stale = ()
+        elif stale:
+            item = replace(item, block=replace(item.block, path=()))  # noqa: PLW2901
         sides[-1].append(item)
     return sides
 

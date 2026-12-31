@@ -676,7 +676,14 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
             lap.mark("ocr", read)
         elif report.media_type in IMAGE_MEDIA_TYPES:
             raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
-        check_text_layer(document)
+        try:
+            check_text_layer(document)
+        except IngestionError as error:
+            if not unread:
+                raise
+            # Too little is left without them: they are why, so the owner is told where to look.
+            detail, pages = refusal_detail(unread.values()), tuple(unread)
+            raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=pages) from error
     if document.pictures:
         document, engines = await _with_pictures(
             deps, payload, settings, document, engines, extend=extend, notes=notes
@@ -766,6 +773,43 @@ async def _masked_chunks(
     return masked, chunks, content_sha256
 
 
+async def _keep_what_people_search(  # noqa: PLR0913 - what one reading leaves in doubt
+    deps: IngestionDeps,
+    job: IngestionJob,
+    notes: ReadNotes,
+    *,
+    findings: tuple[HeldTable, ...],
+    unread: dict[int, str],
+    hold_personal: bool,
+) -> None:
+    """Refuse a reading, of text not stored yet, that would take the place of a better one."""
+    detail = refusal_detail(unread.values())
+    if job.replaces_version is None:
+        if not unread:
+            return
+        with _dependency("dedup_lookup"):
+            published = await deps.chunks.is_published(
+                collection_id=job.collection_id, doc_family_id=document_family(job)
+            )
+        if published:
+            # A new file with pages missing would close the version people search now.
+            raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=tuple(unread))
+        return
+    if findings:
+        # New numbers, and in doubt. What people search now stays; the owner sees the pages.
+        raise IngestionError(
+            FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
+        )
+    if lost := notes.lost():
+        # Nor may a reading that left something out: it may be what people search for now.
+        pages = tuple(concern.page for concern in lost if concern.page is not None)
+        raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=pages)
+    if hold_personal:
+        # Other text, and the collection wants personal data reviewed before it is searched.
+        # A held draft cannot replace passages in place, so what people search now stays.
+        raise IngestionError(FailureReason.PERSONAL_DATA, _PERSONAL_DATA_REVIEW)
+
+
 async def _pipeline(
     deps: IngestionDeps, job: IngestionJob, extend: Callable[[float], None], notes: ReadNotes
 ) -> _Outcome:
@@ -835,24 +879,11 @@ async def _pipeline(
     refresh = match is StoredMatch.OUTDATED
     # The collection's personal-data rule (AD-KN-02): hold when Shield masked anything.
     hold_personal = job.hold_personal_data and masked.redaction_count > 0
-    if job.replaces_version is not None:
-        if findings and not refresh:
-            # New numbers, and in doubt. What people search now stays; the owner sees the pages.
-            raise IngestionError(
-                FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
-            )
-        lost = notes.lost()
-        if lost and not refresh:
-            # Nor may a reading that left something out: it may be what people search for now.
-            pages = tuple(concern.page for concern in lost if concern.page is not None)
-            raise IngestionError(
-                FailureReason.LOW_QUALITY, refusal_detail(unread.values()), pages=pages
-            )
-        if hold_personal and not refresh:
-            # Other text, and the collection wants personal data reviewed before it is searched.
-            # A held draft cannot replace passages in place, so what people search now stays.
-            raise IngestionError(FailureReason.PERSONAL_DATA, _PERSONAL_DATA_REVIEW)
-        refresh = True
+    if not refresh:
+        await _keep_what_people_search(
+            deps, job, notes, findings=findings, unread=unread, hold_personal=hold_personal
+        )
+    refresh = refresh or job.replaces_version is not None
     if unread and deps.reports is not None and (marked := notes.report(None)) is not None:
         # Before the passages: people must not search a file with a gap that nothing marks.
         with _dependency("read_report"):

@@ -483,7 +483,9 @@ def _left_out(
 ) -> dict[int, str]:
     """The failed pages the document can do without, or none when it has to be refused."""
     failed = {o.page: refusal_detail([o.failed]) for o in outcomes if o.failed}
-    few = min(MAX_FAILED_PAGES, settings.max_unread_share * len(document.pages))
+    # The blank backs of a duplex scan are no pages to be missing a share of.
+    written = len(document.pages) - sum(o.empty for o in outcomes)
+    few = min(MAX_FAILED_PAGES, settings.max_unread_share * written)
     return {} if len(failed) > few or DIGIT_MISMATCH in failed.values() else failed
 
 
