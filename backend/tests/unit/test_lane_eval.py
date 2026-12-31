@@ -14,12 +14,13 @@ from pathlib import Path
 
 import pytest
 from scripts.lane_eval import (
-    _DEFAULT_CASES,
+    DEFAULT_CASES_PATH,
     Case,
-    _scripted_fake,
+    Row,
     load_cases,
     render_report,
     run_case,
+    scripted_fake,
     summary,
 )
 
@@ -56,9 +57,9 @@ async def test_scripted_fake_scores_100_percent_when_classifier_matches_every_ex
     """Each case's expected reply is scripted into the FakeGateway; harness reads lane and
     as_of from each ``classify`` call and tallies hits per case."""
     cases = (_POLICY, _DRAFT, _AS_OF)
-    classifier = _scripted_fake(cases, n=3)
+    classifier = scripted_fake(cases, n=3)
 
-    rows = []
+    rows: list[Row] = []
     for case in cases:
         rows.append(await run_case(case, classifier=classifier, n=3))
 
@@ -104,8 +105,8 @@ async def test_as_of_mismatch_is_counted_separately_from_lane_hit() -> None:
 def test_load_cases_reads_the_golden_yaml_and_every_row_has_a_valid_lane() -> None:
     """The real ``evals/golden/lane/cases.yaml`` loads cleanly and every row names one of the
     four Lane enum values."""
-    assert _DEFAULT_CASES.exists(), f"missing golden file: {_DEFAULT_CASES}"
-    cases = load_cases(_DEFAULT_CASES)
+    assert DEFAULT_CASES_PATH.exists(), f"missing golden file: {DEFAULT_CASES_PATH}"
+    cases = load_cases(DEFAULT_CASES_PATH)
     assert cases
     assert all(isinstance(case.expected_lane, Lane) for case in cases)
     # EX-14, EX-24, EX-33, EX-07, EX-09, EX-10, EX-11, EX-21 are all named in the issue.
@@ -152,6 +153,6 @@ def test_every_golden_case_has_non_empty_notes() -> None:
     typo like an unquoted ``#`` (which parses as a comment and loads ``null``) does not pass
     silently. Guards against the ``notes: #510 item 3`` kind of bug Lourdu flagged on #758.
     """
-    cases = load_cases(_DEFAULT_CASES)
+    cases = load_cases(DEFAULT_CASES_PATH)
     missing = [case.id for case in cases if not case.notes]
     assert not missing, f"cases with empty notes: {missing}"

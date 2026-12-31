@@ -26,7 +26,7 @@ from utinix.cortex.fakes import FakeChatModel
 from utinix.weave.api import Lane, LaneDecision
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_DEFAULT_CASES = _REPO_ROOT / "evals" / "golden" / "lane" / "cases.yaml"
+DEFAULT_CASES_PATH = _REPO_ROOT / "evals" / "golden" / "lane" / "cases.yaml"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +85,7 @@ async def run_case(case: Case, *, classifier: GatewayLaneClassifier, n: int) -> 
     return Row(case=case, got_lanes=tuple(lanes), got_as_ofs=tuple(as_ofs))
 
 
-def _scripted_fake(cases: Sequence[Case], n: int) -> GatewayLaneClassifier:
+def scripted_fake(cases: Sequence[Case], n: int) -> GatewayLaneClassifier:
     """A ``GatewayLaneClassifier`` backed by a ``FakeGateway`` scripted to each case's expected
     reply, repeated ``n`` times in case order. The real prompt is used; the gateway is the
     only stub. One call to ``classify`` consumes one scripted reply."""
@@ -166,7 +166,7 @@ def summary(rows: Sequence[Row], *, n: int) -> Mapping[str, float]:
 
 def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Measure lane classifier accuracy (#658).")
-    parser.add_argument("--cases", type=Path, default=_DEFAULT_CASES, help="cases.yaml path")
+    parser.add_argument("--cases", type=Path, default=DEFAULT_CASES_PATH, help="cases.yaml path")
     parser.add_argument("--n", type=int, default=3, help="runs per case (default 3)")
     parser.add_argument(
         "--gateway",
@@ -186,7 +186,7 @@ async def _main(args: argparse.Namespace) -> int:
         # retrieval_recall.py and lens_ocr_replay.py under the same scripts/ folder.
         sys.stderr.write("live gateway wiring lands with the Spark B nightly (#658 follow-up).\n")
         return 2
-    classifier = _scripted_fake(cases, args.n)
+    classifier = scripted_fake(cases, args.n)
     rows = await _run_all(classifier, cases, args.n)
     sys.stdout.write(render_report(rows, n=args.n) + "\n")
     summary_row = summary(rows, n=args.n)
