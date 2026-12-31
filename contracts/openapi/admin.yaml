@@ -1317,9 +1317,9 @@ paths:
       description: |
         One item per document, last ingested first: its newest job, and how the version people
         search was read. A newer file that was refused shows as the job; it does not hide the
-        reading of what is in force. Counts, page numbers and codes, with the document's title
-        and masked file name; never its text (invariant I-1). Needs the knowledge owner, platform admin or auditor
-        role.
+        reading of what is in force. Counts, page numbers and codes, with the document's masked
+        title and file name; no other text of it (invariant I-1). Needs the knowledge owner,
+        platform admin or auditor role.
       parameters:
         - name: collection_id
           in: path
@@ -1946,7 +1946,9 @@ components:
           $ref: "#/components/schemas/IngestionStatus"
         title:
           type: string
-          description: Absent when nothing was ever stored for the document.
+          description: |
+            The document's title, masked (invariant I-6). It may be the document's first heading.
+            Absent when nothing was ever stored for the document.
         file_name:
           type: string
           description: The newest file's name, masked at upload (invariant I-6). Absent when it had none.
