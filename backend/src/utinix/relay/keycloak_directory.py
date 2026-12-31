@@ -11,8 +11,10 @@ every answer that is not clearly one or the other is an error. A 404 counts only
 words, since a proxy that hides the Admin API says 404 too. `LookupError` is a doubt about a single
 person, such as two users with the same subject: the sync passes over them and goes on.
 
-With LDAP down Keycloak still answers 200, but may call people disabled or leave out their groups.
-Only reading their credentials fails (500 on 26.8.2; undocumented, so check it at each upgrade).
+With LDAP down Keycloak still answers 200, but may call people disabled, leave out their groups or
+leave them out altogether. Only reading an LDAP person's credentials fails (500 on 26.8.2;
+undocumented, so check it at each upgrade). So someone missing counts as gone only once LDAP has
+answered for another person and they are still missing (ADR 0011 decision 9).
 
 Owner: Relay (Joel), for Keystone (Rajesh).
 """
@@ -30,6 +32,7 @@ import httpx
 _log = logging.getLogger("utinix.relay.directory")
 _TIMEOUT: Final = httpx.Timeout(10.0, connect=5.0)
 _PAGE: Final = 100
+_PAGES: Final = 20  # of one person's groups; more means the server ignores `first`
 _UNAUTHORIZED: Final = 401
 _NOT_FOUND: Final = 404
 _EARLY: Final = 30.0  # seconds before its expiry that a token is replaced
@@ -39,7 +42,8 @@ class KeycloakDirectory:
     """`Directory` over one Keycloak realm.
 
     `subject_attribute` is the user attribute Keystone takes as the subject (`employee_id`);
-    None when the subject is Keycloak's own user id (the `sub` claim).
+    None when the subject is Keycloak's own user id (the `sub` claim). `ldap=False` is for a realm
+    whose people are all Keycloak's own, where nobody is there to show that LDAP answers.
     """
 
     def __init__(  # noqa: PLR0913 - keyword-only past the credentials
@@ -49,6 +53,7 @@ class KeycloakDirectory:
         client_secret: str,
         *,
         subject_attribute: str | None = None,
+        ldap: bool = True,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -60,12 +65,17 @@ class KeycloakDirectory:
         self._users = f"{base}/admin/realms/{realm}/users"
         self._auth = httpx.BasicAuth(client_id, client_secret)
         self._attribute = subject_attribute
+        self._ldap = ldap
         self._http = httpx.AsyncClient(timeout=_TIMEOUT, transport=transport)
         self._clock = clock
         self._token: tuple[str, float] | None = None  # the token, and when to replace it
 
     async def groups_of(self, subject: str) -> frozenset[str] | None:
-        user = await (self._by_attribute(subject) if self._attribute else self._by_id(subject))
+        find = self._by_attribute if self._attribute else self._by_id
+        user = await find(subject)
+        if user is None:
+            await self._check_a_miss()
+            user = await find(subject)  # again: LDAP may have come back between the two
         if user is None:
             return None
         key, enabled = user.get("id"), user.get("enabled")
@@ -88,7 +98,7 @@ class KeycloakDirectory:
             return self._object(response)
         body = self._json(response)
         said = cast("dict[str, object]", body).get("error") if isinstance(body, dict) else None
-        if said != "User not found" or not await self._sees_anyone():
+        if said != "User not found":
             raise self._odd("not_found", _NOT_FOUND)
         return None
 
@@ -105,8 +115,6 @@ class KeycloakDirectory:
         if users and not same:  # another case, two values, or the attribute is hidden from us
             _log.warning("relay.directory.failed", extra={"error.type": "no_clean_match"})
             raise LookupError("the directory has no clear match for this subject")
-        if not same and not await self._sees_anyone():
-            raise self._odd("no_users_visible")
         return same[0] if same else None
 
     def _attribute_of(self, user: Mapping[str, object]) -> object:
@@ -115,15 +123,22 @@ class KeycloakDirectory:
             return None
         return cast("dict[str, object]", attributes).get(self._attribute or "")
 
-    async def _sees_anyone(self) -> bool:
-        """Whether this account can see users, and the attribute on one of them. Without the right
-        role, or with a misspelt attribute, an empty list must not read as "everyone has left"."""
+    async def _check_a_miss(self) -> None:
+        """An error unless "not there" can be believed. Without the right role, or with a misspelt
+        attribute, an empty list must not read as "everyone has left"; nor may an LDAP outage, so
+        one person of each LDAP provider in the list has to be readable."""
         users = self._list(await self._get(self._users, {"max": _PAGE}))
-        return any(not self._attribute or self._attribute_of(u) for u in users)
+        if not any(not self._attribute or self._attribute_of(u) for u in users):
+            raise self._odd("no_users_visible")
+        people = {str(u["federationLink"]): u for u in users if u.get("federationLink")}
+        if self._ldap and not people:
+            raise self._odd("no_ldap_users_visible")
+        for user in people.values():
+            await self._ldap_answers(user, str(user.get("id")))
 
     async def _groups(self, key: str) -> frozenset[str]:
         paths: list[str] = []
-        while True:
+        for _ in range(_PAGES):
             params = {"first": len(paths), "max": _PAGE}
             page = self._list(await self._get(f"{self._users}/{key}/groups", params))
             for group in page:
@@ -133,6 +148,7 @@ class KeycloakDirectory:
                 paths.append(path)
             if len(page) < _PAGE:
                 return frozenset(paths)
+        raise self._odd("too_many_groups")
 
     async def _get(self, url: str, params: Mapping[str, str | int] | None = None) -> httpx.Response:
         """A GET as the service account; a rejected token is replaced once. 404 is returned."""

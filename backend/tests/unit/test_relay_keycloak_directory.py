@@ -17,7 +17,8 @@ ISSUER = "https://idp.test/realms/utinix"
 USERS = "/admin/realms/utinix/users"
 LOCAL: dict[str, object] = {"id": "kc-1", "enabled": True, "attributes": {"employee_id": ["KP1"]}}
 PERSON: dict[str, object] = {**LOCAL, "federationLink": "ldap-1"}
-OTHER: dict[str, object] = {"id": "kc-9", "attributes": {"employee_id": ["KP9"]}}
+ADMIN: dict[str, object] = {"id": "kc-9", "attributes": {"employee_id": ["KP9"]}}
+OTHER: dict[str, object] = {**ADMIN, "federationLink": "ldap-1"}
 
 
 @dataclass
@@ -28,6 +29,7 @@ class Keycloak:
     groups: list[str] = field(default_factory=lambda: ["/hr", "/north/billing"])
     answer: Callable[[httpx.Request], httpx.Response | None] = lambda _: None
     tokens: int = 0
+    lifetime: object = 60
     seen: list[httpx.Request] = field(default_factory=list[httpx.Request])
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -38,7 +40,9 @@ class Keycloak:
         path, query = request.url.path, request.url.params
         if path == "/realms/utinix/protocol/openid-connect/token":
             self.tokens += 1
-            return httpx.Response(200, json={"access_token": f"t{self.tokens}", "expires_in": 60})
+            return httpx.Response(
+                200, json={"access_token": f"t{self.tokens}", "expires_in": self.lifetime}
+            )
         if path == USERS:
             found = [u for u in self.users if "KP1" in str(u)] if "q" in query else self.users
             return httpx.Response(200, json=found)
@@ -53,10 +57,17 @@ class Keycloak:
         return httpx.Response(200, json=found[0]) if found else gone
 
 
-def directory(keycloak: Keycloak, attribute: str | None = "employee_id") -> KeycloakDirectory:
+def directory(
+    keycloak: Keycloak,
+    attribute: str | None = "employee_id",
+    *,
+    ldap: bool = True,
+    clock: Callable[[], float] = lambda: 0.0,
+) -> KeycloakDirectory:
     return KeycloakDirectory(
         ISSUER, "sync", "not-a-real-one",
-        subject_attribute=attribute, transport=httpx.MockTransport(keycloak.handle),
+        subject_attribute=attribute, ldap=ldap, clock=clock,
+        transport=httpx.MockTransport(keycloak.handle),
     )  # fmt: skip
 
 
@@ -67,6 +78,24 @@ async def test_an_enabled_person_has_their_full_group_paths() -> None:
 async def test_groups_are_read_to_the_last_page() -> None:
     paths = [f"/g{n}" for n in range(250)]
     assert await directory(Keycloak(groups=paths)).groups_of("KP1") == set(paths)
+
+
+async def test_a_server_that_repeats_one_page_of_groups_is_an_error() -> None:
+    page = [{"path": f"/g{n}"} for n in range(100)]
+    same = Keycloak(
+        answer=lambda r: httpx.Response(200, json=page) if r.url.path.endswith("/groups") else None
+    )
+    with pytest.raises(ConnectionError):
+        await directory(same).groups_of("KP1")
+    assert len(same.seen) < 30
+
+
+async def test_the_search_is_quoted_and_exact() -> None:
+    """Keycloak reads the subject as one value only when it is quoted (checked on 26.8.2)."""
+    keycloak = Keycloak()
+    await directory(keycloak).groups_of("KP1")
+    [search] = [r.url.params for r in keycloak.seen if "q" in r.url.params]
+    assert (search["q"], search["exact"]) == ('employee_id:"KP1"', "true")
 
 
 async def test_the_subject_can_be_keycloaks_own_id() -> None:
@@ -92,6 +121,26 @@ async def test_with_ldap_down_only_a_local_person_is_believed(enabled: bool, goo
     assert any(r.url.path.endswith("/groups") for r in keycloak.seen) == (good > 0)
     keycloak.users = [{**LOCAL, "enabled": enabled}]
     assert await directory(keycloak).groups_of("KP1") == (frozenset() if enabled else None)
+
+
+@pytest.mark.parametrize("attribute", ["employee_id", None])
+async def test_someone_missing_during_an_ldap_outage_is_not_gone(attribute: str | None) -> None:
+    subject = "KP1" if attribute else "kc-1"
+    down = Keycloak([OTHER], answer=lambda r: answers(500)(r) if "/cred" in r.url.path else None)
+    with pytest.raises(ConnectionError):  # another LDAP person cannot be read
+        await directory(down, attribute).groups_of(subject)
+    with pytest.raises(ConnectionError):  # Keycloak shows no LDAP person at all, only its own
+        await directory(Keycloak([ADMIN]), attribute).groups_of(subject)
+    assert await directory(Keycloak([ADMIN]), attribute, ldap=False).groups_of(subject) is None
+
+
+async def test_someone_missing_only_until_ldap_is_back_is_not_gone() -> None:
+    def back(request: httpx.Request) -> None:  # LDAP answers from the first credentials read on
+        if request.url.path.endswith("/credentials"):
+            keycloak.users = [OTHER, PERSON]
+
+    keycloak = Keycloak([OTHER], answer=back)
+    assert await directory(keycloak).groups_of("KP1") == {"/hr", "/north/billing"}
 
 
 async def test_a_misspelt_attribute_is_an_error_not_everyone_gone() -> None:
@@ -146,6 +195,20 @@ async def test_one_token_serves_many_lookups_and_a_rejected_one_is_replaced_once
         await reader.groups_of("KP1")
 
 
+async def test_a_token_is_replaced_shortly_before_it_expires() -> None:
+    now, keycloak = [0.0], Keycloak()
+    reader = directory(keycloak, clock=lambda: now[0])
+    for at, tokens in ((0.0, 1), (29.0, 1), (31.0, 2)):  # it lasts 60 s, less 30 s to spare
+        now[0] = at
+        await reader.groups_of("KP1")
+        assert keycloak.tokens == tokens
+
+
+async def test_a_token_with_a_nonsense_lifetime_is_an_error() -> None:
+    with pytest.raises(ConnectionError):
+        await directory(Keycloak(lifetime=True)).groups_of("KP1")
+
+
 def answers(status: int, content: bytes = b"{}") -> Callable[[httpx.Request], httpx.Response]:
     def answer(_: httpx.Request) -> httpx.Response:
         return httpx.Response(status, content=content)
@@ -185,6 +248,13 @@ async def test_any_unclear_answer_is_an_error_and_logs_nobody(
     logged = " ".join(repr(vars(record)) for record in caplog.records)
     assert "relay.directory.failed" in logged
     assert not [secret for secret in ("KP1", "kc-1", "not-a-real-one") if secret in logged]
+
+
+async def test_a_refusal_is_logged_with_its_http_status(caplog: pytest.LogCaptureFixture) -> None:
+    refusing = Keycloak(answer=lambda r: answers(403)(r) if r.url.path == USERS else None)
+    with caplog.at_level(logging.WARNING, logger="utinix"), pytest.raises(ConnectionError):
+        await directory(refusing).groups_of("KP1")
+    assert vars(caplog.records[-1])["http.response.status_code"] == 403
 
 
 @pytest.mark.parametrize("issuer", ["https://idp.test", "https://idp.test/realms/", "/realms/x"])
