@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -558,7 +558,7 @@ class _BlockingModel(FakeChatModel):
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -566,11 +566,12 @@ class _BlockingModel(FakeChatModel):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
         async for event in super().stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag, on_call_id=on_call_id
         ):
             yield event
 
@@ -1054,6 +1055,22 @@ def test_strip_s_labels_removes_internal_source_tokens() -> None:
     assert _strip_s_labels("before (S1) (S2) after") == "before after"
 
 
+def test_bracketed_source_labels_become_citation_markers_when_quoted() -> None:
+    """Spark A, 31 Dec: list answers carried "[S6]" as plain text. ``S<n>`` is
+    ``evidence[n-1]``: with a quote from it, it is the ``[n]`` marker the FSM checks and the chat
+    links; without one it is only removed, so the FSM sees the answer as it did before."""
+    quoted = frozenset({"S1", "S6"})
+    assert _strip_s_labels("Billed on average [S6].", quoted) == "Billed on average [6]."
+    assert _strip_s_labels("Two permits [S1, S3].", quoted) == "Two permits [1]."
+    assert _strip_s_labels("Racked out [S2].", quoted) == "Racked out."
+    assert _strip_s_labels("both [S1][S4] and (S5) gone", quoted) == "both [1] and gone"
+    assert _strip_s_labels("[ S6 ]", quoted) == "[6]"
+    # Without quotes every bracketed label goes; plain markers and other brackets stay.
+    assert _strip_s_labels("Racked out [S2].") == "Racked out."
+    assert _strip_s_labels("12 days a year [2]", quoted) == "12 days a year [2]"
+    assert _strip_s_labels("section [Sales] stays", quoted) == "section [Sales] stays"
+
+
 def test_strip_s_labels_edge_cases_including_whitespace_and_adjacent_tokens() -> None:
     """Adjacent labels collapse to empty; a leading label leaves no leading whitespace;
     uneven whitespace does not leak into double-spaces."""
@@ -1156,7 +1173,7 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
 class _CountingModel(FakeChatModel):
     """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -1164,8 +1181,9 @@ class _CountingModel(FakeChatModel):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        del max_tokens, tag
+        del max_tokens, tag, on_call_id
         self.calls.append((alias, tuple(messages), output))
         text = self._next()
         yield TextDelta(text)

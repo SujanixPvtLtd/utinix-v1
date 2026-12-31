@@ -72,6 +72,7 @@ from utinix.lens.api import (
     OcrUnavailable,
     PageImage,
     PageRoute,
+    ReadReport,
     StoredChunk,
     StoredMatch,
     WorkerMustStop,
@@ -99,6 +100,9 @@ from utinix.vault.ports import (
     NewChunk,
     NewIngestionJob,
     ObjectStore,
+    Reading,
+    ReadingConcern,
+    ReadingStore,
     ScanPending,
     VersionChangedError,
     validate_new_chunks,
@@ -136,7 +140,7 @@ _SEGMENT_MAX: Final = MAX_BREADCRUMB_CHARS // 4
 _CLIPPED: Final = "\u2026"
 # Waiting for a virus scan: look again after this, and give up (a typed `scan_timeout`
 # failure that counts as an attempt) once the job is older than the limit.
-SCAN_RECHECK: Final = timedelta(seconds=30)
+SCAN_RECHECK: Final = timedelta(seconds=5)
 SCAN_WAIT_LIMIT: Final = timedelta(minutes=30)
 
 
@@ -181,7 +185,7 @@ def _clip(segment: str) -> str:
     return segment[: _SEGMENT_MAX - len(_CLIPPED)].rstrip() + _CLIPPED
 
 
-def _extension(filename: str | None) -> str | None:
+def file_extension(filename: str | None) -> str | None:
     if not filename:
         return None
     found = _EXTENSION.search(filename)
@@ -235,6 +239,7 @@ def to_job(row: IngestionJobRow) -> IngestionJob:
         effective_to=row.effective_to,
         request_fingerprint=row.request_fingerprint,
         attempts=row.attempts,
+        replaces_version=None if row.replaces_version is None else str(row.replaces_version),
     )
 
 
@@ -334,7 +339,7 @@ class VaultJobStore:
                 idempotency_key=idempotency_key,
                 request_fingerprint=job.request_fingerprint or "",
                 doc_family_id=document_family(resolved),
-                source_ext=_extension(job.filename),
+                source_ext=file_extension(job.filename),
                 effective_from=job.effective_from,
                 effective_to=job.effective_to,
                 # Lens quarantines on the claim *after* MAX_ATTEMPTS retryable failures, so the
@@ -589,12 +594,16 @@ class _FamilyWriter:
         doc_family_id: str,
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
+        *,
+        retitle: bool = True,
     ) -> _Version:
         collection = await self._intake.collection(collection_id)
         if collection is None:
             raise UnknownCollection(collection_id)
         title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
-        document_id = await self._intake.family_document(collection.id, doc_family_id, title)
+        document_id = await self._intake.family_document(
+            collection.id, doc_family_id, title if retitle else None
+        )
         start = self._start(meta.effective_from)
         end = self._end(meta.effective_to)
         if end is not None and end <= start:
@@ -683,22 +692,33 @@ class VaultChunkStore(_FamilyWriter):
         doc_family_id: str,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> StoredMatch:
         collection = await self._intake.collection(collection_id)
         if collection is None:
             raise UnknownCollection(collection_id)
-        version = await self._intake.version_with_content(
+        found = await self._intake.version_with_content(
             collection.id, doc_family_id, content_sha256
         )
-        if version is None:
+        target = found if version is None else UUID(version)
+        if target is None:
             return StoredMatch.NEW
-        stored = await self._intake.stored_chunks(version)
+        stored = await self._intake.stored_chunks(target)
         new = _new_chunks(chunks, collection.audience)
-        same = stored == new or _poorer_copy(stored, new)
-        return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
+        if stored == new or _poorer_copy(stored, new):
+            return StoredMatch.CURRENT
+        return StoredMatch.OUTDATED if found == target else StoredMatch.NEW
 
     @_stops_worker
-    async def refresh(
+    async def is_published(self, *, collection_id: str, doc_family_id: str) -> bool:
+        collection = await self._intake.collection(collection_id)
+        if collection is None:
+            raise UnknownCollection(collection_id)
+        found = await self._intake.version_with_content(collection.id, doc_family_id, None)
+        return found is not None
+
+    @_stops_worker
+    async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
         collection_id: str,
@@ -706,24 +726,41 @@ class VaultChunkStore(_FamilyWriter):
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> None:
-        version = await self._intake.version_with_content(
-            UUID(collection_id), doc_family_id, content_sha256
+        reread = version is not None
+        target = (
+            UUID(version)
+            if version is not None
+            else await self._intake.version_with_content(
+                UUID(collection_id), doc_family_id, content_sha256
+            )
         )
-        if version is None:
+        if target is None:
             raise ConnectionError("no version holds this text any more")
         undated = replace(meta, effective_from=None, effective_to=None)  # the period is kept
-        ready = await self._prepare(collection_id, doc_family_id, undated, chunks)
+        # A re-read may find its version ended: the title changes with the passages or not at all.
+        ready = await self._prepare(
+            collection_id, doc_family_id, undated, chunks, retitle=not reread
+        )
         complete = JobCompletion(ready.job_id, self._worker, len(ready.chunks))
         try:
             await self._chunks.replace_chunks(
-                self._org, version, ready.chunks, sha256=content_sha256, complete=complete
+                self._org,
+                target,
+                ready.chunks,
+                sha256=content_sha256,
+                complete=complete,
+                reread=reread,
+                title=ready.title if reread else None,
             )
         except ClaimLostError as error:
             raise ClaimLost from error
         except VersionChangedError as error:
+            if reread:  # ended while the file was read: there is nothing left to replace
+                raise IngestionError(FailureReason.CORRUPT, "version_ended") from error
             raise ConnectionError("no version holds this text any more") from error
-        self._written(collection_id, doc_family_id, ready, version)
+        self._written(collection_id, doc_family_id, ready, target)
 
 
 def _unit(value: float) -> float:
@@ -995,6 +1032,9 @@ class _NotInTheApi:
     async def compare(self, **document: object) -> StoredMatch:
         raise self._refuse()
 
+    async def is_published(self, *, collection_id: str, doc_family_id: str) -> bool:
+        raise self._refuse()
+
     async def refresh(self, **document: object) -> None:
         raise self._refuse()
 
@@ -1014,6 +1054,28 @@ def build_api_deps(queue: IngestionQueue, intake: KnowledgeIntake) -> IngestionD
         audit=refuse,
         registry=default_registry(),
     )
+
+
+class VaultReadReports:
+    """`ReadReportPort` over Vault: how well each job's file was read, for its owner."""
+
+    def __init__(self, store: ReadingStore) -> None:
+        self._store = store
+
+    async def save(self, job_id: str, report: ReadReport) -> None:
+        await self._store.save(
+            UUID(job_id),
+            Reading(
+                kind=report.kind.value,
+                pages=report.pages,
+                parts=report.parts,
+                clean=report.clean,
+                tables=report.tables,
+                tables_clean=report.tables_clean,
+                scripts=report.scripts,
+                concerns=tuple(ReadingConcern(c.page, c.problem.value) for c in report.concerns),
+            ),
+        )
 
 
 def build_attachment_deps(
@@ -1043,11 +1105,13 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
     registry: ExtractorRegistry | None = None,
     ocr: OcrDeps | None = None,
     held: HeldVersions | None = None,
+    readings: ReadingStore | None = None,
 ) -> IngestionDeps:
     """The Lens worker, with every port real. `registry` is the worker's parsers, sandboxed
     ones included (``utinix_server.parser_registry``); the default is the in-process set. `ocr`
     None leaves OCR off: a scan is refused as needing it. `held` is where a document whose
-    table numbers are in doubt waits for an owner; None refuses such a document, as before."""
+    table numbers are in doubt waits for an owner; None refuses such a document, as before.
+    `readings` keeps how well each file was read; None keeps nothing."""
     publications = Publications()
     on_published = None if manifest is None else ManifestWriter(manifest)
     held_store = (
@@ -1079,4 +1143,5 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
         registry=registry if registry is not None else default_registry(),
         ocr=ocr,
         held_store=held_store,
+        reports=None if readings is None else VaultReadReports(readings),
     )

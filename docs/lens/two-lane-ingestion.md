@@ -22,6 +22,8 @@ fetch -> intake gate -> route -> extract -> page limit -> OCR ladder -> text-lay
 |---|---|---|
 | File size | 25 MiB | no limit (for now) |
 | Pages | 50 | no limit (for now) |
+| Passages | 2,000 (what Vault keeps for one chat file) | no limit |
+| Passages the injection screen flags | left out | stored |
 | Filename | required and checked | checked when given |
 | Encrypted PDF | refused at the gate | left to the parser (owner passwords) |
 | Deadline | 60 s, then a typed `timeout` (terminal) | 900 s plus 20 s for each page OCR reads, then a retry |
@@ -45,7 +47,7 @@ parser child has a memory cap (3 GiB) and a deadline, both typed refusals.
 | `internal/docir.py` + `contracts/docir/docir.schema.json` | The intermediate format, a strict codec, conversion to and from the pipeline's model. Contract test holds schema and code together. | M1.1 |
 | `internal/ocr.py` | PaddleOCR-VL reply to DocIR (reading order, page boxes, tables as grids with spans expanded); line OCR reply to DocIR (reading order, paragraphs). Replies are untrusted and validated by hand. | M5.2, M5.3 |
 | `internal/ocr_quality.py` | Per-page gate: empty, garbled, confidence, script sanity, runaway repetition, table shape; a page score. | M5.1 |
-| `internal/ladder.py` | Per-page routing, one escalation, blank pages, refusal with the failed pages listed. | M5.1, M5.4 |
+| `internal/ladder.py` | Per-page routing, one escalation, blank pages. A few unreadable pages are left out and named (Knowledge); more refuse the file with the pages listed. | M5.1, M5.4 |
 | `internal/crosscheck.py` | Digit cross-check of vision-model tables against line OCR. Findings hold counts and a box, never a digit. | M5.5 |
 | `internal/extractors/pdf_render.py` | PDF page to greyscale PNG through PDFium, with pixel and side caps. A page that cannot fit them at 72 dpi is refused (`pdf_page_too_large`). | M5 |
 | `internal/chunks.py` (`join_pages`) | A clause is kept whole across a page break, cited to the page it starts on. | M6.2 |
@@ -86,6 +88,30 @@ parser child has a memory cap (3 GiB) and a deadline, both typed refusals.
 The upload is bounded by what one Vault object holds (200 MB), not by Lens. The body is held in
 memory, two uploads at a time; a streamed upload to the object store is Vault's to add.
 
+**Chat files in the two file flows (ADR 0035, #593).** With `UTINIX_FILE_FLOW=normal` the Lens
+worker reads no chat file. With `lens` it reads one waiting chat file before each knowledge job,
+through `read_attachment` below:
+
+- The chat file is finished before the knowledge job is claimed, so that job keeps its whole
+  deadline. A chat file waits for the knowledge job already running.
+- Vault stores no injection flags for a chat's passages, so a flagged passage is left out and
+  counted in `Attachment.flagged_count`. A quoted correction ("for '...' read '...'") that trips
+  the screen is left out too. A file with nothing else left is `injection_suspected`.
+- A refusal is stored as the code in `ChatFile.error` (`contracts/openapi/chat.yaml`). The chat
+  app's message for each code is in `web/chat/src/lib/chatFileErrors.ts`.
+
+Read time of 29 real files (PDF and text, 0.01 to 14.5 MB) through the worker's own step, with
+the sandboxed parsers, bge-m3 on an RTX 5080 and line OCR on the CPU of a Windows PC:
+
+| Result | Files | Seconds |
+|---|---|---|
+| Read | 25 | median 0.4, p95 38, longest 45 |
+| Refused `too_many_pages` | 3 | under 1 |
+| Refused `timeout` | 1 | 60 |
+
+The queue and stores were fakes, so waiting for the virus scan and the queue is not included. Not
+yet measured on the Spark (#557).
+
 **Chat attachments (Weave, ADR 0023).** The attachment worker of ADR 0023 step 7 owns the rows,
 the chat-scoped chunk store and the route. For the reading it should call Lens once, instead of
 calling parsers and the masker itself:
@@ -117,6 +143,23 @@ normalisation and running-line removal; clause structure; effective dates and su
 injection screen with per-chunk flags; masking before chunking; structure-aware chunking with
 page boxes; exact dedup on masked text (the same text again refreshes passages that changed);
 typed failures; retryable against terminal states; claim check before store; audit.
+
+### How long a chat file takes
+
+Measured on 2026-12-29 through `read_attachment` in the worker's container, one file at a time, on
+one PC with an RTX 5080 (not the Spark), against the 60 s deadline (#593). Uploading and the virus
+scan come on top.
+
+| Pages | Text PDF | Scanned PDF |
+|---|---|---|
+| 1 | under 0.1 s | 2.0 s |
+| 5 | 1.2 s | 8.2 s |
+| 10 | 2.1 s | 14.7 s |
+| 25 | 2.4 s | 38.3 s |
+| 50 | 4.2 s | refused after 60 s (`timeout`) |
+
+A photo of handwriting took 2.1 s and a short Word file 0.5 s. A scan costs about 1.5 s a page, so
+on this PC the deadline allows about 39 scanned pages, fewer than the 50 the lane accepts.
 
 ## OWASP File Upload Cheat Sheet
 
@@ -152,6 +195,11 @@ credentials. When it cannot tell what a reader would see, it refuses. These limi
   not get plain content through.
 - **Honest files it refuses.** A title such as `(HTML/JavaScript basics)` reads as JavaScript. A
   PDF with an attachment is refused even when the attachment is harmless (PDF/A-3, some RFCs).
+  The one exception is the small page note the Adobe Scan app embeds (`internal/pdf_notes.py`),
+  let through after its dictionary and its content are checked.
+- **Attachments it does not see.** An embedded file is found by its `/Type /EmbeddedFile` or the
+  `/EmbeddedFiles` name tree. The type is optional in PDF, so an attachment that hangs on a page
+  and leaves it out is not refused. Lens never opens attachments.
 - **Cost.** A PDF full of object keywords takes about 1 to 1.5 s per 8 MiB, and a small file can
   inflate up to 256 MiB before it is stopped (about 3 s). Knowledge has no size cap to bound this.
 
@@ -185,7 +233,7 @@ OCR has limits of its own:
 | Gap | Plan | Waits on |
 |---|---|---|
 | OCR on Spark A. The code path is complete and runs on a development machine; the flag stays off because the two OCR models have no entry on the model budget sheet, and the sheet has no room today. | M5 | lead and Cortex: a budget entry; Bedrock: arm64 images (PaddlePaddle publishes x86-64 only) |
-| The chat lane in the product. `read_attachment` is built and tested. The route, the attachment worker and the UI are ADR 0023 steps 6 to 8, unmerged and paused on the lead's ruling in issue #455 (a P1 feature in P0). | M4 | lead (#455), then Weave to call `read_attachment` |
+| The chat lane in the product. `read_attachment` is built and tested. The route and the worker step are in place behind `UTINIX_FILE_FLOW=lens` (ADR 0035); the default stays `normal` until the lead rules on #455. The chat app's part is #596. | M4 | lead (#455), converse-chat (#596) |
 | Chat size limits disagree. Lens admits 25 MiB; Vault's attachment port and its SQL check allow 20 MiB a file; `POST /api/v1/uploads` on `main` allows 50 MB. | M4 | lead: one number; Vault and the API follow it |
 | Idempotency by content hash at submit. The key helper exists; the queue still keys on the client's `Idempotency-Key`. | M2.5 | Vault queue |
 | Saved stage outputs and resume; per-stage deadlines. | M2.3 | Vault `ingest_stage_run` |
@@ -205,7 +253,17 @@ OCR has limits of its own:
    contract change: `breaking` label and ADR. No job can be `held` until Vault has a held store.
 3. A digit mismatch in Knowledge is held for an owner where Vault has a held store
    (`IngestionDeps.held_store`), and fails closed as `low_quality` / `digit_mismatch` where it
-   has none. Chat never holds: nobody owns a chat file. Any other unreadable page still refuses.
+   has none. Chat never holds: nobody owns a chat file.
+   A page no reader could read does not cost a Knowledge file its other pages: up to one page in
+   five (`max_unread_share`, 200 pages at most) is left out and marked `not_read` or
+   `script_not_read` in the Read Quality report, which is saved before the passages are. The file
+   is still refused where there is no report store, when more pages than that failed, when no
+   other page holds text, when a version of the document is published already (it stays, whether the new reading is a new
+   file or an owner's re-read: a clearer scan replaces it), and always in Chat. Blank pages do not
+   count towards the five. No passage runs over a missing page, and text after the gap does not keep
+   the part and clause names from before it: the next ones may start on the missing page. With OCR
+   off no reader tries a page, so nothing is left out this way: such a page is marked `not_read`
+   and the file is published, as before.
 4. Knowledge has no file-size or page limit for now; Chat is 25 MiB and 50 pages.
 5. A type outside the allowlist is now `type_not_allowed` at the gate (was `unsupported_type`
    after routing), and a name that disagrees with the bytes is `type_mismatch`.

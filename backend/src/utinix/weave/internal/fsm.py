@@ -141,6 +141,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     request=request, ports=ports, query=query, lane=Lane.POLICY, as_of=as_of
                 )
                 if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
+                    # #512 / #657: pin how often the guard actually promotes, so a classifier
+                    # regression or a prompt change that pushes questions into OUT_OF_SCOPE is
+                    # visible without reading content — labels are lane enums only (I-1).
+                    METRICS.lane_promoted_hit(Lane.OUT_OF_SCOPE.value, Lane.POLICY.value)
                     lane = Lane.POLICY
                     evidence_from_guard = trial
             # The Lens file flow (ADR 0035): in a chat with a ready file, a general or
@@ -606,6 +610,13 @@ async def _standalone_query(*, request: ChatAnswerRequest, ports: WeavePorts) ->
     if not rewritten or rewritten.casefold() in earlier:
         # "What was my first question?" rewritten into that question: it asks about the chat,
         # which the general reply answers from the history, so it goes as typed.
+        return request.query
+    if detect_language(rewritten) != detect_language(request.query):
+        # #76: the rewriter is told to keep the language but sometimes translates (Spark A,
+        # 31 Dec: a Hindi follow-up after English turns came back in English). The answer is
+        # then pinned to English while the body check compares it with the Hindi question, so
+        # every attempt failed and the user got not_found. The question as typed goes instead:
+        # search is multilingual (bge-m3), and the answer stays in the user's language.
         return request.query
     return rewritten
 

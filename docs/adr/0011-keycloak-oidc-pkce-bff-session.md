@@ -52,9 +52,22 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    leaf names; Keystone then sends full paths; a later Vault migration drops the leaf names.
 9. **Revocation reaches the next request (#83).** `identity.resolve_session` re-reads the
    user's memberships and status on every request, so a change to those rows applies at once.
-   A Keystone directory sync job writes them from Keycloak between sign-ins, through a Vault
-   SECURITY DEFINER function, so a user removed from a group, or marked left or suspended,
-   loses access within one sync interval. Until that job runs, the rows change only at sign-in.
+   A Keystone directory sync job (`keystone/directory.py`) looks up everyone with a live session
+   in Keycloak at each interval, through Vault SECURITY DEFINER functions: it replaces their
+   directory groups, and ends the sessions of anyone disabled or gone. It never writes
+   `app_user.status`, which would keep them out after Keycloak enables them again. A change in AD
+   arrives within the interval plus the lifetime of Keycloak's user cache. An unreadable or
+   duplicate record is passed over; five failures in a row end the run and sign nobody out. With
+   LDAP down Keycloak may call people disabled or leave out their groups, so an LDAP person's
+   answer counts only if their `credentials` can be read too: that is a 500 while LDAP is down,
+   which Keycloak does not document, so check it at each upgrade and once on the real AD. If more
+   than three people and more than a fifth of those read look gone, nobody is signed out and
+   `held` is logged. This guards against a wrong setting, but also keeps real leavers in until
+   their session ends (up to 8 h): check the settings, then end those sessions by hand. The job
+   must stay off until `external_id` holds full paths, or everyone loses their directory groups.
+   It reads the Admin API (`relay/keycloak_directory.py`) as a service account that holds only
+   `view-users`, with `kc-admin-api` as a default client scope (Keycloak 26.8.2 and later refuse
+   it otherwise). Until the job runs, the rows change only at sign-in.
 10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
     (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
     asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the
@@ -67,7 +80,7 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
 
     | App | Idle sign-out | Weakest sign-in |
     |---|---|---|
-    | `workspace` (the chat) | 8 h | `mfa` |
+    | `workspace` (the chat) | 8 h | `pwd` |
     | `console` (the admin console) | 30 min | `mfa`; `pwd` is refused at start-up |
 
     Both end at the absolute 8 h. This departs from plan 03's single 30-minute idle timeout:
@@ -76,6 +89,11 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
     `identity.sign_in`, so there is no migration. The session id ends in `~<app>~<level>`; Vault
     keeps the hash of the whole id, so neither part can be changed without losing the session.
     Settings: `UTINIX_{WORKSPACE,CONSOLE}_IDLE_MINUTES` and `_MIN_LEVEL`.
+
+    The chat's weakest sign-in is `pwd`: staff sign in to the chat with their password alone,
+    and only the admin console asks for an authenticator code (lead's decision, 2026-12-31; it
+    was `mfa`). Chat answers stay limited by the person's groups in the retrieval SQL (I-5), and
+    the chat has no write or admin actions. `UTINIX_WORKSPACE_MIN_LEVEL=mfa` brings the code back.
 13. **Roles and permissions (AD-US-17).** The six roles of migration 0004 allow the admin
     console prototype's seven permissions (`utinix.keystone.access.ROLE_PERMISSIONS`; members
     hold no role, and platform admins do not read the audit log). `platform_admin` and
@@ -98,6 +116,7 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
 | Trust Keycloak to enforce MFA, without checking `acr` | A realm change or a reused cookie would open an admin session silently; the check costs one claim. |
 | Match groups on the last path segment (today's P0 code) | `/north/billing` and `/south/billing` become one group, so each branch reads the other's documents (I-5). |
 | Re-read the directory from Keycloak on every request | A network call on every request, and Keycloak down would stop every page; the sync job and `resolve_session` give the same result within one interval. |
+| Sync every directory user, and mark missing ones `left` | Reads the whole directory each interval, and one wrong filter would lock everyone out until an admin repairs each account; ending sessions lets them sign in again. |
 | One idle timeout for every app (plan 03: 30 min) | Signs chat users out mid-shift; the console keeps the short one. |
 | App and level in new `identity.session` columns | Needs a migration and new function arguments for values the hashed session id already carries unforgeably. |
 | Drop admin roles below a security key | The console could not tell "not an admin" from "an admin who must step up". |
@@ -126,8 +145,8 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
   proxy; the API reaches it there over TLS on the same host, trusting the proxy's local CA.
 - Dev Keycloak (`cli/utinix keystone up`) is a disposable container: `up` rebuilds the realm,
   client, sign-in levels flow (decision 10) and test users every time. The dev API runs with
-  `UTINIX_WORKSPACE_MIN_LEVEL=pwd` and `UTINIX_ADMIN_MIN_LEVEL=pwd`, so the CLI's password
-  sign-in keeps working; production keeps the defaults (`mfa`, `phr`).
+  `UTINIX_ADMIN_MIN_LEVEL=pwd`, so the CLI's password sign-in also holds admin roles;
+  production keeps the default (`phr`). The chat needs only a password everywhere (decision 12).
 - The admin console signs in with `app=console`, shows pages by `flags.permissions` and offers
   `level=phr` when `flags.withheld_roles` is not empty. The chat signs in with `app=workspace`
   (the default).

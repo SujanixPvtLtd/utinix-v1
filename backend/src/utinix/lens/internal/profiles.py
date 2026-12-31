@@ -16,6 +16,7 @@ Layout parser          skipped (Docling is slow)       used when enabled
 OCR order              line OCR, vision model on fail  vision model, line OCR on fail
 Chunks                 page-bounded                    clauses joined across page breaks
 VLM table digits       not cross-checked               cross-checked against line OCR
+A page nobody can read refuses the file                a few are left out, and marked
 =====================  ==============================  ====================================
 
 "No limit" on Knowledge removes the caps on the file's own size and page count. The bomb guards
@@ -42,13 +43,15 @@ from utinix.lens.internal.model import PageRoute
 
 _MIB: Final = 1024 * 1024
 
-PIPELINE_VERSION: Final = "lens-2.2.0"
+PIPELINE_VERSION: Final = "lens-2.3.0"
 """Stamped on every document the pipeline produces (`DocumentMeta.pipeline_version`) and part
 of the idempotency key. Bump it when a change alters what is stored for the same bytes: the
 chunker, the normaliser, the OCR adapters, the structure rules."""
 
 CHAT_MAX_BYTES: Final = 25 * _MIB
 CHAT_MAX_PAGES: Final = 50
+CHAT_MAX_CHUNKS: Final = 2000
+"""What a chat can store for one file (`vault.ports.MAX_CHAT_FILE_CHUNKS`, #575)."""
 
 _DOCUMENT_TYPES: Final = frozenset(
     {
@@ -103,11 +106,19 @@ class ProfileSettings:
     # The pipeline holds only where a held store is deployed; without one it refuses as before.
     # Without `cross_check_digits` nothing is compared, so there is nothing to hold.
     hold_on_digit_mismatch: bool = False
+    # The largest share of a document's pages that may be left out because no reader could read
+    # them. Each is marked in the file's Read Quality report. 0 refuses the file for one such
+    # page. The pipeline leaves pages out only where a report is kept; without one the gap
+    # would be invisible, so it refuses.
+    max_unread_share: float = 0.0
     # The longest the lane spends reading pictures embedded in a slide deck or a Word file;
     # None is no limit. Pictures left when it runs out are not read. Chat sets it so a deck
     # full of photos cannot use up the minute its text was read in; `max_ocr_pages` bounds how
     # many pictures are read as well.
     picture_seconds: float | None = None
+    # The most passages one file may become; None is no cap. More is refused before any of them
+    # is embedded, so a huge sheet does not use up the lane's time for nothing.
+    max_chunks: int | None = None
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.deadline_seconds) and self.deadline_seconds > 0):
@@ -118,10 +129,14 @@ class ProfileSettings:
             raise ValueError("profile settings: the OCR ladder lists each OCR route at most once")
         if self.max_ocr_pages is not None and self.max_ocr_pages < 1:
             raise ValueError("profile settings: max_ocr_pages must be positive or None")
+        if not 0 <= self.max_unread_share < 1:
+            raise ValueError("profile settings: max_unread_share is a share, and not all of it")
         if self.picture_seconds is not None and not (
             math.isfinite(self.picture_seconds) and self.picture_seconds > 0
         ):
             raise ValueError("profile settings: picture_seconds must be positive or None")
+        if self.max_chunks is not None and self.max_chunks < 1:
+            raise ValueError("profile settings: max_chunks must be positive or None")
 
 
 CHAT: Final = ProfileSettings(
@@ -142,6 +157,7 @@ CHAT: Final = ProfileSettings(
     join_pages=False,
     cross_check_digits=False,
     picture_seconds=25.0,
+    max_chunks=CHAT_MAX_CHUNKS,
 )
 
 KNOWLEDGE: Final = ProfileSettings(
@@ -162,6 +178,7 @@ KNOWLEDGE: Final = ProfileSettings(
     join_pages=True,
     cross_check_digits=True,
     hold_on_digit_mismatch=True,
+    max_unread_share=0.2,
 )
 
 _DEFAULTS: Final = {Profile.CHAT: CHAT, Profile.KNOWLEDGE: KNOWLEDGE}

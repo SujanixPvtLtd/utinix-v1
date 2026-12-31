@@ -23,10 +23,12 @@ from __future__ import annotations
 import argparse
 import html
 import re
+import shutil
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -37,6 +39,10 @@ from sqlalchemy import text
 
 CONTAINER = "utinix-keycloak"
 IMAGE = "quay.io/keycloak/keycloak:26.8.2"
+THEMES = Path(__file__).resolve().parent.parent / "deploy" / "keystone" / "themes"
+# The container mounts this copy, not the checkout: `up` from another checkout or worktree finds
+# the same container, and a deleted worktree cannot take the sign-in pages with it.
+THEME_COPY = RUNTIME / "keycloak-theme"
 KC_PORT = 18080
 KC_URL = f"http://127.0.0.1:{KC_PORT}"
 REALM = "utinix"
@@ -101,15 +107,34 @@ def _wait_ready(seconds: int = 120) -> None:
     )
 
 
+def _refresh_theme() -> None:
+    """Copy this checkout's theme into `THEME_COPY`, in place.
+
+    The folder itself is never replaced, so a running container's mount sees the new files, and
+    `start-dev` does not cache themes: a theme change needs no new container."""
+    THEME_COPY.mkdir(parents=True, exist_ok=True)
+    for child in THEME_COPY.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    shutil.copytree(THEMES / "utinix", THEME_COPY, dirs_exist_ok=True)
+
+
 def _start_container() -> None:
     public = lan_proxy.KEYCLOAK_URL
+    _refresh_theme()
+    theme = str(THEME_COPY)
     found = _docker(
-        "inspect", "-f", '{{.State.Running}} {{index .Config.Labels "utinix.hostname"}}',
+        "inspect", "-f",
+        '{{.State.Running}}|{{index .Config.Labels "utinix.hostname"}}'
+        '|{{index .Config.Labels "utinix.theme"}}',
         CONTAINER, check=False,
     )  # fmt: skip
-    running, _, hostname = found.stdout.strip().partition(" ")
-    if found.returncode == 0 and hostname != public:
-        _docker("rm", "-f", CONTAINER)  # made for another address: the realm is rebuilt anyway
+    running, _, made_for = found.stdout.strip().partition("|")
+    if found.returncode == 0 and made_for != f"{public}|{theme}":
+        # Made for another address, or without the theme copy: the realm is rebuilt anyway.
+        _docker("rm", "-f", CONTAINER)
     elif found.returncode == 0:
         if running != "true":
             _docker("start", CONTAINER)
@@ -117,6 +142,8 @@ def _start_container() -> None:
     _docker(
         "run", "-d", "--name", CONTAINER, "-p", f"127.0.0.1:{KC_PORT}:8080",
         "--label", f"utinix.hostname={public}",
+        "--label", f"utinix.theme={theme}",
+        "-v", f"{theme}:/opt/keycloak/themes/utinix:ro",
         "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
         "-e", f"KC_BOOTSTRAP_ADMIN_PASSWORD={secret(ADMIN_PASSWORD)}",
         IMAGE, "start-dev", f"--hostname={public}", "--hostname-backchannel-dynamic=true",
@@ -190,6 +217,7 @@ def _realm(admin: Admin) -> None:
         "realm": REALM,
         "enabled": True,
         "displayName": "Utinix (dev)",
+        "loginTheme": "utinix",  # deploy/keystone/themes, copied and mounted by _start_container
         "loginWithEmailAllowed": False,
         "registrationAllowed": False,
         "resetPasswordAllowed": False,
@@ -507,9 +535,8 @@ def api_env() -> dict[str, str]:
         "SSL_CERT_FILE": str(lan_proxy.ca_file()),  # the issuer is behind the LAN proxy
         "UTINIX_OIDC_SUBJECT_CLAIM": "employee_id",
         "UTINIX_ORG_ID": str(ORG_ID),
-        # The dev realm signs in with a password only, so `chat ask --as` keeps working. The
-        # console still needs a second factor (AD-SH-01): set one up at the first sign-in.
-        "UTINIX_WORKSPACE_MIN_LEVEL": "pwd",
+        # The chat needs a password only (the default, ADR 0011 decision 12); the console needs
+        # a second factor (AD-SH-01): set one up at the first sign-in.
         # Admin roles need a security key (AD-US-17); the dev realm has none to offer.
         "UTINIX_ADMIN_MIN_LEVEL": "pwd",
     }
