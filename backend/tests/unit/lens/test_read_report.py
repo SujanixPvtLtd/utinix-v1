@@ -29,6 +29,7 @@ from tests.unit.lens.test_pipeline_profiles import (
     paged,
     png,
 )
+from tests.unit.lens.test_quality import BROKEN_HINDI
 from utinix.lens.api import (
     Concern,
     ExtractorRegistry,
@@ -43,7 +44,13 @@ from utinix.lens.api import (
     ReadReport,
     ingest_object,
 )
-from utinix.lens.fakes import FakeHeldStore, FakeOcr, FakePageRenderer, FakeReadReports
+from utinix.lens.fakes import (
+    FakeHeldStore,
+    FakeOcr,
+    FakePageRenderer,
+    FakePictureReader,
+    FakeReadReports,
+)
 from utinix.lens.internal.ocr_quality import (
     _SCRIPT_RANGES,  # pyright: ignore[reportPrivateUsage] - the closed set itself is under test
 )
@@ -177,6 +184,24 @@ async def test_a_picture_nobody_read_counts_against_the_file() -> None:
     report = await _report(deps)
     assert report.concerns == (Concern(None, Problem.PICTURE_NOT_READ),)
     assert (report.parts, report.clean, report.quality) == (2, 1, 50)
+
+
+async def test_a_picture_the_reader_guessed_at_is_not_clean() -> None:
+    ocr = OcrDeps(
+        ocr=FakeOcr({(VLM, 1): _text_region()}, unsure={1: 0.5}), pictures=FakePictureReader()
+    )
+    deps = _deps(PDF, ExtractorRegistry((PdfStub(_deck(_ref(1))),)), ocr=ocr)
+    report = await _report(deps)
+    assert report.concerns == (Concern(None, Problem.UNSURE),)
+    assert (report.parts, report.clean) == (2, 1)
+
+
+async def test_broken_hindi_kept_from_the_file_is_in_doubt_and_not_unread() -> None:
+    document = paged(1)
+    document = replace(document, blocks=(replace(document.blocks[0], text=BROKEN_HINDI),))
+    report = await _report(_deps(PDF, ExtractorRegistry((PdfStub(document),))))
+    assert report.kind is ReadKind.TYPED
+    assert report.concerns == (Concern(1, Problem.UNSURE),)
 
 
 async def test_an_outage_reports_nothing_because_the_job_runs_again() -> None:

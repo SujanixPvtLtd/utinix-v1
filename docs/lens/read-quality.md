@@ -10,11 +10,12 @@ page, or the file itself when it has no pages, or a picture inside it.
 |---|---|
 | no reader could read it, or it is a scan and no OCR is deployed | `not_read` |
 | it may be in a script nothing here reads (Santali, Manipuri) | `script_not_read` |
-| the reader was guessing in places | `unsure` |
+| the reader was guessing in places, or a page of Hindi whose words fell apart was kept as it is | `unsure` |
 | two readers read different numbers in a table on it | `table_numbers` |
 | no second reader could check a table's numbers | `table_unchecked` |
 
-A picture that was not read is `picture_not_read`.
+A picture that was not read is `picture_not_read`. One the reader was guessing at is `unsure`, with no page
+number. Table numbers inside a picture are not reported.
 
 It is **how sure the readers were, not a measured accuracy.** Nobody has typed the page out to
 compare it with. A page can be read with confidence and still be wrong.

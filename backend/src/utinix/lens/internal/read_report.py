@@ -27,7 +27,7 @@ from utinix.lens.internal.ladder import SCRIPT_NOT_READ, LadderResult
 from utinix.lens.internal.model import BlockKind, ParsedDocument
 from utinix.lens.internal.ocr_quality import script_of
 from utinix.lens.internal.pictures import PictureResult
-from utinix.lens.internal.quality import ocr_reasons
+from utinix.lens.internal.quality import BROKEN_HINDI, ocr_reasons
 from utinix.lens.ports import MAX_CONCERNS, SCRIPTS, Concern, Problem, ReadKind, ReadReport
 
 MIN_SCRIPT_LETTERS: Final = 10
@@ -49,7 +49,9 @@ def _kind(document: ParsedDocument) -> ReadKind:
         return ReadKind.SPREADSHEET
     if media_type != PDF_MEDIA_TYPE:
         return ReadKind.DOCUMENT
-    scanned = 2 * len(ocr_reasons(document)) >= len(document.pages) > 0
+    # Broken Hindi is typed text whose words fell apart, not a picture of a page.
+    pictures = [page for page, why in ocr_reasons(document).items() if why != BROKEN_HINDI]
+    scanned = 2 * len(pictures) >= len(document.pages) > 0
     return ReadKind.SCANNED if scanned else ReadKind.TYPED
 
 
@@ -73,7 +75,7 @@ class ReadNotes:
     def __init__(self) -> None:
         self._kind: ReadKind | None = None
         self._pages: int | None = None
-        self._pictures = self._pictures_lost = 0
+        self._pictures = self._pictures_lost = self._pictures_unsure = 0
         self._tables = self._checked = 0
         self._doubtful: list[Concern] = []  # one for each table whose numbers are in doubt
         self._concerns: list[Concern] = []
@@ -86,9 +88,13 @@ class ReadNotes:
         self._pages = document.meta.page_count or len(document.pages) or None
 
     def pages_read(self, document: ParsedDocument, result: LadderResult) -> None:
-        """`document` as it was before OCR: a page that needed OCR and got none is not read."""
-        unread = sorted(set(ocr_reasons(document)) - set(result.routes))
-        self._concerns += [Concern(page, Problem.NOT_READ) for page in unread]
+        """`document` as it was before OCR: a page that needed OCR and got none is not read.
+        The exception is broken Hindi: its own text is kept, and in doubt."""
+        reasons = ocr_reasons(document)
+        self._concerns += [
+            Concern(page, Problem.UNSURE if reasons[page] == BROKEN_HINDI else Problem.NOT_READ)
+            for page in sorted(set(reasons) - set(result.routes))
+        ]
         self._concerns += [Concern(page, Problem.UNSURE) for page in result.unsure]
         self._checked = len(result.checks)
         self._checked_pages = {check.page for check in result.checks}
@@ -100,7 +106,7 @@ class ReadNotes:
 
     def pictures_read(self, result: PictureResult) -> None:
         self._pictures = result.read + result.without_text + result.lost
-        self._pictures_lost = result.lost
+        self._pictures_lost, self._pictures_unsure = result.lost, result.unsure
 
     def finished(self, document: ParsedDocument) -> None:
         """The text is final. A failure from here on is not about reading the file."""
@@ -125,8 +131,11 @@ class ReadNotes:
                 concerns = [Concern(None, problem)]
         if self._pictures_lost:
             concerns.append(Concern(None, Problem.PICTURE_NOT_READ))
+        if self._pictures_unsure:
+            concerns.append(Concern(None, Problem.UNSURE))
         concerns = sorted(set(concerns), key=lambda c: (c.page or 0, c.problem))
-        in_doubt = len({c.page for c in concerns if c.page is not None}) + self._pictures_lost
+        in_doubt = len({c.page for c in concerns if c.page is not None})
+        in_doubt += self._pictures_lost + self._pictures_unsure
         return ReadReport(
             kind=self._kind,
             pages=self._pages,
