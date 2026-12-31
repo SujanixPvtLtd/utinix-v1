@@ -51,6 +51,8 @@ class FakeChatModel:
         messages: Sequence[Message],
         options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
+        # The fake is the direct engine: no proxy, no call id — on_call_id is kept on
+        # options but never fired here, matching the real client's behaviour off the proxy.
         self.calls.append((alias, tuple(messages), options.output))
         self.tags.append(options.tag)
         self.sampling_calls.append(options.sampling)

@@ -7,7 +7,7 @@ no caller changes. Every port has a fake in ``fakes.py`` for unit tests.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -80,6 +80,9 @@ class Finished:
     finish_reason: str
     usage: Usage
     model: str
+    # LiteLLM's `x-litellm-call-id` reply header (ADR 0033): joins Conduit's request log to the
+    # proxy's spend log. None from vLLM directly, or when the header is absent or malformed.
+    call_id: str | None = None
 
 
 type ChatEvent = TextDelta | Finished
@@ -146,12 +149,17 @@ class CallOptions:
     - ``max_tokens``: a tokens cap (default is the alias's).
     - ``tag``: LiteLLM proxy tag for per-user budgets (ADR 0033).
     - ``sampling``: temperature + seed override for retry attempts (#510 item 7).
+    - ``on_call_id``: called once with the LiteLLM proxy's call id as soon as the reply
+      headers arrive (#579/#638), before any text, so a caller keeps it even when the
+      stream then fails, times out or is abandoned. Never called by the direct engine;
+      must not raise.
     """
 
     output: OutputSchema | None = None
     max_tokens: int | None = None
     tag: CallTag | None = None
     sampling: Sampling | None = None
+    on_call_id: Callable[[str], None] | None = None
 
 
 DEFAULT_CALL_OPTIONS = CallOptions()

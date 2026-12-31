@@ -15,7 +15,12 @@ import pytest
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.conduit.fakes import FakeClock, FakePolicy, FakeRequestSink
-from utinix.conduit.ports import DepartmentKeys, GatewayRequestRecord, GatewayRequestSink
+from utinix.conduit.ports import (
+    DepartmentKeys,
+    GatewayRequestRecord,
+    GatewayRequestSink,
+    PricingLookup,
+)
 from utinix.cortex.errors import CortexError
 from utinix.cortex.ports import (
     DEFAULT_CALL_OPTIONS,
@@ -48,6 +53,7 @@ class ScriptedModel:
     usage: Usage = field(default_factory=lambda: Usage(prompt_tokens=40, completion_tokens=2))
     finish: bool = True
     finish_reason: str = "stop"
+    call_id: str | None = None  # LiteLLM's x-litellm-call-id, as Cortex reports it
     fail: CortexError | Exception | None = None
     fail_at: int = 0
     gate: asyncio.Event | None = None
@@ -75,6 +81,8 @@ class ScriptedModel:
         self.calls.append((alias, options.max_tokens))
         self.tags.append(options.tag)
         self.sampling_calls.append(options.sampling)
+        if self.call_id is not None and options.on_call_id is not None:
+            options.on_call_id(self.call_id)  # as Cortex does: from headers, before any text
         self.running += 1
         if self.running == self.started_target:
             self.started.set()
@@ -84,7 +92,9 @@ class ScriptedModel:
                 yield TextDelta(text)
             await self._checkpoint(len(self.texts))
             if self.finish:
-                yield Finished(self.finish_reason, self.usage, f"fake-{alias.value}")
+                yield Finished(
+                    self.finish_reason, self.usage, f"fake-{alias.value}", call_id=self.call_id
+                )
         finally:
             self.closed += 1
 
@@ -148,6 +158,7 @@ def make_gateway(
         *,
         request_sink: GatewayRequestSink | None = None,
         keys: DepartmentKeys | None = None,
+        pricing: PricingLookup | None = None,
         **config: Any,
     ) -> Gateway:
         return Gateway(
@@ -157,6 +168,7 @@ def make_gateway(
             sink=request_sink or sink,
             clock=clock,
             keys=keys,
+            pricing=pricing,
         )
 
     return build

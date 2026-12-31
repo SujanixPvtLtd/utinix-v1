@@ -68,6 +68,7 @@ from utinix.vault.ports import (
     AttachmentRepository,
     AuditEvent,
     AuditOutcome,
+    AuditReader,
     AuditRepository,
     ChatFileHit,
     ChatFileStore,
@@ -80,6 +81,8 @@ from utinix.vault.ports import (
     RetrievalScope,
     RetrievedChunk,
     ShareRepository,
+    StaffDirectory,
+    TraceStore,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -148,7 +151,8 @@ class Source:
 
 
 class SourceLookup(Protocol):
-    """Titles for document versions. Vault's search does not return them yet."""
+    """Titles for document versions that Vault's search returned without one. Since migration
+    0029 `search_chunks` returns each chunk's document id and title, so this is a fallback."""
 
     async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]: ...
 
@@ -157,10 +161,9 @@ class SourceLookup(Protocol):
 class ManifestSources:
     """Dev-only ``SourceLookup``: the manifest ``scripts/dev_seed.py`` writes.
 
-    Vault's ``search_chunks`` returns no title, and ordinary staff may not read
-    ``knowledge.document``. Until Vault returns provenance with each chunk, the dev seed records
-    title by version id. A version missing from the manifest has no provenance and is dropped
-    (fail closed: nothing uncitable reaches the model).
+    Only for chunks that come back without a title (a database before migration 0029, or a
+    fake). A chunk with neither a title from Vault nor a manifest entry has no provenance and is
+    dropped (fail closed: nothing uncitable reaches the model).
     """
 
     path: Path
@@ -473,14 +476,19 @@ class VaultRetriever:
             METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
         except CortexError as exc:
             raise _retrieval_unavailable(exc) from exc
-        sources = await self.sources.describe({h.document_version_id for h in hits})
+        untitled = {h.document_version_id for h in hits if h.title is None or h.document_id is None}
+        sources: Mapping[UUID, Source] = await self.sources.describe(untitled) if untitled else {}
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
             if rank.index >= len(hits):
                 evidence.append(_file_evidence(files[rank.index - len(hits)], rank.score))
                 continue
             hit = hits[rank.index]
-            source = sources.get(hit.document_version_id)
+            source = (
+                Source(hit.document_id, hit.title)
+                if hit.document_id is not None and hit.title
+                else sources.get(hit.document_version_id)
+            )
             if source is None:
                 continue
             evidence.append(
@@ -908,7 +916,7 @@ _REWRITE_SCHEMA = OutputSchema(
         "properties": {"question": {"type": "string", "maxLength": _REWRITE_MAX}},
     },
 )
-_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
+_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z0-9_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
 _REWORD_PROMPT = (
     "A search of an Indian electricity distribution utility's documents (supply code, tariff "
     "order, HR leave rules, circulars) found nothing for a staff member's question, because it "
@@ -1068,30 +1076,48 @@ class GatewayGeneralResponder:
 # whitespace; a second pass collapses horizontal double-spaces that can remain when the
 # label was surrounded by spaces, and ``.strip()`` trims any border whitespace.
 _STRIP_S_LABEL_RE = re.compile(r"\s*\(S\d+\)")
+# The model sometimes cites with the source label itself, "[S6]" or "[S1, S3]", instead of "[6]".
+# Source label S<n> is evidence[n-1], which is what "[n]" means to the FSM. A label the model also
+# quoted becomes "[n]", which the FSM then checks like any other marker and the chat links. A label
+# with no quote behind it is only removed: turning it into a marker would make the FSM prune or
+# regenerate claims it never saw as cited before (Spark A, 31 Dec: an 11 kV answer citing four
+# sources with one quote went from answered to refused).
+_BRACKET_S_LABEL_RE = re.compile(r"(\s*)\[\s*S\d+(?:\s*,\s*S\d+)*\s*\]")
+_S_NUMBER_RE = re.compile(r"S(\d+)")
 
 
-def _strip_s_labels(text: str) -> str:
-    """Return ``text`` with every ``(S<n>)`` source label removed and whitespace tidied."""
-    stripped = _STRIP_S_LABEL_RE.sub("", text)
+def _bracket_labels_as_markers(text: str, quoted: frozenset[str]) -> str:
+    def marker(m: re.Match[str]) -> str:
+        kept = "".join(f"[{n}]" for n in _S_NUMBER_RE.findall(m.group(0)) if f"S{n}" in quoted)
+        return m.group(1) + kept if kept else ""  # a dropped label takes its space with it
+
+    return _BRACKET_S_LABEL_RE.sub(marker, text)
+
+
+def _strip_s_labels(text: str, quoted: frozenset[str] = frozenset()) -> str:
+    """Return ``text`` with every ``(S<n>)`` source label removed, every ``[S<n>]`` written as
+    the ``[n]`` marker it stands for when ``S<n>`` is in ``quoted`` (else removed), and
+    whitespace tidied."""
+    stripped = _STRIP_S_LABEL_RE.sub("", _bracket_labels_as_markers(text, quoted))
     stripped = re.sub(r"[ \t]{2,}", " ", stripped)
     return stripped.strip()
 
 
-def _strip_block_s_labels(block: AnswerBlock) -> AnswerBlock:
+def _strip_block_s_labels(block: AnswerBlock, quoted: frozenset[str] = frozenset()) -> AnswerBlock:
     """Return ``block`` with every user-facing text field cleaned of ``(S<n>)`` labels.
 
     A new block type added to ``AnswerBlock`` needs its own branch here (pyright's
     exhaustiveness check against the discriminated union catches the omission).
     """
     if isinstance(block, ParagraphBlock | HeadingBlock | CalloutBlock):
-        return block.model_copy(update={"text": _strip_s_labels(block.text)})
+        return block.model_copy(update={"text": _strip_s_labels(block.text, quoted)})
     if isinstance(block, ListBlock):
-        return block.model_copy(update={"items": [_strip_s_labels(i) for i in block.items]})
+        return block.model_copy(update={"items": [_strip_s_labels(i, quoted) for i in block.items]})
     # Only ``TableBlock`` remains in ``AnswerBlock`` at this point.
     return block.model_copy(
         update={
-            "head": [_strip_s_labels(c) for c in block.head],
-            "rows": [[_strip_s_labels(c) for c in row] for row in block.rows],
+            "head": [_strip_s_labels(c, quoted) for c in block.head],
+            "rows": [[_strip_s_labels(c, quoted) for c in row] for row in block.rows],
         }
     )
 
@@ -1198,10 +1224,11 @@ class GatewayGenerator:
         # the ``[1]`` citation marker. Only ``[1]`` belongs on the wire; ``quotes[].text`` is
         # kept verbatim so I-4 verification stays byte-for-byte against the source chunk.
         update: dict[str, object] = {"quotes": quotes}
+        quoted = frozenset(q.chunk_id for q in verdict.quotes)  # the S<n> labels, before mapping
         if verdict.answer:
-            update["answer"] = _strip_s_labels(verdict.answer)
+            update["answer"] = _strip_s_labels(verdict.answer, quoted)
         if verdict.blocks is not None:
-            update["blocks"] = [_strip_block_s_labels(b) for b in verdict.blocks]
+            update["blocks"] = [_strip_block_s_labels(b, quoted) for b in verdict.blocks]
         if verdict.followups:
             update["followups"] = [_strip_s_labels(f) for f in verdict.followups]
         return ModelOutput(verdict=verdict.model_copy(update=update))
@@ -1369,6 +1396,12 @@ class ChatServices:
     # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
     artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # The audit log's readers (Monitoring & audit > Audit log). ``audit_reader`` is a login in
+    # ``utinix_auditor`` on ``utinix_audit``: read only, and separate from the ``audit`` writer.
+    # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
+    audit_reader: AuditReader | None = None
+    staff: StaffDirectory | None = None
+    traces: TraceStore | None = None  # Monitoring & audit > Traces (request log, Shield)
     # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
     # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
     object_store: Literal["seaweedfs", "local"] = "local"
@@ -1413,9 +1446,14 @@ class ChatServices:
 
     def actor_hmac(self, principal: Principal) -> str:
         """URL-safe base64 of the keyed hash of ``user_id`` — AuditEvent's ``actor_hmac`` (I-1)."""
+        return self.actor_hmac_for(principal.user_id)
+
+    def actor_hmac_for(self, user_id: str) -> str:
+        """The same keyed hash for a staff record's id, to label audit rows on the server."""
         import base64  # noqa: PLC0415
 
-        return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
+        digest = hmac.new(self.hmac_key, user_id.encode(), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
     def ports_for(
         self,
