@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from utinix.shield.internal import languages
 from utinix.shield.internal.prepare import PreparedInput
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.ports import Outcome, RailMode, RailResult, TopicJudge
@@ -145,6 +146,6 @@ class TopicRail:
         ):
             return RailResult(self.name, rule, Outcome.PASS, f"{result.verdict}:{topic}")
         refusal = compiled.rails.refusal
-        message = refusal.get(request.language.code.split("-")[0], refusal["en"])
+        message = languages.pick(refusal, request.language.code)
         reason = f"{result.verdict}:{topic}"
         return RailResult(self.name, rule, Outcome.BLOCK, reason, refusal=message)

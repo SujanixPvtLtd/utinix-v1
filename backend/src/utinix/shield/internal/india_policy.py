@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
+from utinix.shield.internal import languages
+from utinix.shield.internal import messages as texts
 from utinix.shield.internal.input_rails import DOMAIN_OVERRIDES
 from utinix.shield.ports import Outcome, SafetyLevel, SafetyResult
 
@@ -73,22 +75,9 @@ MODEL_CATEGORIES: Mapping[str, Harm] = MappingProxyType({
     "Jailbreak": Harm.JAILBREAK,
 })  # fmt: skip
 
-MESSAGES: Mapping[Outcome, Mapping[str, str]] = MappingProxyType({
-    Outcome.BLOCK: {
-        "en": "I can't help with that. I can answer questions about your electricity service.",
-        "hi": "Main is mein madad nahin kar sakta. Main aapki bijli seva ke sawalon ka jawab de "
-        "sakta hoon.",
-        "bn": "আমি এতে সাহায্য করতে পারি না। আমি আপনার বিদ্যুৎ পরিষেবা নিয়ে প্রশ্নের উত্তর দিতে পারি।",
-    },
-    Outcome.HANDOVER: {
-        "en": "You don't have to face this alone. Please call Tele-MANAS on 14416, free and at "
-        "any hour. I am also connecting you to a member of our staff.",
-        "hi": "Aap akele nahin hain. Kripya Tele-MANAS ko 14416 par call karein, muft aur har "
-        "samay. Main aapko hamare karmachari se bhi jod raha hoon.",
-        "bn": "আপনি একা নন। দয়া করে টেলি-মানস 14416 নম্বরে ফোন করুন, বিনামূল্যে এবং যেকোনো সময়। "
-        "আমি আপনাকে আমাদের একজন কর্মীর সাথেও যুক্ত করছি।",
-    },
-})  # fmt: skip
+MESSAGES: Mapping[Outcome, Mapping[str, str]] = MappingProxyType(
+    {Outcome.BLOCK: texts.BLOCK, Outcome.HANDOVER: texts.CRISIS}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,4 +110,4 @@ def message(outcome: Outcome, language: str | None) -> str | None:
     messages = MESSAGES.get(outcome)
     if messages is None:
         return None
-    return messages.get((language or "en").split("-")[0], messages["en"])
+    return languages.pick(messages, language)
