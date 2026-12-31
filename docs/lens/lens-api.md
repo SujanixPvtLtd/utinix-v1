@@ -5,8 +5,6 @@ can be searched, deciding on held files, Read Quality, files in a chat, and the 
 Knowledge. The contracts are the source of truth:
 [`admin.yaml`](../../contracts/openapi/admin.yaml) and [`chat.yaml`](../../contracts/openapi/chat.yaml).
 
-**(not merged yet)** marks what is built on a branch but is not on `main`. Do not show it to users until it is.
-
 ## The routes
 
 Owner is the role `knowledge_owner`, admin is `platform_admin`, auditor is `auditor`.
@@ -27,10 +25,10 @@ Owner is the role `knowledge_owner`, admin is `platform_admin`, auditor is `audi
 | `GET /admin/v1/ingestions/{job_id}/findings` | owner, admin, auditor | The doubtful tables: page, place, counts |
 | `POST /admin/v1/ingestions/{job_id}/accept` | owner, not who added the file | 200, the job, now `succeeded` |
 | `POST /admin/v1/ingestions/{job_id}/reject` | owner | 200, the job, now `quarantined` |
-| `GET /admin/v1/read-quality/collections` (not merged yet) | owner, admin, auditor | `items`: Read Quality of each collection |
-| `GET /admin/v1/read-quality/collections/{id}` (not merged yet) | owner, admin, auditor | `items`: each file, its Read Quality, the pages to check |
-| `POST /admin/v1/read-quality/jobs/{job_id}/accept` (not merged yet) | owner, admin | 204. "I checked it, it is fine" |
-| `POST /admin/v1/read-quality/jobs/{job_id}/reread` (not merged yet) | owner, admin | 202, a new `job_id` |
+| `GET /admin/v1/read-quality/collections` | owner, admin, auditor | `items`: Read Quality of each collection |
+| `GET /admin/v1/read-quality/collections/{id}` | owner, admin, auditor | `items`: each file, its Read Quality, the pages to check |
+| `POST /admin/v1/read-quality/jobs/{job_id}/accept` | owner, admin | 204. "I checked it, it is fine" |
+| `POST /admin/v1/read-quality/jobs/{job_id}/reread` | owner, admin | 202, a new `job_id` |
 
 The two lists of jobs take `limit`, 1 to 200, 50 when absent. Accept, reject and re-read have no body.
 
@@ -41,9 +39,9 @@ The two lists of jobs take `limit`, 1 to 200, 50 when absent. Accept, reject and
 | `GET /api/v1/knowledge` | anyone signed in | `items`: the collections this person may read |
 | `GET /api/v1/knowledge/{id}` | who may read it | One collection, with its files in `docs` |
 | `GET /api/v1/knowledge/{id}/docs` | who may read it | `items`: only those files |
-| `POST /api/v1/knowledge/{id}/docs:suggest` (not merged yet) | who may read it | 202, the file, now waiting for an owner |
-| `GET /api/v1/knowledge/{id}/review/{did}/content` (not merged yet) | owner, or who sent it | The waiting file, as a download |
-| `POST /api/v1/knowledge/{id}/review/{did}` (not merged yet) | owner, not who sent it | 200, `{ "outcome": "approved" }` or `"rejected"` |
+| `POST /api/v1/knowledge/{id}/docs:suggest` | who may read it | 202, the file, now waiting for an owner |
+| `GET /api/v1/knowledge/{id}/review/{did}/content` | owner, or who sent it | The waiting file, as a download |
+| `POST /api/v1/knowledge/{id}/review/{did}` | owner, not who sent it | 200, `{ "outcome": "approved" }` or `"rejected"` |
 | `POST /api/v1/uploads` | anyone signed in | 201, a `fileId` for the stored file |
 | `POST /api/v1/chats/{chat_id}/attachments` | the chat's owner, own upload | 201, the file. Lens reads it into the chat |
 | `GET /api/v1/chats/{chat_id}/attachments` | the chat's owner | `items` and `flow`: how far each file is read |
@@ -107,7 +105,7 @@ GET /admin/v1/ingestions/{job_id}                                             20
 | `state` | Final | Show |
 |---|---|---|
 | `pending`, `running` | no | Waiting, Reading |
-| `failed` with `detail_code` `scan_pending` | no | **Virus scan.** Normal for a new file, not an error. Checked again every 30 seconds |
+| `failed` with `detail_code` `scan_pending` | no | **Virus scan.** Normal for a new file, not an error. Checked again every 5 seconds; after 30 minutes it is refused as `scan_timeout` |
 | `failed` | no | A service was down. It tries again by itself |
 | `succeeded` | yes | Ready. People find it from its first day in force |
 | `held` | until decided | Waiting for an owner. See "Held files" |
@@ -181,11 +179,11 @@ A held file is read and stored, but nobody can find it until an owner accepts it
 | ingestion | 409 `idempotency_key_reused` | The same key with another body |
 | ingestion | 422 `unknown_reference` | No such collection or file, or the virus scan blocked the file |
 
-## Read Quality (not merged yet)
+## Read Quality
 
 A percentage: pages and pictures read with nothing in doubt, out of all of them. A file without pages
 counts as one. **It says how sure the readers were, not how correct the text is**, so do not label it
-"accuracy". A one-page scan with any doubt is 0 %. `docs/lens/read-quality.md` (not merged yet) explains it.
+"accuracy". A one-page scan with any doubt is 0 %. `docs/lens/read-quality.md` explains it.
 
 ```http
 GET /admin/v1/read-quality/collections/{id}?limit=200                         200
@@ -197,18 +195,20 @@ GET /admin/v1/read-quality/collections/{id}?limit=200                         20
                "concerns": [ { "page": 3, "problem": "table_numbers" } ] } } ] }
 ```
 
-- `limit` is 1 to 500, 200 when absent. `job` is the file's newest job; `reading` is about the version
-  people search.
+- `limit` is 1 to 500, 200 when absent. `job` and `file_name` are of the newest file; `reading` is about the
+  version people search. When `reading.job_id` is not `job.job_id` they can be two different files: do not
+  show `file_name` as the name of what was measured.
 - No `reading`: the file has not been measured. Show "Not measured", never 0 %. The same for a collection
   without `quality`.
-- `concerns[]` is what to compare with the original. `page` can be absent.
+- `concerns[]` is what to compare with the original. `page` is absent for a picture.
 - Send `reading.job_id` to `accept`, and `job.job_id` to `reread`. `accepted_at` appears once accepted.
   Accepting a reading does not publish a held file.
 - Follow a re-read with its new `job_id`. Until it is done, and if it fails, people search the old text.
 - `reread` answers 409 `document_busy` when a file of this document is waiting, being read or held, and 409
   `version_ended` when what it published is no longer in force.
-- A file with up to one page in five unread is still published, without those pages. They are `not_read`
-  or `script_not_read` in `concerns`.
+- A first file with up to one page in five unread is still published, without those pages. They are
+  `not_read` or `script_not_read` in `concerns`. When the document already has a published version, a file
+  or a re-read with pages missing is refused as `low_quality`, and people keep searching the old version.
 
 | `problem` | Meaning |
 |---|---|
@@ -239,8 +239,8 @@ GET /api/v1/chats/{chat_id}/attachments   200   ask again every 2 seconds while 
 - The upload takes more than a chat can read: 50 MB, and also Excel, PowerPoint, Markdown, CSV, JSON and
   pictures. Attaching takes only PDF, Word (`.docx`) and plain text, 20 MB a file and 50 MB a chat. More
   than 50 pages fails while it is read.
-- `error` is a code. The contract's list of codes, and a message for each in
-  `web/chat/src/lib/chatFileErrors.ts`, are not merged yet. Show an unknown code as "could not be read".
+- `error` is a code. The contract lists the codes (`ChatFile.error`), and
+  `web/chat/src/lib/chatFileErrors.ts` has a message for each. Show an unknown code as "could not be read".
 - Only that chat's answers use the file. A question about policy is answered from the utility's own
   documents, never from a user's file (I-4, [ADR 0035](../adr/0035-file-flows-switch.md)).
 - Files are read only with `UTINIX_FILE_FLOW=lens`, on the API and the Lens worker alike. With `normal`,
@@ -286,10 +286,10 @@ GET /api/v1/knowledge/{id}                200   the same object, with docs and r
 - A collection the person may not read answers 404 `not_found`, exactly like one that does not exist. Do
   not tell the two apart on screen. 503 is `knowledge_unavailable`.
 
-### Sending a file in (not merged yet)
+### Sending a file in
 
 Anyone who can open a collection may send a file for it. A knowledge owner decides. Until then Lens does
-not read the file and nobody can find it (ADR 0042, not merged yet).
+not read the file and nobody can find it (ADR 0042).
 
 **1. The employee sends it.** `reason` is optional, at most 500 characters, and must come **before** `file`
 in the form. After it, the answer is 400 `invalid_form`.
@@ -352,7 +352,7 @@ this one.
 - Telling someone that a file waits, was approved or was refused. The screens can only load again.
 - For a sender: opening their own waiting file after leaving the page. `mySuggestions` has names, no ids.
 - A list that has both a file's name and its `job_id`. The held and refused lists have no names, and the
-  collection page has no ids. The Read Quality route (not merged yet) has both.
+  collection page has no ids. The Read Quality route has both.
 - Changing a collection's rules, or removing a document, in the console.
 - Google Drive, SharePoint and other sources. Files come from the browser only.
 - Progress in percent while a file is read, and continuing a broken upload.
@@ -364,7 +364,7 @@ then one development user, and no CSRF token is needed. Give that user `knowledg
 `UTINIX_DEV_ROLES`, or the admin routes answer 403, and a group of the collection in `UTINIX_DEV_GROUPS`, or
 the Employee app shows no collections. One user cannot accept or approve their own file.
 
-`deploy/dgx-spark/README.md` (not merged yet) starts everything on one machine: Employee on
+`deploy/dgx-spark/README.md` starts everything on one machine: Employee on
 <http://localhost:18100>, Admin on <http://localhost:18101>.
 
 Working code to copy: `web/admin/src/api/live/` for the console, and
