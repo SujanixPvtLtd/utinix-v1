@@ -45,6 +45,28 @@ async def test_a_full_chat_round_trip(api_engine: AsyncEngine) -> None:
     assert await chats.get(alice, chat) is None
 
 
+async def test_archive_hides_and_restore_brings_back(api_engine: AsyncEngine) -> None:
+    """#162: the archived_at round trip through RLS; the tabs never mix."""
+    chats = vault.create_chat_repository(api_engine)
+    alice, bob = person(), person()
+    chat = await chats.create(alice, MaskedText("Old question"))
+    assert await chats.archive(alice, chat)
+    assert await chats.recent(alice) == []  # the active tab hides it
+    archived = await chats.recent(alice, archived=True)
+    assert [c.id for c in archived] == [chat]
+    assert archived[0].archived_at is not None
+    assert await chats.get(alice, chat) == archived[0]  # still the caller's, by id
+    assert not await chats.archive(bob, chat)  # RLS: another user's chat is not theirs to move
+    assert not await chats.restore(bob, chat)
+    assert await chats.archive(alice, chat)  # idempotent
+    assert await chats.restore(alice, chat)
+    assert [c.id for c in await chats.recent(alice)] == [chat]
+    found = await chats.get(alice, chat)
+    assert found is not None
+    assert found.archived_at is None
+    assert await chats.recent(alice, archived=True) == []
+
+
 async def test_other_people_and_orgs_see_nothing(api_engine: AsyncEngine) -> None:
     chats = vault.create_chat_repository(api_engine)
     messages = vault.create_message_repository(api_engine)
