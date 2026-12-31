@@ -52,6 +52,34 @@ def test_a_handwritten_note_labelled_a_picture_is_kept(note: str) -> None:
     assert _read(("text", PRINT), ("image", note)) == [PRINT, note]
 
 
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Insulation resistance of feeder 7 measured 500 M\u03a9, transformer 100 kVA",
+        "Insulation resistance 500 M\u2126",
+        "Load factor cos \u03c6 0.92 at feeder 12",
+        r"Seal intact $ \checkmark $ meter number 24262",
+        r"Meter 24262 replaced, load is 5 $ \mathrm{kW} $, sealed on 3/3/26",
+        r"उपभोक्ता ने कहा 5 $ \times $ 10 मीटर",
+        "O\u1e0diś\u0101 Vidyut Niyam 2004",
+        "₹50",
+    ],
+)
+def test_one_symbol_does_not_cost_a_note_its_words(note: str) -> None:
+    assert _read(("text", PRINT), ("image", note)) == [PRINT, note]
+
+
+@pytest.mark.parametrize("symbol", ["\u03a9", "\u0394", "\ufe91\ufea0\ufee0\ufef0"])
+def test_a_unit_or_urdu_in_presentation_forms_is_kept_as_text(symbol: str) -> None:
+    assert _read(("text", PRINT), ("text", symbol)) == [PRINT, symbol]
+
+
+def test_a_page_with_only_a_little_foreign_text_is_not_made_blank() -> None:
+    assert _read(("text", "本公司規定所有員工必須遵守"), ("image", "MMMM")) == [
+        "本公司規定所有員工必須遵守"
+    ]
+
+
 @pytest.mark.parametrize("scribble", ["ཀ་ཀ་ཀ་ཀ་", "॥॥॥॥॥", "3月26日"])
 def test_a_signature_taken_for_a_line_of_text_is_dropped(scribble: str) -> None:
     assert _read(("text", PRINT), ("text", scribble)) == [PRINT]
@@ -97,3 +125,7 @@ def test_a_reader_that_ran_on_in_digits_is_refused(run: str) -> None:
 )
 def test_leaders_zero_columns_and_a_calendar_have_not_run_on(text: str) -> None:
     assert _verdict(text) == ""
+
+
+def test_a_number_too_long_to_count_is_judged_and_not_an_error() -> None:
+    assert _verdict(PRINT + "\n" + "7" * 5000 + " " + " ".join(["0"] * 60)) == ""
