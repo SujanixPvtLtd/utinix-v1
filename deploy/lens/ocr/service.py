@@ -123,6 +123,8 @@ class Reader:
     def _work(self, picture: Any) -> dict:
         try:
             return self._predict(picture)
+        except Unavailable:
+            raise  # a second reader that is down: this page has to wait for it
         except MemoryError:
             # Out of GPU or host memory is the service's state, not this page's fault: the same
             # page reads once memory is free. As a 422 it refused good documents as unreadable.
@@ -445,6 +447,9 @@ DOUBT = -0.19  # mean token log-probability under which the vision model may be 
 SHORT = 30  # tokens; a shorter reading is a word or two
 MADE_UP = -0.8  # under this the second reader made it up
 MADE_UP_SHORT = -0.25
+CANNOT_TAKE = frozenset({400, 413, 422})
+"""Answers about the region that was sent. Any other error is about the server: a wrong address or
+model name (404), or too much work (429), would otherwise turn the second reader off unseen."""
 
 
 def main_script(text: str) -> str:
@@ -463,6 +468,7 @@ class Reading:
         self.script = main_script(text)
         self.stuck = choice.finish_reason == "length" or ran_on(text)
         self.tokens = len(tokens)
+        self.length = _head(text) if ran_on(text) else len(text.strip())
         self.sure = sum(token.logprob for token in tokens) / len(tokens) if tokens else None
 
     @property
@@ -486,6 +492,8 @@ def second_is_better(first: Reading, second: Reading) -> bool:
         return False
     if second.sure <= (MADE_UP_SHORT if first.tokens < SHORT else MADE_UP):
         return False
+    if 2 * second.length < first.length:
+        return False  # a word is no reading of a paragraph, however sure the reader is of it
     if first.script == second.script:
         return second.script in SECOND_IS_BETTER or (first.stuck and not second.stuck)
     if second.script in WEAK_SCRIPTS:
@@ -506,6 +514,8 @@ class SecondReader:
     def __init__(self, client: Any, model: str = INDIC_MODEL) -> None:
         self._client, self._model = client, model
         self._asked = self._taken = 0
+        self.down = False
+        """Whether a call failed since this was last reset. PaddleOCR may wrap the error."""
 
     def helping(self, create: Callable[..., Any]) -> Callable[..., Any]:
         async def ask(client: Any, **options: Any) -> Any:
@@ -518,7 +528,8 @@ class SecondReader:
             try:
                 second = await create(self._client, **{**options, "model": self._model})
             except Exception as error:
-                if getattr(error, "status_code", 500) >= 500:
+                if getattr(error, "status_code", None) not in CANNOT_TAKE:
+                    self.down = True
                     raise
                 # It answers, so it is this region it cannot take, not an outage.
                 log("second_reader_refused", status=error.status_code)
@@ -634,12 +645,32 @@ def build_vlm() -> Callable[[Any], dict]:
 
     def once(picture: Any, **options: Any) -> dict:
         certainty.take()  # what a reading that failed half-way left behind
-        page = next(iter(model.predict(picture, **options))).json["res"]
-        if helper is not None and (counts := helper.take())["asked"]:
-            log("second_reader", **counts)
+        if helper is None:
+            page = next(iter(model.predict(picture, **options))).json["res"]
+        else:
+            page = _with_helper(helper, lambda: next(iter(model.predict(picture, **options))))
         return {**page, "certainty": certainty.take()}
 
     return lambda picture: read_page(once, picture)
+
+
+def _with_helper(helper: SecondReader, read: Callable[[], Any]) -> dict:
+    """One reading with the second reader's help. When that is down the page is tried again
+    later (503): "unreadable" would have the page left out of its document for good."""
+    helper.down = False
+    helper.take()
+    try:
+        page = read().json["res"]
+    except Exception:
+        if not helper.down:
+            raise
+        page = None
+    if helper.down:
+        log("second_reader_down")
+        raise Unavailable("second_reader")
+    if (counts := helper.take())["asked"]:
+        log("second_reader", **counts)
+    return page
 
 
 def check_vlm(predict: Callable[[Any], dict]) -> None:

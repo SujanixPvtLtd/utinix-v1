@@ -78,7 +78,8 @@ For documents in the languages the OCR model reads badly
 ```
 
 Then add `-f compose.indic.yaml` to the command above. It needs about 3 GB more GPU memory. It does
-nothing for handwriting.
+nothing for handwriting. **Not on Spark A yet:** it has no entry in `deploy/cortex/catalogue.yaml`.
+Measure it, add it to the budget and run `make forge-check` first.
 
 ## With Claude
 
