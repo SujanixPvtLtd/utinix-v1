@@ -35,6 +35,7 @@ from typing import Final, cast
 from utinix.lens.internal.docir import MAX_TABLE_COLUMNS, DocBlock, DocKind, DocTable
 from utinix.lens.internal.extractors.rows import MAX_HEADER_ROWS, subheader_rows
 from utinix.lens.internal.model import PageRoute
+from utinix.lens.internal.ocr_marks import drop_marks
 from utinix.lens.internal.wire import INT4_MAX
 from utinix.lens.ports import MAX_OCR_REGIONS, OcrPage, OcrRegion
 
@@ -237,6 +238,18 @@ def check_page(page: OcrPage) -> None:
     _check_total(page.regions)
 
 
+def _unsure_share(certainty: object) -> float | None:
+    """The share of tokens the model doubted, from the OCR service's two counts. A count that
+    makes no sense is no count: it only feeds a report, so it is no reason to lose the page."""
+    if not isinstance(certainty, dict):
+        return None
+    counts = cast("dict[str, object]", certainty)
+    tokens, unsure = counts.get("tokens"), counts.get("unsure")
+    if not isinstance(tokens, int) or not isinstance(unsure, int) or not 0 <= unsure <= tokens:
+        return None
+    return unsure / tokens if tokens else None
+
+
 def parse_paddleocr_vl(result: object, *, page: int, engine: str = "paddleocr-vl") -> OcrPage:
     """One page of a PaddleOCR-VL result (`*_res.json`) as an `OcrPage`.
 
@@ -260,7 +273,14 @@ def parse_paddleocr_vl(result: object, *, page: int, engine: str = "paddleocr-vl
             )
         )
     _check_total(regions)
-    return OcrPage(page=page, width=width, height=height, regions=tuple(regions), engine=engine)
+    return OcrPage(
+        page=page,
+        width=width,
+        height=height,
+        regions=tuple(regions),
+        engine=engine,
+        unsure=_unsure_share(root.get("certainty")),
+    )
 
 
 def parse_paddleocr_lines(
@@ -670,7 +690,8 @@ def _fraction(
 def docir_blocks(page: OcrPage, route: PageRoute, *, start_order: int = 0) -> tuple[DocBlock, ...]:
     """An OCR page as DocIR blocks in reading order, boxes as fractions of the page.
 
-    Line regions are grouped into paragraphs first. A table's HTML becomes its grid; one that
+    Line regions are grouped into paragraphs first; the vision model's lose what is a signature
+    or a logo and not writing (`ocr_marks`). A table's HTML becomes its grid; one that
     cannot be read as a grid keeps its text as a table block with no cells, which the quality
     gate then refuses (`table_shape`) so the page escalates instead of indexing a table whose
     columns are lost. The page's tables are expanded within one budget (`MAX_TABLE_CHARS`
@@ -678,7 +699,9 @@ def docir_blocks(page: OcrPage, route: PageRoute, *, start_order: int = 0) -> tu
     """
     check_page(page)
     regions = (
-        group_lines(page) if any(r.label == LINE_LABEL for r in page.regions) else page.regions
+        group_lines(page)
+        if any(r.label == LINE_LABEL for r in page.regions)
+        else drop_marks(page.regions)
     )
     blocks: list[DocBlock] = []
     left = MAX_TABLE_CHARS  # one budget for the page's tables: a reply may hold thousands

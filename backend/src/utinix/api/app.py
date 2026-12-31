@@ -31,15 +31,29 @@ from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge import build_router as build_knowledge_router
-from utinix.api.knowledge_uploads import StoresFor, build_upload_router
+from utinix.api.knowledge_suggestions import READ_SECONDS as SUGGESTION_READ_SECONDS
+from utinix.api.knowledge_suggestions import build_router as build_suggestions_router
+from utinix.api.knowledge_uploads import KnowledgeFiles, StoresFor, build_upload_router
+from utinix.api.monitoring import router as monitoring_router
+from utinix.api.monitoring_alerts import build_router as build_monitoring_alerts_router
+from utinix.api.monitoring_usage import build_router as build_monitoring_usage_router
 from utinix.api.problems import problem_response
+from utinix.api.read_quality import build_router as build_read_quality_router
 from utinix.api.suggestions import router as suggestions_router
 from utinix.api.uploads import router as uploads_router
 from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
-from utinix.vault.ports import CollectionAdmin, HeldReview, KnowledgeReader
+from utinix.pulse.alerts import AlertCentre
+from utinix.vault.ports import (
+    CollectionAdmin,
+    HeldReview,
+    KnowledgeReader,
+    KnowledgeSuggestions,
+    MonitoringStore,
+    ReadingReview,
+)
 
 health = APIRouter()
 
@@ -150,9 +164,13 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     stores_for: StoresFor | None = None,
     held_review: HeldReview | None = None,
     files: FileServices | None = None,
+    readings: ReadingReview | None = None,
     gateway_admin: GatewayAdmin | None = None,
     collections: CollectionAdmin | None = None,
     knowledge: KnowledgeReader | None = None,
+    monitoring: MonitoringStore | None = None,
+    alerts: AlertCentre | None = None,
+    knowledge_suggestions: KnowledgeSuggestions | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -166,11 +184,17 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     reject them; omitted, those routes answer 503.
     routes a job store scoped to each caller's organisation and roles. Without `files`, the
     /api/v1/files routes answer 503 `files_disabled` (capability off).
+    `readings` is Vault's Read Quality, for the routes that show and answer it; omitted, 503.
     `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
     `collections` is Vault's store of knowledge collections, for the admin collection routes
     (AD-KN-01/02/03); omitted, they answer 503.
     `knowledge` is Vault's reader of the collections an employee may read, for the chat app's
-    /api/v1/knowledge reads; omitted, they answer 503.
+    /api/v1/knowledge reads; omitted, they answer 503. `knowledge_suggestions` is Vault's store
+    of the files people send in for them (ADR 0042); omitted, sending and deciding answer 503.
+    `monitoring` is Vault's usage totals and feedback reviews, for Monitoring & audit (AD-MO-01);
+    omitted, those routes answer 503.
+    `alerts` reads this machine's Alertmanager and Prometheus, for Monitoring & audit > Alerts;
+    omitted, those routes answer 503.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -200,16 +224,24 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(suggestions_router)
     app.include_router(artifacts_router)
     app.include_router(uploads_router)
+    app.include_router(monitoring_router)
     app.include_router(
         build_ingestion_router(
             ingestion_deps or build_ingestion_deps(), jobs_for, held_review, collections
         )
     )
-    app.include_router(build_upload_router(stores_for))
+    app.include_router(build_upload_router(KnowledgeFiles(stores_for)))
+    app.include_router(build_read_quality_router(readings))
     app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))
     app.include_router(build_collections_router(collections))
-    app.include_router(build_knowledge_router(knowledge))
+    app.include_router(build_monitoring_usage_router(monitoring))
+    app.include_router(build_monitoring_alerts_router(alerts))
+    app.include_router(build_knowledge_router(knowledge, knowledge_suggestions))
+    sent_in = KnowledgeFiles(stores_for, SUGGESTION_READ_SECONDS)
+    app.include_router(
+        build_suggestions_router(knowledge, knowledge_suggestions, sent_in, collections)
+    )
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.files = files
