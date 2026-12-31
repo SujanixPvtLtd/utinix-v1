@@ -32,6 +32,7 @@ from utinix.lens.ports import (
     OcrRegion,
     OcrUnavailable,
     PageImage,
+    ReadReport,
     StoredChunk,
     StoredMatch,
 )
@@ -195,6 +196,8 @@ class FakeChunkStore:
 
     def __init__(self) -> None:
         self.writes: list[ChunkWrite] = []
+        self.replaced: list[str] = []
+        """The versions a re-read replaced the passages of."""
 
     async def write(
         self,
@@ -231,14 +234,16 @@ class FakeChunkStore:
         doc_family_id: str,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> StoredMatch:
+        del version  # the fake has no version ids
         index = self._held(collection_id, doc_family_id, content_sha256)
         if index is None:
             return StoredMatch.NEW
         same = _passages(self.writes[index].chunks) == _passages(chunks)
         return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
 
-    async def refresh(
+    async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
         collection_id: str,
@@ -246,12 +251,20 @@ class FakeChunkStore:
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> None:
         del meta  # the version keeps its own
-        index = self._held(collection_id, doc_family_id, content_sha256)
-        if index is None:
+        if version is not None:  # the fake has no version ids: the family's latest is meant
+            family = [(w.collection_id, w.doc_family_id) for w in self.writes]
+            index = max(i for i, key in enumerate(family) if key == (collection_id, doc_family_id))
+            self.replaced.append(version)
+        elif (found := self._held(collection_id, doc_family_id, content_sha256)) is None:
             raise ConnectionError("no version holds this text")
-        self.writes[index] = replace(self.writes[index], chunks=tuple(chunks))
+        else:
+            index = found
+        self.writes[index] = replace(
+            self.writes[index], chunks=tuple(chunks), content_sha256=content_sha256
+        )
 
     def stored_chunks(self) -> tuple[StoredChunk, ...]:
         return tuple(chunk for write in self.writes for chunk in write.chunks)
@@ -382,6 +395,16 @@ class FakeAudit:
         self.events.append(entry)
 
 
+class FakeReadReports:
+    """Keeps the last report of each job, as Vault does."""
+
+    def __init__(self) -> None:
+        self.saved: dict[str, ReadReport] = {}
+
+    async def save(self, job_id: str, report: ReadReport) -> None:
+        self.saved[job_id] = report
+
+
 class FakeOcr:
     """OCR readers that answer from a script, keyed by (route, page).
 
@@ -396,8 +419,10 @@ class FakeOcr:
         pages: Mapping[tuple[PageRoute, int], Sequence[OcrRegion] | Exception] | None = None,
         *,
         routes: frozenset[PageRoute] = frozenset({PageRoute.OCR_LITE, PageRoute.OCR_VLM}),
+        unsure: Mapping[int, float] | None = None,
     ) -> None:
         self._pages = dict(pages or {})
+        self._unsure = dict(unsure or {})  # the vision model's doubted tokens, by page
         self._routes = routes
         self.calls: list[tuple[PageRoute, int]] = []
         self.hints: list[tuple[str, ...]] = []
@@ -422,6 +447,7 @@ class FakeOcr:
             height=image.height,
             regions=tuple(answer),
             engine=f"fake-{route.value}",
+            unsure=self._unsure.get(image.page) if route is PageRoute.OCR_VLM else None,
         )
 
 

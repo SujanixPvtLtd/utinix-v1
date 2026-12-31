@@ -4,7 +4,7 @@ import type { AppConfig } from "types/config";
 // PATCH /me/appearance, and the next page load reads it back from GET /me/appearance.
 export const initialConfig: AppConfig = {
   themePreset: "light",
-  fontFamily: "Noto Sans",
+  fontFamily: "DM Sans",
   fontSize: 15,
   textDirection: "ltr",
   locale: "en-IN",
@@ -68,6 +68,9 @@ export const previewSections: "all" | ReadonlySet<string> =
   sectionsFlag.trim() === "all"
     ? "all"
     : new Set(sectionsFlag.split(",").map((s) => s.trim()).filter((s) => s !== ""));
+// The split layout of the sign-in and signed-out pages (SH-13). Off by default: a redesign ships
+// behind a flag until a lead agrees (web/AGENTS.md). VITE_FEATURE_SIGN_IN_LAYOUT=1 shows it.
+export const signInLayout = import.meta.env.VITE_FEATURE_SIGN_IN_LAYOUT === "1";
 // A mock build starts MSW only on localhost unless it also opts in to a public demo (the Amplify
 // preview) with VITE_FEATURE_MOCK_PUBLIC=1 (issue #156, #54). See mocks/host.ts.
 export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";

@@ -51,6 +51,7 @@ from utinix.keystone import (
 )
 from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
+from utinix.pulse.alerts import ALERTMANAGER_URL, PROMETHEUS_URL, AlertCentre, LocalAlertCentre
 from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, DecisionSink, RailMode
@@ -62,6 +63,7 @@ from utinix.vault.ports import (
     FileSpace,
     HeldReview,
     KnowledgeReader,
+    KnowledgeSuggestions,
     MonitoringStore,
     ObjectStore,
 )
@@ -239,9 +241,9 @@ def _apps(env: Mapping[str, str]) -> dict[str, AppPolicy]:
 
     ``UTINIX_WORKSPACE_IDLE_MINUTES`` (480), ``UTINIX_CONSOLE_IDLE_MINUTES`` (30), and
     ``UTINIX_WORKSPACE_MIN_LEVEL`` / ``UTINIX_CONSOLE_MIN_LEVEL`` (``pwd``, ``mfa`` or ``phr``;
-    ``mfa``). The console refuses ``pwd``.
+    ``pwd`` for the workspace, ``mfa`` for the console). The console refuses ``pwd``.
     """
-    defaults = {WORKSPACE: ("480", "mfa"), CONSOLE: ("30", "mfa")}
+    defaults = {WORKSPACE: ("480", "pwd"), CONSOLE: ("30", "mfa")}
     return {
         app: AppPolicy(
             idle_timeout=timedelta(
@@ -477,6 +479,26 @@ def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
     return vault.create_monitoring_store(vault.create_engine(database_url))
 
 
+def knowledge_suggestions_from_env(env: Mapping[str, str]) -> KnowledgeSuggestions | None:
+    """Files employees send in for a collection, and an owner's answer (ADR 0042), or None with
+    no database. The database decides who may send, see and approve (I-5, I-8)."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_knowledge_suggestions(vault.create_engine(database_url))
+
+
+def alerts_from_env(env: Mapping[str, str]) -> AlertCentre | None:
+    """This machine's Alertmanager and Prometheus, when ``UTINIX_ALERTS=1`` (`make pulse-up` runs
+    them). Another address than this machine's own stops start-up."""
+    if env.get("UTINIX_ALERTS") != "1":
+        return None
+    return LocalAlertCentre(
+        env.get("UTINIX_ALERTMANAGER_URL", ALERTMANAGER_URL),
+        env.get("UTINIX_PROMETHEUS_URL", PROMETHEUS_URL),
+    )
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -545,6 +567,8 @@ def main() -> None:
         collections=collection_admin_from_env(os.environ),
         knowledge=knowledge_reader_from_env(os.environ),
         monitoring=monitoring_from_env(os.environ),
+        alerts=alerts_from_env(os.environ),
+        knowledge_suggestions=knowledge_suggestions_from_env(os.environ),
         files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
