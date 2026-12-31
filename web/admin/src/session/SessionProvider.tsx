@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { getMe, meKeys, signOut as postSignOut } from "../api/live/me";
+import { askConsoleRoute, getMe, meKeys, signOut as postSignOut } from "../api/live/me";
 import { mocksOn } from "../config/capabilities";
-import { resolveSession, type Session } from "./session";
+import { askConsole, resolveSession, type Session } from "./session";
 
 export interface SessionValue {
   session: Session;
@@ -54,7 +54,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const { data, error, isPending } = query;
-  const session = useMemo(() => resolveSession({ me: data, error, pending: isPending }, mocksOn), [data, error, isPending]);
+  const route = useQuery({ queryKey: meKeys.consoleRoute, queryFn: askConsoleRoute, retry: false, enabled: askConsole(data) });
+  const session = useMemo(
+    () => resolveSession({ me: data, error, pending: isPending }, mocksOn, { error: route.error, pending: route.isPending }),
+    [data, error, isPending, route.error, route.isPending],
+  );
   const value = useMemo(
     () => ({ session, signOut, signingOut, signOutError, retry: () => { void refetch(); } }),
     [session, signOut, signingOut, signOutError, refetch],
