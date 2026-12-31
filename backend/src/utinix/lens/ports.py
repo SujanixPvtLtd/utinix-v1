@@ -224,8 +224,10 @@ class ChunkStorePort(Protocol):
         doc_family_id: str,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> StoredMatch:
-        """Compare a document with what this family already holds, before it is embedded: the
+        """Compare a document with what this family already holds, or with `version` only (the
+        one a re-read replaces: another version's text is no match), before it is embedded: the
         chunks' embeddings are empty and are not compared. `content_sha256` is of the masked
         text. A copy with no pages, no boxes or no headings at all, where the stored passages
         have them, is `CURRENT`: a plain-text copy does not replace the PDF's or Word file's.

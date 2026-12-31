@@ -57,8 +57,8 @@ can tell a better reading of a file from a worse one.
 
 The exception is a re-read an owner asked for (`IngestionJob.replaces_version`): a person has
 judged the old reading, so the new one takes its place in the same version. Its period stays, and
-if the new reading fails, its table numbers are in doubt, or it has personal data in a collection
-that holds such documents for review, the old passages stay too.
+if the new reading fails, left out a page or a picture, has table numbers in doubt, or has
+personal data in a collection that holds such documents for review, the old passages stay too.
 
 **The request's dates win; text dates only fill gaps.** The ingestion request is the system of
 record for version metadata, so dates found in the document ("with effect from ...") are used
@@ -806,6 +806,7 @@ async def _pipeline(
             doc_family_id=document_family(job),
             chunks=_stored(chunks, (_NOT_EMBEDDED,) * len(chunks)),
             content_sha256=content_sha256,
+            version=job.replaces_version,
         )
     if match is StoredMatch.CURRENT:
         # Report the count the family already holds rather than 0, which under-reported a
@@ -826,6 +827,11 @@ async def _pipeline(
             raise IngestionError(
                 FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
             )
+        lost = notes.lost()
+        if lost and not refresh:
+            # Nor may a reading that left something out: it may be what people search for now.
+            pages = tuple(concern.page for concern in lost if concern.page is not None)
+            raise IngestionError(FailureReason.LOW_QUALITY, "ocr_quality", pages=pages)
         if hold_personal and not refresh:
             # Other text, and the collection wants personal data reviewed before it is searched.
             # A held draft cannot replace passages in place, so what people search now stays.

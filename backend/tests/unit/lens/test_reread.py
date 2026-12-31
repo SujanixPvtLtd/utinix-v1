@@ -8,6 +8,10 @@ from datetime import date
 
 import pytest
 
+from tests.unit.lens.test_pictures import (
+    _deck,  # pyright: ignore[reportPrivateUsage] - the lanes' shared test wiring
+    _ref,  # pyright: ignore[reportPrivateUsage] - the lanes' shared test wiring
+)
 from tests.unit.lens.test_pipeline_profiles import (
     PDF,
     PdfStub,
@@ -74,6 +78,26 @@ async def test_doubtful_numbers_never_replace_passages_people_search() -> None:
     assert result.failure is not None
     assert (result.failure.detail_code, result.failure.pages) == ("digit_mismatch", (3,))
     assert (chunks.writes, held.writes) == (before, [])
+
+
+@pytest.mark.parametrize(
+    ("document", "pages"), [(paged(10, 4), (4,)), (_deck(_ref(1)), ())], ids=["page", "picture"]
+)
+async def test_a_reading_that_left_something_out_never_replaces_passages(
+    document: ParsedDocument, pages: tuple[int, ...]
+) -> None:
+    """No OCR is deployed any more: the page or picture may be what people search for now."""
+    chunks = FakeChunkStore()
+    await ingest_object(_reads("The fee is due on Monday every week. ", chunks), FIRST)
+    before = list(chunks.writes)
+    result = await ingest_object(_parsed(document, chunks), AGAIN)
+
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert (result.failure.detail_code, result.failure.pages) == ("ocr_quality", pages)
+    assert chunks.writes == before
+    # The same file as a new upload is published, and its report names what is missing.
+    assert (await ingest_object(_parsed(document, chunks), FIRST)).state is JobState.SUCCEEDED
 
 
 async def test_personal_data_a_collection_holds_never_replaces_passages_unreviewed() -> None:

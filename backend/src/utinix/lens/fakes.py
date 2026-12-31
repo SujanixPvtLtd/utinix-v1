@@ -234,7 +234,9 @@ class FakeChunkStore:
         doc_family_id: str,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> StoredMatch:
+        del version  # the fake has no version ids
         index = self._held(collection_id, doc_family_id, content_sha256)
         if index is None:
             return StoredMatch.NEW
