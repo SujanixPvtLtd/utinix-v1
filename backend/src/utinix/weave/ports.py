@@ -25,6 +25,7 @@ from utinix.weave.api import (
     RefusalType,
     VerificationResult,
 )
+from utinix.weave.internal.language import Lang
 
 
 @runtime_checkable
@@ -135,6 +136,7 @@ class Generator(Protocol):
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
+        language: Lang | None = None,
     ) -> AsyncIterator[GenToken]: ...
 
     async def parse(self, buffer: str) -> ModelOutput: ...

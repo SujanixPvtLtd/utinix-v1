@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterator, Iterable, Sequence
+from typing import Final
 
 from pydantic import ValidationError
 
@@ -63,7 +64,7 @@ from utinix.weave.api import (
 from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
-from utinix.weave.internal.language import detect_language, dominant_script
+from utinix.weave.internal.language import Lang, detect_language, dominant_script
 from utinix.weave.internal.verification import (
     fold_char,
     normalize_for_verify,
@@ -92,6 +93,37 @@ USER_FILE_PART_NOTICE = (
 )
 
 _MAX_ATTEMPTS = 2
+
+# The shared-script Indic families: one head is the default code the script is written as.
+# Shield's language identifier (IndicLID, #617) may name a specific sibling; Weave's own
+# detector only names the head unless it recognises a sibling cue in the text. The FSM takes
+# Shield's code only when both layers agree on the script family and Weave returned that
+# family's head — Shield is then at least as specific as Weave. Otherwise Weave's own guess
+# wins: Shield's head would overwrite a Marathi/Nepali/Konkani/Maithili answer with Hindi,
+# an Assamese answer with Bengali, a Sindhi/Kashmiri with Urdu, or a romanised Indic with
+# English. Latin is not a shared-script family here: ``en`` in one layer and an Indic code
+# in the other means they genuinely disagree, and Weave's own detection (which recognises
+# romanised Indic cues) is the specific answer.
+_DEVA_FAMILY: Final[frozenset[Lang]] = frozenset(
+    {"hi", "mr", "ne", "kok", "mai", "sa", "doi", "brx"}
+)
+_BENG_FAMILY: Final[frozenset[Lang]] = frozenset({"bn", "as", "mni"})
+_ARAB_FAMILY: Final[frozenset[Lang]] = frozenset({"ur", "sd", "ks"})
+_SCRIPT_HEADS: Final[frozenset[Lang]] = frozenset({"hi", "bn", "ur"})
+_FAMILIES: Final[tuple[frozenset[Lang], ...]] = (_DEVA_FAMILY, _BENG_FAMILY, _ARAB_FAMILY)
+
+
+def _same_family(a: Lang, b: Lang) -> bool:
+    """Whether ``a`` and ``b`` sit in the same shared-script Indic family."""
+    return any(a in family and b in family for family in _FAMILIES)
+
+
+def _prefer_shield(shield: Lang, weave: Lang) -> bool:
+    """Prefer Shield's code only when it is at least as specific as Weave's (Lourdu's #655
+    rule): same script family and Weave named that family's generic head. Anything else
+    keeps Weave's own detection — a cross-family disagreement (``hi`` vs ``en``) or a
+    sibling Weave has already named (``mr``/``as``/``sd``/``ks``) is Weave's answer."""
+    return _same_family(shield, weave) and weave in _SCRIPT_HEADS
 
 
 async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transitions are the module
@@ -128,6 +160,22 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 async for event in _stopped_by_shield(request, ports, emitter, prompt_gate):
                     yield event
                 return
+
+            # ADR 0034 AC 4 (#610): pick the language the schema and the generator will
+            # declare. Shield's IndicLID (#617) is more specific when wired, but on main it
+            # often returns the family's generic head (``hi``/``bn``/``ur``/``en``) for every
+            # question in that script. Only take Shield's guess when it is at least as
+            # specific as Weave's own detection — ``_prefer_shield`` encodes Lourdu's rule:
+            # same script family and Weave returned that family's generic head. Otherwise
+            # Weave keeps its disambiguated code (``mr``/``ne``/``kok``/``mai``/``as``/
+            # ``sd``/``ks``/romanised Indic). Shield's ``None`` falls back to Weave's.
+            weave_language = detect_language(query)
+            shield_language = prompt_gate.language
+            answer_language: Lang = (
+                shield_language
+                if shield_language is not None and _prefer_shield(shield_language, weave_language)
+                else weave_language
+            )
 
             # I-4 fail-closed guard (#510 item 4): a utility question the classifier
             # mis-routed to OUT_OF_SCOPE would be answered by general chat with no
@@ -237,6 +285,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     mode="chat",
                     regenerate_hint=regenerate_hint,
                     history=request.history,
+                    language=answer_language,
                 ):
                     if tok.kind == "text":
                         text_buf.append(tok.delta)

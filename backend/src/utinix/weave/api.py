@@ -295,12 +295,19 @@ class GateVerdict:
     ``text`` is set by ``check_response`` on ``allow``: the answer as Shield says to show it
     (personal numbers masked, a required notice appended). The FSM sends it instead of the
     model's text; ``None`` means show the answer as given.
+
+    ``language`` is Shield's language guess for the question (ADR 0034 AC 4, #610). When
+    Shield's IndicLID is wired, it fills this in with the user's language so the two layers
+    can agree. The FSM takes it only when it is at least as specific as Weave's own detection
+    (same script family and Weave's guess is the family's generic head); otherwise the FSM
+    keeps its own — ``None`` means Shield had no guess.
     """
 
     outcome: Literal["allow", "block", "handover"]
     reason: str = ""
     refusal: str | None = None
     text: str | None = None
+    language: Lang | None = None
 
 
 @dataclass(frozen=True, slots=True)
