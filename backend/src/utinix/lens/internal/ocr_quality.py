@@ -116,6 +116,14 @@ _LANGUAGE_SCRIPT: Final[dict[str, str]] = {
     "sat": "ol_chiki",  # Santali
 }
 
+# A second script the language is also written in, so a page in it is not foreign. Shield's
+# registry lists the same pairs.
+_SECOND_SCRIPT: Final[dict[str, str]] = {
+    "ks": "devanagari",
+    "sd": "devanagari",
+    "mni": "bengali",
+}
+
 
 KNOWN_LANGUAGES: Final = frozenset(_LANGUAGE_SCRIPT)
 """The language codes the script check understands: the 22 Eighth-Schedule languages and
@@ -208,6 +216,7 @@ def _foreign_share(text: str, language_hints: Sequence[str]) -> float:
     expected = {"latin"} | {
         _LANGUAGE_SCRIPT[hint] for hint in language_hints if hint in _LANGUAGE_SCRIPT
     }
+    expected |= {_SECOND_SCRIPT[hint] for hint in language_hints if hint in _SECOND_SCRIPT}
     if len(expected) == 1 and not language_hints:
         return 0.0  # nothing was said about the language: no expectation to break
     scripts = Counter(script for ch in text if (script := script_of(ch)) is not None)

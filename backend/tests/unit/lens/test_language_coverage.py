@@ -2,20 +2,22 @@
 
 Lens keeps its own copy of the language table (module walls forbid importing Shield). This test
 is the copy's spec: the 22 Eighth-Schedule languages and English, the script each is written in,
-and which scripts the OCR routes read, so the README coverage table and the code cannot drift
-apart without a failing test. It pins the table through the public surface, so it holds whatever
-the internal layout is.
+and which scripts the OCR routes read. The README coverage table is not read here: a change to
+one must be made in the other by hand. It pins the table through the public surface, so it holds
+whatever the internal layout is.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from utinix.lens.internal.docir import DocBlock, DocKind
 from utinix.lens.internal.model import PageRoute
 from utinix.lens.internal.ocr_quality import (
     KNOWN_LANGUAGES,
     READABLE_SCRIPTS,
     ROUTE_SCRIPTS,
+    judge_page,
     readable_scripts,
     script_of,
     unreadable_hint_scripts,
@@ -128,3 +130,12 @@ def test_unreadable_hint_scripts(
     hints: tuple[str, ...], routes: tuple[PageRoute, ...], unreadable: frozenset[str]
 ) -> None:
     assert unreadable_hint_scripts(hints, frozenset(routes)) == unreadable
+
+
+@pytest.mark.parametrize(
+    ("code", "letter"), [("mni", "\u0985"), ("sd", "\u0915"), ("ks", "\u0915")]
+)
+def test_a_page_in_a_languages_second_script_is_not_foreign(code: str, letter: str) -> None:
+    page = [DocBlock("b", 1, 0, DocKind.PARAGRAPH, " ".join([letter * 4, letter * 5] * 10))]
+    assert judge_page(page, language_hints=(code, "en")).reason != "script_mismatch"
+    assert judge_page(page, language_hints=("ta", "en")).reason == "script_mismatch"

@@ -290,7 +290,10 @@ async def _climb(
             # "Empty" to the gate is no words; marks with no words in them are still content.
             unread = verdict.reason if not verdict.ok else "marks_without_words"
     # With one route, no second reading confirms that a page with a full text layer holds so little.
-    confirmed = len(routes) > 1 or native_chars < THIN_LAYER_CHARS
+    # Nor does any where a script goes unread: a page number may be all they know on such a page.
+    confirmed = (
+        len(routes) > 1 or native_chars < THIN_LAYER_CHARS
+    ) and not unreadable_hint_scripts(deps.language_hints, deps.ocr.routes)
     if outcome.route is None and small is not None and confirmed:
         outcome = small
     if outcome.route is None:
