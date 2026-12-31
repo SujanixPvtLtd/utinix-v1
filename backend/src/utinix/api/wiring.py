@@ -1150,6 +1150,7 @@ class GatewayGenerator:
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
+        language: Lang | None = None,
     ) -> AsyncIterator[GenToken]:
         del mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
@@ -1161,7 +1162,10 @@ class GatewayGenerator:
         # writes a Latin-script answer, which the body-script check then accepts. Without
         # this, "Language: Hindi (hi)" asks for Devanagari, the body-script check refuses
         # it, and the regenerate pass can end as not_found.
-        self._language = detect_language(query)
+        # ADR 0034 AC 4 (#610): the FSM passes the resolved ``language`` — Shield's guess
+        # when it is more specific, else Weave's own detection. Fall back to the local
+        # detector when the FSM did not pass one (older call sites, tests built on main).
+        self._language = language if language is not None else detect_language(query)
         language_line = f"Language: {LANGUAGE_NAMES[self._language]} ({self._language})."
         if dominant_script(query) == "latin" and self._language != "en":
             language_line = f"{language_line[:-1]}, in Latin script."

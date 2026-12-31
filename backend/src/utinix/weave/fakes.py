@@ -28,6 +28,7 @@ from utinix.weave.api import (
     Refused,
     VerificationResult,
 )
+from utinix.weave.internal.language import Lang
 from utinix.weave.internal.verification import verify_citations
 
 
@@ -126,6 +127,10 @@ class FakeGenerator:
     # Tests use it to check that the FSM asks for a specific regenerate (#77).
     regenerate_hints: list[str | None] = field(default_factory=list[str | None])
     lanes_seen: list[Lane] = field(default_factory=list[Lane])  # one per stream() call
+    # One entry per ``stream`` call: the language the FSM resolved (Shield's guess or its
+    # own detection). Tests read this to pin the language threaded into generation (ADR
+    # 0034 AC 4, #610).
+    languages_seen: list[Lang | None] = field(default_factory=list["Lang | None"])
 
     def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
@@ -137,6 +142,7 @@ class FakeGenerator:
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
+        language: Lang | None = None,
     ) -> AsyncIterator[GenToken]:
         del as_of, mode
         self.lanes_seen.append(lane)
@@ -144,6 +150,7 @@ class FakeGenerator:
         self.evidence_seen = tuple(evidence)
         self.history_seen = tuple(history)
         self.regenerate_hints.append(regenerate_hint)
+        self.languages_seen.append(language)
         index = min(self.stream_calls, max(len(self.token_batches) - 1, 0))
         self.stream_calls += 1
         tokens = list(self.token_batches[index]) if self.token_batches else []
@@ -330,6 +337,10 @@ class FakeSafetyGate:
     response_handovers: tuple[str, ...] = ()
     refusal: str | None = None
     answer_mask: Callable[[str], str] | None = None  # Shield's answer masking (REDACT)
+    # Shield's language guess for every ``check_prompt``; ``None`` mirrors a gate that has
+    # no IndicLID wired (ADR 0034 AC 4, #610). Tests set this to drive the FSM's Shield-prefer
+    # decision without having to stand up Shield itself.
+    prompt_language: Lang | None = None
     prompt_calls: list[str] = field(default_factory=list[str])
     response_calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
 
@@ -338,10 +349,17 @@ class FakeSafetyGate:
         self.prompt_calls.append(query)
         folded = query.casefold()
         if any(p.casefold() in folded for p in self.prompt_blocks):
-            return GateVerdict(outcome="block", reason="harm", refusal=self.refusal)
+            return GateVerdict(
+                outcome="block", reason="harm", refusal=self.refusal, language=self.prompt_language
+            )
         if any(p.casefold() in folded for p in self.prompt_handovers):
-            return GateVerdict(outcome="handover", reason="harm", refusal=self.refusal)
-        return GateVerdict(outcome="allow")
+            return GateVerdict(
+                outcome="handover",
+                reason="harm",
+                refusal=self.refusal,
+                language=self.prompt_language,
+            )
+        return GateVerdict(outcome="allow", language=self.prompt_language)
 
     async def check_response(
         self, *, question: str, answer: str, request_id: str, assistant_id: str
