@@ -27,6 +27,7 @@ import itertools
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -40,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText
+from utinix.pulse import METRICS
 from utinix.shield import api as shield
 from utinix.vault.ports import (
     AssistantReply,
@@ -284,8 +286,10 @@ def prior_turns(history: Sequence[StoredMessage], limit: int) -> tuple[PriorTurn
 
     A question goes in only with its ``answered`` reply, so roles alternate user/assistant as
     chat templates require and the model never takes a refusal or a failed reply as context.
-    An earlier answer's ``[N]`` markers are dropped: they number that answer's sources, not this
-    one's. Texts are as Vault stores them, masked (I-6).
+    An exchange whose question is on Shield's abuse list is left out too, as a refusal is, so
+    the model never carries an insult forward (#534). An earlier answer's ``[N]`` markers are
+    dropped: they number that answer's sources, not this one's. Texts are as Vault stores them,
+    masked (I-6).
     """
     turns: list[PriorTurn] = []
     for question, reply in itertools.pairwise(history):
@@ -295,6 +299,7 @@ def prior_turns(history: Sequence[StoredMessage], limit: int) -> tuple[PriorTurn
             and reply.status == "answered"
             and question.text is not None
             and reply.text is not None
+            and not shield.has_abusive_words(question.text.value)
         ):
             answer = _CITE_MARK.sub("", reply.text.value)
             turns += [PriorTurn("user", question.text.value), PriorTurn("assistant", answer)]
@@ -354,6 +359,26 @@ def _buffered(event: WeaveEvent) -> BufferedEvent:
     return BufferedEvent(seq=event.seq, event_type=event.type, payload=payload)
 
 
+async def timed_answer(
+    events: AsyncIterator[WeaveEvent], started: float
+) -> AsyncIterator[WeaveEvent]:
+    """The answer's events, unchanged, timed for Pulse: to the first answer text and to the
+    end, by outcome (``utinix_answer_*``). Counts only, never content (I-1)."""
+    first_text: float | None = None
+    outcome = "error"
+    try:
+        async for event in events:
+            if first_text is None and isinstance(event, TextDelta | BlockEvent):
+                first_text = time.perf_counter() - started
+            if isinstance(event, MessageCompleted):
+                outcome = event.outcome
+            elif isinstance(event, MessageStopped):
+                outcome = "stopped"
+            yield event
+    finally:
+        METRICS.answer_timing(outcome, time.perf_counter() - started, first_text)
+
+
 # The model menu (ADR 0030). ``contextLen`` is the gateway's window, the same for every model.
 _OUR_MODEL: dict[str, object] = {
     "id": "reason",
@@ -388,6 +413,7 @@ async def list_models(request: Request) -> Response:
 
 @router.post("/api/v1/chats/{chat_id}/messages", operation_id="postChatMessage")
 async def post_chat_message(chat_id: str, request: Request) -> Response:
+    started = time.perf_counter()
     services: ChatServices | None = getattr(request.app.state, "chat", None)
     if services is None:
         return problem(503, "chat_unavailable", "Chat is not configured on this server")
@@ -436,9 +462,14 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         model_alias=alias.value,
         history=history,
     )
-    events = run_chat_answer(
-        request=answer,
-        ports=services.ports_for(principal, request_id=message_id, answer_alias=alias),
+    events = timed_answer(
+        run_chat_answer(
+            request=answer,
+            ports=services.ports_for(
+                principal, request_id=message_id, chat_id=chat, answer_alias=alias
+            ),
+        ),
+        started,
     )
     buffer: Buffer | None = None
     if services.events is not None and services.chats is not None:

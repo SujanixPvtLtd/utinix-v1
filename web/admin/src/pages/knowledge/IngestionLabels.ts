@@ -9,7 +9,7 @@ export const stateLabel: Record<IngestionState, { label: string; tone: Tone }> =
   succeeded: { label: "Ready", tone: "ok" },
   failed: { label: "Failed, will retry", tone: "warn" },
   quarantined: { label: "Needs review", tone: "err" },
-  held: { label: "Held: numbers to check", tone: "warn" },
+  held: { label: "Held for review", tone: "warn" },
 };
 
 const reasonLabel: Record<FailureReason, string> = {
@@ -33,8 +33,13 @@ const reasonLabel: Record<FailureReason, string> = {
   no_text_found: "No readable text on the pages",
   low_quality: "Text could not be read reliably",
   timeout: "Reading took too long",
+  personal_data: "Personal data found: held for the owner's review",
 };
 
 // The contract asks for this: a reason this build does not know is still shown, never blank.
 export const failureText = (f: IngestionFailure): string =>
   (reasonLabel as Record<string, string | undefined>)[f.reason] ?? "Could not be read";
+
+/** A failure code on its own (a collection document's `note`): its label, or the code when unknown. */
+export const reasonText = (code: string): string =>
+  (reasonLabel as Record<string, string | undefined>)[code] ?? code;

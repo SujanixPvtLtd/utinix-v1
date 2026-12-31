@@ -23,8 +23,10 @@ from pathlib import Path
 from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
+from utinix.api.files import FileServices
 from utinix.api.gateway_admin import GatewayAdmin, ProxyPin
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
+from utinix.api.shield_adapters import VaultDecisionSink
 from utinix.api.wiring import (
     ChatServices,
     CortexSafetyClassifier,
@@ -34,6 +36,7 @@ from utinix.api.wiring import (
 )
 from utinix.conduit.api import Gateway, department_keys_from_file
 from utinix.conduit.config import GatewayConfig, general_route
+from utinix.conduit.ports import AliasPricing, PricingLookup
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
@@ -50,9 +53,19 @@ from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
-from utinix.shield.ports import DecisionRecord, RailMode
+from utinix.shield.ports import DecisionRecord, DecisionSink, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
+from utinix.vault.ports import (
+    AuditReader,
+    AuditRepository,
+    CollectionAdmin,
+    FileSpace,
+    HeldReview,
+    KnowledgeReader,
+    MonitoringStore,
+    ObjectStore,
+)
+from utinix_server.flows import announce, file_flow
 from utinix_server.gateway_engine import (
     KEYS_FILE_ENV,
     apply_gateway_engine,
@@ -147,6 +160,20 @@ def audit_repository_from_env(env: Mapping[str, str]) -> AuditRepository | None:
         )
     audit_engine = vault.create_engine(url)
     return vault.create_audit_repository(audit_engine)
+
+
+def audit_reader_from_env(env: Mapping[str, str]) -> AuditReader | None:
+    """The audit log's reader (Monitoring & audit > Audit log), or ``None``.
+
+    ``UTINIX_AUDIT_READER_DATABASE_URL`` is a login in ``utinix_auditor`` on ``utinix_audit``:
+    read only and separate from the writer, so a bug in the API cannot both write and read the
+    trail with one login. Without it the audit log routes answer 503 and chat is unaffected.
+    """
+    url = env.get("UTINIX_AUDIT_READER_DATABASE_URL", "").strip()
+    if not url:
+        _log.info("server.audit_reader.disabled")
+        return None
+    return vault.create_audit_reader(vault.create_engine(url))
 
 
 class DevLimits:
@@ -247,14 +274,15 @@ def _org_id(env: Mapping[str, str], principal: Principal | None) -> uuid.UUID | 
 
 
 class _NullDecisionSink:
-    """Drops Shield decision records. Content-free by construction (I-1); persisting them to
-    Vault's ``shield_decision`` log (AD-SF-11, I-11) is a follow-up."""
+    """Drops Shield decision records when no org is known, so no log row could pass RLS."""
 
     async def record(self, records: Sequence[DecisionRecord]) -> None:
         return None
 
 
-def _build_shield(cortex: VLLMCortex, catalogue: Catalogue) -> shield.Shield | None:
+def _build_shield(
+    cortex: VLLMCortex, catalogue: Catalogue, decisions: DecisionSink | None = None
+) -> shield.Shield | None:
     """A Shield whose only wired model is the Qwen3Guard-Gen safety classifier, served through
     Cortex's ``guard`` alias. Returns ``None`` when the catalogue has no ``guard`` alias, so the
     chat FSM's gate stays a no-op until the guard model is served (the #358 seam).
@@ -262,11 +290,14 @@ def _build_shield(cortex: VLLMCortex, catalogue: Catalogue) -> shield.Shield | N
     The input harm rail enforces — a genuinely unsafe question is refused before any model call.
     The output harm rail keeps its shadow default (log-only in P0, plan 03 s.10.4); Weave's own
     grounding and quote verification already constrain answers (I-4). Injection (Prompt Guard 2)
-    and abuse (MuRIL) stay unwired until those models are served."""
+    and abuse (MuRIL) stay unwired until those models are served.
+
+    Every decision goes to ``decisions``, Vault's ``shield_decision`` log (AD-SF-11, I-11),
+    when the caller has an org to write it under."""
     if "guard" not in catalogue.aliases:
         return None
     ports = shield.ShieldPorts(
-        sink=_NullDecisionSink(),
+        sink=decisions if decisions is not None else _NullDecisionSink(),
         clock=UtcClock(),
         safety=CortexSafetyClassifier(cortex),
     )
@@ -300,8 +331,14 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     engine_name = apply_gateway_engine(env)  # ADR 0027: optionally route reason via the proxy
     cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
+    flow, store = announce(env)  # UTINIX_FILE_FLOW and UTINIX_OBJECT_STORE; a bad value stops here
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
+    decisions = (
+        VaultDecisionSink(vault.create_shield_decision_repository(engine, org_id))
+        if org_id is not None
+        else None
+    )
     gateway_config = GatewayConfig(
         hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
     )
@@ -316,6 +353,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         policy=policy,
         sink=sink if sink is not None else _NoSink(),
         keys=keys,
+        pricing=pricing_from_catalogue(cat),
     )
     gateway_admin = GatewayAdmin(
         config=gateway_config,
@@ -337,9 +375,16 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
-        shield_engine=_build_shield(cortex, cat),
+        shield_engine=_build_shield(cortex, cat, decisions),
         objects=object_stores_from_env(engine, env),
+        audit_reader=audit_reader_from_env(env),
+        staff=vault.create_staff_directory(engine),
+        traces=vault.create_trace_store(engine),
         answer_format=answer_format_from_env(env),
+        object_store=store,
+        file_flow=flow,
+        attachments=vault.create_attachment_repository(engine),
+        chat_files=vault.create_chat_file_store(engine) if flow == "lens" else None,
         claude_enabled=claude,
         gateway_admin=gateway_admin,
     )
@@ -348,9 +393,10 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
 def object_stores_from_env(
     engine: vault.AsyncEngine, env: Mapping[str, str]
 ) -> Callable[[uuid.UUID], ObjectStore]:
-    """Vault's object store for an organisation, for POST /api/v1/uploads: SeaweedFS when
-    ``UTINIX_S3_ENDPOINT`` is set (with its access key and secret), otherwise the local folder
-    (``UTINIX_OBJECT_ROOT``). The workers use the same settings, so they read what the API
+    """Vault's object store for an organisation, for POST /api/v1/uploads: the one
+    ``UTINIX_OBJECT_STORE`` names (``seaweedfs``: ``UTINIX_S3_*``; ``local``:
+    ``UTINIX_OBJECT_ROOT``; unset: SeaweedFS when ``UTINIX_S3_ENDPOINT`` is set).
+    The workers use the same settings, so they read what the API
     stored. A half-set S3 configuration stops start-up here, not at the first upload."""
     root = default_object_root(env)
     vault.create_object_store_from_env(engine, uuid.UUID(int=0), env, root)  # validate once
@@ -402,6 +448,35 @@ def held_review_from_env(env: Mapping[str, str]) -> HeldReview | None:
     return vault.create_held_review(vault.create_engine(database_url))
 
 
+def collection_admin_from_env(env: Mapping[str, str]) -> CollectionAdmin | None:
+    """Vault's knowledge collections, for the admin collection routes (AD-KN-01/02/03), or
+    None with no database. Every call takes the verified caller, and row-level security checks
+    the organisation and the roles again, so one store serves every request."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_collection_admin(vault.create_engine(database_url))
+
+
+def knowledge_reader_from_env(env: Mapping[str, str]) -> KnowledgeReader | None:
+    """The knowledge collections an employee may read, for the chat app's Knowledge section,
+    or None with no database. Every call takes the verified caller, and row-level security
+    shows only collections whose audience overlaps the caller's groups (I-5)."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_knowledge_reader(vault.create_engine(database_url))
+
+
+def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
+    """Vault's usage totals and feedback reviews, for Monitoring & audit (AD-MO-01), or None with
+    no database. Every call takes the verified caller, and the database checks the roles."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_monitoring_store(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -425,6 +500,28 @@ def knowledge_stores_from_env(
     return for_caller
 
 
+def files_from_env(env: Mapping[str, str]) -> FileServices | None:
+    """Each person's file space (Utinix Files, web/files), when ``UTINIX_FILES=1`` and a
+    database is set.
+
+    Bytes go where ``UTINIX_OBJECT_STORE`` says (SeaweedFS, or the local object folder).
+    Uploads wait in quarantine until ``utinix-scan-worker`` scans them.
+    """
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if env.get("UTINIX_FILES") != "1" or not database_url:
+        return None
+    engine = vault.create_engine(database_url)
+    root = default_object_root(env)
+    spool = root / "spool"  # beside the stored files: on disk, and private like them (I-6)
+    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def space_for(org_id: uuid.UUID) -> FileSpace:
+        objects = vault.create_object_store_from_env(engine, org_id, env, root)
+        return vault.create_file_space(engine, org_id, objects)
+
+    return FileServices(space_for, vault.object_store_kind(env), file_flow(env), spool)
+
+
 class _NoSink:
     """No principal means no request can pass the gateway, so there is nothing to log."""
 
@@ -445,7 +542,37 @@ def main() -> None:
         jobs_for=jobs_for,
         stores_for=knowledge_stores_from_env(os.environ),
         held_review=held_review_from_env(os.environ),
+        collections=collection_admin_from_env(os.environ),
+        knowledge=knowledge_reader_from_env(os.environ),
+        monitoring=monitoring_from_env(os.environ),
+        files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
+
+
+def pricing_from_catalogue(cat: Catalogue) -> PricingLookup:
+    """Conduit's provider and price per alias, from the Cortex catalogue (ADR 0033, #579).
+
+    An outside model is its provider (``anthropic``); any of our own servers is ``local``. The
+    price is the catalogue's rupees per million tokens, or None when it sets none.
+    """
+
+    def lookup(alias: str) -> AliasPricing | None:
+        spec = cat.aliases.get(alias)
+        if spec is None:
+            return None
+        external = cat.external.get(spec.server)
+        if external is not None:
+            provider, price = external.provider.value, external.price
+        else:
+            server = cat.servers.get(spec.server)
+            if server is None:
+                return None
+            provider, price = "local", server.price
+        if price is None:
+            return AliasPricing(provider=provider)
+        return AliasPricing(provider, price.input_per_mtok, price.output_per_mtok)
+
+    return lookup

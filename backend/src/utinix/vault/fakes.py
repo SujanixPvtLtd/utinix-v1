@@ -20,9 +20,16 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    AUDIT_COUNT_CAP,
+    CHAT_FILE_SEARCH_MAX,
+    COLLECTION_DOCUMENTS_MAX,
+    COLLECTION_READERS,
+    COLLECTION_WRITERS,
     CONNECTOR_SLUG,
     DECIDERS,
+    DEFAULT_QUOTA_BYTES,
     HELD_READERS,
+    KNOWLEDGE_DOCUMENTS_MAX,
     LINK_SECONDS_MAX,
     MIME,
     REPLAY_WINDOW,
@@ -31,43 +38,76 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
+    TRASH_DAYS,
     ArtifactPage,
     ArtifactVersion,
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
+    AuditPage,
+    AuditQuery,
+    AuditRecord,
     BlockReason,
     BufferedEvent,
     Caller,
+    ChainPosition,
+    ChatFileChunk,
+    ChatFileHit,
+    ChatFileOutline,
     ChatSummary,
+    ClaimedChatFile,
     ClaimLostError,
     CleanBucket,
+    CollectionDetailRow,
+    CollectionDocumentRow,
+    CollectionIntake,
+    CollectionNameTakenError,
     CollectionRef,
+    CollectionSettings,
+    CollectionSummary,
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
+    DepartmentInfo,
+    DirectoryMatch,
+    FeedbackReview,
+    FeedbackTotals,
+    FileAccess,
+    FileEntry,
+    FileExistsInFolderError,
+    FileNotReadyError,
+    FileShare,
     GatewayRequestEntry,
     GatewayRequestGroup,
     GatewayRequestGroupBy,
     GatewayRequestQuery,
     GatewayRequestRow,
+    GroupInfo,
     HeldFinding,
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
+    InvalidOwnerError,
     JobCompletion,
     JobHold,
     MessageRef,
+    ModelCallRow,
     NewArtifact,
     NewAttachment,
     NewChunk,
+    NewCollection,
     NewIngestionJob,
     OAuthTokens,
     ObjectOwner,
     ObjectUsage,
+    OwnerInfo,
     PendingObject,
     PersonalToolPolicy,
     PrivacyClass,
+    PublishedDocument,
+    QuotaExceededError,
+    ReadableCollection,
+    ReadState,
     Requester,
     RetrievalScope,
     RetrievedChunk,
@@ -75,22 +115,39 @@ from utinix.vault.ports import (
     ScannerUnavailableError,
     ScanPending,
     ScanResult,
+    ScanState,
     ScanVerdict,
     SessionRecord,
     ShareView,
+    ShieldDecisionRow,
+    ShieldLogRow,
+    SiemState,
     SignIn,
+    SpaceUsage,
+    StaffName,
     StoredArtifact,
     StoredAttachment,
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    UnknownDepartmentError,
+    UnknownGroupsError,
+    Upload,
+    UploadedFile,
+    UsageGroup,
+    UsageGroupBy,
+    UsageTotals,
+    UserSpaceUsage,
     VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
+    check_chat_file_chunks,
+    check_decision_rows,
     check_event,
-    check_held_findings,
+    check_job_hold,
     check_new_artifact,
     check_new_attachment,
+    check_new_collection,
     check_new_job,
     check_step,
     require_aware,
@@ -118,6 +175,8 @@ class FakeChunk:
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
     bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
+    document_id: UUID | None = None  # with `title`, what search_chunks returns since 0029
+    title: str | None = None
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -182,6 +241,8 @@ class FakeRetrieval:
                 page_start=by_id[chunk_id].page_start,
                 page_end=by_id[chunk_id].page_end,
                 breadcrumb=by_id[chunk_id].breadcrumb,
+                document_id=by_id[chunk_id].document_id,
+                title=by_id[chunk_id].title,
             )
             for chunk_id, score in top
         ]
@@ -331,8 +392,8 @@ class FakeChunkRepository:
         end: datetime | None,
     ) -> UUID:
         version = uuid.uuid4()
+        self.version_document[version] = document_id  # before the chunks, which name it
         self._write_chunks(org_id, version, chunks, status=status, start=start, end=end)
-        self.version_document[version] = document_id
         self._written.setdefault(document_id, []).append(version)
         return version
 
@@ -351,6 +412,7 @@ class FakeChunkRepository:
                 chunk_id=uuid.uuid4(),
                 org_id=org_id,
                 document_version_id=version,
+                document_id=self.version_document.get(version),
                 content=c.content,
                 embedding=tuple(c.embedding),
                 audience=c.audience,
@@ -381,7 +443,7 @@ class FakeChunkRepository:
         validate_window(effective_from, effective_to)
         if sha256 is not None and not SHA256.fullmatch(sha256):
             raise ValueError("sha256 must be a hex digest")
-        check_held_findings(hold.findings)
+        check_job_hold(hold)
         if self.queue is None:
             raise TypeError("a hold needs the fake to be given its queue")
         if not await self.queue.heartbeat(hold.job_id, hold.worker):
@@ -403,6 +465,7 @@ class FakeChunkRepository:
             document_id=document_id,
             version_id=version,
             findings=tuple(hold.findings),
+            personal_data=hold.personal_data,
         )
         return version
 
@@ -561,6 +624,40 @@ class FakeGatewayRequestReader:
 
 
 @dataclass
+class FakeShieldDecisionRepository:
+    """Implements `ShieldDecisionRepository`. Set `broken = True` to simulate a storage error.
+
+    Rejects what the adapter rejects before a query (naive time, non-uuid request id) and keeps
+    a call's rows together, like the adapter's one transaction."""
+
+    rows: list[ShieldLogRow] = field(default_factory=list[ShieldLogRow])
+    broken: bool = False
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
+        check_decision_rows(rows)
+        if self.broken:
+            raise ConnectionError("decision log store down")
+        self.rows.extend(rows)
+
+
+@dataclass
+class FakePolicyValueReader:
+    """Implements `PolicyValueReader` for one org: `values` maps `(key, scope)` to the stored
+    JSON value, as an applied ChangeRequest would leave it. Read only, like the real table for
+    `utinix_api`. Set `broken = True` to simulate a database outage."""
+
+    values: dict[tuple[str, str], object] = field(default_factory=dict[tuple[str, str], object])
+    broken: bool = False
+    calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    async def read(self, key: str, scope: str) -> object | None:
+        self.calls.append((key, scope))
+        if self.broken:
+            raise ConnectionError("database unavailable")
+        return self.values.get((key, scope))
+
+
+@dataclass
 class FakeAuditRepository:
     """Implements `AuditRepository`. Validation lives in `AuditEvent` and `ToolCall`, so the
     fake rejects exactly what the adapter rejects before reaching the database."""
@@ -578,6 +675,142 @@ class FakeAuditRepository:
         if self.broken:
             raise ConnectionError("audit store down")
         self.tool_calls.append(call)
+
+
+@dataclass
+class FakeAuditFeed:
+    """Implements `AuditFeed` over a list of records; the cursor only moves forward, like the
+    database's trigger. `broken` makes every call raise, as a lost database connection does.
+    `heads` sets a chain head beyond the records kept, and `removed` the last seq retention
+    dropped, as `chain_head` and `chain_anchor` do."""
+
+    records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    heads: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    removed: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    sent: dict[UUID, int] = field(default_factory=dict[UUID, int])
+    failures: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
+    broken: bool = False
+
+    def _check(self) -> None:
+        if self.broken:
+            raise ConnectionError("audit store down")
+
+    async def positions(self) -> Sequence[ChainPosition]:
+        self._check()
+        heads = dict(self.heads)
+        for r in self.records:
+            heads[r.org_id] = max(heads.get(r.org_id, 0), r.seq)
+        for org in heads:
+            self.sent[org] = max(self.sent.get(org, 0), self.removed.get(org, 0))
+        return [ChainPosition(o, h, self.sent[o]) for o, h in sorted(heads.items())]
+
+    async def read_after(self, org_id: UUID, seq: int, limit: int) -> Sequence[AuditRecord]:
+        self._check()
+        rows = sorted((r for r in self.records if r.org_id == org_id and r.seq > seq),
+                      key=lambda r: r.seq)  # fmt: skip
+        return rows[:limit]
+
+    async def acknowledge(self, org_id: UUID, seq: int) -> None:
+        self._check()
+        if seq < self.sent.get(org_id, 0):
+            raise ValueError("siem cursor only moves forward")
+        self.sent[org_id] = seq
+
+    async def note_failure(self, org_id: UUID, code: str) -> None:
+        self._check()
+        self.failures.append((org_id, code))
+
+
+@dataclass
+class FakeAuditReader:
+    """Implements `AuditReader` over a list of records, with the adapter's filters and order."""
+
+    records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    siem: dict[UUID, SiemState] = field(default_factory=dict[UUID, SiemState])
+    broken: bool = False
+    queries: list[AuditQuery] = field(default_factory=list[AuditQuery])
+
+    def _match(self, r: AuditRecord, q: AuditQuery, *, paged: bool) -> bool:
+        if r.org_id != q.org_id or r.at < q.since:
+            return False
+        if paged and q.before_seq is not None and r.seq >= q.before_seq:
+            return False
+        if q.text is None:
+            return True
+        needle = q.text.lower()
+        fields = (r.action, r.object_type, r.object_id or "")
+        return any(needle in f.lower() for f in fields) or r.actor_hmac in q.actors
+
+    async def page(self, query: AuditQuery) -> AuditPage:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.queries.append(query)
+        rows = sorted((r for r in self.records if self._match(r, query, paged=True)),
+                      key=lambda r: -r.seq)  # fmt: skip
+        total = sum(1 for r in self.records if self._match(r, query, paged=False))
+        return AuditPage(rows[: query.limit], min(total, AUDIT_COUNT_CAP), total > AUDIT_COUNT_CAP)
+
+    async def siem_state(self, org_id: UUID) -> SiemState:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        return self.siem.get(org_id, SiemState(0, 0, None, None, None))
+
+    async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        return sorted(
+            (r for r in self.records if r.org_id == org_id
+             and (r.request_id == request_id or r.object_id == str(request_id))),
+            key=lambda r: r.seq,
+        )  # fmt: skip
+
+
+# The roles each table's RLS policy lets read (migration 0010).
+_CALL_READERS = frozenset({"platform_admin", "budget_owner", "auditor"})
+_SHIELD_READERS = frozenset({"security_admin", "auditor"})
+
+
+@dataclass
+class FakeTraceStore:
+    """Implements `TraceStore`; like RLS, a caller without a reading role sees no rows."""
+
+    calls: dict[UUID, list[tuple[str, ModelCallRow]]] = field(
+        default_factory=dict[UUID, list[tuple[str, ModelCallRow]]]
+    )
+    decisions: dict[tuple[UUID, UUID], list[ShieldDecisionRow]] = field(
+        default_factory=dict[tuple[UUID, UUID], list[ShieldDecisionRow]]
+    )
+    broken: bool = False
+
+    async def model_calls(
+        self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
+    ) -> Sequence[ModelCallRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _CALL_READERS:
+            return []
+        rows = [c for u, c in self.calls.get(org_id, []) if u == user_hmac]
+        return sorted((c for c in rows if start <= c.started_at <= end),
+                      key=lambda c: c.started_at)[:50]  # fmt: skip
+
+    async def shield_decisions(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ShieldDecisionRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _SHIELD_READERS:
+            return []
+        return sorted(self.decisions.get((org_id, message_id), []), key=lambda d: d.at)[:100]
+
+
+@dataclass
+class FakeStaffDirectory:
+    people: dict[UUID, list[StaffName]] = field(default_factory=dict[UUID, list[StaffName]])
+    calls: int = 0
+
+    async def names(self, org_id: UUID) -> Sequence[StaffName]:
+        self.calls += 1
+        return list(self.people.get(org_id, []))
 
 
 @dataclass
@@ -815,6 +1048,7 @@ class FakeAttachmentRepository:
     """
 
     attachments: dict[UUID, _FakeAttachment] = field(default_factory=dict[UUID, "_FakeAttachment"])
+    on_removed: Callable[[UUID], None] | None = None  # 0027's trigger: drops the file's chunks
 
     async def create(self, who: Requester, new: NewAttachment) -> StoredAttachment:
         check_new_attachment(new)
@@ -919,6 +1153,8 @@ class FakeAttachmentRepository:
         if a is None or a.owner != who or a.deleted or a.row.chat_id != chat_id:
             return False
         a.deleted = True
+        if self.on_removed is not None:
+            self.on_removed(attachment_id)
         return True
 
     def _owns_chat(self, who: Requester, chat_id: UUID) -> bool:
@@ -971,6 +1207,166 @@ class FakeAttachmentRepository:
         if to_status in {"ready", "failed", "quarantined"}:
             a.locked_by = None
         return True
+
+
+@dataclass
+class FakeChatFileStore:
+    """`ChatFileStore` in memory, over a `FakeAttachmentRepository`, with migration 0027's
+    rules: owner-only search of ready, live files (I-5); a claim only for files whose scan has
+    a verdict (`verdicts`, default clean); store, release and reap check the claim.
+
+    Search ranks by keyword overlap and then by vector closeness, a stand-in for the SQL's
+    reciprocal-rank fusion: tests pin who may see what, not the exact order."""
+
+    attachments: FakeAttachmentRepository
+    uploads: dict[UUID, tuple[Requester, UploadedFile]] = field(
+        default_factory=dict[UUID, "tuple[Requester, UploadedFile]"]
+    )
+    verdicts: dict[UUID, Literal["pending", "clean", "blocked"]] = field(
+        default_factory=dict[UUID, "Literal['pending', 'clean', 'blocked']"]
+    )
+    chunks: dict[UUID, list[ChatFileChunk]] = field(
+        default_factory=dict[UUID, "list[ChatFileChunk]"]
+    )
+    locked_at: dict[UUID, datetime] = field(default_factory=dict[UUID, datetime])
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        def purge(attachment_id: UUID) -> None:
+            self.chunks.pop(attachment_id, None)
+
+        self.attachments.on_removed = purge
+
+    def add_upload(self, who: Requester, upload: UploadedFile) -> None:
+        self.uploads[upload.object_id] = (who, upload)
+
+    async def uploaded_file(self, who: Requester, object_id: UUID) -> UploadedFile | None:
+        found = self.uploads.get(object_id)
+        return found[1] if found is not None and found[0] == who else None
+
+    async def search(
+        self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
+    ) -> list[ChatFileHit]:
+        if not 1 <= k <= CHAT_FILE_SEARCH_MAX:
+            return []
+        words = set(query.lower().split())
+        hits: list[tuple[float, ChatFileHit]] = []
+        for a in self.attachments.attachments.values():
+            if a.owner != who or a.deleted or a.row.chat_id != chat_id or a.row.status != "ready":
+                continue
+            for chunk in self.chunks.get(a.row.id, []):
+                overlap = len(words & set(chunk.content.lower().split()))
+                close = sum(x * y for x, y in zip(dense, chunk.embedding, strict=False))
+                score = overlap + close / (1 + abs(close))
+                if overlap == 0 and not dense:
+                    continue
+                hits.append(
+                    (
+                        score,
+                        ChatFileHit(
+                            chunk_id=uuid.uuid5(a.row.id, str(chunk.ordinal)),
+                            attachment_id=a.row.id,
+                            filename=a.row.filename,
+                            content=chunk.content,
+                            page=chunk.page,
+                            breadcrumb=chunk.breadcrumb,
+                            score=score,
+                        ),
+                    )
+                )
+        hits.sort(key=lambda h: (-h[0], h[1].chunk_id))
+        return [h for _, h in hits[:k]]
+
+    async def outline(self, who: Requester, chat_id: UUID, limit: int) -> ChatFileOutline:
+        if not 1 <= limit <= CHAT_FILE_SEARCH_MAX:
+            return ChatFileOutline(ready=False, chunks=())
+        ready = sorted(
+            (
+                a
+                for a in self.attachments.attachments.values()
+                if a.owner == who
+                and not a.deleted
+                and a.row.chat_id == chat_id
+                and a.row.status == "ready"
+            ),
+            key=lambda a: (a.row.created_at, a.row.id),
+        )
+        hits = [
+            ChatFileHit(
+                chunk_id=uuid.uuid5(a.row.id, str(chunk.ordinal)),
+                attachment_id=a.row.id,
+                filename=a.row.filename,
+                content=chunk.content,
+                page=chunk.page,
+                breadcrumb=chunk.breadcrumb,
+                score=0.0,
+            )
+            for a in ready
+            for chunk in sorted(self.chunks.get(a.row.id, []), key=lambda c: c.ordinal)
+        ]
+        if len(hits) > limit:
+            return ChatFileOutline(ready=True, chunks=())
+        return ChatFileOutline(ready=bool(hits), chunks=tuple(hits))
+
+    async def claim_next(self, worker: str) -> ClaimedChatFile | None:
+        waiting = sorted(
+            (
+                a
+                for a in self.attachments.attachments.values()
+                if a.row.status == "pending"
+                and not a.deleted
+                and self.verdicts.get(a.row.object_id, "clean") != "pending"
+            ),
+            key=lambda a: (a.row.created_at, a.row.id),
+        )
+        for a in waiting:
+            if await self.attachments.mark_ingesting(worker, a.row.id):
+                self.locked_at[a.row.id] = self.clock()
+                return ClaimedChatFile(
+                    attachment_id=a.row.id,
+                    object_id=a.row.object_id,
+                    kind=a.row.kind,
+                    mime=a.row.mime,
+                    created_at=a.row.created_at,
+                )
+        return None
+
+    def _held(self, worker: str, attachment_id: UUID) -> _FakeAttachment | None:
+        a = self.attachments.attachments.get(attachment_id)
+        if a is None or a.deleted or a.row.status != "ingesting" or a.locked_by != worker:
+            return None
+        return a
+
+    async def store_chunks(
+        self, worker: str, attachment_id: UUID, chunks: Sequence[ChatFileChunk]
+    ) -> bool:
+        check_chat_file_chunks(chunks)
+        if self._held(worker, attachment_id) is None:
+            return False
+        self.chunks[attachment_id] = list(chunks)
+        return True
+
+    async def release(self, worker: str, attachment_id: UUID) -> bool:
+        a = self._held(worker, attachment_id)
+        if a is None:
+            return False
+        a.locked_by = None
+        a.row = replace(a.row, status="pending", updated_at=datetime.now(UTC))
+        self.chunks.pop(attachment_id, None)
+        return True
+
+    async def reap(self, older_than: timedelta) -> int:
+        if older_than < timedelta(minutes=1):
+            return 0
+        cutoff, reaped = self.clock() - older_than, 0
+        for a in self.attachments.attachments.values():
+            since = self.locked_at.get(a.row.id)
+            if a.row.status == "ingesting" and since is not None and since < cutoff:
+                a.locked_by = None
+                a.row = replace(a.row, status="pending")
+                self.chunks.pop(a.row.id, None)
+                reaped += 1
+        return reaped
 
 
 @dataclass
@@ -1149,8 +1545,10 @@ class FakeIngestionQueue:
         document_id: UUID,
         version_id: UUID,
         findings: tuple[HeldFinding, ...],
+        personal_data: bool = False,
     ) -> bool:
-        """`hold_ingestion_job`: the claimed job becomes `held`, with its draft and findings."""
+        """`hold_ingestion_job`: the claimed job becomes `held`, with its draft and findings,
+        or with none for personal data (migration 0034)."""
         job = self._held(job_id, worker)
         if job is None:
             return False
@@ -1161,8 +1559,8 @@ class FakeIngestionQueue:
             document_id=document_id,
             document_version_id=version_id,
             findings=findings,
-            error_code="low_quality",
-            failure_detail="digit_mismatch",
+            error_code="personal_data" if personal_data else "low_quality",
+            failure_detail="personal_data_review" if personal_data else "digit_mismatch",
             failure_retryable=False,
         )
         self._release(held, terminal=True)
@@ -1260,6 +1658,252 @@ class FakeHeldReview:
 
 
 @dataclass
+class _FakeCollection:
+    summary: CollectionSummary
+    description: str
+    audience: tuple[str, ...]
+    created_at: datetime
+    active: bool = True
+    documents: list[CollectionDocumentRow] = field(default_factory=lambda: [])
+    settings: CollectionSettings = field(default_factory=CollectionSettings)
+    sources: list[str] = field(default_factory=lambda: ["upload"])  # source kinds
+    # SHA-256 of the objects of jobs that did not end in a refusal (`intake`'s duplicates).
+    contents: set[str] = field(default_factory=set[str])
+
+
+@dataclass(frozen=True, slots=True)
+class FakeStoredObject:
+    """What `FakeCollectionAdmin.intake` reads of a stored object."""
+
+    size_bytes: int
+    media_type: str
+    sha256: str
+
+
+@dataclass
+class FakeCollectionAdmin:
+    """`CollectionAdmin` for one organisation, with the policies' rules: readers and writers by
+    role (anyone else sees nothing, or is refused), names unique in any case, audience groups
+    only from the organisation's, and an outbox row of ids and codes for every create."""
+
+    org_id: UUID
+    groups_by_name: dict[str, int] = field(default_factory=lambda: {})  # name -> members
+    users: dict[UUID, str] = field(default_factory=lambda: {})  # id -> display name
+    rows: dict[UUID, _FakeCollection] = field(default_factory=lambda: {})
+    outbox: list[tuple[str, dict[str, object]]] = field(default_factory=lambda: [])
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    departments_by_id: dict[UUID, str] = field(default_factory=lambda: {})  # id -> name
+    # Users who may own a collection (active, a writer's role), with their department's name.
+    writers: dict[UUID, str] = field(default_factory=lambda: {})
+    objects: dict[UUID, FakeStoredObject] = field(default_factory=lambda: {})
+
+    def add_content(self, collection_id: UUID, sha256: str) -> None:
+        """A job holding an object with these bytes is in the collection (tests)."""
+        self.rows[collection_id].contents.add(sha256)
+
+    def _reads(self, caller: Caller) -> bool:
+        return caller.org_id == self.org_id and bool(caller.roles & COLLECTION_READERS)
+
+    def add_document(self, collection_id: UUID, row: CollectionDocumentRow) -> None:
+        """What a published document or an ingestion job puts in the collection (tests)."""
+        found = self.rows[collection_id]
+        found.documents.append(row)
+        rows = found.documents
+        published = sum(1 for r in rows if r.state in {"live", "scheduled", "retired"})
+        # Every row came from an ingestion job, made about when the row was.
+        latest = max([found.summary.last_activity, *(r.at for r in rows)])
+        found.summary = replace(
+            found.summary,
+            documents=published,
+            reading=any(r.state == "processing" for r in rows),
+            last_activity=latest,
+        )
+
+    async def collections(self, caller: Caller) -> list[CollectionSummary]:
+        if not self._reads(caller):
+            return []
+        found = sorted(
+            (row for row in self.rows.values() if row.active),
+            key=lambda row: row.created_at,
+            reverse=True,
+        )
+        return [row.summary for row in found]
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> CollectionDetailRow | None:
+        found = self.rows.get(collection_id)
+        if found is None or not self._reads(caller):
+            return None
+        documents = sorted(found.documents, key=lambda r: r.at, reverse=True)
+        return CollectionDetailRow(
+            summary=found.summary,
+            description=found.description,
+            audience=found.audience,
+            documents=tuple(documents[:COLLECTION_DOCUMENTS_MAX]),
+            settings=found.settings,
+        )
+
+    async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
+        check_new_collection(new)
+        if caller.user_id is None:
+            raise PermissionError("a collection is created by a person")
+        if caller.org_id == self.org_id and bool(caller.roles & COLLECTION_READERS):
+            taken = {row.summary.name.lower() for row in self.rows.values()}
+            if new.name.lower() in taken:
+                raise CollectionNameTakenError("the name is taken")
+        missing = sum(1 for group in new.audience if group not in self.groups_by_name)
+        if caller.org_id != self.org_id:
+            missing = len(new.audience)  # another organisation's groups are not visible
+        if missing:
+            raise UnknownGroupsError(missing)
+        if new.department_id is not None and new.department_id not in self.departments_by_id:
+            raise UnknownDepartmentError("not this organisation's department")
+        owner = new.owner_user_id or caller.user_id
+        if owner != caller.user_id and owner not in self.writers:
+            raise InvalidOwnerError("not an active knowledge owner or platform admin")
+        if caller.org_id != self.org_id or not caller.roles & COLLECTION_WRITERS:
+            raise PermissionError("creating a collection needs a writer's role")
+        now = self.clock()
+        department = new.department_id
+        summary = CollectionSummary(
+            id=uuid.uuid4(),
+            name=new.name,
+            privacy_class=new.privacy_class,
+            owner_user_id=owner,
+            owner_name=self.users.get(owner, ""),
+            documents=0,
+            last_activity=now,
+            reading=False,
+            department_id=department,
+            department_name="" if department is None else self.departments_by_id[department],
+        )
+        self.rows[summary.id] = _FakeCollection(
+            summary, new.description or "", new.audience, now, settings=new.settings
+        )
+        settings = new.settings
+        self.outbox.append(
+            (
+                "audit.collection_created",
+                {
+                    "collection_id": str(summary.id),
+                    "privacy_class": new.privacy_class,
+                    "group_count": len(new.audience),
+                    "actor_id": str(caller.user_id),
+                    "owner_id": str(owner),
+                    "department_id": None if department is None else str(department),
+                    "personal_data": settings.personal_data,
+                    "effective_from_rule": settings.effective_from_rule,
+                    "skip_duplicates": settings.skip_duplicates,
+                    "extension_count": len(settings.include_extensions),
+                    "pattern_count": len(settings.exclude_patterns),
+                },
+            )
+        )
+        return summary
+
+    async def groups(self, caller: Caller) -> list[GroupInfo]:
+        if caller.org_id != self.org_id:
+            return []
+        return [GroupInfo(name, members) for name, members in sorted(self.groups_by_name.items())]
+
+    async def departments(self, caller: Caller) -> list[DepartmentInfo]:
+        if caller.org_id != self.org_id:
+            return []
+        found = [DepartmentInfo(key, name) for key, name in self.departments_by_id.items()]
+        return sorted(found, key=lambda d: (d.name.lower(), d.id))
+
+    async def owners(self, caller: Caller) -> list[OwnerInfo]:
+        if caller.org_id != self.org_id:
+            return []
+        found = [
+            OwnerInfo(key, self.users.get(key, ""), department)
+            for key, department in self.writers.items()
+        ]
+        return sorted(found, key=lambda o: (o.name.lower(), o.id))
+
+    async def intake(
+        self, caller: Caller, collection_ref: str, object_id: UUID
+    ) -> CollectionIntake | None:
+        if not self._reads(caller):
+            return None
+        stored = self.objects.get(object_id)
+        found = next(
+            (
+                row
+                for row in self.rows.values()
+                if row.active
+                and (str(row.summary.id) == collection_ref or row.summary.name == collection_ref)
+            ),
+            None,
+        )
+        if found is None or stored is None:
+            return None
+        return CollectionIntake(
+            collection_id=found.summary.id,
+            settings=found.settings,
+            size_bytes=stored.size_bytes,
+            media_type=stored.media_type,
+            duplicate=stored.sha256 in found.contents,
+        )
+
+
+@dataclass
+class _FakeShelf:
+    collection: ReadableCollection
+    audience: frozenset[str]
+    active: bool = True
+    documents: list[PublishedDocument] = field(default_factory=lambda: [])
+
+
+@dataclass
+class FakeKnowledgeReader:
+    """`KnowledgeReader` for one organisation, with the policies' rules: a collection is
+    readable when it is active and its audience overlaps the caller's groups; roles give no
+    extra reach, and a caller without groups sees nothing. Only published documents are added
+    (`add_document`), as only versions in force reach the real list."""
+
+    org_id: UUID
+    rows: dict[UUID, _FakeShelf] = field(default_factory=lambda: {})
+
+    def add_collection(
+        self, collection: ReadableCollection, audience: frozenset[str], *, active: bool = True
+    ) -> None:
+        self.rows[collection.id] = _FakeShelf(collection, audience, active)
+
+    def add_document(self, collection_id: UUID, document: PublishedDocument) -> None:
+        shelf = self.rows[collection_id]
+        shelf.documents.append(document)
+        shelf.collection = replace(
+            shelf.collection,
+            documents=len(shelf.documents),
+            updated_at=max(shelf.collection.updated_at, document.published_at),
+        )
+
+    def _readable(self, caller: Caller, collection_id: UUID) -> _FakeShelf | None:
+        shelf = self.rows.get(collection_id)
+        if shelf is None or caller.org_id != self.org_id or not shelf.active:
+            return None
+        return shelf if shelf.audience & caller.groups else None
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        found = [self._readable(caller, key) for key in self.rows]
+        shelves = [shelf.collection for shelf in found if shelf is not None]
+        return sorted(shelves, key=lambda row: (row.name.lower(), row.id))
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> ReadableCollection | None:
+        shelf = self._readable(caller, collection_id)
+        return None if shelf is None else shelf.collection
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID
+    ) -> list[PublishedDocument] | None:
+        shelf = self._readable(caller, collection_id)
+        if shelf is None:
+            return None
+        newest = sorted(shelf.documents, key=lambda d: (d.published_at, d.id), reverse=True)
+        return newest[:KNOWLEDGE_DOCUMENTS_MAX]
+
+
+@dataclass
 class FakeObjectStore:
     """`ObjectStore` and `ObjectLifecycle` in memory, with the adapters' rules: one id per
     owner, privacy class and content; verdicts final and explained; holds block release; links
@@ -1277,7 +1921,7 @@ class FakeObjectStore:
 
     async def put(  # noqa: PLR0913 - mirrors the port
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1290,6 +1934,9 @@ class FakeObjectStore:
             raise ValueError("mime must look like type/subtype")
         if display_name is not None:
             require_masked(display_name, "file name")
+        if not isinstance(data, bytes):
+            data.seek(0)
+            data = data.read()
         same = (owner, privacy_class, hashlib.sha256(data).hexdigest())
         for object_id, identity in self.identity.items():
             if identity == same and object_id in self.objects:
@@ -1446,21 +2093,36 @@ class FakeKnowledgeIntake:
 
 @dataclass
 class FakeSessionStore:
-    """`SessionStore` in memory, with migration 0014's rules: directory groups replace the
-    user's idp groups, unknown groups map to nothing, inactive users get no session, and a
-    session ends at its expiry or after its idle timeout."""
+    """`SessionStore` in memory, with the rules of migrations 0014, 0031 and 0032: directory groups
+    replace the user's idp groups, unknown groups map to nothing, inactive users get no session,
+    and a session ends at its expiry or after its idle timeout.
+
+    `paths` maps a group's full directory path to its name, for groups such as `/north/billing`
+    (`north-billing`). A known group without an entry is at the top level: `hr` is `/hr`."""
 
     known_groups: frozenset[str]
+    paths: dict[str, str] = field(default_factory=lambda: {})  # full path -> group name
     roles: dict[str, frozenset[str]] = field(default_factory=lambda: {})  # subject -> roles
     inactive: set[str] = field(default_factory=set[str])  # subjects
     users: dict[str, UUID] = field(default_factory=lambda: {})
     sessions: dict[bytes, tuple[SignIn, UUID, datetime]] = field(default_factory=lambda: {})
+    members: dict[UUID, frozenset[str]] = field(default_factory=lambda: {})  # user -> names
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def _by_path(self, groups: frozenset[str]) -> frozenset[str]:
+        nested = set(self.paths.values())
+        known = {f"/{name}": name for name in self.known_groups - nested} | self.paths
+        return frozenset(known[g] for g in groups if g in known)
+
+    def _live(self, sign_in: SignIn, last_seen: datetime) -> bool:
+        return self.now < sign_in.expires_at and self.now < last_seen + sign_in.idle_timeout
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
         if sign_in.subject in self.inactive:
             return None
         user = self.users.setdefault(sign_in.subject, uuid.uuid4())
+        names = self.known_groups | set(self.paths.values())
+        self.members[user] = self._by_path(sign_in.groups) | (sign_in.groups & names)
         self.sessions[sign_in.session_hash] = (sign_in, user, self.now)
         return user
 
@@ -1469,11 +2131,7 @@ class FakeSessionStore:
         if found is None:
             return None
         sign_in, user, last_seen = found
-        if (
-            sign_in.subject in self.inactive
-            or self.now >= sign_in.expires_at
-            or self.now >= last_seen + sign_in.idle_timeout
-        ):
+        if sign_in.subject in self.inactive or not self._live(sign_in, last_seen):
             return None
         self.sessions[session_hash] = (sign_in, user, self.now)
         return SessionRecord(
@@ -1482,7 +2140,7 @@ class FakeSessionStore:
             subject=sign_in.subject,
             display_name=sign_in.display_name,
             department=None,
-            groups=sign_in.groups & self.known_groups,
+            groups=self.members[user],
             roles=self.roles.get(sign_in.subject, frozenset()),
             csrf_hash=sign_in.csrf_hash,
             expires_at=sign_in.expires_at,
@@ -1490,6 +2148,28 @@ class FakeSessionStore:
 
     async def end(self, session_hash: bytes) -> bool:
         return self.sessions.pop(session_hash, None) is not None
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        return frozenset(
+            s.subject
+            for s, _, seen in self.sessions.values()
+            if s.org_id == org_id and self._live(s, seen)
+        )
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        for s, user, _ in self.sessions.values():
+            if s.org_id == org_id and s.subject == subject:
+                self.members[user] = self._by_path(groups)
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        ended = [
+            h
+            for h, (s, _, _) in self.sessions.items()
+            if (s.org_id, s.subject) == (org_id, subject)
+        ]
+        for h in ended:
+            del self.sessions[h]
+        return len(ended)
 
 
 ADMINS = frozenset({"platform_admin", "security_admin"})
@@ -1765,6 +2445,393 @@ class FakeWorkflowStepLog:
                 if w == workflow_id and owner == who]  # fmt: skip  # insertion order
 
 
+@dataclass
+class _Entry:
+    id: UUID
+    org_id: UUID
+    owner_id: UUID
+    parent_id: UUID | None
+    kind: Literal["folder", "file"]
+    name: str
+    object_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+    trashed_at: datetime | None = None
+
+
+@dataclass
+class FakeFileSpace:
+    """`FileSpace` in memory over a `FakeObjectStore`, with migration 0018's rules: owners see
+    their own entries; others need a share on the entry or a folder above, nothing above in the
+    trash; edit grantees add and rename, only owners move, trash and share."""
+
+    objects: FakeObjectStore = field(default_factory=FakeObjectStore)
+    entries: dict[UUID, _Entry] = field(default_factory=lambda: {})
+    shares_: dict[UUID, tuple[FileShare, UUID]] = field(default_factory=lambda: {})  # share, org
+    quotas: dict[tuple[UUID, UUID], int] = field(default_factory=lambda: {})
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    people: dict[UUID, str] = field(default_factory=lambda: {})  # directory: id -> name
+    groups: set[str] = field(default_factory=set[str])
+    mimes: dict[UUID, str] = field(default_factory=lambda: {})  # entry id -> type
+    # object id -> how far Lens read it into the owner's chats (conversation.attachment)
+    readings: dict[UUID, ReadState] = field(default_factory=lambda: {})
+
+    def _access(self, who: Caller, entry_id: UUID) -> FileAccess | None:
+        e = self.entries.get(entry_id)
+        if e is None or e.org_id != who.org_id:
+            return None
+        if e.owner_id == who.user_id:
+            return "owner"
+        chain: list[_Entry] = []
+        current: _Entry | None = e
+        while current is not None:
+            chain.append(current)
+            current = self.entries.get(current.parent_id) if current.parent_id else None
+        if any(c.trashed_at is not None for c in chain):
+            return None
+        ids = {c.id for c in chain}
+        found = [
+            s.access
+            for s, org in self.shares_.values()
+            if org == who.org_id
+            and s.entry_id in ids
+            and (s.user_id == who.user_id or (s.group is not None and s.group in who.groups))
+        ]
+        if not found:
+            return None
+        return "edit" if "edit" in found else "view"
+
+    def _view(self, who: Caller, e: _Entry) -> FileEntry:
+        access = self._access(who, e.id)
+        if access is None:
+            raise LookupError("not visible to this caller")
+        data = self.objects.objects.get(e.object_id) if e.object_id else None
+        return FileEntry(
+            id=e.id, owner_id=e.owner_id, parent_id=e.parent_id, kind=e.kind,
+            name=MaskedText(e.name), access=access, created_at=e.created_at,
+            updated_at=e.updated_at, size_bytes=None if data is None else len(data),
+            mime=self.mimes.get(e.id),
+            scan=cast("ScanState", self.objects.status[e.object_id]) if e.object_id else None,
+            trashed_at=e.trashed_at,
+            shared=any(s.entry_id == e.id for s, _ in self.shares_.values()),
+            object_id=e.object_id,
+            reading=self.readings.get(e.object_id) if e.object_id and access == "owner" else None,
+        )  # fmt: skip
+
+    @staticmethod
+    def _me(who: Caller) -> UUID:
+        if who.user_id is None:
+            raise PermissionError("a file space belongs to a person; workers have none")
+        return who.user_id
+
+    @staticmethod
+    def _name(name: MaskedText) -> str:
+        require_masked(name, "file name")
+        v = name.value
+        if not 1 <= len(v) <= 255 or "/" in v or "\\" in v or v in {".", ".."}:
+            raise ValueError("a name is 1 to 255 characters, without slashes")
+        if any(ord(c) < 0x20 for c in v):
+            raise ValueError("a name has no control characters")
+        return v
+
+    def _in_trash(self, folder: UUID | None) -> bool:
+        while folder is not None:
+            e = self.entries[folder]
+            if e.trashed_at is not None:
+                return True
+            folder = e.parent_id
+        return False
+
+    def _owner_of(self, who: Caller, parent: UUID | None, *, add: bool) -> UUID:
+        if parent is None:
+            return self._me(who)
+        access = self._access(who, parent)
+        p = self.entries.get(parent)
+        if access is None or p is None or p.kind != "folder" or p.trashed_at is not None:
+            raise LookupError("no such folder")
+        if add and access == "view":
+            raise PermissionError("this folder is shared with you to view only")
+        if add and self._in_trash(parent):
+            raise LookupError("that folder is in the trash")
+        return p.owner_id
+
+    def _taken(self, owner: UUID, parent: UUID | None, name: str, but: UUID | None = None) -> bool:
+        return any(
+            e.owner_id == owner and e.parent_id == parent and e.trashed_at is None
+            and e.name.lower() == name.lower() and e.id != but
+            for e in self.entries.values()
+        )  # fmt: skip
+
+    def _add(  # noqa: PLR0913, PLR0917 - one entry's fields
+        self, who: Caller, owner: UUID, parent: UUID | None, kind: Literal["folder", "file"],
+        name: str, object_id: UUID | None,
+    ) -> UUID:  # fmt: skip
+        if self._taken(owner, parent, name):
+            raise FileExistsInFolderError(name)
+        now = self.clock()
+        entry = _Entry(uuid.uuid4(), who.org_id, owner, parent, kind, name, object_id, now, now)
+        self.entries[entry.id] = entry
+        return entry.id
+
+    async def children(self, who: Caller, parent: UUID | None) -> list[FileEntry]:
+        owner = self._owner_of(who, parent, add=False)
+        found = [
+            e for e in self.entries.values()
+            if e.trashed_at is None and e.parent_id == parent and e.org_id == who.org_id
+            and (parent is not None or e.owner_id == owner)
+        ]  # fmt: skip
+        found.sort(key=lambda e: (e.kind == "file", e.name.lower(), str(e.id)))
+        return [self._view(who, e) for e in found]
+
+    async def get(self, who: Caller, entry_id: UUID) -> FileEntry | None:
+        e = self.entries.get(entry_id)
+        return None if e is None or self._access(who, entry_id) is None else self._view(who, e)
+
+    async def path(self, who: Caller, entry_id: UUID) -> list[FileEntry]:
+        chain: list[FileEntry] = []
+        current: UUID | None = entry_id
+        while current is not None and (found := await self.get(who, current)) is not None:
+            chain.append(found)
+            current = found.parent_id
+        return chain[::-1]
+
+    async def create_folder(self, who: Caller, parent: UUID | None, name: MaskedText) -> UUID:
+        value = self._name(name)
+        return self._add(who, self._owner_of(who, parent, add=True), parent, "folder", value, None)
+
+    def _usage(self, org: UUID, owner: UUID) -> SpaceUsage:
+        live = trashed = files = 0
+        for e in self.entries.values():
+            if e.org_id != org or e.owner_id != owner:
+                continue
+            if e.object_id is not None:
+                files += 1
+                size = len(self.objects.objects.get(e.object_id, b""))
+                if e.trashed_at is None:
+                    live += size
+                else:
+                    trashed += size
+        limit = self.quotas.get((org, owner), DEFAULT_QUOTA_BYTES)
+        return SpaceUsage(files, live, trashed, limit)
+
+    async def add_file(
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
+    ) -> UUID:
+        value = self._name(name)
+        if not isinstance(data, bytes):
+            data.seek(0)
+            data = data.read()
+        owner = self._owner_of(who, parent, add=True)
+        if self._taken(owner, parent, value):
+            raise FileExistsInFolderError(value)
+        room = self._usage(who.org_id, owner)
+        if room.bytes + room.trashed_bytes + len(data) > room.bytes_limit:
+            raise QuotaExceededError
+        object_id = await self.objects.put(
+            data, mime=mime, privacy_class="PER", owner=ObjectOwner("user_space", owner),
+            display_name=name, created_by=self._me(who),
+        )  # fmt: skip
+        entry_id = self._add(who, owner, parent, "file", value, object_id)
+        self.mimes[entry_id] = mime
+        return entry_id
+
+    async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
+        found = await self.get(who, entry_id)
+        if found is None or found.kind != "file":
+            raise LookupError("no such file")
+        if found.trashed_at is not None and found.access != "owner":
+            raise LookupError("no such file")
+        if found.scan == "pending":
+            raise FileNotReadyError
+        if found.scan == "blocked":
+            raise PermissionError("the scanner blocked this file")
+        object_id = self.entries[entry_id].object_id
+        if object_id is None:
+            raise LookupError("no such file")
+        return found, await self.objects.get(object_id)
+
+    def _touch(self, e: _Entry, **changes: object) -> None:
+        for key, value in changes.items():
+            setattr(e, key, value)
+        e.updated_at = self.clock()
+
+    async def rename(self, who: Caller, entry_id: UUID, name: MaskedText) -> bool:
+        value = self._name(name)
+        e = self.entries.get(entry_id)
+        if e is None or e.trashed_at is not None or self._access(who, entry_id) not in {
+            "owner", "edit"
+        }:  # fmt: skip
+            return False
+        if self._taken(e.owner_id, e.parent_id, value, but=e.id):
+            raise FileExistsInFolderError(value)
+        self._touch(e, name=value)
+        return True
+
+    async def move(self, who: Caller, entry_id: UUID, parent: UUID | None) -> bool:
+        me = self._me(who)
+        e = self.entries.get(entry_id)
+        if parent is not None:
+            target = self.entries.get(parent)
+            if target is None or target.kind != "folder" or target.owner_id != me:
+                raise LookupError("no such folder of yours")
+            if self._in_trash(parent):
+                raise LookupError("that folder is in the trash")
+            up: UUID | None = parent
+            while up is not None:
+                if up == entry_id:
+                    raise ValueError("a folder cannot move into itself")
+                up = self.entries[up].parent_id
+        if e is None or e.owner_id != me or e.trashed_at is not None or e.org_id != who.org_id:
+            return False
+        if self._taken(me, parent, e.name, but=e.id):
+            raise FileExistsInFolderError(e.name)
+        self._touch(e, parent_id=parent)
+        return True
+
+    async def trash(self, who: Caller, entry_id: UUID) -> bool:
+        e = self.entries.get(entry_id)
+        if e is None or e.owner_id != self._me(who) or e.trashed_at is not None:
+            return False
+        self._touch(e, trashed_at=self.clock())
+        return True
+
+    async def restore(self, who: Caller, entry_id: UUID) -> bool:
+        e = self.entries.get(entry_id)
+        if e is None or e.owner_id != self._me(who) or e.trashed_at is None:
+            return False
+        target = None if self._in_trash(e.parent_id) else e.parent_id
+        if self._taken(e.owner_id, target, e.name, but=e.id):
+            raise FileExistsInFolderError(e.name)
+        self._touch(e, trashed_at=None, parent_id=target)
+        return True
+
+    async def trashed(self, who: Caller) -> list[FileEntry]:
+        me = self._me(who)
+        found = [
+            e for e in self.entries.values()
+            if e.owner_id == me and e.org_id == who.org_id and e.trashed_at is not None
+            and not (e.parent_id and self.entries[e.parent_id].trashed_at is not None)
+        ]  # fmt: skip
+        found.sort(key=lambda e: e.trashed_at or e.created_at, reverse=True)
+        return [self._view(who, e) for e in found]
+
+    async def share(
+        self,
+        who: Caller,
+        entry_id: UUID,
+        access: Literal["view", "edit"],
+        *,
+        user_id: UUID | None = None,
+        group: str | None = None,
+    ) -> UUID:
+        if (user_id is None) == (group is None):
+            raise ValueError("share with one person or one group")
+        if group is not None and (not 1 <= len(group) <= 200 or "," in group):
+            raise ValueError("a group name is 1 to 200 characters, without commas")
+        if user_id == who.user_id:
+            raise ValueError("you already own it")
+        if self._access(who, entry_id) != "owner":
+            raise PermissionError("only the owner shares an entry")
+        for sid, (s, _) in list(self.shares_.items()):
+            if s.entry_id == entry_id and (s.user_id, s.group) == (user_id, group):
+                del self.shares_[sid]
+        share = FileShare(uuid.uuid4(), entry_id, access, self.clock(), user_id, group)
+        self.shares_[share.id] = (share, who.org_id)
+        return share.id
+
+    async def unshare(self, who: Caller, share_id: UUID) -> bool:
+        found = self.shares_.get(share_id)
+        if found is None or self._access(who, found[0].entry_id) != "owner":
+            return False
+        del self.shares_[share_id]
+        return True
+
+    async def shares(self, who: Caller, entry_id: UUID) -> list[FileShare]:
+        owner = self._access(who, entry_id) == "owner"
+        return [
+            replace(s, user_name=self.people.get(s.user_id) if s.user_id else None)
+            for s, org in self.shares_.values()
+            if org == who.org_id and s.entry_id == entry_id
+            and (owner or s.user_id == who.user_id or (s.group or "") in who.groups)
+        ]  # fmt: skip
+
+    async def shared_with_me(self, who: Caller) -> list[FileEntry]:
+        direct = {
+            s.entry_id for s, org in self.shares_.values()
+            if org == who.org_id and (s.user_id == who.user_id or (s.group or "") in who.groups)
+        }  # fmt: skip
+        found = [
+            self.entries[i] for i in direct
+            if i in self.entries and self.entries[i].owner_id != who.user_id
+            and self.entries[i].trashed_at is None and self._access(who, i) is not None
+        ]  # fmt: skip
+        found.sort(key=lambda e: (e.kind == "file", e.name.lower(), str(e.id)))
+        return [self._view(who, e) for e in found]
+
+    async def directory(self, who: Caller, query: str, limit: int = 10) -> list[DirectoryMatch]:
+        needle = query.strip().lower()
+        if not needle:
+            return []
+        people = sorted(
+            (name, i) for i, name in self.people.items()
+            if needle in name.lower() and i != who.user_id
+        )  # fmt: skip
+        found = [DirectoryMatch("person", name, i) for name, i in people]
+        found += [DirectoryMatch("group", g) for g in sorted(self.groups) if needle in g.lower()]
+        return found[:limit]
+
+    async def usage(self, who: Caller) -> SpaceUsage:
+        return self._usage(who.org_id, self._me(who))
+
+    async def usage_by_user(self, who: Caller) -> list[UserSpaceUsage]:
+        if who.roles.isdisjoint({"platform_admin", "auditor"}):
+            return []
+        owners = {e.owner_id for e in self.entries.values() if e.org_id == who.org_id}
+        rows = [
+            UserSpaceUsage(o, *astuple_usage(self._usage(who.org_id, o)), self.people.get(o))
+            for o in owners
+        ]
+        return sorted(rows, key=lambda u: (-u.bytes, str(u.user_id)))
+
+    async def set_quota(self, who: Caller, user_id: UUID, bytes_limit: int) -> None:
+        if "platform_admin" not in who.roles:
+            raise PermissionError("only a platform admin sets storage limits")
+        if bytes_limit < 0:
+            raise ValueError("a limit is zero or more bytes")
+        self.quotas[(who.org_id, user_id)] = bytes_limit
+
+    async def purge_trash(self, now: datetime, limit: int = 100) -> int:
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be 1 to 1000")
+        cutoff = now - timedelta(days=TRASH_DAYS)
+        old = sorted(
+            (e for e in self.entries.values() if e.trashed_at and e.trashed_at < cutoff),
+            key=lambda e: e.trashed_at or now,
+        )[:limit]
+        doomed = {e.id for e in old}
+        changed = True
+        while changed:
+            more = {e.id for e in self.entries.values() if e.parent_id in doomed} - doomed
+            changed = bool(more)
+            doomed |= more
+        for i in doomed:
+            del self.entries[i]
+        used = {e.object_id for e in self.entries.values()}
+        for object_id, identity in list(self.objects.identity.items()):
+            owner = identity[0]
+            if (
+                isinstance(owner, ObjectOwner)
+                and owner.kind == "user_space"
+                and (object_id not in used and object_id in self.objects.objects)
+            ):
+                await self.objects.release(object_id)
+        return len(old)
+
+
+def astuple_usage(u: SpaceUsage) -> tuple[int, int, int, int]:
+    return (u.files, u.bytes, u.trashed_bytes, u.bytes_limit)
+
+
 EICAR: Final = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 
@@ -1913,3 +2980,85 @@ class FakeArtifactRepository:
         page = mine[:clamped]
         next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
+
+
+# The roles with view-dashboards, as migration 0035's functions check them.
+_USAGE_READERS: Final = frozenset(
+    {
+        "platform_admin",
+        "security_admin",
+        "assistant_owner",
+        "knowledge_owner",
+        "budget_owner",
+        "auditor",
+    }
+)
+
+
+@dataclass
+class FakeMonitoringStore:
+    """`MonitoringStore` over rows the test gives it, with migration 0035's role checks. The
+    window is not applied: `windows` records what was asked. `owners` maps a rated message to
+    its assistant's owner. Set `broken = True` for an outage."""
+
+    totals: UsageTotals = field(default_factory=UsageTotals)
+    groups: dict[UsageGroupBy, list[UsageGroup]] = field(default_factory=lambda: {})
+    ratings: FeedbackTotals = field(default_factory=FeedbackTotals)
+    reviews: list[FeedbackReview] = field(default_factory=lambda: [])
+    owners: dict[UUID, UUID] = field(default_factory=lambda: {})
+    windows: list[tuple[datetime, datetime]] = field(default_factory=lambda: [])
+    broken: bool = False
+
+    def _up(self) -> None:
+        if self.broken:
+            raise ConnectionError("monitoring store down")
+
+    def _may_review(self, caller: Caller, message_id: UUID) -> bool:
+        return "platform_admin" in caller.roles or (
+            "assistant_owner" in caller.roles
+            and caller.user_id is not None
+            and self.owners.get(message_id) == caller.user_id
+        )
+
+    async def usage(self, caller: Caller, since: datetime, until: datetime) -> UsageTotals:
+        self._up()
+        require_aware(since)
+        require_aware(until)
+        self.windows.append((since, until))
+        return self.totals if caller.roles & _USAGE_READERS else UsageTotals()
+
+    async def usage_by(
+        self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
+    ) -> list[UsageGroup]:
+        self._up()
+        self.windows.append((since, until))
+        return list(self.groups.get(by, [])) if caller.roles & _USAGE_READERS else []
+
+    async def feedback(
+        self, caller: Caller, since: datetime, limit: int = 100
+    ) -> tuple[FeedbackTotals, list[FeedbackReview]]:
+        self._up()
+        require_aware(since)
+        seen = [r for r in self.reviews if self._may_review(caller, r.message_id)]
+        totals = replace(self.ratings, open=sum(r.closed_at is None for r in seen))
+        return (totals if seen or "platform_admin" in caller.roles else FeedbackTotals()), seen[
+            :limit
+        ]
+
+    async def close_feedback(self, caller: Caller, message_id: UUID) -> bool:
+        self._up()
+        for i, r in enumerate(self.reviews):
+            if r.message_id == message_id and self._may_review(caller, message_id):
+                self.reviews[i] = replace(r, closed_at=r.closed_at or datetime.now(UTC))
+                return True
+        return False
+
+
+@dataclass
+class FakeDepartmentDirectory:
+    """Implements ``DepartmentDirectory``: department codes per org, as RLS would show them."""
+
+    by_org: dict[UUID, list[str]] = field(default_factory=dict[UUID, list[str]])
+
+    async def codes(self, org_id: UUID) -> list[str]:
+        return sorted(self.by_org.get(org_id, []))

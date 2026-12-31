@@ -10,7 +10,7 @@ import binascii
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -18,13 +18,22 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
+from utinix.vault.internal.audit_reader import (
+    PostgresAuditReader,
+    PostgresStaffDirectory,
+    PostgresTraceStore,
+)
+from utinix.vault.internal.chat_files import PostgresChatFileStore
 from utinix.vault.internal.chunks import PostgresChunkRepository
+from utinix.vault.internal.collections import PostgresCollectionAdmin
 from utinix.vault.internal.connections import PostgresConnectionStore
 from utinix.vault.internal.conversations import (
     PostgresChatRepository,
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.departments import PostgresDepartmentDirectory
+from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
     PostgresGatewayRequestRepository,
@@ -35,32 +44,49 @@ from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.knowledge import PostgresKnowledgeReader
+from utinix.vault.internal.monitoring import PostgresMonitoringStore
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.policy_values import PostgresPolicyValueReader
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
+from utinix.vault.internal.shield_decisions import PostgresShieldDecisionRepository
+from utinix.vault.internal.siem_feed import PostgresAuditFeed
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
     ArtifactRepository,
     AttachmentRepository,
+    AuditFeed,
+    AuditReader,
     AuditRepository,
+    ChatFileStore,
     ChatRepository,
     ChunkRepository,
+    CollectionAdmin,
     ConnectionStore,
+    DepartmentDirectory,
+    FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
     HeldReview,
     HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
+    KnowledgeReader,
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
+    MonitoringStore,
     ObjectStore,
+    PolicyValueReader,
     RetrievalPort,
     ScannerStore,
     SessionStore,
+    ShieldDecisionRepository,
+    StaffDirectory,
     ToolPolicyStore,
+    TraceStore,
     VirusScanner,
     WorkflowStepLog,
 )
@@ -116,6 +142,25 @@ def create_held_review(engine: AsyncEngine) -> HeldReview:
     return PostgresHeldReview(engine)
 
 
+def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
+    """Knowledge collections for the admin console (AD-KN-01/02/03). The engine's user must be
+    in `utinix_api`; each call takes the verified caller, and row-level security decides."""
+    return PostgresCollectionAdmin(engine)
+
+
+def create_knowledge_reader(engine: AsyncEngine) -> KnowledgeReader:
+    """The knowledge collections an employee may read in chat, by audience. The engine's user
+    must be in `utinix_api`; each call takes the verified caller, and row-level security shows
+    only collections whose audience overlaps the caller's groups (I-5)."""
+    return PostgresKnowledgeReader(engine)
+
+
+def create_monitoring_store(engine: AsyncEngine) -> MonitoringStore:
+    """Usage totals and feedback review for the admin console (AD-MO-01). The engine's user must
+    be in `utinix_api`; each call takes the verified caller, and the database checks its roles."""
+    return PostgresMonitoringStore(engine)
+
+
 def create_gateway_request_repository(
     engine: AsyncEngine, org_id: uuid.UUID
 ) -> GatewayRequestRepository:
@@ -123,10 +168,27 @@ def create_gateway_request_repository(
     return PostgresGatewayRequestRepository(engine, org_id)
 
 
+def create_shield_decision_repository(
+    engine: AsyncEngine, org_id: uuid.UUID
+) -> ShieldDecisionRepository:
+    """Shield's decision-log sink (AD-SF-11). The engine's user must be in `utinix_api`."""
+    return PostgresShieldDecisionRepository(engine, org_id)
+
+
+def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:
+    """Read-only access to the org's current policy values (I-9). The `utinix_api` engine."""
+    return PostgresPolicyValueReader(engine, org_id)
+
+
 def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:
     """Conduit's request log for the admin console. The engine's user must be in `utinix_api`;
     each call takes the verified caller, and row-level security decides what it sees."""
     return PostgresGatewayRequestReader(engine)
+
+
+def create_department_directory(engine: AsyncEngine) -> DepartmentDirectory:
+    """The org's department codes for the LiteLLM team sync (#577); runs as `utinix_api`."""
+    return PostgresDepartmentDirectory(engine)
 
 
 def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
@@ -136,6 +198,26 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
     login from the application engine.
     """
     return PostgresAuditRepository(audit_engine)
+
+
+def create_audit_feed(audit_engine: AsyncEngine) -> AuditFeed:
+    """The SIEM shipper's reader for `utinix_audit`; the user must be in `utinix_audit_shipper`."""
+    return PostgresAuditFeed(audit_engine)
+
+
+def create_audit_reader(audit_engine: AsyncEngine) -> AuditReader:
+    """The audit log's reader; the user must be in `utinix_auditor` (read only, RLS by org)."""
+    return PostgresAuditReader(audit_engine)
+
+
+def create_trace_store(engine: AsyncEngine) -> TraceStore:
+    """Request-log and Shield-decision reads for a trace. The engine's user is in `utinix_api`."""
+    return PostgresTraceStore(engine)
+
+
+def create_staff_directory(engine: AsyncEngine) -> StaffDirectory:
+    """Display names by user id, for audit labels. The engine's user must be in `utinix_api`."""
+    return PostgresStaffDirectory(engine)
 
 
 def create_chat_repository(engine: AsyncEngine) -> ChatRepository:
@@ -207,6 +289,33 @@ def create_scanner_store_from_env(
     return cast("ScannerStore", store)
 
 
+OBJECT_STORE_ENV: Final = "UTINIX_OBJECT_STORE"
+ObjectStoreKind = Literal["seaweedfs", "local"]
+OBJECT_STORE_KINDS: Final[frozenset[str]] = frozenset({"seaweedfs", "local"})
+
+
+def object_store_kind(env: Mapping[str, str]) -> ObjectStoreKind:
+    """Where uploads are kept: `UTINIX_OBJECT_STORE` is `seaweedfs` or `local`.
+
+    Unset, the old rule still holds (SeaweedFS when `UTINIX_S3_ENDPOINT` is set, otherwise
+    the local folder), so a deployment that predates the setting keeps working. Any other
+    value is an error, never a guess. `seaweedfs` needs `UTINIX_S3_ENDPOINT`,
+    `UTINIX_S3_ACCESS_KEY` and `UTINIX_S3_SECRET_KEY`; a half-set S3 config is an error,
+    never a silent fall back to local disk."""
+    chosen = env.get(OBJECT_STORE_ENV, "").strip().lower()
+    if chosen and chosen not in OBJECT_STORE_KINDS:
+        raise ValueError(f"{OBJECT_STORE_ENV} must be seaweedfs or local")
+    if not chosen:
+        chosen = "seaweedfs" if env.get("UTINIX_S3_ENDPOINT", "") else "local"
+    if chosen == "seaweedfs":
+        if not env.get("UTINIX_S3_ENDPOINT", ""):
+            raise ValueError(f"{OBJECT_STORE_ENV}=seaweedfs: set UTINIX_S3_ENDPOINT")
+        if not env.get("UTINIX_S3_ACCESS_KEY", "") or not env.get("UTINIX_S3_SECRET_KEY", ""):
+            raise ValueError("SeaweedFS: set UTINIX_S3_ACCESS_KEY and UTINIX_S3_SECRET_KEY")
+        return "seaweedfs"
+    return "local"
+
+
 def create_object_store_from_env(
     engine: AsyncEngine,
     org_id: uuid.UUID,
@@ -214,17 +323,17 @@ def create_object_store_from_env(
     default_root: Path,
     roles: Sequence[str] = (),
 ) -> ManagedObjectStore:
-    """SeaweedFS when `UTINIX_S3_ENDPOINT` is set (with `UTINIX_S3_ACCESS_KEY` and
-    `UTINIX_S3_SECRET_KEY`), otherwise the local folder. A half-set S3 config is an error,
-    never a silent fall back to local disk."""
-    endpoint = env.get("UTINIX_S3_ENDPOINT", "")
-    if not endpoint:
+    """The store `object_store_kind` picks: SeaweedFS (S3 API) or the local folder.
+    With `UTINIX_OBJECT_STORE=local` the S3 settings are ignored."""
+    if object_store_kind(env) == "local":
         return LocalObjectStore(engine, org_id, default_root, roles)
-    access, secret = env.get("UTINIX_S3_ACCESS_KEY", ""), env.get("UTINIX_S3_SECRET_KEY", "")
-    if not access or not secret:
-        raise ValueError("UTINIX_S3_ENDPOINT is set: set UTINIX_S3_ACCESS_KEY and _SECRET_KEY")
     return create_s3_object_store(
-        engine, org_id, endpoint_url=endpoint, access_key=access, secret_key=secret, roles=roles
+        engine,
+        org_id,
+        endpoint_url=env["UTINIX_S3_ENDPOINT"],
+        access_key=env["UTINIX_S3_ACCESS_KEY"],
+        secret_key=env["UTINIX_S3_SECRET_KEY"],
+        roles=roles,
     )
 
 
@@ -269,6 +378,13 @@ def create_artifact_repository(engine: AsyncEngine) -> ArtifactRepository:
     return PostgresArtifactRepository(engine)
 
 
+def create_chat_file_store(engine: AsyncEngine, org_id: uuid.UUID | None = None) -> ChatFileStore:
+    """Chunks of chat files, for the Lens file flow (migration 0027). The API passes a
+    `utinix_api` engine and no organisation (each call names its caller); the Lens worker
+    passes a `utinix_worker` engine and the one organisation it serves."""
+    return PostgresChatFileStore(engine, org_id)
+
+
 def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:
     """Connector tool policy (#268). The `utinix_api` engine: people set their own, admins
     block for everyone, Conduit's gate reads the effective value on every tool call."""
@@ -283,6 +399,14 @@ def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
 def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
     """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
     return PostgresWorkflowStepLog(engine)
+
+
+def create_file_space(
+    engine: AsyncEngine, org_id: uuid.UUID, objects: ManagedObjectStore
+) -> FileSpace:
+    """People's own files and shares (Utinix Files). `utinix_api` for people; the trash purge runs
+    on a `utinix_worker` engine. `objects` is the same organisation's object store."""
+    return PostgresFileSpace(engine, org_id, objects)
 
 
 def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:

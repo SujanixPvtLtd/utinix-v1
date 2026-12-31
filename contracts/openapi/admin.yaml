@@ -151,6 +151,14 @@ paths:
         Ingestion is asynchronous: poll the job for progress. Audience groups are inherited
         from the collection, so this request never carries permissions. Identity comes from
         the session cookie; no request carries a user id (invariant I-2).
+
+        The collection's "What to include" settings are enforced here, before a job exists
+        (AD-KN-02): its file types (by the stored object's sniffed type and the filename's
+        extension), its leave-out patterns (globs on `filename`, case-insensitive), its largest
+        file and, when it keeps one copy, a file whose SHA-256 is already in the collection.
+        A collection whose effective date is the upload date gets today's date (India) when the
+        request has none; one where the date is set per file needs `effective_from`. Each
+        refusal is a typed Problem the console shows next to the file.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -184,13 +192,34 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: The Idempotency-Key was reused with a different body
+          description: |
+            `idempotency_key_reused`: the Idempotency-Key was reused with a different body.
+            `collection_duplicate`: the collection keeps one copy and a file with the same
+            SHA-256 is already in it (not counting failed, quarantined or rejected ones).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: |
+            `collection_file_too_large`: the file is larger than the collection's largest file.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          description: |
+            `collection_file_type`: the collection does not take this type of file.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: The request body is not valid
+          description: |
+            The request body is not valid. Among the codes: `unknown_reference` (no such
+            collection or object), `collection_file_excluded` (the filename matches one of the
+            collection's leave-out patterns) and `effective_date_required` (the collection sets
+            the effective date per file and the request has none).
           content:
             application/problem+json:
               schema:
@@ -232,7 +261,9 @@ paths:
         A held document is stored but not searchable: two OCR readers did not agree on the
         numbers of at least one table. Each item's failure entry names the reason
         (`low_quality`, `digit_mismatch`) and the pages; `getIngestionFindings` says where on
-        each page. Most recently held first. Carries places and counts only, never document
+        each page. A document can also be held because its collection holds documents with
+        personal data for review (`personal_data`, `personal_data_review`); it has no
+        findings. Most recently held first. Carries places and counts only, never document
         text, filenames or the numbers themselves (invariant I-1). Needs the knowledge owner,
         platform admin or auditor role.
       parameters:
@@ -462,6 +493,453 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit:
+    get:
+      operationId: listAuditEvents
+      summary: The audit log, newest first (AD-MO-05, I-11)
+      description: |
+        Reads the hash-chained `utinix_audit` store for the caller's organisation, newest first.
+        Needs a console session whose roles allow view-audit-log: auditors and security admins.
+        Platform admins do not read the audit log (separation of duties, ADR 0011 decision 13).
+        `actor` is a display label worked out on the server for this response: the store keeps
+        only a keyed hash of each user, and the hash never leaves the server. Rows carry codes
+        and ids, never question or answer text (I-1).
+      security: [{ session: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Matches the event code, the target, or the actor's name (case-insensitive).
+          schema: { type: string, minLength: 1, maxLength: 80 }
+        - name: days
+          in: query
+          required: false
+          schema: { type: integer, enum: [7, 30, 180], default: 7 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: "`nextCursor` from the previous page."
+          schema: { type: string, pattern: "^[0-9]{1,19}$" }
+      responses:
+        "200":
+          description: One page of events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          description: A query parameter is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit/actions/siem-status:
+    post:
+      operationId: getSiemStatus
+      summary: Whether the audit trail is reaching the security monitoring (SIEM)
+      description: |
+        Reads the SIEM shipper's cursor for the caller's organisation: how many events have not
+        reached the SIEM yet, when the last batch went, and the last failure's code. `ok` is
+        true when nothing is waiting or the last batch went within 15 minutes. Same roles as
+        listAuditEvents.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: The shipping status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiemStatus"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit/actions/export:
+    post:
+      operationId: exportAuditEvents
+      summary: Download the audit log as CSV (at most 50,000 rows)
+      description: |
+        The same rows listAuditEvents would return for `q` and `days`, newest first, as CSV.
+        The export is itself audited (`audit.export`). Cells that a spreadsheet would run as a
+        formula are prefixed with an apostrophe. Same roles as listAuditEvents; the request
+        must carry the CSRF header like every console write.
+      security: [{ session: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuditExportRequest"
+      responses:
+        "200":
+          description: The CSV file
+          content:
+            text/csv:
+              schema: { type: string }
+        "400":
+          description: The body is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/traces/actions/find:
+    post:
+      operationId: findTrace
+      summary: The steps behind one chat answer, by its request id
+      description: |
+        Rebuilds what happened for one answer from what is already stored: the audit events for
+        the request (Weave), the model calls in Conduit's request log, and Shield's decisions.
+        Steps, timings and outcomes only. The question and the answer are not returned (I-1):
+        a trace does not let anyone read a colleague's chat.
+
+        Model calls carry no request id yet, so they are matched by the same person and the
+        answer's time window; `notes` says so. Rows hidden from the caller's role by RLS are
+        left out and `notes` says that too. Same roles as listAuditEvents.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TraceFindRequest"
+      responses:
+        "200":
+          description: The trace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trace"
+        "400":
+          description: The body is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No audit events for this request in the caller's organisation (trace_not_found)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/collections:
+    get:
+      operationId: listCollections
+      summary: Every active knowledge collection, with its document count and state (AD-KN-01)
+      description: |
+        Newest first. `docs` counts documents with a published version; `reading` is true
+        while an ingestion job for the collection is queued or running; `lastSync` is when the
+        newest ingestion job was made, else when the collection was. Each collection has one
+        source in this phase, uploads. Needs the knowledge owner, platform admin or auditor
+        role; row-level security checks the role again (invariant I-5).
+      responses:
+        "200":
+          description: The collections
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionsView"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be read now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createCollection
+      summary: Create a knowledge collection (AD-KN-02)
+      description: |
+        The creator is the signed-in user; no request names who is asking (invariant I-2).
+        The knowledge owner is the creator unless `ownerId` names another user of the
+        organisation, which the server checks holds the knowledge owner or platform admin
+        role. The groups become the audience of everything published into the collection, so
+        at least one is required, and each must be one of the organisation's groups. The
+        department, what to include, the personal-data rule, the reading profile and where
+        the effective date comes from are stored and enforced (AD-KN-02); an `upload` source
+        row is recorded. Fields of the wizard this phase does not use (sources, uploads,
+        access, ownerUploads, schedule) are accepted and ignored. Upload documents afterwards
+        with `uploadKnowledgeFile` then `createIngestion`. Needs the knowledge owner or
+        platform admin role and the CSRF token. The audit row carries ids and codes, never
+        the name.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Accepted, not required: creating the same name twice is refused (409), so a retry
+            cannot make a second collection.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CollectionCreate"
+      responses:
+        "201":
+          description: The collection was created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionRow"
+        "400":
+          description: |
+            The body is not valid. `code` says which rule: `invalid_body` (not a JSON object),
+            `invalid_collection` (a field is missing or of the wrong type, or too many groups),
+            `invalid_name`, `invalid_description`, `groups_required`, `unknown_groups` (a
+            group that is not the organisation's), `unknown_department` (not one of the
+            organisation's departments), `invalid_owner` (not an active user of the
+            organisation with the knowledge owner or platform admin role),
+            `file_types_required` (an empty list of file types), `invalid_file_types` (a type
+            the wizard does not offer) or `invalid_exclude` (too many or too long leave-out
+            patterns). The detail names fields, never values.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            Another collection of the organisation has this name, compared case-insensitively
+            (`collection_name_taken`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be changed now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/collections/wizard:
+    get:
+      operationId: getCollectionWizard
+      summary: What the new-collection wizard offers (AD-KN-02)
+      description: |
+        The organisation's departments, the users who may own a collection (knowledge owners
+        and platform admins), its groups with their member counts, the file types the
+        Knowledge intake admits with their extensions, and the choices Lens really has. Every
+        source type is listed; `available` is false for a connector this deployment does not
+        have (all but uploads in this phase), which the console shows disabled. Needs the
+        knowledge owner, platform admin or auditor role.
+      responses:
+        "200":
+          description: The wizard's choices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionWizard"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be read now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/collections/{collectionId}:
+    get:
+      operationId: getCollection
+      summary: One collection with its documents and ingestions in flight (AD-KN-03)
+      description: |
+        Its settings, its audience groups and up to 500 document rows, newest first: each
+        published document at its version in force (`Live`, `Scheduled` or `Retired`), and
+        each ingestion job that is not a document yet (`Processing`, `Quarantined`,
+        `Failed`) or is waiting for an owner's decision (`Held`, ADR 0032). A failed, held or
+        quarantined row's `note` is its reason code. Reading quality, syncs and assistants
+        are empty in this phase. Needs the knowledge owner, platform admin or auditor role.
+      parameters:
+        - name: collectionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The collection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionDetail"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: |
+            No such collection, or not one the caller may see: the same answer either way
+            (`collection_not_found`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be read now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/files/usage:
+    get:
+      operationId: listFileUsage
+      summary: Storage used per person (platform_admin, auditor); totals only, never file names
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/UserFileUsage" } }
+        "403":
+          description: "`forbidden` or `console_sign_in_required`"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/files/storage:
+    get:
+      operationId: getFileStorage
+      summary: Which store holds the files and whether chat files are read (platform_admin, auditor)
+      responses:
+        "200":
+          description: "The server's UTINIX_OBJECT_STORE and UTINIX_FILE_FLOW; never an endpoint, bucket or path"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileStorage" }
+        "403":
+          description: "`forbidden` or `console_sign_in_required`"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/files/quotas/{userId}:
+    put:
+      operationId: setFileQuota
+      summary: Set one person's storage limit (platform_admin)
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bytesLimit]
+              properties: { bytesLimit: { type: integer, minimum: 0 } }
+      responses:
+        "204": { description: set }
+        "403":
+          description: "`forbidden` or `console_sign_in_required`"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   /admin/v1/gateway/routing:
     get:
       operationId: getGatewayRouting
@@ -716,6 +1194,89 @@ paths:
         '401': *id001
         '403': *id002
         '503': *id003
+  /admin/v1/monitoring/usage:
+    get:
+      operationId: getMonitoringUsage
+      summary: Questions, active staff and helpful ratings by day, department and assistant (AD-MO-01)
+      description: |
+        Counts only. A department where fewer than 5 people asked is not shown on its own: small
+        ones are added up as "Other departments", or left out if that is under 5 too. Days are India's calendar and today is the last one.
+        An answer may be up to five minutes old. `offices` is empty until the directory holds
+        offices. Needs the view-dashboards permission.
+      parameters:
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [Last 30 days, Last 7 days, This quarter]
+            default: Last 30 days
+      responses:
+        "200":
+          description: The usage
+          content: { application/json: { schema: { $ref: "#/components/schemas/UsageView" } } }
+        "400":
+          description: "period is not one of the three (`invalid_request`)"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the view-dashboards permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/feedback:
+    get:
+      operationId: listFeedback
+      summary: Thumbs-down answers to review, and this month's rating totals (AD-MO-01)
+      description: |
+        Open reviews first, then those closed this month. Comments were masked when given (I-6).
+        A platform admin sees all of them; an assistant's owner sees that assistant's only, and
+        the totals cover the same ratings. Needs the edit-assistants permission.
+      responses:
+        "200":
+          description: The feedback
+          content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackView" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the edit-assistants permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/feedback/{feedbackId}/actions:
+    post:
+      operationId: actOnFeedback
+      summary: Close the review of one rating (AD-MO-01)
+      description: Closing twice is fine. If the person changes the rating, the review opens again.
+      parameters:
+        - { name: feedbackId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackAction" } } }
+      responses:
+        "200":
+          description: The review is closed
+          content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackActionResult" } } }
+        "400":
+          description: "The id or the action is not valid (`invalid_request`)"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: No such feedback, or not one the caller may close (`feedback_not_found`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the edit-assistants permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
 components:
   securitySchemes:
     session:
@@ -724,6 +1285,23 @@ components:
       name: __Host-utinix_session
       description: HttpOnly, Secure, SameSite=Strict BFF session cookie (invariant I-3)
   schemas:
+    FileStorage:
+      type: object
+      additionalProperties: false
+      required: [store, fileFlow]
+      properties:
+        store: { type: string, enum: [seaweedfs, local] }
+        fileFlow: { type: string, enum: [normal, lens] }
+    UserFileUsage:
+      type: object
+      required: [userId, files, bytes, trashedBytes, bytesLimit]
+      properties:
+        userId: { type: string, format: uuid }
+        name: { type: [string, "null"], description: the person's directory name, when known }
+        files: { type: integer }
+        bytes: { type: integer }
+        trashedBytes: { type: integer }
+        bytesLimit: { type: integer }
     Health:
       type: object
       additionalProperties: false
@@ -869,8 +1447,10 @@ components:
           description: |
             Why the document did not become chunks. The first nine are the original set; the
             rest name what the intake gate, the virus scan, the OCR quality gate and the chat
-            deadline refuse (Lens two-lane ingestion). A client must show an unknown reason
-            as a generic failure and never drop the row.
+            deadline refuse (Lens two-lane ingestion). `personal_data` is a held document
+            (state `held`, detail `personal_data_review`): its collection holds documents in
+            which Shield masked personal data for the owner's review. A client must show an
+            unknown reason as a generic failure and never drop the row.
           enum:
             - unsupported_type
             - empty_document
@@ -892,6 +1472,7 @@ components:
             - no_text_found
             - low_quality
             - timeout
+            - personal_data
         detail_code:
           type: string
           description: A short stable slug. Never document content.
@@ -925,6 +1506,91 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IngestionStatus"
+    AuditRow:
+      type: object
+      additionalProperties: false
+      description: One audit event as the console shows it. A response only; no request takes it.
+      required: [id, time, at, actor, actorKind, event, outcome, target, ip]
+      properties:
+        id: { type: string, description: "`<seq>`: the event's place in the organisation's chain" }
+        time: { type: string, description: "Display time in IST, e.g. `Dec 11 14:31`" }
+        at: { type: string, format: date-time }
+        actor:
+          type: string
+          description: Display label for who acted ("System", a name, or "Unknown user")
+        actorKind: { type: string, enum: [user, service, system] }
+        event: { type: string, description: "Event code, e.g. `chat.answer.started`" }
+        outcome: { type: string, enum: [success, denied, failure] }
+        target: { type: string, description: "What was acted on: type and id" }
+        ip: { type: string, description: "Source address when the event recorded one, else an em dash" }
+        requestId: { type: string, format: uuid }
+    AuditList:
+      type: object
+      additionalProperties: false
+      required: [items, total, totalCapped]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditRow"
+        total: { type: integer, minimum: 0, description: "Matching events, counted up to 10,000" }
+        totalCapped: { type: boolean, description: "True when there are more than `total`" }
+        nextCursor: { type: string, description: Pass as `cursor` for the next, older page }
+    SiemStatus:
+      type: object
+      additionalProperties: false
+      required: [ok, message, behind]
+      properties:
+        ok: { type: boolean }
+        message: { type: string, description: "Short notice for the console" }
+        behind: { type: integer, minimum: 0, description: "Events not yet sent to the SIEM" }
+        lastSentAt: { type: string, format: date-time }
+        lastError: { type: string, description: "Code of the last failure, e.g. `siem_unreachable`" }
+    AuditExportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        q: { type: string, minLength: 1, maxLength: 80 }
+        days: { type: integer, enum: [7, 30, 180], default: 7 }
+    TraceFindRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: "The request id an audit row shows, or the chat message id"
+    TraceSpan:
+      type: object
+      additionalProperties: false
+      required: [label, note, duration, start, width]
+      properties:
+        label: { type: string, description: "The layer, e.g. `Conduit · general`" }
+        note: { type: string, description: "Codes and counts, never content" }
+        duration: { type: string, description: "e.g. `320 ms`" }
+        start: { type: number, minimum: 0, maximum: 100, description: "Percent of the trace" }
+        width: { type: number, minimum: 0, maximum: 100, description: "Percent of the trace" }
+    Trace:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, startedAt, time, actor, spans, notes]
+      properties:
+        requestId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [answered, refused, in_progress, unfinished]
+          description: "`unfinished`: no answer or refusal recorded 10 minutes after the start"
+        startedAt: { type: string, format: date-time }
+        time: { type: string, description: "Start in IST, e.g. `Dec 11, 14:31:08`" }
+        durationMs: { type: integer, minimum: 0, description: "Absent while in progress" }
+        actor: { type: string, description: "Who asked, worked out on the server" }
+        spans:
+          type: array
+          items: { $ref: "#/components/schemas/TraceSpan" }
+        notes:
+          type: array
+          items: { type: string }
     HeldList:
       type: object
       additionalProperties: false
@@ -1478,5 +2144,570 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/GatewayKeyRow'
+    Stat:
+      type: object
+      additionalProperties: false
+      required: [label, value, tone]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        tone:
+          type: string
+          enum: [ok, warn, err, pri, sec, mut]
+    CollectionSourceRef:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          enum: [upload]
+        name: { type: string }
+    CollectionRow:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, department, ownerId, owner, docs, sensitivity, source, moreSources, refresh,
+         lastSync, reading]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        department:
+          type: string
+          description: The department's name; empty when the collection has none.
+        ownerId:
+          type: string
+          description: The owner's user id; empty when the collection has none.
+        owner:
+          type: string
+          description: The owner's display name; empty when unknown.
+        docs:
+          type: integer
+          minimum: 0
+          description: Documents with a published version.
+        sensitivity:
+          type: string
+          description: Public, Internal or Restricted (also Personal or Consumer data).
+        source:
+          $ref: "#/components/schemas/CollectionSourceRef"
+        moreSources: { type: integer, minimum: 0 }
+        refresh: { type: string }
+        lastSync:
+          type: string
+          format: date-time
+          description: When the newest ingestion job was made, else when the collection was.
+        reading:
+          type: boolean
+          description: An ingestion job for the collection is queued or running.
+    CollectionsView:
+      type: object
+      additionalProperties: false
+      required: [items, total, stats]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionRow"
+        total: { type: integer, minimum: 0 }
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+    CollectionCreate:
+      type: object
+      description: |
+        The wizard's body. Only these fields are read; any other field is accepted and
+        ignored. Nothing in it says who is asking (invariant I-2): the creator is the session's
+        user, and `ownerId` is checked against the directory and the roles. An optional field
+        that is absent takes the default its description names.
+      additionalProperties: true
+      required: [name, groups, sensitivity]
+      properties:
+        name:
+          type: string
+          description: 1 to 120 characters after trimming; unique in the organisation in any case.
+        description:
+          type: [string, 'null']
+          description: At most 500 characters after trimming.
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: Names of the organisation's groups who may read what is published.
+          items: { type: string }
+        sensitivity:
+          type: string
+          enum: [Public, Internal, Restricted]
+        department:
+          type: [string, 'null']
+          description: |
+            The id of one of the organisation's departments (`departmentOptions`). Absent,
+            null or empty: none.
+        ownerId:
+          type: [string, 'null']
+          description: |
+            The knowledge owner's user id (`owners`): an active user of the organisation with
+            the knowledge owner or platform admin role. Absent, null or empty: the creator.
+        fileTypes:
+          type: array
+          maxItems: 32
+          description: |
+            Labels from `fileTypeOptions`; a file of any other type is refused at ingestion.
+            Absent: every type the Knowledge intake admits. An empty list is refused.
+          items: { type: string }
+        exclude:
+          type: [string, 'null']
+          description: |
+            Comma-separated glob patterns (`*`, `?`, `[...]`) matched against the file name,
+            case-insensitively; a match is refused at ingestion. At most 20 patterns of at most
+            100 characters. Absent, null or empty: none.
+        maxFileMb:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: The largest file, in MiB. Absent, 200 (the most one stored file can be).
+        duplicates:
+          type: string
+          enum: [Keep one copy, Keep all]
+          description: |
+            Keep one copy: a file whose SHA-256 is already in the collection is refused at
+            ingestion (409 `collection_duplicate`). Absent, Keep all.
+        pii:
+          type: string
+          enum: [Mask and publish, "Hold for the owner's review"]
+          description: |
+            Aadhaar, phone and consumer numbers are always masked, with no way to unmask
+            (invariant I-6). Hold for the owner's review: a document in which anything was
+            masked is kept out of search, held, until a knowledge owner other than the
+            uploader accepts it. Absent, Mask and publish.
+        profile:
+          type: string
+          enum: [Knowledge]
+          description: The Lens profile documents are read with. Absent, Knowledge.
+        effectiveFrom:
+          type: string
+          enum:
+            - "The document's own date, else when it is read"
+            - Upload date
+            - I set it per file
+          description: |
+            Where a document's first day in force comes from when the ingestion request has
+            none: the date Lens finds in the text, else the moment it is read; the day of the
+            upload (India); or the request must carry `effective_from`. Absent, the first.
+    SourceType:
+      type: object
+      additionalProperties: false
+      required: [kind, label, description, connector, available]
+      properties:
+        kind:
+          type: string
+          enum: [upload, sharepoint, gdrive, share, eoffice, web]
+        label: { type: string }
+        description: { type: string }
+        connector:
+          type: string
+          description: Empty for uploads; "Not connected" for a connector this deployment lacks.
+        available:
+          type: boolean
+          description: |
+            Whether a collection can use this source now. The capability flag for connectors:
+            false for every kind but `upload` until its connector is built.
+    WizardDepartment:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    FileTypeOption:
+      type: object
+      additionalProperties: false
+      required: [label, extensions]
+      properties:
+        label: { type: string }
+        extensions:
+          type: array
+          description: Lower-case file extensions without the dot, e.g. docx.
+          items: { type: string }
+    WizardGroup:
+      type: object
+      additionalProperties: false
+      required: [name, members]
+      properties:
+        name: { type: string }
+        members: { type: integer, minimum: 0 }
+    WizardOwner:
+      type: object
+      additionalProperties: false
+      required: [id, name, department]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        department: { type: string }
+    CollectionWizard:
+      type: object
+      additionalProperties: false
+      required:
+        [sourceTypes, departments, departmentOptions, owners, groups, fileTypes, fileTypeOptions,
+         maxFileMb, sensitivities, piiRules, profiles, effectiveFrom, schedules, sharepointSites,
+         sharepointLibraries, driveFolders, eofficeCategories, sampleFiles]
+      properties:
+        sourceTypes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceType"
+        departments:
+          type: array
+          description: The departments' names, in the order of `departmentOptions`.
+          items: { type: string }
+        departmentOptions:
+          type: array
+          description: The organisation's departments from the directory, by name.
+          items:
+            $ref: "#/components/schemas/WizardDepartment"
+        owners:
+          type: array
+          description: |
+            Active users of the organisation with the knowledge owner or platform admin role,
+            by name. `department` is the name of theirs, or empty.
+          items:
+            $ref: "#/components/schemas/WizardOwner"
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/WizardGroup"
+        fileTypes:
+          type: array
+          description: What the Knowledge intake gate admits, e.g. PDF, Word, Excel.
+          items: { type: string }
+        fileTypeOptions:
+          type: array
+          description: The same types, each with its file extensions.
+          items:
+            $ref: "#/components/schemas/FileTypeOption"
+        maxFileMb:
+          type: integer
+          minimum: 1
+          description: The most one stored file can be, in MiB.
+        sensitivities:
+          type: array
+          items: { type: string }
+        piiRules:
+          type: array
+          description: The personal-data rules Lens enforces (`CollectionCreate.pii`).
+          items: { type: string }
+        profiles:
+          type: array
+          description: The Lens reading profiles a collection can use.
+          items: { type: string }
+        effectiveFrom:
+          type: array
+          description: Where the effective date can come from (`CollectionCreate.effectiveFrom`).
+          items: { type: string }
+        schedules:
+          type: array
+          description: Refresh schedules; empty while uploads are the only source.
+          items: { type: string }
+        sharepointSites:
+          type: array
+          items: { type: string }
+        sharepointLibraries:
+          type: array
+          items: { type: string }
+        driveFolders:
+          type: array
+          items: { type: string }
+        eofficeCategories:
+          type: array
+          items: { type: string }
+        sampleFiles:
+          type: array
+          items: { type: string }
+    CollectionSource:
+      type: object
+      additionalProperties: false
+      required:
+        [index, kind, label, path, schedule, last, status, files, permissions, signsInAs,
+         credentials, changeDetection]
+      properties:
+        index: { type: integer, minimum: 0 }
+        kind:
+          type: string
+          enum: [upload]
+        label: { type: string }
+        path: { type: string }
+        schedule: { type: string }
+        last: { type: string }
+        status: { type: string }
+        files: { type: integer, minimum: 0 }
+        permissions: { type: string }
+        signsInAs: { type: string }
+        credentials: { type: string }
+        changeDetection: { type: string }
+    CollectionDoc:
+      type: object
+      additionalProperties: false
+      required:
+        [index, name, type, path, version, status, effective, pages, quality, tables, note,
+         addedBy]
+      properties:
+        index: { type: integer, minimum: 0 }
+        name:
+          type: string
+          description: The document's title, or the upload's masked name while it has none.
+        type:
+          type: string
+          description: The file extension in capitals, or "—" when unknown.
+        path: { type: string }
+        version:
+          type: string
+          description: v1, v2 ...; "—" for a job with no version yet.
+        status:
+          type: string
+          enum: [Live, Scheduled, Retired, Processing, Held, Quarantined, Failed]
+        effective:
+          type: string
+          description: First day in force (YYYY-MM-DD, India), or empty.
+        pages: { type: integer, minimum: 0 }
+        quality: { type: integer, minimum: 0 }
+        tables: { type: integer, minimum: 0 }
+        note:
+          type: string
+          description: The reason code of a held, quarantined or failed row; else empty.
+        addedBy: { type: string }
+    QualityBar:
+      type: object
+      additionalProperties: false
+      required: [label, value, pct]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        pct: { type: number }
+    LowPage:
+      type: object
+      additionalProperties: false
+      required: [index, document, pages, problem, fix]
+      properties:
+        index: { type: integer }
+        document: { type: string }
+        pages: { type: string }
+        problem: { type: string }
+        fix: { type: string }
+    KindQuality:
+      type: object
+      additionalProperties: false
+      required: [kind, documents, clean, tables]
+      properties:
+        kind: { type: string }
+        documents: { type: integer }
+        clean: { type: integer }
+        tables: { type: integer }
+    CollectionQuality:
+      type: object
+      additionalProperties: false
+      required: [stats, bars, low, kinds, scripts]
+      properties:
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+        bars:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityBar"
+        low:
+          type: array
+          items:
+            $ref: "#/components/schemas/LowPage"
+        kinds:
+          type: array
+          items:
+            $ref: "#/components/schemas/KindQuality"
+        scripts:
+          type: array
+          items: { type: string }
+    CollectionSync:
+      type: object
+      additionalProperties: false
+      required: [when, source, added, changed, removed, failed, took]
+      properties:
+        when: { type: string }
+        source: { type: string }
+        added: { type: integer }
+        changed: { type: integer }
+        removed: { type: integer }
+        failed: { type: integer }
+        took: { type: string }
+    UsedBy:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    CollectionIncludes:
+      type: object
+      additionalProperties: false
+      required: [fileTypes, exclude, maxFileMb, duplicates]
+      properties:
+        fileTypes:
+          type: array
+          description: The file type labels the collection takes.
+          items: { type: string }
+        exclude:
+          type: string
+          description: The leave-out patterns, comma-separated; empty when none.
+        maxFileMb: { type: integer, minimum: 1 }
+        duplicates:
+          type: string
+          enum: [Keep one copy, Keep all]
+    CollectionDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, department, departmentId, ownerId, owner, description, sensitivity, access,
+         groups, includes, pii, ownerUploads, profile, effectiveFrom, versions, refresh, stats,
+         firstRead, sources, documents, syncs, usedBy, quality]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        department:
+          type: string
+          description: The department's name; empty when none.
+        departmentId:
+          type: string
+          description: The department's id; empty when none.
+        ownerId: { type: string }
+        owner: { type: string }
+        description: { type: string }
+        sensitivity: { type: string }
+        access: { type: string }
+        groups:
+          type: array
+          description: The audience every chunk published into the collection gets.
+          items: { type: string }
+        includes:
+          $ref: "#/components/schemas/CollectionIncludes"
+        pii:
+          type: string
+          description: The personal-data rule, as `CollectionCreate.pii` names it.
+        ownerUploads:
+          type: boolean
+          description: Always false in this phase.
+        profile:
+          type: string
+          description: The Lens reading profile, as `CollectionCreate.profile` names it.
+        effectiveFrom:
+          type: string
+          description: Where the effective date comes from, as `CollectionCreate.effectiveFrom`.
+        versions:
+          type: string
+          description: What happens when a newer version arrives; fixed text, there is no choice.
+        refresh: { type: string }
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+        firstRead:
+          type: 'null'
+          description: First-read progress is not tracked in this phase.
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionSource"
+        documents:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/CollectionDoc"
+        syncs:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionSync"
+        usedBy:
+          type: array
+          items:
+            $ref: "#/components/schemas/UsedBy"
+        quality:
+          $ref: "#/components/schemas/CollectionQuality"
+    MonitoringStat:
+      type: object
+      additionalProperties: false
+      required: [label, value, tone, icon]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        tone: { type: string, enum: [ok, warn, err, pri, sec, mut] }
+        icon: { type: string }
+    UsageSeries:
+      type: object
+      additionalProperties: false
+      required: [labels, values, unit]
+      properties:
+        labels: { type: array, items: { type: string } }
+        values: { type: array, items: { type: integer, minimum: 0 } }
+        unit: { type: string }
+    UsageBar:
+      type: object
+      additionalProperties: false
+      required: [label, value, pct]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        pct: { type: number, minimum: 0, maximum: 100 }
+    AssistantUsage:
+      type: object
+      additionalProperties: false
+      required: [id, name, questions, users, helpful, trend]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        questions: { type: integer, minimum: 0 }
+        users: { type: integer, minimum: 0 }
+        helpful: { type: [integer, "null"], description: "Percent of its ratings; null with none" }
+        trend: { type: [integer, "null"], description: "Percent change on the period before; null with nothing to compare" }
+    UsageView:
+      type: object
+      additionalProperties: false
+      required: [stats, days, departments, offices, assistants]
+      properties:
+        stats: { type: array, items: { $ref: "#/components/schemas/MonitoringStat" } }
+        days: { $ref: "#/components/schemas/UsageSeries" }
+        departments: { type: array, items: { $ref: "#/components/schemas/UsageBar" } }
+        offices: { type: array, items: { $ref: "#/components/schemas/UsageBar" } }
+        assistants: { type: array, items: { $ref: "#/components/schemas/AssistantUsage" } }
+    FeedbackItem:
+      type: object
+      additionalProperties: false
+      required: [id, assistant, comment, reason, from, when, status]
+      properties:
+        id: { type: string, format: uuid }
+        assistant: { type: string }
+        comment: { type: string }
+        reason: { type: string }
+        from: { type: string, description: Display name of who gave it }
+        when: { type: string }
+        status: { type: string, enum: [Open, Closed] }
+    FeedbackView:
+      type: object
+      additionalProperties: false
+      required: [stats, items]
+      properties:
+        stats: { type: array, items: { $ref: "#/components/schemas/MonitoringStat" } }
+        items: { type: array, items: { $ref: "#/components/schemas/FeedbackItem" } }
+    FeedbackAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [close] }
+    FeedbackActionResult:
+      type: object
+      additionalProperties: false
+      required: [ok, message, id]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        id: { type: string, format: uuid }
 security:
   - session: []
