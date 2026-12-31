@@ -40,8 +40,6 @@ from utinix.vault.ports import StoredArtifact
 router = APIRouter()
 
 _DEFAULT_LIMIT = 50
-_MAX_LIMIT = 200
-_UUID_RE_MSG = "not a well-formed uuid"
 
 
 def _problem(status: int, code: str, detail: str) -> Response:
@@ -93,16 +91,15 @@ async def list_artifacts(request: Request) -> Response:
         # and their own PR. An unknown scope is a client bug — empty answer, not a 400.
         return JSONResponse({"items": []}, headers={"Cache-Control": "no-store"})
     cursor = request.query_params.get("cursor") or None
-    limit_raw = request.query_params.get("limit")
-    limit = _DEFAULT_LIMIT
-    if limit_raw is not None:
-        try:
-            limit = max(1, min(_MAX_LIMIT, int(limit_raw)))
-        except ValueError:
-            return _problem(400, "bad_request", "limit must be an integer")
+    artifact_type = request.query_params.get("type") or None
+    q = request.query_params.get("q") or None
     try:
         page = await services.artifacts.list_mine(
-            services.requester_for(principal), limit=limit, cursor=cursor
+            services.requester_for(principal),
+            limit=_DEFAULT_LIMIT,
+            cursor=cursor,
+            artifact_type=artifact_type,
+            q=q,
         )
     except ValueError:
         return _problem(400, "bad_request", "cursor is not valid")
@@ -174,7 +171,11 @@ async def list_artifact_versions(artifact_id: str, request: Request) -> Response
         {
             "version": v.version,
             "at": v.created_at.isoformat(),
-            "by": {"id": str(v.created_by)},
+            # The contract's ``UserRef`` requires ``name``: we don't resolve user ids to
+            # names here (I-1 — the UUID is already an opaque reference), so echo the id in
+            # both fields. A client that needs a display name reads it from the chat scope's
+            # participant list, where identity is attached to the session (I-2).
+            "by": {"id": str(v.created_by), "name": str(v.created_by)},
         }
         for v in versions
     ]
