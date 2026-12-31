@@ -64,12 +64,28 @@ const person = (me: Me): Person => {
   return { name, short: initials(name), role: roleLabel(me.flags?.roles ?? []) };
 };
 
+/** The console routes want a console sign-in: 401, or 403 `console_sign_in_required` (ADR 0011). */
+const wantsConsoleSignIn = (error: Error | null | undefined): boolean =>
+  error instanceof ApiError && (error.status === 401 || (error.status === 403 && error.code === "console_sign_in_required"));
+
+/** Whether /me names another app than the console, so that a console route has to be asked. */
+export const askConsole = (me: Me | undefined): boolean => me?.flags !== undefined && me.flags.app !== "console";
+
+interface Answer {
+  error?: Error | null | undefined;
+  pending: boolean;
+}
+
 /**
  * The session from the /me query. With mocks on, real /me wins whenever it answers: a 200, or
  * the API's own 401 (code `unauthenticated`). Anything else, such as no API, Prism refusing for
  * a missing cookie, or a 404, keeps the demo identity so the MSW demo still works.
+ *
+ * `consoleRoute` is a console route's answer, needed only when `askConsole(me)`. Only a demand for
+ * a console sign-in makes it a workspace session: with dev identity (UTINIX_DEV_IDENTITY=1, no
+ * Keycloak) /me says `workspace` too, but the route answers 503 and there is nothing to sign in to.
  */
-export function resolveSession(query: { me?: Me | undefined; error?: Error | null | undefined; pending: boolean }, mocks: boolean): Session {
+export function resolveSession(query: Answer & { me?: Me | undefined }, mocks: boolean, consoleRoute: Answer = { pending: true }): Session {
   const { me, error } = query;
   if (error) {
     const signedOut = error instanceof ApiError && error.status === 401;
@@ -79,7 +95,10 @@ export function resolveSession(query: { me?: Me | undefined; error?: Error | nul
   if (query.pending || !me) return { state: "loading" };
   const p = person(me);
   const flags = me.flags;
-  if (flags && flags.app !== "console") return { state: "workspace", person: p };
+  if (askConsole(me)) {
+    if (consoleRoute.pending) return { state: "loading" };
+    if (wantsConsoleSignIn(consoleRoute.error)) return { state: "workspace", person: p };
+  }
   if (!hasAdminRole(flags?.roles ?? [])) return { state: "no-role", person: p, withheld: (flags?.withheld_roles ?? []).filter((r) => hasAdminRole([r])) };
   return { state: "admin", person: p };
 }

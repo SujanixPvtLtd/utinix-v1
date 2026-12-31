@@ -36,10 +36,16 @@ export interface SignedOut {
   logout_url?: string;
 }
 
-export const meKeys = { me: ["me"] as const };
+export const meKeys = { me: ["me"] as const, consoleRoute: ["me", "console-route"] as const };
 
 /** The signed-in person, or an ApiError: 401 `unauthenticated` when there is no session. */
 export const getMe = () => apiFetch<Me>("GET", "/api/v1/me");
+
+/**
+ * A console route (keystone, AD-US-28), asked only to learn whether this session may use such
+ * routes: the server knows whether Keycloak is on, and `flags.app` alone does not say.
+ */
+export const askConsoleRoute = () => apiFetch<unknown>("GET", "/admin/v1/directory");
 
 /** Clears the session cookies. Sends the CSRF token, as every POST does (src/api/client.ts). */
 export const signOut = () => apiFetch<SignedOut>("POST", "/auth/logout");

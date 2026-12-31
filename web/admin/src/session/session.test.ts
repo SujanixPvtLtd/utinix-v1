@@ -57,7 +57,24 @@ describe("resolveSession, mocks off", () => {
   });
 
   it("asks a workspace session to sign in to the console, whatever its roles", () => {
-    expect(resolveSession({ me: me({ app: "workspace", roles: ["platform_admin"] }), pending: false }, false).state).toBe("workspace");
+    const chat = { me: me({ app: "workspace", roles: ["platform_admin"] }), pending: false };
+    for (const error of [new ApiError(403, { code: "console_sign_in_required" }), new ApiError(401, {})]) {
+      expect(resolveSession(chat, false, { error, pending: false }).state).toBe("workspace");
+    }
+  });
+
+  it("opens under dev identity, where there is no Keycloak to sign in to", () => {
+    const dev = { me: me({ app: "workspace", roles: ["knowledge_owner"] }), pending: false };
+    const error = new ApiError(503, { code: "sign_in_unavailable" });
+    expect(resolveSession(dev, false, { error, pending: false }).state).toBe("admin");
+    expect(resolveSession(dev, false, { error: new ApiError(403, { code: "forbidden" }), pending: false }).state).toBe("admin");
+    const nobody = { me: me({ app: "workspace" }), pending: false };
+    expect(resolveSession(nobody, false, { error, pending: false }).state).toBe("no-role");
+  });
+
+  it("waits for the console route's answer, and only when /me names another app", () => {
+    expect(resolveSession({ me: me({ app: "workspace" }), pending: false }, false, { pending: true })).toEqual({ state: "loading" });
+    expect(resolveSession({ me: me({ roles: ["auditor"] }), pending: false }, false, { pending: true }).state).toBe("admin");
   });
 
   it("reports other failures instead of pretending to be signed in", () => {
