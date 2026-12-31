@@ -60,14 +60,18 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    duplicate record is passed over; five failures in a row end the run and sign nobody out. With
    LDAP down Keycloak may call people disabled or leave out their groups, so an LDAP person's
    answer counts only if their `credentials` can be read too: that is a 500 while LDAP is down,
-   which Keycloak does not document, so check it at each upgrade and once on the real AD. If more
+   which Keycloak does not document, so check it at each upgrade and once on the real AD. Someone
+   missing counts as gone only if an LDAP person can be read right then and a second look misses
+   them too. Keep the LDAP provider's **Import Users** on: without it, people of one LDAP server
+   that is down may be missing while another server answers, which nothing here can tell. If more
    than three people and more than a fifth of those read look gone, nobody is signed out and
    `held` is logged. This guards against a wrong setting, but also keeps real leavers in until
    their session ends (up to 8 h): check the settings, then end those sessions by hand. The job
    must stay off until `external_id` holds full paths, or everyone loses their directory groups.
    It reads the Admin API (`relay/keycloak_directory.py`) as a service account that holds only
    `view-users`, with `kc-admin-api` as a default client scope (Keycloak 26.8.2 and later refuse
-   it otherwise). Until the job runs, the rows change only at sign-in.
+   it otherwise). It is one task in the API process, off unless `UTINIX_DIRECTORY_SYNC=on`
+   (docs/runbooks/directory-sync.md). Until the job runs, the rows change only at sign-in.
 10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
     (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
     asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the

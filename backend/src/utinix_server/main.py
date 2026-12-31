@@ -66,6 +66,7 @@ from utinix.vault.ports import (
     MonitoringStore,
     ObjectStore,
 )
+from utinix_server.directory_sync import directory_sync_from_env
 from utinix_server.flows import announce, file_flow
 from utinix_server.gateway_engine import (
     KEYS_FILE_ENV,
@@ -545,6 +546,7 @@ def main() -> None:
     configure(PulseSettings.from_env("utinix-api", __version__))
     ingestion, jobs_for = ingestion_from_env(os.environ)
     services = chat_services_from_env(os.environ)
+    sync = directory_sync_from_env(os.environ, keystone_config_from_env(os.environ), _secret)
     app = create_app(
         services,
         ingestion,
@@ -559,6 +561,8 @@ def main() -> None:
         files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
+    if sync is not None:
+        app.router.lifespan_context = sync.lifespan
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
 
