@@ -71,11 +71,7 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
     chat_id: UUID | None = None,
     actor_hmac: str = "",
     history: tuple[PriorTurn, ...] = (),
-    language_body_gate_enabled: bool = True,
 ) -> ChatAnswerRequest:
-    # language_body_gate_enabled defaults ON for tests so existing FSM language-mismatch
-    # cases still exercise the regenerate path. Production ships off-by-default per #694
-    # until the Proof gate (#133) can measure the 22-language detector.
     return ChatAnswerRequest(
         message_id=message_id or uuid4(),
         chat_id=chat_id or uuid4(),
@@ -86,7 +82,6 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
         sufficiency_threshold=sufficiency_threshold,
         actor_hmac=actor_hmac,
         history=history,
-        language_body_gate_enabled=language_body_gate_enabled,
     )
 
 

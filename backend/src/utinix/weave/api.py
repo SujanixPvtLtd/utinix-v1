@@ -407,12 +407,6 @@ class ChatAnswerRequest:
     collections: frozenset[str] = field(default_factory=_empty_collections)
     model_alias: str = "reason"
     history: tuple[PriorTurn, ...] = field(default_factory=_empty_history)
-    # #694: the body-script language gate ships off by default until the Proof gate
-    # (#133) can measure the 22-language detector (#610). Off, the FSM skips the
-    # ``language_body_mismatch`` regenerate — a correct Marathi, Nepali, Maithili or
-    # Konkani answer whose Devanagari script overlaps with Hindi does not refuse.
-    # The chat API sets this from env ``UTINIX_WEAVE_LANGUAGE_GATE``.
-    language_body_gate_enabled: bool = False
 
 
 @dataclass

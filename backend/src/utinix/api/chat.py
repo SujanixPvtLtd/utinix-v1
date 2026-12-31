@@ -26,13 +26,12 @@ import asyncio
 import itertools
 import json
 import logging
-import os
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Final, Literal, Self
+from typing import Literal, Self
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -329,20 +328,6 @@ def _stored_citation(event: CitationEvent) -> NewCitation:
     return NewCitation(UUID(event.chunk_id), UUID(event.document_version_id), event.quote, clause)
 
 
-LANGUAGE_GATE_ENV: Final = "UTINIX_WEAVE_LANGUAGE_GATE"
-
-
-def language_gate_from_env(env: Mapping[str, str]) -> bool:
-    """#694: off-by-default switch for the FSM body-script language check (#610).
-
-    Until the Proof gate (#133) can measure the 22-language detector, the body
-    gate ships off; a correct Marathi, Nepali, Maithili or Konkani answer
-    whose Devanagari overlaps with Hindi no longer refuses after a wasted
-    regenerate. ``on`` turns the gate on; anything else keeps it off.
-    """
-    return env.get(LANGUAGE_GATE_ENV, "").strip().lower() == "on"
-
-
 def reply_from(
     completed: MessageCompleted, text: str, citations: list[NewCitation]
 ) -> AssistantReply:
@@ -473,7 +458,6 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         groups=principal.groups,
         model_alias=alias.value,
         history=history,
-        language_body_gate_enabled=language_gate_from_env(os.environ),
     )
     events = timed_answer(
         run_chat_answer(

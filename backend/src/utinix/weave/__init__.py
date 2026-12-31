@@ -53,6 +53,7 @@ from utinix.weave.internal.language import (
     LANGUAGE_NAMES,
     Lang,
     detect_language,
+    dominant_script,
 )
 
 # CitationBuffer was removed with the FSM rewrite (see ADR 0018): the FSM
@@ -119,6 +120,7 @@ __all__ = [
     "WeavePorts",
     "decide_answer",
     "detect_language",
+    "dominant_script",
     "run_chat_answer",
     "verify_citations",
 ]
