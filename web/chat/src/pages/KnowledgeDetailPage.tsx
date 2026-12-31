@@ -55,6 +55,8 @@ const KnowledgeDetailPage = (): JSX.Element => {
   const { enqueueSnackbar } = useSnackbar();
   const { user } = useAuth();
   const [suggestOpen, setSuggestOpen] = useState(false);
+  // The badly read document a file is sent in for; null when it is simply a new document.
+  const [scanFor, setScanFor] = useState<KnowledgeDocItem | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [toRemove, setToRemove] = useState<KnowledgeDocItem | null>(null);
@@ -72,11 +74,6 @@ const KnowledgeDetailPage = (): JSX.Element => {
   if (tab === "review" && k !== undefined && !k.canReview && k.role !== "none") {
     return <Navigate to={paths.knowledgeDetail(id)} replace />;
   }
-  // Reading quality has no server behind it yet: the tab is hidden, and its URL leads back.
-  if (tab === "quality" && !knowledgeEdits) {
-    return <Navigate to={paths.knowledgeDetail(id)} replace />;
-  }
-
   const refresh = async (): Promise<void> => {
     await mutate((key) => typeof key === "string" && key.startsWith("/knowledge"));
   };
@@ -107,6 +104,11 @@ const KnowledgeDetailPage = (): JSX.Element => {
   // Adding, replacing and removing documents exist only in the mock API (knowledgeEdits).
   const canEdit = knowledgeEdits && (k?.role === "owner" || k?.role === "editor");
   const ownerName = k?.owner?.name ?? "the owner";
+
+  const suggest = (betterScanOf: KnowledgeDocItem | null): void => {
+    setScanFor(betterScanOf);
+    setSuggestOpen(true);
+  };
 
   const upload = (files: File[], replaces?: string): void => {
     if (files.length === 0) return;
@@ -141,7 +143,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
             mySuggestions={k.mySuggestions}
             onPickFiles={(files) => { upload(files); }}
             onUseSamples={() => void run(() => addSampleDocs(id), "3 sample files uploading")}
-            onSuggest={() => { setSuggestOpen(true); }}
+            onSuggest={() => { suggest(null); }}
             onPreview={(d) => { setPreview(toPreview(d)); }}
             onReplace={(d) => { setReplaceTarget(d); replaceInput.current?.click(); }}
             onSupersede={(d) => void run(() => patchDoc(id, d.id, { status: "superseded" }), "Marked as superseded - answers use newer documents")}
@@ -160,11 +162,14 @@ const KnowledgeDetailPage = (): JSX.Element => {
       case "quality":
         return (
           <KnowledgeQuality
-            pagesCleanPct={k.quality?.[0] ?? 0}
-            tablesPct={k.quality?.[1] ?? 0}
+            pagesCleanPct={k.quality?.[0]}
+            tablesPct={k.quality?.[1]}
             docs={docs}
+            total={k.count}
             canEdit={canEdit}
             onReplace={(d) => { setReplaceTarget(d); replaceInput.current?.click(); }}
+            // Served for everyone who can open the collection (ADR 0042). The mock build stays as it was.
+            onSendScan={knowledgeEdits ? undefined : suggest}
           />
         );
       case "about":
@@ -191,7 +196,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
         if (tab !== "documents") void navigate(paths.knowledgeDetail(id));
         window.setTimeout(() => document.getElementById("knowledge-file-input")?.click(), tab === "documents" ? 0 : 120);
       }}
-      onSuggest={() => { setSuggestOpen(true); }}
+      onSuggest={() => { suggest(null); }}
       onAddToAssistant={() => { setAssistantOpen(true); }}
     >
       {body}
@@ -222,6 +227,8 @@ const KnowledgeDetailPage = (): JSX.Element => {
         }}
       />
       <SuggestDocDialog
+        key={scanFor?.id ?? "new"}
+        replaces={scanFor?.name}
         open={suggestOpen}
         onClose={() => { setSuggestOpen(false); }}
         onSuggest={async (file, reason) => {
