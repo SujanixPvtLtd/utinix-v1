@@ -18,8 +18,9 @@ from utinix.keystone.directory import (
     run_directory_sync,
     sync_directory,
 )
-from utinix.keystone.fakes import FakeDirectory, FakeDirectorySyncStore
+from utinix.keystone.fakes import FakeDirectory
 from utinix.pulse.attributes import clean
+from utinix.vault.fakes import FakeSessionStore
 
 ORG = CONFIG.org_id
 HR = "KP00047"  # hr-staff: all-staff and hr at sign-in
@@ -30,14 +31,15 @@ def person(*groups: str) -> dict[str, frozenset[str]]:
     return {HR: frozenset(groups)}
 
 
-async def signed_in(*people: str) -> FakeDirectorySyncStore:
+async def signed_in(*people: str) -> FakeSessionStore:
     """A store in which each of `people` has one live session."""
     provider, sessions, keystone = setup()
     async with client(keystone) as http:
         await sign_in(http, provider, "hr-staff")
     [(one, user, seen)] = sessions.sessions.values()
     sessions.sessions = {p.encode(): (replace(one, subject=p), user, seen) for p in people}
-    return FakeDirectorySyncStore(sessions, PATHS)
+    sessions.paths = PATHS
+    return sessions
 
 
 async def groups_of(http: httpx.AsyncClient) -> list[str]:
@@ -48,7 +50,8 @@ async def groups_of(http: httpx.AsyncClient) -> list[str]:
 
 async def test_a_group_removed_in_the_directory_is_gone_on_the_next_request() -> None:
     provider, sessions, keystone = setup()
-    store = FakeDirectorySyncStore(sessions, PATHS)
+    sessions.paths = PATHS
+    store = sessions
     async with client(keystone) as http:
         await sign_in(http, provider, "hr-staff")
         assert await groups_of(http) == ["all-staff", "hr"]
@@ -59,7 +62,8 @@ async def test_a_group_removed_in_the_directory_is_gone_on_the_next_request() ->
 
 async def test_someone_disabled_or_gone_is_signed_out_and_can_return() -> None:
     provider, sessions, keystone = setup()
-    store = FakeDirectorySyncStore(sessions, PATHS)
+    sessions.paths = PATHS
+    store = sessions
     async with client(keystone) as first, client(keystone) as second:  # two browsers
         await sign_in(first, provider, "hr-staff")
         await sign_in(second, provider, "hr-staff")
@@ -76,7 +80,7 @@ async def test_only_people_with_a_live_session_in_this_organisation_are_looked_u
     store = await signed_in(HR)
     assert await store.live_subjects(uuid.uuid4()) == frozenset()
     assert await store.live_subjects(ORG) == {HR}
-    store.sessions.now += timedelta(hours=9)
+    store.now += timedelta(hours=9)
     assert await sync_directory(ORG, FakeDirectory(), store) == SyncReport(0, 0, 0, True)
 
 
@@ -112,7 +116,7 @@ async def test_the_job_survives_unexpected_errors_and_stops_when_told(
     every = timedelta(milliseconds=1)
     async with asyncio.timeout(5):
         await run_directory_sync(ORG, FakeDirectory(), store, interval=every, stop=stop)
-    assert not store.sessions.sessions
+    assert not store.sessions
     failed = [r for r in caplog.records if r.getMessage() == "keystone.directory_sync.failed"]
     assert [clean(vars(r))["error.type"] for r in failed] == ["ConnectionError", "KeyError"]
     assert HR not in caplog.text
@@ -133,10 +137,10 @@ async def test_bad_lookups_hold_back_nobody_else_until_they_look_like_an_outage(
     store = await signed_in(*"0abcdefghiz")  # 0 and z are gone
     there = dict.fromkeys("abcdefghi", frozenset({"/all-staff", "/hr"}))
     directory = FakeDirectory(there, dict.fromkeys(bad, error))
-    before = dict(store.sessions.sessions)
+    before = dict(store.sessions)
     assert await sync_directory(ORG, directory, store) == report
-    assert len(before) - len(store.sessions.sessions) == report.signed_out
-    assert store.sessions.sessions.items() <= before.items()
+    assert len(before) - len(store.sessions) == report.signed_out
+    assert store.sessions.items() <= before.items()
 
 
 @pytest.mark.parametrize("call", ["sync_groups", "end_user_sessions"])
