@@ -493,6 +493,206 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit:
+    get:
+      operationId: listAuditEvents
+      summary: The audit log, newest first (AD-MO-05, I-11)
+      description: |
+        Reads the hash-chained `utinix_audit` store for the caller's organisation, newest first.
+        Needs a console session whose roles allow view-audit-log: auditors and security admins.
+        Platform admins do not read the audit log (separation of duties, ADR 0011 decision 13).
+        `actor` is a display label worked out on the server for this response: the store keeps
+        only a keyed hash of each user, and the hash never leaves the server. Rows carry codes
+        and ids, never question or answer text (I-1).
+      security: [{ session: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Matches the event code, the target, or the actor's name (case-insensitive).
+          schema: { type: string, minLength: 1, maxLength: 80 }
+        - name: days
+          in: query
+          required: false
+          schema: { type: integer, enum: [7, 30, 180], default: 7 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: "`nextCursor` from the previous page."
+          schema: { type: string, pattern: "^[0-9]{1,19}$" }
+      responses:
+        "200":
+          description: One page of events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          description: A query parameter is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit/actions/siem-status:
+    post:
+      operationId: getSiemStatus
+      summary: Whether the audit trail is reaching the security monitoring (SIEM)
+      description: |
+        Reads the SIEM shipper's cursor for the caller's organisation: how many events have not
+        reached the SIEM yet, when the last batch went, and the last failure's code. `ok` is
+        true when nothing is waiting or the last batch went within 15 minutes. Same roles as
+        listAuditEvents.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: The shipping status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiemStatus"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit/actions/export:
+    post:
+      operationId: exportAuditEvents
+      summary: Download the audit log as CSV (at most 50,000 rows)
+      description: |
+        The same rows listAuditEvents would return for `q` and `days`, newest first, as CSV.
+        The export is itself audited (`audit.export`). Cells that a spreadsheet would run as a
+        formula are prefixed with an apostrophe. Same roles as listAuditEvents; the request
+        must carry the CSRF header like every console write.
+      security: [{ session: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuditExportRequest"
+      responses:
+        "200":
+          description: The CSV file
+          content:
+            text/csv:
+              schema: { type: string }
+        "400":
+          description: The body is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/traces/actions/find:
+    post:
+      operationId: findTrace
+      summary: The steps behind one chat answer, by its request id
+      description: |
+        Rebuilds what happened for one answer from what is already stored: the audit events for
+        the request (Weave), the model calls in Conduit's request log, and Shield's decisions.
+        Steps, timings and outcomes only. The question and the answer are not returned (I-1):
+        a trace does not let anyone read a colleague's chat.
+
+        Model calls carry no request id yet, so they are matched by the same person and the
+        answer's time window; `notes` says so. Rows hidden from the caller's role by RLS are
+        left out and `notes` says that too. Same roles as listAuditEvents.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TraceFindRequest"
+      responses:
+        "200":
+          description: The trace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trace"
+        "400":
+          description: The body is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No audit events for this request in the caller's organisation (trace_not_found)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/collections:
     get:
       operationId: listCollections
@@ -994,6 +1194,281 @@ paths:
         '401': *id001
         '403': *id002
         '503': *id003
+  /admin/v1/monitoring/usage:
+    get:
+      operationId: getMonitoringUsage
+      summary: Questions, active staff and helpful ratings by day, department and assistant (AD-MO-01)
+      description: |
+        Counts only. A department where fewer than 5 people asked is not shown on its own: small
+        ones are added up as "Other departments", or left out if that is under 5 too. Days are India's calendar and today is the last one.
+        An answer may be up to five minutes old. `offices` is empty until the directory holds
+        offices. Needs the view-dashboards permission.
+      parameters:
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [Last 30 days, Last 7 days, This quarter]
+            default: Last 30 days
+      responses:
+        "200":
+          description: The usage
+          content: { application/json: { schema: { $ref: "#/components/schemas/UsageView" } } }
+        "400":
+          description: "period is not one of the three (`invalid_request`)"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the view-dashboards permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/feedback:
+    get:
+      operationId: listFeedback
+      summary: Thumbs-down answers to review, and this month's rating totals (AD-MO-01)
+      description: |
+        Open reviews first, then those closed this month. Comments were masked when given (I-6).
+        A platform admin sees all of them; an assistant's owner sees that assistant's only, and
+        the totals cover the same ratings. Needs the edit-assistants permission.
+      responses:
+        "200":
+          description: The feedback
+          content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackView" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the edit-assistants permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/feedback/{feedbackId}/actions:
+    post:
+      operationId: actOnFeedback
+      summary: Close the review of one rating (AD-MO-01)
+      description: Closing twice is fine. If the person changes the rating, the review opens again.
+      parameters:
+        - { name: feedbackId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackAction" } } }
+      responses:
+        "200":
+          description: The review is closed
+          content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackActionResult" } } }
+        "400":
+          description: "The id or the action is not valid (`invalid_request`)"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: No such feedback, or not one the caller may close (`feedback_not_found`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the edit-assistants permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/read-quality/collections:
+    get:
+      operationId: listReadQuality
+      summary: How well the files of each collection were read
+      description: |
+        One item per active collection, its documents' readings added up (KN-06). Read Quality
+        is how sure the readers were, not a measured accuracy: see docs/lens/read-quality.md.
+        Needs the knowledge owner, platform admin or auditor role.
+      responses:
+        "200":
+          description: The collections, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadQualityCollections"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/read-quality/collections/{collection_id}:
+    get:
+      operationId: getCollectionReadQuality
+      summary: How well each document of a collection was read, and which pages to check
+      description: |
+        One item per document, last ingested first: its newest job, and how the version people
+        search was read. A newer file that was refused shows as the job; it does not hide the
+        reading of what is in force. Counts, page numbers and codes, with the document's masked
+        title and file name; no other text of it (invariant I-1). Needs the knowledge owner,
+        platform admin or auditor role.
+      parameters:
+        - name: collection_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+      responses:
+        "200":
+          description: The collection's documents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadQualityDocuments"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such collection in the caller's organisation (`collection_not_found`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: limit is outside 1..500
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/read-quality/jobs/{job_id}/accept:
+    post:
+      operationId: acceptReading
+      summary: Say that a reading was looked at and is good enough
+      description: |
+        Takes the document off the list to check. Its Read Quality and what people search do
+        not change. `job_id` is the reading's. Who accepted comes from the session, and the
+        request has no body (invariant I-2); the first acceptance is audited, a repeat changes
+        nothing. A held document is not published by this: see `acceptHeldIngestion`.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Accepted
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller is not a knowledge owner or platform admin, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such reading in the caller's organisation (`job_not_found`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/read-quality/jobs/{job_id}/reread:
+    post:
+      operationId: rereadDocument
+      summary: Read a document's file again
+      description: |
+        Queues the file of a finished job once more. When the job had published, the new
+        reading takes the place of its passages in the same version, which keeps its number and
+        dates; until then, and if the new reading fails, people search the old ones. A refused
+        file is simply tried again. Audited. Idempotent by state: a repeat answers 409
+        `document_busy` while the first is under way.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: "Queued. `job_id` is the new job, to follow with `getIngestion`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionAccepted"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller is not a knowledge owner or platform admin, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such job in the caller's organisation (`job_not_found`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            Not queued. `code` says why: `document_busy` when a file of this document is waiting,
+            being read or held; `version_ended` when what this job published is no longer in
+            force.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -1223,6 +1698,91 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IngestionStatus"
+    AuditRow:
+      type: object
+      additionalProperties: false
+      description: One audit event as the console shows it. A response only; no request takes it.
+      required: [id, time, at, actor, actorKind, event, outcome, target, ip]
+      properties:
+        id: { type: string, description: "`<seq>`: the event's place in the organisation's chain" }
+        time: { type: string, description: "Display time in IST, e.g. `Dec 11 14:31`" }
+        at: { type: string, format: date-time }
+        actor:
+          type: string
+          description: Display label for who acted ("System", a name, or "Unknown user")
+        actorKind: { type: string, enum: [user, service, system] }
+        event: { type: string, description: "Event code, e.g. `chat.answer.started`" }
+        outcome: { type: string, enum: [success, denied, failure] }
+        target: { type: string, description: "What was acted on: type and id" }
+        ip: { type: string, description: "Source address when the event recorded one, else an em dash" }
+        requestId: { type: string, format: uuid }
+    AuditList:
+      type: object
+      additionalProperties: false
+      required: [items, total, totalCapped]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditRow"
+        total: { type: integer, minimum: 0, description: "Matching events, counted up to 10,000" }
+        totalCapped: { type: boolean, description: "True when there are more than `total`" }
+        nextCursor: { type: string, description: Pass as `cursor` for the next, older page }
+    SiemStatus:
+      type: object
+      additionalProperties: false
+      required: [ok, message, behind]
+      properties:
+        ok: { type: boolean }
+        message: { type: string, description: "Short notice for the console" }
+        behind: { type: integer, minimum: 0, description: "Events not yet sent to the SIEM" }
+        lastSentAt: { type: string, format: date-time }
+        lastError: { type: string, description: "Code of the last failure, e.g. `siem_unreachable`" }
+    AuditExportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        q: { type: string, minLength: 1, maxLength: 80 }
+        days: { type: integer, enum: [7, 30, 180], default: 7 }
+    TraceFindRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: "The request id an audit row shows, or the chat message id"
+    TraceSpan:
+      type: object
+      additionalProperties: false
+      required: [label, note, duration, start, width]
+      properties:
+        label: { type: string, description: "The layer, e.g. `Conduit · general`" }
+        note: { type: string, description: "Codes and counts, never content" }
+        duration: { type: string, description: "e.g. `320 ms`" }
+        start: { type: number, minimum: 0, maximum: 100, description: "Percent of the trace" }
+        width: { type: number, minimum: 0, maximum: 100, description: "Percent of the trace" }
+    Trace:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, startedAt, time, actor, spans, notes]
+      properties:
+        requestId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [answered, refused, in_progress, unfinished]
+          description: "`unfinished`: no answer or refusal recorded 10 minutes after the start"
+        startedAt: { type: string, format: date-time }
+        time: { type: string, description: "Start in IST, e.g. `Dec 11, 14:31:08`" }
+        durationMs: { type: integer, minimum: 0, description: "Absent while in progress" }
+        actor: { type: string, description: "Who asked, worked out on the server" }
+        spans:
+          type: array
+          items: { $ref: "#/components/schemas/TraceSpan" }
+        notes:
+          type: array
+          items: { type: string }
     HeldList:
       type: object
       additionalProperties: false
@@ -1288,6 +1848,126 @@ components:
           maxItems: 500
           items:
             $ref: "#/components/schemas/HeldFinding"
+    ReadQualityCollections:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadQualityCollection"
+    ReadQualityCollection:
+      type: object
+      additionalProperties: false
+      required: [collection_id, name, documents, parts, clean, tables, tables_clean, to_check]
+      properties:
+        collection_id: { type: string }
+        name: { type: string }
+        documents: { type: integer, minimum: 0 }
+        quality:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Read Quality in percent, clean / parts rounded down. Absent with no reading.
+        parts:
+          type: integer
+          minimum: 0
+          description: Pages and pictures there were to read.
+        clean:
+          type: integer
+          minimum: 0
+          description: Of those, how many were read with nothing in doubt.
+        tables: { type: integer, minimum: 0 }
+        tables_clean: { type: integer, minimum: 0 }
+        to_check:
+          type: integer
+          minimum: 0
+          description: Documents with a page in doubt that nobody has accepted.
+    ReadQualityConcern:
+      type: object
+      description: One place to look at. Never a word of it (invariant I-1).
+      additionalProperties: false
+      required: [problem]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          description: Absent when the file has no pages to name.
+        problem:
+          type: string
+          description: |
+            `not_read`: nothing could be read. `script_not_read`: a writing system no reader
+            knows. `unsure`: the reader doubted its own words. `table_numbers`: two readers saw
+            different numbers. `table_unchecked`: only one reader saw the table.
+            `picture_not_read`: a picture on the page was not read.
+          enum: [not_read, script_not_read, unsure, table_numbers, table_unchecked, picture_not_read]
+    ReadQualityReading:
+      type: object
+      additionalProperties: false
+      required: [job_id, kind, quality, parts, clean, tables, tables_clean, scripts, concerns]
+      properties:
+        job_id:
+          type: string
+          description: The job that read the file; the one to accept.
+        kind:
+          type: string
+          enum: [typed, scanned, spreadsheet, document]
+        pages:
+          type: integer
+          minimum: 1
+          description: Absent for a file without pages.
+        quality: { type: integer, minimum: 0, maximum: 100 }
+        parts: { type: integer, minimum: 1 }
+        clean: { type: integer, minimum: 0 }
+        tables: { type: integer, minimum: 0 }
+        tables_clean: { type: integer, minimum: 0 }
+        scripts:
+          type: array
+          description: Writing systems found, from a closed list.
+          items: { type: string }
+        concerns:
+          type: array
+          description: The first 500; the counts are of all of them.
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/ReadQualityConcern"
+        accepted_at:
+          type: string
+          format: date-time
+          description: When an owner accepted it. Who did is in the audit trail, not here.
+    ReadQualityDocument:
+      type: object
+      additionalProperties: false
+      required: [job, in_force]
+      properties:
+        job:
+          description: The document's newest job.
+          $ref: "#/components/schemas/IngestionStatus"
+        title:
+          type: string
+          description: |
+            The document's title, masked (invariant I-6). It may be the document's first heading.
+            Absent when nothing was ever stored for the document.
+        file_name:
+          type: string
+          description: The newest file's name, masked at upload (invariant I-6). Absent when it had none.
+        version_no:
+          type: integer
+          minimum: 1
+          description: The version in force; absent when there is none.
+        in_force: { type: boolean }
+        reading:
+          $ref: "#/components/schemas/ReadQualityReading"
+    ReadQualityDocuments:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadQualityDocument"
     GatewayRouting:
       type: object
       description: 'The one general route (AD-GW-02): its aliases, models, caps and deadlines, the engine
@@ -2262,5 +2942,84 @@ components:
             $ref: "#/components/schemas/UsedBy"
         quality:
           $ref: "#/components/schemas/CollectionQuality"
+    MonitoringStat:
+      type: object
+      additionalProperties: false
+      required: [label, value, tone, icon]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        tone: { type: string, enum: [ok, warn, err, pri, sec, mut] }
+        icon: { type: string }
+    UsageSeries:
+      type: object
+      additionalProperties: false
+      required: [labels, values, unit]
+      properties:
+        labels: { type: array, items: { type: string } }
+        values: { type: array, items: { type: integer, minimum: 0 } }
+        unit: { type: string }
+    UsageBar:
+      type: object
+      additionalProperties: false
+      required: [label, value, pct]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        pct: { type: number, minimum: 0, maximum: 100 }
+    AssistantUsage:
+      type: object
+      additionalProperties: false
+      required: [id, name, questions, users, helpful, trend]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        questions: { type: integer, minimum: 0 }
+        users: { type: integer, minimum: 0 }
+        helpful: { type: [integer, "null"], description: "Percent of its ratings; null with none" }
+        trend: { type: [integer, "null"], description: "Percent change on the period before; null with nothing to compare" }
+    UsageView:
+      type: object
+      additionalProperties: false
+      required: [stats, days, departments, offices, assistants]
+      properties:
+        stats: { type: array, items: { $ref: "#/components/schemas/MonitoringStat" } }
+        days: { $ref: "#/components/schemas/UsageSeries" }
+        departments: { type: array, items: { $ref: "#/components/schemas/UsageBar" } }
+        offices: { type: array, items: { $ref: "#/components/schemas/UsageBar" } }
+        assistants: { type: array, items: { $ref: "#/components/schemas/AssistantUsage" } }
+    FeedbackItem:
+      type: object
+      additionalProperties: false
+      required: [id, assistant, comment, reason, from, when, status]
+      properties:
+        id: { type: string, format: uuid }
+        assistant: { type: string }
+        comment: { type: string }
+        reason: { type: string }
+        from: { type: string, description: Display name of who gave it }
+        when: { type: string }
+        status: { type: string, enum: [Open, Closed] }
+    FeedbackView:
+      type: object
+      additionalProperties: false
+      required: [stats, items]
+      properties:
+        stats: { type: array, items: { $ref: "#/components/schemas/MonitoringStat" } }
+        items: { type: array, items: { $ref: "#/components/schemas/FeedbackItem" } }
+    FeedbackAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [close] }
+    FeedbackActionResult:
+      type: object
+      additionalProperties: false
+      required: [ok, message, id]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        id: { type: string, format: uuid }
 security:
   - session: []
