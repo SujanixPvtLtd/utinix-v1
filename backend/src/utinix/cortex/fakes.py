@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
 from utinix.cortex.ports import (
+    DEFAULT_CALL_OPTIONS,
+    CallOptions,
     CallTag,
     ChatAlias,
     ChatEvent,
@@ -19,6 +21,7 @@ from utinix.cortex.ports import (
     OcrReader,
     OutputSchema,
     RerankHit,
+    Sampling,
     TextDelta,
     Usage,
     Vector,
@@ -35,23 +38,24 @@ class FakeChatModel:
         default_factory=list[tuple[ChatAlias, tuple[Message, ...], OutputSchema | None]]
     )
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])  # one per call
+    # #510 item 7: one entry per ``stream`` call; ``None`` on the first attempt, then
+    # the retry's ``Sampling``. Tests read this to pin the retry temperature and seed.
+    sampling_calls: list[Sampling | None] = field(default_factory=list["Sampling | None"])
 
     def _next(self) -> str:
         return self.script.pop(0) if self.script else self.default
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        on_call_id: Callable[[str], None] | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        del max_tokens, on_call_id  # the fake is the direct engine: no proxy, no call id
-        self.calls.append((alias, tuple(messages), output))
-        self.tags.append(tag)
+        # The fake is the direct engine: no proxy, no call id — on_call_id is kept on
+        # options but never fired here, matching the real client's behaviour off the proxy.
+        self.calls.append((alias, tuple(messages), options.output))
+        self.tags.append(options.tag)
+        self.sampling_calls.append(options.sampling)
         text = self._next()
         for piece in re.findall(r"\S+\s*|\s+", text):
             yield TextDelta(piece)
@@ -68,16 +72,11 @@ class FakeChatModel:
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag
-        ):
+        async for event in self.stream(alias, messages, options):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:

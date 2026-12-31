@@ -23,13 +23,15 @@ from utinix.conduit.ports import (
 )
 from utinix.cortex.errors import CortexError
 from utinix.cortex.ports import (
+    DEFAULT_CALL_OPTIONS,
+    CallOptions,
     CallTag,
     ChatAlias,
     ChatEvent,
     ChatResult,
     Finished,
     Message,
-    OutputSchema,
+    Sampling,
     TextDelta,
     Usage,
 )
@@ -61,25 +63,26 @@ class ScriptedModel:
     calls: list[tuple[ChatAlias, int | None]] = field(
         default_factory=list[tuple[ChatAlias, int | None]]
     )
+    # #510 item 7, Dasharatha review: record every ``sampling`` the gateway forwards, so a
+    # test can prove the kwarg reaches the model unchanged. The gateway could otherwise
+    # drop it silently and every other Conduit test would still pass (the old ``del``).
+    sampling_calls: list[Sampling | None] = field(default_factory=list["Sampling | None"])
     running: int = 0
     closed: int = 0
     tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        on_call_id: Callable[[str], None] | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        del messages, output
-        self.calls.append((alias, max_tokens))
-        self.tags.append(tag)
-        if self.call_id is not None and on_call_id is not None:
-            on_call_id(self.call_id)  # as Cortex does: from the reply headers, before any text
+        del messages
+        self.calls.append((alias, options.max_tokens))
+        self.tags.append(options.tag)
+        self.sampling_calls.append(options.sampling)
+        if self.call_id is not None and options.on_call_id is not None:
+            options.on_call_id(self.call_id)  # as Cortex does: from headers, before any text
         self.running += 1
         if self.running == self.started_target:
             self.started.set()
@@ -105,10 +108,7 @@ class ScriptedModel:
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult:  # pragma: no cover - the gateway builds complete() on stream()
         raise NotImplementedError
 

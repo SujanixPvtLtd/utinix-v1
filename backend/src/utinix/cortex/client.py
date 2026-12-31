@@ -16,7 +16,7 @@ import json
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import httpx
@@ -32,7 +32,9 @@ from utinix.cortex.errors import (
     UnknownAlias,
 )
 from utinix.cortex.ports import (
+    DEFAULT_CALL_OPTIONS,
     CallObserver,
+    CallOptions,
     CallRecord,
     CallTag,
     ChatAlias,
@@ -43,6 +45,7 @@ from utinix.cortex.ports import (
     Outcome,
     OutputSchema,
     RerankHit,
+    Sampling,
     TextDelta,
     Usage,
     Vector,
@@ -211,13 +214,14 @@ class VLLMCortex:
     def _via_proxy(self, url: str) -> bool:
         return self._proxy_origin is not None and _origin(httpx.URL(url)) == self._proxy_origin
 
-    def _chat_body(
+    def _chat_body(  # noqa: PLR0913, PLR0917 - private helper carries ChatModelPort's options
         self,
         name: str,
         cfg: Alias,
         messages: Sequence[Message],
         output: OutputSchema | None,
         max_tokens: int | None,
+        sampling: Sampling | None = None,
     ) -> _Json:
         body: _Json = {
             "model": name,
@@ -240,10 +244,19 @@ class VLLMCortex:
             body["thinking_token_budget"] = cfg.thinking_budget
         if limit is not None:
             body["max_tokens"] = min(limit, cfg.max_tokens) if cfg.max_tokens else limit
-        if cfg.temperature is not None:
-            body["temperature"] = cfg.temperature
+        # Per-call Sampling (#510 item 7) overrides the alias default, so the retry pass can
+        # explore an alternative. ``None`` on a field means "keep the alias default".
+        temperature = (
+            sampling.temperature
+            if sampling is not None and sampling.temperature is not None
+            else cfg.temperature
+        )
+        if temperature is not None:
+            body["temperature"] = temperature
         if cfg.top_p is not None:
             body["top_p"] = cfg.top_p
+        if sampling is not None and sampling.seed is not None:
+            body["seed"] = sampling.seed
         if output is not None:
             body["response_format"] = {
                 "type": "json_schema",
@@ -251,21 +264,19 @@ class VLLMCortex:
             }
         return body
 
-    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    async def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        on_call_id: Callable[[str], None] | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
         name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
         url = f"{self._cat.base_url(name)}/v1/chat/completions"
-        body = self._chat_body(name, cfg, messages, output, max_tokens)
+        body = self._chat_body(
+            name, cfg, messages, options.output, options.max_tokens, options.sampling
+        )
         # The tag goes to the LiteLLM proxy only (#578): its user field and the department key.
-        proxy_tag = tag if self._via_proxy(url) else None
+        proxy_tag = options.tag if self._via_proxy(url) else None
         headers: dict[str, str] = {}
         if proxy_tag is not None:
             body["user"] = proxy_tag.user
@@ -284,8 +295,8 @@ class VLLMCortex:
                 # Read before any status check: a refused or failed proxy reply (429, 502,
                 # a spent budget) is still in LiteLLM's spend log under this id (#579, #584).
                 call_id = _call_id(response.headers)
-                if call_id is not None and on_call_id is not None:
-                    on_call_id(call_id)  # before any text: a cut stream still keeps it
+                if call_id is not None and options.on_call_id is not None:
+                    options.on_call_id(call_id)  # before any text: a cut stream still keeps it
                 if response.status_code == 422 and proxy_tag is not None:
                     await response.aread()
                     budget = _budget_error(response, name, proxy_tag)
@@ -327,16 +338,11 @@ class VLLMCortex:
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
-        async for event in self.stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag
-        ):
+        async for event in self.stream(alias, messages, options):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
             else:
@@ -344,7 +350,7 @@ class VLLMCortex:
         if finished is None:  # pragma: no cover - stream always ends with Finished or raises
             raise InvalidModelOutput("stream ended without a finish event")
         text = "".join(parts)
-        if output is not None:
+        if options.output is not None:
             if finished.finish_reason == "length":
                 raise InvalidModelOutput(f"{alias.value}: output cut at max_tokens")
             try:

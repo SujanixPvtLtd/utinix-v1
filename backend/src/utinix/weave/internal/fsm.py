@@ -37,8 +37,10 @@ State flow:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from collections.abc import AsyncIterator, Iterable, Sequence
+from uuid import UUID
 
 from pydantic import ValidationError
 
@@ -56,6 +58,7 @@ from utinix.weave.api import (
     PriorTurn,
     RefusalType,
     Refused,
+    Sampling,
     TableBlock,
     WeavePorts,
     blocks_text,
@@ -92,6 +95,20 @@ USER_FILE_PART_NOTICE = (
 )
 
 _MAX_ATTEMPTS = 2
+# #510 item 7: 0.4 is a measurable bump over the ``reason`` alias default (0.1 in the
+# catalogue). If the generator alias moves to ``draft`` (0.5) this becomes a *decrease*
+# and must be re-tuned alongside the alias.
+_RETRY_TEMPERATURE = 0.4
+
+
+def _retry_sampling(message_id: UUID, attempt: int) -> Sampling:
+    """Deterministic retry ``Sampling`` — blake2b(message_id.bytes || attempt) → uint32
+    seed. Eval reruns of a single request stay repeatable; batching/prefix-cache effects
+    across concurrent requests may still nudge logits."""
+    digest = hashlib.blake2b(
+        message_id.bytes + str(attempt).encode("ascii"), digest_size=4
+    ).digest()
+    return Sampling(temperature=_RETRY_TEMPERATURE, seed=int.from_bytes(digest, "big"))
 
 
 async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transitions are the module
@@ -225,6 +242,8 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             regenerate_hint: str | None = None
             for _attempt in range(_MAX_ATTEMPTS):
                 text_buf: list[str] = []
+                # #510 item 7: retries nudge the sampler with a higher temperature + seed.
+                sampling = _retry_sampling(request.message_id, _attempt) if _attempt > 0 else None
                 async for tok in ports.generator.stream(
                     query=query,
                     evidence=evidence,
@@ -233,6 +252,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     mode="chat",
                     regenerate_hint=regenerate_hint,
                     history=request.history,
+                    sampling=sampling,
                 ):
                     if tok.kind == "text":
                         text_buf.append(tok.delta)

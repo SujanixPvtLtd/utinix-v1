@@ -42,6 +42,7 @@ from utinix.api.dev_identity import Principal
 from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
+    CallOptions,
     ChatAlias,
     CortexError,
     Message,
@@ -97,6 +98,7 @@ from utinix.weave import (
     PortFailure,
     PriorTurn,
     RefusalType,
+    Sampling,
     UsageTracker,
     VerificationResult,
     WeavePorts,
@@ -318,7 +320,9 @@ class CortexSafetyClassifier:
             else [Message("user", text)]
         )
         try:
-            result = await self.cortex.complete(ChatAlias.GUARD, messages, max_tokens=64)
+            result = await self.cortex.complete(
+                ChatAlias.GUARD, messages, CallOptions(max_tokens=64)
+            )
         except CortexError as exc:
             raise RailUnavailable(str(exc)) from exc
         return _parse_guard(result.text)
@@ -1149,6 +1153,7 @@ class GatewayGenerator:
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[GenToken]:
         del mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
@@ -1181,10 +1186,10 @@ class GatewayGenerator:
             Message("user", question),
         ]
         schema = _answer_schema(list(self._labels), self._language, self.answer_format)
-        return self._tokens(messages, schema)
+        return self._tokens(messages, schema, sampling)
 
     async def _tokens(
-        self, messages: Sequence[Message], output: OutputSchema
+        self, messages: Sequence[Message], output: OutputSchema, sampling: Sampling | None = None
     ) -> AsyncIterator[GenToken]:
         new_question, self._asked = not self._asked, True
         async for event in self.gateway.stream(
@@ -1194,6 +1199,7 @@ class GatewayGenerator:
             output=output,
             new_question=new_question,
             message_id=self.message_id,
+            sampling=sampling,
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)

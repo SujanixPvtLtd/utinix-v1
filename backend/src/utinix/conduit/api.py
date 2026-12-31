@@ -82,6 +82,7 @@ from utinix.cortex.errors import (
     ModelUnavailable,
 )
 from utinix.cortex.ports import (
+    CallOptions,
     CallTag,
     ChatAlias,
     ChatEvent,
@@ -90,6 +91,7 @@ from utinix.cortex.ports import (
     Finished,
     Message,
     OutputSchema,
+    Sampling,
     TextDelta,
 )
 from utinix.pulse import record_span
@@ -297,6 +299,7 @@ class Gateway:
         max_tokens: int | None = None,
         new_question: bool = True,
         message_id: uuid.UUID | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]:
         user_id = _verified_user(caller)
         if user_id is None:
@@ -320,10 +323,13 @@ class Gateway:
             upstream = self._model.stream(
                 alias_ok,
                 messages,
-                output=output,
-                max_tokens=output_cap,
-                tag=attempt.tag,
-                on_call_id=attempt.note_call_id,
+                CallOptions(
+                    output=output,
+                    max_tokens=output_cap,
+                    tag=attempt.tag,
+                    sampling=sampling,
+                    on_call_id=attempt.note_call_id,
+                ),
             )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.
@@ -376,6 +382,7 @@ class Gateway:
         max_tokens: int | None = None,
         new_question: bool = True,
         message_id: uuid.UUID | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
@@ -387,6 +394,7 @@ class Gateway:
             max_tokens=max_tokens,
             new_question=new_question,
             message_id=message_id,
+            sampling=sampling,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)

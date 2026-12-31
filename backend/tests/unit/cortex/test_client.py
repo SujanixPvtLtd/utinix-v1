@@ -21,7 +21,16 @@ from utinix.cortex.errors import (
     ModelTimeout,
     ModelUnavailable,
 )
-from utinix.cortex.ports import CallTag, ChatAlias, Finished, Message, OutputSchema, TextDelta
+from utinix.cortex.ports import (
+    CallOptions,
+    CallTag,
+    ChatAlias,
+    Finished,
+    Message,
+    OutputSchema,
+    Sampling,
+    TextDelta,
+)
 
 from .conftest import Handler, Recorder, chunk, sse
 
@@ -87,6 +96,42 @@ async def test_stream_yields_visible_text_and_drops_reasoning(
     assert (call.prompt_tokens, call.completion_tokens) == (42, 7)
 
 
+async def test_sampling_overrides_alias_temperature_and_adds_seed(catalogue: Catalogue) -> None:
+    """#510 item 7, Dasharatha review: ``Sampling`` on the retry pass must override the
+    alias's temperature and add ``seed`` to the outgoing vLLM body. ``None`` leaves the
+    alias default in place and sends no ``seed``. Without this test, ``_chat_body`` could
+    drop ``seed`` or ignore the override and every other Cortex test would still pass."""
+    reason_default = catalogue.aliases["reason"].temperature
+    assert reason_default is not None  # sanity: catalogue.yaml pins reason at 0.1
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return stream_response(sse(chunk("ok"), chunk(finish="stop")))
+
+    client = make(catalogue, handler)
+
+    # (a) No sampling: alias default, no seed.
+    await client.complete(ChatAlias.REASON, MSGS)
+    body = seen[-1]
+    assert body["temperature"] == reason_default
+    assert "seed" not in body
+
+    # (b) Override + seed: both reach the body verbatim.
+    await client.complete(
+        ChatAlias.REASON, MSGS, CallOptions(sampling=Sampling(temperature=0.4, seed=123))
+    )
+    body = seen[-1]
+    assert body["temperature"] == 0.4
+    assert body["seed"] == 123
+
+    # (c) Seed only: alias temperature stays, seed is sent.
+    await client.complete(ChatAlias.REASON, MSGS, CallOptions(sampling=Sampling(seed=456)))
+    body = seen[-1]
+    assert body["temperature"] == reason_default
+    assert body["seed"] == 456
+
+
 async def test_draft_alias_turns_thinking_on_and_caps_max_tokens(catalogue: Catalogue) -> None:
     seen: list[dict[str, Any]] = []
 
@@ -94,7 +139,7 @@ async def test_draft_alias_turns_thinking_on_and_caps_max_tokens(catalogue: Cata
         seen.append(json.loads(request.content))
         return stream_response(sse(chunk("ok"), chunk(finish="stop")))
 
-    await make(catalogue, handler).complete(ChatAlias.DRAFT, MSGS, max_tokens=10**9)
+    await make(catalogue, handler).complete(ChatAlias.DRAFT, MSGS, CallOptions(max_tokens=10**9))
     assert seen[0]["chat_template_kwargs"] == {"enable_thinking": True}
     assert seen[0]["max_tokens"] == catalogue.aliases["draft"].max_tokens
     assert seen[0]["thinking_token_budget"] == catalogue.aliases["draft"].thinking_budget
@@ -110,7 +155,9 @@ async def test_structured_output_sends_json_schema_and_validates(catalogue: Cata
         seen.append(json.loads(request.content))
         return stream_response(sse(chunk('{"subject": '), chunk('"Leave"}'), chunk(finish="stop")))
 
-    result = await make(catalogue, handler).complete(ChatAlias.DRAFT, MSGS, output=schema)
+    result = await make(catalogue, handler).complete(
+        ChatAlias.DRAFT, MSGS, CallOptions(output=schema)
+    )
     assert json.loads(result.text) == {"subject": "Leave"}
     rf = seen[0]["response_format"]
     assert rf["type"] == "json_schema"
@@ -123,7 +170,7 @@ async def test_structured_output_cut_at_length_is_invalid(catalogue: Catalogue) 
 
     with pytest.raises(InvalidModelOutput, match="max_tokens"):
         await make(catalogue, handler).complete(
-            ChatAlias.DRAFT, MSGS, output=OutputSchema("x", {"type": "object"})
+            ChatAlias.DRAFT, MSGS, CallOptions(output=OutputSchema("x", {"type": "object"}))
         )
 
 
@@ -377,7 +424,7 @@ async def test_max_tokens_within_thinking_budget_is_refused(catalogue: Catalogue
         raise AssertionError("no call expected")
 
     with pytest.raises(ValueError, match="thinking_budget"):
-        await make(catalogue, handler).complete(ChatAlias.DRAFT, MSGS, max_tokens=500)
+        await make(catalogue, handler).complete(ChatAlias.DRAFT, MSGS, CallOptions(max_tokens=500))
 
 
 async def test_malformed_embeddings_are_invalid_output(
@@ -475,8 +522,10 @@ async def test_the_tag_sends_the_users_hmac_and_the_department_key_to_the_proxy(
         return stream_response(sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))))
 
     cortex = _proxy_cortex(catalogue, handler, monkeypatch)
-    await cortex.complete(ChatAlias.REASON, MSGS, tag=TAG)
-    await cortex.complete(ChatAlias.REASON, MSGS, tag=CallTag(user=TAG.user))  # no dept key
+    await cortex.complete(ChatAlias.REASON, MSGS, CallOptions(tag=TAG))
+    await cortex.complete(
+        ChatAlias.REASON, MSGS, CallOptions(tag=CallTag(user=TAG.user))
+    )  # no dept key
     (key, body), (default_key, default_body) = seen
     assert (key, body["user"]) == ("Bearer sk-dept-billing", TAG.user)
     assert (default_key, default_body["user"]) == ("Bearer sk-test", TAG.user)
@@ -490,7 +539,7 @@ async def test_a_call_straight_to_vllm_carries_no_tag(catalogue: Catalogue) -> N
         seen.append((request.headers.get("authorization"), json.loads(request.content)))
         return stream_response(sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))))
 
-    await make(catalogue, handler).complete(ChatAlias.REASON, MSGS, tag=TAG)
+    await make(catalogue, handler).complete(ChatAlias.REASON, MSGS, CallOptions(tag=TAG))
     assert seen[0][0] is None
     assert "user" not in seen[0][1]
 
@@ -515,7 +564,7 @@ async def test_a_spent_budget_is_a_typed_refusal(
 
     cortex = _proxy_cortex(catalogue, handler, monkeypatch)
     with pytest.raises(BudgetExceeded) as info:
-        await cortex.complete(ChatAlias.REASON, MSGS, tag=TAG)
+        await cortex.complete(ChatAlias.REASON, MSGS, CallOptions(tag=TAG))
     assert info.value.scope == scope
     assert TAG.user not in str(info.value)  # the proxy's message is not kept
 
@@ -529,7 +578,7 @@ async def test_any_other_422_stays_a_plain_model_error(
 
     cortex = _proxy_cortex(catalogue, handler, monkeypatch)
     with pytest.raises(CortexError) as info:
-        await cortex.complete(ChatAlias.REASON, MSGS, tag=TAG)
+        await cortex.complete(ChatAlias.REASON, MSGS, CallOptions(tag=TAG))
     assert not isinstance(info.value, BudgetExceeded)
 
 
@@ -613,7 +662,9 @@ async def test_the_call_id_is_reported_before_any_text_and_kept_when_the_stream_
         order.append("id")
 
     async def consume() -> None:
-        stream = make(catalogue, handler).stream(ChatAlias.REASON, MSGS, on_call_id=note)
+        stream = make(catalogue, handler).stream(
+            ChatAlias.REASON, MSGS, CallOptions(on_call_id=note)
+        )
         async for event in stream:
             if isinstance(event, TextDelta):
                 order.append("text")
@@ -643,7 +694,7 @@ async def test_the_call_id_is_reported_even_when_the_proxy_refuses(
         _ = [
             e
             async for e in make(catalogue, handler).stream(
-                ChatAlias.REASON, MSGS, on_call_id=seen.append
+                ChatAlias.REASON, MSGS, CallOptions(on_call_id=seen.append)
             )
         ]
     assert seen == ["chatcmpl-9e1d"]
@@ -661,7 +712,7 @@ async def test_no_call_id_header_means_no_callback(catalogue: Catalogue) -> None
     _ = [
         e
         async for e in make(catalogue, handler).stream(
-            ChatAlias.REASON, MSGS, on_call_id=seen.append
+            ChatAlias.REASON, MSGS, CallOptions(on_call_id=seen.append)
         )
     ]
     assert seen == []

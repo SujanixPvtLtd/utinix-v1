@@ -48,6 +48,21 @@ class OutputSchema:
 
 
 @dataclass(frozen=True, slots=True)
+class Sampling:
+    """Per-call sampling overrides for ``ChatModelPort.stream`` / ``complete``.
+
+    ``None`` on a field means "use the alias default from the catalogue". Weave builds one
+    only for retry attempts (#510 item 7): the first attempt uses the alias defaults, a
+    retry bumps temperature and pins a deterministic seed derived from ``message_id`` and
+    the attempt index, so the model explores an alternative while eval runs stay
+    reproducible.
+    """
+
+    temperature: float | None = None
+    seed: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -122,34 +137,51 @@ class CallTag:
     key: str | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class CallOptions:
+    """Per-call overrides for ``ChatModelPort.stream`` / ``complete`` (Lourdu's #533 point).
+
+    Grouping the per-call keyword options into one frozen dataclass keeps the port under
+    PLR0913's five-parameter limit without a noqa, and lets a caller pass only the fields
+    it cares about: ``CallOptions(output=schema)`` or ``CallOptions(sampling=…)``.
+
+    - ``output``: a structured-output schema the model must obey.
+    - ``max_tokens``: a tokens cap (default is the alias's).
+    - ``tag``: LiteLLM proxy tag for per-user budgets (ADR 0033).
+    - ``sampling``: temperature + seed override for retry attempts (#510 item 7).
+    - ``on_call_id``: called once with the LiteLLM proxy's call id as soon as the reply
+      headers arrive (#579/#638), before any text, so a caller keeps it even when the
+      stream then fails, times out or is abandoned. Never called by the direct engine;
+      must not raise.
+    """
+
+    output: OutputSchema | None = None
+    max_tokens: int | None = None
+    tag: CallTag | None = None
+    sampling: Sampling | None = None
+    on_call_id: Callable[[str], None] | None = None
+
+
+DEFAULT_CALL_OPTIONS = CallOptions()
+"""Shared no-op ``CallOptions`` instance for parameter defaults (ruff B008)."""
+
+
 @runtime_checkable
 class ChatModelPort(Protocol):
-    def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
+    def stream(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
-        on_call_id: Callable[[str], None] | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> AsyncIterator[ChatEvent]:
-        """Yield visible text as it is generated, then exactly one ``Finished``.
-
-        ``on_call_id`` is called once with the LiteLLM proxy's call id as soon as the reply
-        headers arrive (#579), before any text, so a caller keeps it even when the stream then
-        fails, times out or is abandoned. Never called by the direct engine; must not raise.
-        """
+        """Yield visible text as it is generated, then exactly one ``Finished``."""
         ...
 
     async def complete(
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
-        *,
-        output: OutputSchema | None = None,
-        max_tokens: int | None = None,
-        tag: CallTag | None = None,
+        options: CallOptions = DEFAULT_CALL_OPTIONS,
     ) -> ChatResult: ...
 
 

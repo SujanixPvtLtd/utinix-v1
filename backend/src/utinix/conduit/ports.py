@@ -25,6 +25,7 @@ from utinix.cortex.ports import (
     LiteLLMTeam,
     Message,
     OutputSchema,
+    Sampling,
 )
 from utinix.vault.ports import Caller as ConnectionCaller
 from utinix.vault.ports import ConnectionInfo, ToolPolicy
@@ -245,6 +246,7 @@ class GatewayPort(Protocol):
         max_tokens: int | None = None,
         new_question: bool = True,
         message_id: UUID | None = None,
+        sampling: Sampling | None = None,
     ) -> AsyncIterator[ChatEvent]: ...
 
     async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
@@ -257,6 +259,7 @@ class GatewayPort(Protocol):
         max_tokens: int | None = None,
         new_question: bool = True,
         message_id: UUID | None = None,
+        sampling: Sampling | None = None,
     ) -> ChatResult: ...
 
 
