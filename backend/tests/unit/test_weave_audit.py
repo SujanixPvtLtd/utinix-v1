@@ -142,11 +142,34 @@ async def test_audit_empty_evidence_records_not_found() -> None:
     assert audit.answered == []
 
 
-async def test_audit_insufficient_score_records_not_found() -> None:
+async def test_audit_partial_in_band_records_refused_not_answered() -> None:
+    """#510 item 5 (Lourdu live test, 29 Dec): a partial-with-closest-clause in
+    the [floor, threshold) band finishes ``partial`` on the SSE wire but the
+    audit row is ``refused not_found`` — it is not an answer, and counting it
+    as ``answered`` would inflate answer-rate metrics. A score below the floor
+    (Lourdu saw 0.03 on an off-topic retrieval) still refuses bare not_found."""
     audit = FakeAuditSink()
     ports = make_ports(
         classifier=policy_classifier(),
-        retriever=FakeRetriever(chunks=[good_chunk(score=0.1)]),
+        retriever=FakeRetriever(chunks=[good_chunk(score=0.3)]),
+        audit=audit,
+    )
+    req = make_request(lane_override=Lane.POLICY, actor_hmac=_ACTOR)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert events[-1].outcome == "partial"  # type: ignore[attr-defined]
+    assert audit.answered == []
+    assert len(audit.refused) == 1
+    assert audit.refused[0][3] == RefusalType.NOT_FOUND
+
+
+async def test_audit_score_below_partial_floor_records_bare_refusal() -> None:
+    """Below the floor is not close enough to cite: bare ``refused not_found``."""
+    audit = FakeAuditSink()
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk(score=0.03)]),
         audit=audit,
     )
     req = make_request(lane_override=Lane.POLICY, actor_hmac=_ACTOR)
@@ -154,6 +177,7 @@ async def test_audit_insufficient_score_records_not_found() -> None:
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
     assert_refused(events, "not_found")
+    assert audit.answered == []
     assert len(audit.refused) == 1
     assert audit.refused[0][3] == RefusalType.NOT_FOUND
 

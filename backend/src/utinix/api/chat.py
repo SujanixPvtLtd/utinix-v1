@@ -26,12 +26,13 @@ import asyncio
 import itertools
 import json
 import logging
+import os
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal, Self
+from typing import Final, Literal, Self
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -331,6 +332,20 @@ def _stored_citation(event: CitationEvent) -> NewCitation:
     return NewCitation(UUID(event.chunk_id), UUID(event.document_version_id), event.quote, clause)
 
 
+PARTIAL_PATH_ENV: Final = "UTINIX_WEAVE_PARTIAL_PATH"
+
+
+def partial_path_from_env(env: Mapping[str, str]) -> bool:
+    """#694: off-by-default switch for the partial-with-closest-clause path.
+
+    Until the Proof gate (#133, #658) can measure a prompt or answer-path change,
+    the partial path ships behind this flag. ``on`` turns it on; anything else
+    (unset included) keeps main's pre-#510 behaviour: refuse ``not_found`` on a
+    below-threshold retrieval, with no closest-clause cite.
+    """
+    return env.get(PARTIAL_PATH_ENV, "").strip().lower() == "on"
+
+
 def reply_from(
     completed: MessageCompleted, text: str, citations: list[NewCitation]
 ) -> AssistantReply:
@@ -339,7 +354,15 @@ def reply_from(
     An answer is written from the utility's documents, so it is masked as one: identifiers
     (Aadhaar, phone, consumer numbers) go, a document's names stay ("Dr B R Ambedkar Jayanti",
     an officer). The user's own text was masked at ingress, so no name of theirs reaches it.
+
+    A ``partial`` outcome (helpful "closest clause" on a below-threshold retrieval) is stored
+    as ``refused`` with ``refusal_reason="not_found"`` and the closest-clause citation kept, so
+    answer-rate metrics counting ``status="answered"`` do not inflate (#513, Lourdu's point 1).
+    The wire-level ``outcome="partial"`` still rides on ``MessageCompleted``.
     """
+    if completed.outcome == "partial":
+        body = shield.mask_document(text).text if text else None
+        return AssistantReply("refused", body, refusal_reason="not_found", citations=citations)
     if completed.outcome != "refused":
         body = shield.mask_document(text).text if text else None
         return AssistantReply("answered", body, citations=citations)
@@ -461,6 +484,7 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         groups=principal.groups,
         model_alias=alias.value,
         history=history,
+        partial_path_enabled=partial_path_from_env(os.environ),
     )
     events = timed_answer(
         run_chat_answer(

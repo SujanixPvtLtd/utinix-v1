@@ -44,6 +44,22 @@ def assert_answered(events: Sequence[WeaveEvent]) -> MessageCompleted:
     return completed
 
 
+def assert_partial(events: Sequence[WeaveEvent]) -> MessageCompleted:
+    """Return the final MessageCompleted event and assert partial outcome.
+
+    #510 item 5: a helpful not-found with a citation. The reply text and the
+    closest-clause citation precede the completed event; refusal_type stays None.
+    """
+    assert len(events) >= 2, f"expected started+completed; got {len(events)}"
+    completed = events[-1]
+    assert isinstance(completed, MessageCompleted), (
+        f"not MessageCompleted: {type(completed).__name__}"
+    )
+    assert completed.outcome == "partial", f"outcome={completed.outcome}"
+    assert completed.refusal_type is None
+    return completed
+
+
 def assert_refused(
     events: Sequence[WeaveEvent],
     refusal_type: Literal["not_found", "not_permitted", "out_of_scope"],
@@ -71,7 +87,10 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
     chat_id: UUID | None = None,
     actor_hmac: str = "",
     history: tuple[PriorTurn, ...] = (),
+    partial_path_enabled: bool = True,
 ) -> ChatAnswerRequest:
+    # partial_path_enabled defaults ON for tests so existing FSM cases exercise
+    # the #510 path. Production ships off-by-default per #694 until Proof measures it.
     return ChatAnswerRequest(
         message_id=message_id or uuid4(),
         chat_id=chat_id or uuid4(),
@@ -82,6 +101,7 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
         sufficiency_threshold=sufficiency_threshold,
         actor_hmac=actor_hmac,
         history=history,
+        partial_path_enabled=partial_path_enabled,
     )
 
 

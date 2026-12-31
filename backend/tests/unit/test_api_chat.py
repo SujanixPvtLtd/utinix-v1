@@ -18,10 +18,13 @@ import yaml
 
 from utinix.api.app import create_app
 from utinix.api.chat import (
+    PARTIAL_PATH_ENV,
     RUNS,
     _pump,  # pyright: ignore[reportPrivateUsage] - the tests drive the streaming internals
     _Run,  # pyright: ignore[reportPrivateUsage]
     _stream,  # pyright: ignore[reportPrivateUsage]
+    partial_path_from_env,
+    reply_from,
 )
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import (
@@ -1462,3 +1465,44 @@ async def test_every_claude_pick_is_the_one_claude_alias(picked: str) -> None:
     got = events(await post(chat, {"text": QUESTION, "modelId": picked}))
     assert got[0]["model_alias"] == "claude"
     assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.CLAUDE
+
+
+@pytest.mark.parametrize(
+    ("outcome", "refusal_type", "text", "status", "reason"),
+    [
+        # #513 Lourdu point 1: partial is not an answer — stored as refused not_found
+        # (body/citation kept for reopened chat); wire outcome stays "partial".
+        ("partial", None, "closest clause is cited [1].", "refused", "not_found"),
+        ("answered", None, "Casual leave is 12 days [1].", "answered", None),
+        ("refused", "out_of_scope", "", "refused", "out_of_scope"),
+    ],
+)
+def test_reply_from_maps_outcome(
+    outcome: str, refusal_type: str | None, text: str, status: str, reason: str | None
+) -> None:
+    from utinix.weave.internal.events import MessageCompleted  # noqa: PLC0415
+
+    done = MessageCompleted(
+        seq=1,
+        message_id=uuid4(),
+        ts=datetime(2026, 12, 30, tzinfo=UTC),
+        outcome=outcome,  # pyright: ignore[reportArgumentType]
+        refusal_type=refusal_type,  # pyright: ignore[reportArgumentType]
+        usage=None,
+    )
+    reply = reply_from(done, text, [])
+    assert reply.status == status
+    assert reply.refusal_reason == reason
+
+
+def test_partial_path_env_off_by_default() -> None:
+    """#694: the partial-with-closest-clause path ships off until the Proof gate
+    (#133, #658) can measure it. ``on`` turns it on; anything else keeps it off."""
+    assert PARTIAL_PATH_ENV == "UTINIX_WEAVE_PARTIAL_PATH"
+    assert partial_path_from_env({}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: ""}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "off"}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "true"}) is False
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "on"}) is True
+    assert partial_path_from_env({PARTIAL_PATH_ENV: "ON"}) is True
+    assert partial_path_from_env({PARTIAL_PATH_ENV: " on "}) is True

@@ -397,6 +397,15 @@ class ChatAnswerRequest:
     lane_override: Lane | None = None
     as_of_override: str | None = None
     sufficiency_threshold: float = 0.45
+    # #510 item 5: a top rerank score below this is not close enough to be worth
+    # citing — the FSM refuses not_found instead of a partial-with-closest-clause.
+    # Keep in step with DEFAULT_PARTIAL_FLOOR in internal/fsm.py.
+    partial_floor: float = 0.2
+    # #694: the partial-with-closest-clause path is off by default until the Proof
+    # gate (#133, #658) can measure it. The chat API sets this from env
+    # ``UTINIX_WEAVE_PARTIAL_PATH``; when False the FSM refuses not_found on a
+    # below-threshold retrieval, matching main's pre-#510 behaviour.
+    partial_path_enabled: bool = False
     deadline_s: float | None = None
     stream_thinking: bool = False
     user_hash: bytes = b""

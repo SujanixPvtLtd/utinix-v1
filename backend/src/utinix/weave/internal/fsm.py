@@ -71,8 +71,18 @@ from utinix.weave.internal.verification import (
 )
 from utinix.weave.ports import GatewayFailure, PortFailure
 
-# POL-KN-04: top rerank score below this → not_found, no generation.
+# POL-KN-04: top rerank score below this → no generation. The FSM either emits a
+# helpful "partial" with the closest clause cited (#510 item 5, when the top
+# score sits in the partial band) or refuses not_found (empty, score missing, or
+# any top score below the partial floor).
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
+
+# #510 item 5 (Lourdu live test on Spark A, 29 Dec): a 0.03 rerank score — not on
+# topic — was turning into a helpful partial that cited an unrelated clause. The
+# floor keeps the partial band narrow enough that only genuinely on-topic-but-weak
+# retrievals go through. 0.2 is the starting figure; tune against the EX-07 chunk
+# scores on Spark A before this is live for staff.
+DEFAULT_PARTIAL_FLOOR = 0.2
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 # Lanes whose question, when the utility's documents have nothing sufficient, is answered from
@@ -92,6 +102,16 @@ USER_FILE_PART_NOTICE = (
 )
 
 _MAX_ATTEMPTS = 2
+
+# #510 item 5: shown to the reader when retrieval found on-topic chunks but none
+# clears the sufficiency bar. Backend-constructed so the model never gets a chance
+# to guess a figure (plan 03 §7.1 demo step 6: "won't guess a rate"). The `[1]`
+# marker is bound to the single citation event emitted alongside it. English only
+# in P0; wire through the per-language refusal path once #610 lands.
+_PARTIAL_NOT_FOUND_TEMPLATE = (
+    "I couldn't find a direct answer in the sources I can see — the closest "
+    "related clause is cited below [1]."
+)
 
 
 async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transitions are the module
@@ -214,6 +234,20 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             if not from_user_files and not _retrieval_is_sufficient(
                 evidence, request.sufficiency_threshold
             ):
+                # #510 item 5: when the top score sits in [floor, threshold), cite the
+                # closest clause and finish ``partial``. Missing scores and off-topic
+                # scores below the floor still refuse not_found. Behind #694's flag;
+                # ordered after ``_user_file_fallback`` so a file answer wins.
+                if request.partial_path_enabled and _in_partial_band(
+                    evidence,
+                    floor=request.partial_floor,
+                    threshold=request.sufficiency_threshold,
+                ):
+                    async for event in _partial_with_closest_clause(
+                        request, ports, emitter, evidence
+                    ):
+                        yield event
+                    return
                 await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
                     outcome="refused",
@@ -731,6 +765,71 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
     if any(s is None for s in scores):
         return False
     return max(s for s in scores if s is not None) >= threshold
+
+
+def _in_partial_band(evidence: Sequence[EvidenceChunk], *, floor: float, threshold: float) -> bool:
+    """True when every chunk has a score and the top score is in ``[floor, threshold)``.
+
+    Distinct from an empty retrieval (nothing to cite), a missing score (a
+    retrieval bug per POL-KN-04), and a top score below the floor (no clause
+    is close enough to be worth citing — Lourdu live-saw 0.03 on an off-topic
+    retrieval pretend to be a helpful partial). Only this case may finish
+    ``partial`` with the closest clause cited (#510 item 5).
+    """
+    if not evidence:
+        return False
+    scores = [chunk.score for chunk in evidence]
+    if any(s is None for s in scores):
+        return False
+    present = [s for s in scores if s is not None]
+    top = max(present)
+    return floor <= top < threshold
+
+
+async def _partial_with_closest_clause(
+    request: ChatAnswerRequest,
+    ports: WeavePorts,
+    emitter: EventEmitter,
+    evidence: Sequence[EvidenceChunk],
+) -> AsyncIterator[WeaveEvent]:
+    """#510 item 5: emit a helpful not-found that cites the closest clause.
+
+    The reply text is backend-constructed (plan 03 §7.1 demo step 6: "won't
+    guess a rate"), so the model never gets to invent a figure. The citation
+    is the chunk with the highest rerank score; its quote still passes
+    through ``_shown_quote`` (Shield's PII mask), and Shield's output rails
+    run on the template too — a template is deterministic but the overall
+    output goes to the user, so the gate is consulted either way.
+    """
+    top = max(evidence, key=lambda c: c.score or 0.0)
+    response_gate = await _check_response(
+        request=request, ports=ports, answer=_PARTIAL_NOT_FOUND_TEMPLATE
+    )
+    if response_gate.outcome != "allow":
+        async for event in _stopped_by_shield(request, ports, emitter, response_gate):
+            yield event
+        return
+    shown = response_gate.text if response_gate.text is not None else _PARTIAL_NOT_FOUND_TEMPLATE
+    yield emitter.text_delta(shown)
+    yield emitter.citation(
+        ref=1,
+        document_version_id=top.document_version_id,
+        clause_id=top.clause_id,
+        title=top.title,
+        page=top.page,
+        quote=_shown_quote(ports, top.text),
+        chunk_id=top.chunk_id,
+    )
+    # #510 item 5 (Lourdu live test, 29 Dec): a partial-with-closest-clause is not
+    # an answer. Record it as ``refused not_found`` so answer-rate metrics are not
+    # inflated by weakly-matched retrievals; the SSE still completes ``partial`` so
+    # the UI can distinguish the shape for the reader.
+    await _record_refused(request, ports, RefusalType.NOT_FOUND)
+    yield emitter.message_completed(
+        outcome="partial",
+        refusal_type=None,
+        usage=ports.usage.totals,
+    )
 
 
 _MARKER_RE = re.compile(r"\[(\d+)\]")
