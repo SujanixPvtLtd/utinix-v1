@@ -28,7 +28,7 @@
         "ts": { "type": "string", "format": "date-time" }
       }
     },
-    "refusal_type": { "enum": ["not_found", "not_permitted", "out_of_scope"] },
+    "refusal_type": { "enum": ["not_found", "not_permitted", "out_of_scope", "unsafe_output"] },
 
     "message.started": {
       "allOf": [{ "$ref": "#/$defs/envelope" }],

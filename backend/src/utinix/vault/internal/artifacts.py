@@ -15,6 +15,7 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -23,12 +24,14 @@ from uuid import UUID
 
 from sqlalchemy import Row
 from sqlalchemy import text as sql
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
     ArtifactCitation,
     ArtifactPage,
+    ArtifactStoreUnavailable,
     ArtifactType,
     ArtifactVersion,
     NewArtifact,
@@ -36,6 +39,8 @@ from utinix.vault.ports import (
     StoredArtifact,
     check_new_artifact,
 )
+
+_log = logging.getLogger(__name__)
 
 _LIMIT_MIN = 1
 _LIMIT_MAX = 200
@@ -120,48 +125,55 @@ class PostgresArtifactRepository:
 
     async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
         check_new_artifact(new)
-        # One transaction: if the version insert fails, the artifact row rolls back with it.
-        async with _as_user(self._engine, who) as conn:
-            chat_exists = await conn.execute(
-                sql("SELECT 1 FROM conversation.chat WHERE id = :c AND deleted_at IS NULL"),
-                {"c": new.chat_id},
-            )
-            if chat_exists.first() is None:
-                # RLS already limits the chat to the caller's; a miss here means either it
-                # does not exist or it is not theirs — indistinguishable by design (I-5).
-                raise LookupError("chat not found for this user")
-            inserted = await conn.execute(
-                sql(
-                    "INSERT INTO conversation.artifact "  # noqa: S608 - _ARTIFACT_SELECT is a constant
-                    "(org_id, user_id, chat_id, message_id, type, title) "
-                    "VALUES (:o, :u, :c, :m, :t, :ti) "
-                    f"RETURNING {_ARTIFACT_SELECT}"
-                ),
-                {
-                    "o": who.org_id,
-                    "u": who.user_id,
-                    "c": new.chat_id,
-                    "m": new.message_id,
-                    "t": new.type,
-                    "ti": new.title.value,
-                },
-            )
-            artifact_row = _row_to_artifact(inserted.one())
-            await conn.execute(
-                sql(
-                    "INSERT INTO conversation.artifact_version "
-                    "(artifact_id, version, body, size_bytes, citations, created_by) "
-                    "VALUES (:a, 1, :b, :s, CAST(:cj AS jsonb), :cb)"
-                ),
-                {
-                    "a": artifact_row.id,
-                    "b": new.body.value,
-                    "s": len(new.body.value.encode("utf-8")),
-                    "cj": _citations_to_jsonb(new.citations),
-                    "cb": who.user_id,
-                },
-            )
-            return artifact_row
+        try:
+            # One transaction: if the version insert fails, the artifact row rolls back with it.
+            async with _as_user(self._engine, who) as conn:
+                chat_exists = await conn.execute(
+                    sql("SELECT 1 FROM conversation.chat WHERE id = :c AND deleted_at IS NULL"),
+                    {"c": new.chat_id},
+                )
+                if chat_exists.first() is None:
+                    # RLS already limits the chat to the caller's; a miss here means either it
+                    # does not exist or it is not theirs — indistinguishable by design (I-5).
+                    raise LookupError("chat not found for this user")
+                inserted = await conn.execute(
+                    sql(
+                        "INSERT INTO conversation.artifact "  # noqa: S608 - _ARTIFACT_SELECT is a constant
+                        "(org_id, user_id, chat_id, message_id, type, title) "
+                        "VALUES (:o, :u, :c, :m, :t, :ti) "
+                        f"RETURNING {_ARTIFACT_SELECT}"
+                    ),
+                    {
+                        "o": who.org_id,
+                        "u": who.user_id,
+                        "c": new.chat_id,
+                        "m": new.message_id,
+                        "t": new.type,
+                        "ti": new.title.value,
+                    },
+                )
+                artifact_row = _row_to_artifact(inserted.one())
+                await conn.execute(
+                    sql(
+                        "INSERT INTO conversation.artifact_version "
+                        "(artifact_id, version, body, size_bytes, citations, created_by) "
+                        "VALUES (:a, 1, :b, :s, CAST(:cj AS jsonb), :cb)"
+                    ),
+                    {
+                        "a": artifact_row.id,
+                        "b": new.body.value,
+                        "s": len(new.body.value.encode("utf-8")),
+                        "cj": _citations_to_jsonb(new.citations),
+                        "cb": who.user_id,
+                    },
+                )
+                return artifact_row
+        except (SQLAlchemyError, OSError, TimeoutError) as error:
+            # Error class only: never the chat id, title or body (I-1). Translating here keeps
+            # the driver hidden behind the port (wall ``vault-owns-the-driver``); callers see
+            # ``ArtifactStoreUnavailable`` and map it to their own typed failure.
+            _log.warning("vault.artifact.store.failed", extra={"error_class": type(error).__name__})
+            raise ArtifactStoreUnavailable(type(error).__name__) from error
 
     async def get(
         self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None

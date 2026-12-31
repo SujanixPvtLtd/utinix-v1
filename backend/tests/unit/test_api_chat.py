@@ -22,6 +22,7 @@ from utinix.api.chat import (
     _pump,  # pyright: ignore[reportPrivateUsage] - the tests drive the streaming internals
     _Run,  # pyright: ignore[reportPrivateUsage]
     _stream,  # pyright: ignore[reportPrivateUsage]
+    reply_from,
 )
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import (
@@ -65,7 +66,7 @@ from utinix.vault.fakes import (
 from utinix.vault.ports import AssistantReply, NewCitation, Requester
 from utinix.weave import Answered, WeaveEvent
 from utinix.weave.api import CalloutBlock, HeadingBlock, ListBlock, ParagraphBlock, TableBlock
-from utinix.weave.internal.events import EventEmitter
+from utinix.weave.internal.events import EventEmitter, MessageCompleted
 
 REPO = Path(__file__).resolve().parents[3]
 EVENTS = json.loads((REPO / "contracts/sse/events.schema.json").read_text(encoding="utf-8"))
@@ -1462,3 +1463,13 @@ async def test_every_claude_pick_is_the_one_claude_alias(picked: str) -> None:
     got = events(await post(chat, {"text": QUESTION, "modelId": picked}))
     assert got[0]["model_alias"] == "claude"
     assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.CLAUDE
+
+
+def test_an_unsafe_output_refusal_is_stored_as_a_refusal_not_an_error() -> None:
+    """#549 review: a reopened chat shows the refusal, not a stream error."""
+    done = MessageCompleted(
+        seq=1, message_id=uuid4(), ts=datetime.now(UTC), outcome="refused",
+        refusal_type="unsafe_output",
+    )  # fmt: skip
+    reply = reply_from(done, "", [])
+    assert (reply.status, reply.refusal_reason) == ("refused", "unsafe_output")

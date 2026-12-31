@@ -37,6 +37,7 @@ State flow:
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import AsyncIterator, Iterable, Sequence
 
@@ -60,6 +61,7 @@ from utinix.weave.api import (
     WeavePorts,
     blocks_text,
 )
+from utinix.weave.internal.artifact_intent import artifact_intent
 from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
@@ -69,10 +71,13 @@ from utinix.weave.internal.verification import (
     normalize_for_verify,
     repair_elided_citations,
 )
-from utinix.weave.ports import GatewayFailure, PortFailure
+from utinix.weave.ports import ArtifactCitationRef, GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
+
+_log = logging.getLogger("utinix.weave.fsm")
+_ARTIFACT_FAIL_NOTICE = "The answer couldn't be saved as an artifact."
 
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 # Lanes whose question, when the utility's documents have nothing sufficient, is answered from
@@ -161,7 +166,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
 
             if lane in OUT_OF_SCOPE_LANES and not from_user_files and ports.general is not None:
                 replied = False
-                async for event in _general_chat(request, ports, emitter):
+                async for event in _general_chat(request, ports, emitter, artifacts=True):
                     replied = True
                     yield event
                 if replied:
@@ -386,6 +391,53 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 followups = _shown_followups(verdict.followups, ports) if rich else []
                 if followups:
                     yield emitter.block({"type": "followups", "items": followups})
+                # ADR 0029 step 4: when the user asked for a Document and the writer is
+                # wired, store the answer as an artifact and emit the art block before the
+                # completed event. The body and quotes are already Shield-masked (I-6); the
+                # citations saved here are the same ones the chat reply shows.
+                # Never from the user's own file (ADR 0035): a Document's citations name the
+                # utility's documents, and a user-file passage must never read as one (I-4).
+                if (
+                    artifact_intent(request.query) == "Document"
+                    and ports.artifact_writer is not None
+                    and not from_user_files
+                ):
+                    # Title and body come from Shield's masked text, never the model's raw
+                    # answer (I-6), in the wording the chat shows (no placeholders).
+                    readable = without_placeholders(shown)
+                    try:
+                        artifact_id = await ports.artifact_writer.store(
+                            chat_id=request.chat_id,
+                            message_id=request.message_id,
+                            type="Document",
+                            title=_artifact_title_from(request.query, readable),
+                            body=readable,
+                            citations=tuple(
+                                ArtifactCitationRef(
+                                    chunk_id=chunk.chunk_id,
+                                    document_version_id=chunk.document_version_id,
+                                    title=chunk.title,
+                                    quote=_shown_quote(
+                                        ports, original_span(chunk.text, citation.quote)
+                                    ),
+                                )
+                                for citation, chunk in cited
+                                if chunk is not None
+                            ),
+                        )
+                        yield emitter.block({"type": "art", "artifactId": str(artifact_id)})
+                    except (PortFailure, LookupError) as exc:
+                        # A store failure never interrupts the answer: the user sees the
+                        # chat reply, the art chip is missing, and a notice names the loss.
+                        # Codes only: no body, no title, no id (I-1). The adapter already
+                        # translated DB and driver errors, and bad-body ``ValueError``s, to
+                        # ``PortFailure``; ``LookupError`` (missing chat row) stays distinct
+                        # so the operator can tell an outage from a bad request.
+                        _log.warning(
+                            "artifact.store.failed artifact_type=Document reason=%s",
+                            type(exc).__name__,
+                        )
+                        yield emitter.notice(kind="info", text=_ARTIFACT_FAIL_NOTICE)
                 await ports.audit.record_answered(
                     chat_id=request.chat_id,
                     message_id=request.message_id,
@@ -403,7 +455,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             # Both attempts failed verify / parse, or small talk the file did not answer.
             if small_talk_fallback:
                 replied = False
-                async for event in _general_chat(request, ports, emitter):
+                async for event in _general_chat(request, ports, emitter, artifacts=False):
                     replied = True
                     yield event
                 if replied:
@@ -444,14 +496,22 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
         raise
 
 
-async def _general_chat(
-    request: ChatAnswerRequest, ports: WeavePorts, emitter: EventEmitter
+async def _general_chat(  # noqa: PLR0912 - general-lane outcomes plus the Code artifact
+    request: ChatAnswerRequest,
+    ports: WeavePorts,
+    emitter: EventEmitter,
+    *,
+    artifacts: bool,
 ) -> AsyncIterator[WeaveEvent]:
     """General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
 
     The reply is buffered until Shield's output rails pass (I-4: unverified text never reaches
     the wire; here "verified" means the harm rail is content). Yields nothing when the model
     said nothing, so the caller refuses instead.
+
+    ``artifacts``: whether a Code artifact may be stored (ADR 0029 step 4). Only the plain
+    general lane passes ``True``; the small-talk fallback in a chat with a ready file
+    (ADR 0035) passes ``False``.
     """
     if ports.general is None:
         return
@@ -468,6 +528,26 @@ async def _general_chat(
         async for event in _stopped_by_shield(request, ports, emitter, response_gate):
             yield event
         return
+    # ADR 0029 step 4: Code artifacts come from the general lane only (ADR 0021). Per the
+    # lead's note on #530, Code is never rewritten (rewriting a literal would corrupt it), so a
+    # PII detector that would REDACT the reply refuses the whole message with
+    # ``unsafe_output`` instead. Checked BEFORE any text leaves, so nothing PII-shaped reaches
+    # the chat or the artifact store.
+    code_writer = (
+        ports.artifact_writer if artifacts and artifact_intent(request.query) == "Code" else None
+    )
+    if (
+        code_writer is not None
+        and response_gate.text is not None
+        and response_gate.text != "".join(reply)
+    ):
+        await _record_refused(request, ports, RefusalType.UNSAFE_OUTPUT)
+        yield emitter.message_completed(
+            outcome="refused",
+            refusal_type=RefusalType.UNSAFE_OUTPUT,
+            usage=ports.usage.totals,
+        )
+        return
     # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
     said = without_placeholders(
         response_gate.text if response_gate.text is not None else "".join(reply)
@@ -482,6 +562,28 @@ async def _general_chat(
         yield emitter.text_delta(blocks_markdown(general_blocks))
     elif said:
         yield emitter.text_delta(said)
+    if said and code_writer is not None:
+        try:
+            artifact_id = await code_writer.store(
+                chat_id=request.chat_id,
+                message_id=request.message_id,
+                type="Code",
+                title=_artifact_title_from(request.query, said),
+                body=said,
+                citations=(),
+            )
+            yield emitter.block({"type": "art", "artifactId": str(artifact_id)})
+        except (PortFailure, LookupError) as exc:
+            # A store failure never interrupts the answer: the user sees the chat reply, the
+            # art chip is missing, and a notice names the loss. Codes only: no body, no title,
+            # no id (I-1). The adapter already translated DB and driver errors, and bad-body
+            # ``ValueError``s, to ``PortFailure``; ``LookupError`` (missing chat row) stays
+            # distinct so the operator can tell an outage from a bad request.
+            _log.warning(
+                "artifact.store.failed artifact_type=Code reason=%s",
+                type(exc).__name__,
+            )
+            yield emitter.notice(kind="info", text=_ARTIFACT_FAIL_NOTICE)
     await ports.audit.record_answered(
         chat_id=request.chat_id,
         message_id=request.message_id,
@@ -1045,3 +1147,21 @@ def _without_dropped_tokens(chars: list[str], index: list[int]) -> tuple[list[st
             out_index.extend(index[j:k])
         j = k
     return out_chars, out_index
+
+
+_TITLE_MAX = 80
+
+
+def _artifact_title_from(query: str, answer_text: str) -> str:
+    """Pick a short title for an artifact (ADR 0029).
+
+    The chat answer's first non-marker line is the best default: it is the user-facing
+    summary the model wrote for this reply. When the reply is empty (never, in practice),
+    the query is trimmed. Never contains ``[n]`` markers; always ``MaskedText``-ready.
+    """
+    source = answer_text.strip() or query.strip()
+    first_line = source.splitlines()[0] if source else ""
+    cleaned = _MARKER_RE.sub("", first_line).strip()
+    if len(cleaned) > _TITLE_MAX:
+        cleaned = cleaned[: _TITLE_MAX - 1].rstrip() + "\u2026"
+    return cleaned or "Untitled"

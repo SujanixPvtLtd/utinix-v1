@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from utinix.api.dev_identity import Principal
 from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
+from utinix.contracts.text import MaskedText
 from utinix.cortex import (
     ChatAlias,
     CortexError,
@@ -64,6 +65,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     ArtifactRepository,
+    ArtifactStoreUnavailable,
     AttachmentRepository,
     AuditEvent,
     AuditOutcome,
@@ -110,6 +112,7 @@ from utinix.weave.api import (
     ListBlock,
     ParagraphBlock,
 )
+from utinix.weave.ports import ArtifactCitationRef
 
 _log = logging.getLogger("utinix.api")
 
@@ -1324,6 +1327,75 @@ class VaultAuditSink:
             _log.exception("audit_record_failed", extra={"utinix.audit.action": action})
 
 
+@dataclass
+class VaultArtifactWriter:
+    """Weave ``ArtifactWriter`` -> Vault ``ArtifactRepository`` (ADR 0029 step 4).
+
+    One call per emitted ``art`` block. The adapter parses the ids Weave carries as strings
+    into Vault's ``UUID`` shape, wraps masked strings in ``MaskedText``, and delegates to
+    ``ArtifactRepository.create``.
+
+    Storage failures travel as ``PortFailure`` so the FSM speaks one language with every
+    other port: Vault's ``ArtifactStoreUnavailable`` (any database failure — outage,
+    constraint, permission) becomes ``artifact_unavailable``; a malformed body or NUL
+    (``ValueError`` from ``check_new_artifact``) becomes ``artifact_invalid``.
+    ``LookupError`` is left to bubble
+    so the FSM still distinguishes a missing chat from a storage outage. The FSM catches,
+    logs and skips the art block rather than interrupting the answer (ADR 0029 decision 4).
+    """
+
+    repo: ArtifactRepository
+    requester: Requester
+
+    async def store(  # noqa: PLR0913 - all fields of the NewArtifact, keyword-only
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        type: Literal["Document", "Code"],
+        title: str,
+        body: str,
+        citations: Sequence[ArtifactCitationRef],
+    ) -> UUID:
+        from utinix.vault.ports import (  # noqa: PLC0415 - breaks a circular with api.chat
+            ArtifactCitation as VaultCitation,
+        )
+        from utinix.vault.ports import NewArtifact  # noqa: PLC0415
+
+        try:
+            new = NewArtifact(
+                chat_id=chat_id,
+                message_id=message_id,
+                type=type,
+                title=MaskedText(title),
+                body=MaskedText(body),
+                citations=tuple(
+                    VaultCitation(
+                        chunk_id=UUID(c.chunk_id),
+                        document_version_id=UUID(c.document_version_id),
+                        title=c.title,
+                        quote=MaskedText(c.quote),
+                    )
+                    for c in citations
+                ),
+            )
+            stored = await self.repo.create(self.requester, new)
+        except ArtifactStoreUnavailable as exc:
+            raise PortFailure(
+                code="artifact_unavailable",
+                refusal_type=None,
+            ) from exc
+        except ValueError as exc:
+            # ``check_new_artifact`` raised: an empty body or a NUL from the model would
+            # otherwise kill the answer. Treat it as a bounded port failure so the FSM
+            # emits one notice and the user still sees the chat reply (#549 review).
+            raise PortFailure(
+                code="artifact_invalid",
+                refusal_type=None,
+            ) from exc
+        return stored.id
+
+
 # ---------------------------------------------------------------------------- per-request bundle
 
 
@@ -1497,6 +1569,11 @@ class ChatServices:
             safety=safety,
             usage=usage,
             rich_answers=self.answer_format == "blocks",
+            artifact_writer=(
+                VaultArtifactWriter(repo=self.artifacts, requester=self.requester_for(principal))
+                if self.artifacts is not None
+                else None
+            ),
             user_files=VaultUserFiles(
                 self.chat_files,
                 chat_id,

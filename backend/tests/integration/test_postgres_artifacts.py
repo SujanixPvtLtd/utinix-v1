@@ -15,13 +15,13 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import Engine, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.integration.connection_world import seed_org
 from utinix.contracts.text import MaskedText
 from utinix.vault import api as vault
-from utinix.vault.ports import ArtifactCitation, NewArtifact, Requester
+from utinix.vault.ports import ArtifactCitation, ArtifactStoreUnavailable, NewArtifact, Requester
 
 pytestmark = pytest.mark.integration
 
@@ -227,8 +227,12 @@ async def test_a_failed_version_insert_leaves_no_artifact(
             "FOR EACH ROW EXECUTE FUNCTION pg_temp_fail_version();"
         ))  # fmt: skip
     try:
-        with pytest.raises(DBAPIError, match="version insert failed"):
+        # The adapter wraps SQLAlchemy's ``DBAPIError`` as ``ArtifactStoreUnavailable`` so
+        # callers never see the driver type (vault-owns-the-driver wall). The underlying
+        # "version insert failed" error is still chained via ``__cause__``.
+        with pytest.raises(ArtifactStoreUnavailable) as caught:
             await repo.create(alice, _document(chat))
+        assert "version insert failed" in str(caught.value.__cause__)
     finally:
         with migrated_engine.begin() as c:
             c.execute(text("DROP TRIGGER fail_version ON conversation.artifact_version; "

@@ -2630,6 +2630,16 @@ class ArtifactPage:
     cursor: str | None
 
 
+class ArtifactStoreUnavailable(Exception):
+    """Any database failure from the artifact storage — outage, connection drop, driver
+    error, constraint violation, or permission denial.
+
+    The Postgres repository raises this instead of letting ``SQLAlchemyError`` escape, so
+    callers outside Vault (and the wall contract ``vault-owns-the-driver``) never see a
+    driver exception. The API adapter catches it and maps it to the Weave port's typed
+    ``PortFailure`` (code only, I-1). ADR 0029, #549 review."""
+
+
 class ArtifactRepository(Protocol):
     """Document / Code artifacts (ADR 0029). Owner-only reads and writes (I-5).
 
@@ -2645,7 +2655,8 @@ class ArtifactRepository(Protocol):
         the stored row. Raises ``LookupError`` when the chat is not this user's (the API
         maps that to 404, same as every other chat read). ``ValueError`` for a malformed
         body, a title that is not ``MaskedText`` or is over ``MAX_ARTIFACT_TITLE_CHARS``, or a
-        body over the size cap."""
+        body over the size cap. ``ArtifactStoreUnavailable`` when the backing storage is
+        unreachable."""
         ...
 
     async def get(

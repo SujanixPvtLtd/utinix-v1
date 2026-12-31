@@ -53,6 +53,7 @@ _REFUSAL_TYPES = {
     "not_found": "not_found",
     "no_permission": "not_permitted",
     "out_of_scope": "out_of_scope",
+    "unsafe_output": "unsafe_output",
 }
 
 

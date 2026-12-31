@@ -162,7 +162,7 @@ export interface Message {
   followups?: string[];
   feedback?: "up" | "down";
   outcome?: MessageOutcome;
-  refusalType?: "not_found" | "not_permitted" | "out_of_scope";
+  refusalType?: "not_found" | "not_permitted" | "out_of_scope" | "unsafe_output";
   usage?: { inputTokens?: number; outputTokens?: number };
   thinkingSummary?: string;
   /** Seconds the model spent thinking, shown as "Thought for 9s". */
