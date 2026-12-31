@@ -16,7 +16,9 @@ sessions of anyone disabled or gone (#83, ADR 0011 decision 9). Owner: Keystone 
 2. In Keycloak, make a client only for the sync: client authentication on, **Service accounts
    roles** on, every other flow off. Give its service account the `realm-management` role
    `view-users` and nothing else. Add `kc-admin-api` to its default client scopes.
-3. On each LDAP provider, keep **Import Users** on.
+3. On each LDAP provider, keep **Import Users** on, and set the cache policy to `MAX_LIFESPAN` with a
+   lifetime no longer than the interval. By default Keycloak keeps a user cached with no end, and
+   the sync would not see a removal in LDAP.
 4. Set these for the API and restart it:
 
    | Setting | Value |
