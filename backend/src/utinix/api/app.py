@@ -9,7 +9,8 @@ every case silently.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Final, cast
 
 from fastapi import APIRouter, FastAPI, Request
@@ -172,6 +173,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     monitoring: MonitoringStore | None = None,
     alerts: AlertCentre | None = None,
     knowledge_suggestions: KnowledgeSuggestions | None = None,
+    lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -201,6 +203,9 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app = FastAPI(
         title="Utinix AI",
         version=__version__,
+        # ``lifespan`` is how the process disposes its database engines and closes its OIDC
+        # client on shutdown (#98). Omitted, the app has no shutdown work.
+        lifespan=lifespan,
         # contracts/openapi/*.yaml is the source of truth; FastAPI does not publish its own.
         openapi_url=None,
         docs_url=None,

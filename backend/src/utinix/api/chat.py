@@ -39,6 +39,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from utinix.api.auth import authenticate
+from utinix.api.problems import problem_response
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.pulse import METRICS
@@ -105,12 +106,14 @@ class NewMessage(BaseModel):
 
 
 def problem(status: int, code: str, title: str) -> JSONResponse:
-    """RFC 9457 problem details with a stable ``code`` (contract ``Problem``)."""
-    return JSONResponse(
-        {"type": "about:blank", "title": title, "status": status, "code": code},
-        status_code=status,
-        media_type="application/problem+json",
-    )
+    """RFC 9457 problem details with a stable ``code`` (contract ``Problem``).
+
+    Delegates to ``problem_response`` so the hand-written Problems from this module share the
+    one envelope the framework handlers use (#98): ``type`` points at the code, not
+    ``about:blank``. The call sites here pass no separate detail, so ``title`` stands in — safe
+    because the strings in this module are static and never carry request content (I-1).
+    """
+    return problem_response(status_code=status, title=title, code=code, detail=title)
 
 
 def sse_frame(event: WeaveEvent) -> str:

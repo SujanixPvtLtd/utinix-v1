@@ -340,7 +340,12 @@ async def test_problems_are_problem_json(
     response = await post(built, body, chat_id)
     assert response.status_code == status
     assert response.headers["content-type"] == "application/problem+json"
-    assert response.json()["code"] == code
+    payload = response.json()
+    assert payload["code"] == code
+    # #98: every Problem — hand-written in chat.py or built by the app-wide handlers — points
+    # `type` at the stable code (not RFC 9457's fallback ``about:blank``). A client branching
+    # on `type` lands on the same URI each handler emits.
+    assert payload["type"].endswith(f"/{code}"), payload
 
 
 def test_the_endpoint_is_in_the_contract() -> None:
