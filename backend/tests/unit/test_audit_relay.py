@@ -72,8 +72,25 @@ def test_no_staff_id_reaches_the_trail() -> None:
     assert made.details["suggested_by_hmac"] == made.details["owner_hmac"] == hasher(OTHER)
     assert USER not in repr(made)
     assert OTHER not in repr(made)
+
+
+@pytest.mark.parametrize("key", ["reviewed_by", "approver_id", "reviewer_id", "user_id"])
+def test_an_id_nobody_listed_is_refused(key: str) -> None:
     with pytest.raises(ValueError, match="_PEOPLE"):
-        event("audit.ingestion_accepted", reviewed_by=OTHER)
+        event("audit.ingestion_accepted", NOW, **{key: OTHER})
+
+
+def test_every_id_the_migrations_write_is_accepted() -> None:
+    seen: set[str] = set()
+    for path in (BACKEND / "migrations/versions").glob("*.py"):
+        for topic, body in re.findall(
+            r"'(audit\.[a-z_]+)',\s*jsonb_build_object\((.*?)\)\);",
+            path.read_text(encoding="utf-8"),
+            re.DOTALL,
+        ):
+            event(topic, NOW, **dict.fromkeys(re.findall(r"'([a-z_]+)',", body), THING))
+            seen.add(topic)
+    assert len(seen) >= 7, "the pattern above no longer finds the payloads"
 
 
 async def test_the_hash_is_the_one_the_api_writes() -> None:

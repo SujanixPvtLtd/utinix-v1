@@ -59,6 +59,12 @@ _OBJECT_ID: Final = {
     "knowledge_suggestion": "suggestion_id",
     "reading": "job_id",
 }
+# Ids of things, not people. Any other `*_id` or `*_by` key is refused, so a new payload cannot
+# put a raw staff id in the trail.
+_THINGS: Final = frozenset({
+    "collection_id", "department_id", "document_id", "document_version_id", "job_id",
+    "new_job_id",
+})  # fmt: skip
 # The audit database refuses an event time older than 30 days.
 _OLDEST_TIME: Final = timedelta(days=29)
 
@@ -85,8 +91,8 @@ def audit_event(row: OutboxRow, actor_hmac: Callable[[str], str]) -> AuditEvent:
     for key, value in rest.items():
         if value is not None and not isinstance(value, str | int):
             raise ValueError("an audit detail is a code, an id, a number or a boolean")
-        if key not in _PEOPLE and key.endswith(("_by", "user_id")):
-            raise ValueError("a person's id needs an entry in _PEOPLE")
+        if key not in _PEOPLE and key not in _THINGS and key.endswith(("_by", "_id")):
+            raise ValueError("a new id needs an entry in _PEOPLE or _THINGS")
         if key in _PEOPLE:
             details[_PEOPLE[key]] = None if value is None else actor_hmac(str(value))
         else:

@@ -2595,7 +2595,9 @@ class PolicyChanges(Protocol):
     async def history(
         self, caller: Caller, key: str, scope: str = "org", limit: int = 5
     ) -> Sequence[PolicyVersion]:
-        """The last versions, newest first. To roll back, propose an older value again."""
+        """The last versions, newest first. To roll back, propose an older value again. When the
+        value carries its own version, as `shield.custom_patterns` does, set that to
+        `base_version` plus one first: Shield ignores a set that is not newer."""
         ...
 
 
