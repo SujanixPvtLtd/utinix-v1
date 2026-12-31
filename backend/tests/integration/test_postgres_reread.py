@@ -106,6 +106,13 @@ def searched(world: World) -> list[tuple[int, str]]:
         return sorted({(int(row[0]), str(row[1])) for row in rows})
 
 
+def superseded(world: World) -> object:
+    return world.scalar(
+        "SELECT count(*) FROM knowledge.chunk WHERE org_id = :o AND status = 'superseded'",
+        o=world.org_id,
+    )
+
+
 def title(world: World) -> object:
     return world.scalar(
         "SELECT title FROM knowledge.document WHERE collection_id = :c", c=world.collection
@@ -149,9 +156,16 @@ async def test_a_reread_is_compared_with_its_own_version_only(world: World) -> N
     """The version to come has the right text already; the one in force still has to get it."""
     job = await queue(world, "first")
     await work(world, order("Order", "Mouday"))
-    await queue(world, "next")
+    later_job = await queue(world, "next")
     later = await work(world, order("Order", "Monday"), start=date(2090, 1, 1))
     assert later.state is JobState.SUCCEEDED
     await reread(world, job)
     assert (await work(world, order("Order", "Monday"))).state is JobState.SUCCEEDED
     assert searched(world) == [(1, "Monday"), (2, "Monday")]
+
+    # Both hold that text now. Reading either again finds nothing to replace.
+    for version in (1, 2):
+        await reread(world, job)
+        assert (await work(world, order("Order", "Monday"))).state is JobState.SUCCEEDED, version
+        job = later_job
+    assert superseded(world) == 1

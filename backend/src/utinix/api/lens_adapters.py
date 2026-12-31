@@ -696,12 +696,14 @@ class VaultChunkStore(_FamilyWriter):
         found = await self._intake.version_with_content(
             collection.id, doc_family_id, content_sha256
         )
-        if found is None or (version is not None and found != UUID(version)):
+        target = found if version is None else UUID(version)
+        if target is None:
             return StoredMatch.NEW
-        stored = await self._intake.stored_chunks(found)
+        stored = await self._intake.stored_chunks(target)
         new = _new_chunks(chunks, collection.audience)
-        same = stored == new or _poorer_copy(stored, new)
-        return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
+        if stored == new or _poorer_copy(stored, new):
+            return StoredMatch.CURRENT
+        return StoredMatch.OUTDATED if found == target else StoredMatch.NEW
 
     @_stops_worker
     async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
