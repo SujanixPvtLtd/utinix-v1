@@ -136,7 +136,7 @@ _SEGMENT_MAX: Final = MAX_BREADCRUMB_CHARS // 4
 _CLIPPED: Final = "\u2026"
 # Waiting for a virus scan: look again after this, and give up (a typed `scan_timeout`
 # failure that counts as an attempt) once the job is older than the limit.
-SCAN_RECHECK: Final = timedelta(seconds=30)
+SCAN_RECHECK: Final = timedelta(seconds=5)
 SCAN_WAIT_LIMIT: Final = timedelta(minutes=30)
 
 
@@ -181,7 +181,7 @@ def _clip(segment: str) -> str:
     return segment[: _SEGMENT_MAX - len(_CLIPPED)].rstrip() + _CLIPPED
 
 
-def _extension(filename: str | None) -> str | None:
+def file_extension(filename: str | None) -> str | None:
     if not filename:
         return None
     found = _EXTENSION.search(filename)
@@ -334,7 +334,7 @@ class VaultJobStore:
                 idempotency_key=idempotency_key,
                 request_fingerprint=job.request_fingerprint or "",
                 doc_family_id=document_family(resolved),
-                source_ext=_extension(job.filename),
+                source_ext=file_extension(job.filename),
                 effective_from=job.effective_from,
                 effective_to=job.effective_to,
                 # Lens quarantines on the claim *after* MAX_ATTEMPTS retryable failures, so the
