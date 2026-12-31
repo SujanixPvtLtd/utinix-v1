@@ -1,5 +1,23 @@
 // Plain-language labels for Read Quality (admin.yaml ReadQuality*).
-import type { ReadConcern, ReadKind, ReadProblem } from "../../api/live/readQuality";
+import { isSettled, type IngestionState } from "../../api/live/ingestions";
+import type { ReadConcern, ReadKind, ReadProblem, ReadQualityDocument } from "../../api/live/readQuality";
+
+/** `failed` is waiting too: the worker tries again by itself, and refuses to read it twice at once. */
+export const underWay = (state: IngestionState): boolean => !isSettled(state) || state === "failed";
+
+/** The figures are of an earlier job than the newest one, which may be of another file. */
+export const isEarlierReading = (d: ReadQualityDocument): boolean =>
+  d.reading !== undefined && d.reading.job_id !== d.job.job_id;
+
+// The file name first: a scan has no title of its own, and several can be "Untitled document".
+// Not beside an earlier job's figures: they are not that file's.
+export const titleOf = (d: ReadQualityDocument): string =>
+  (isEarlierReading(d) ? d.title ?? d.file_name : d.file_name ?? d.title) ?? "Unnamed file";
+
+export const standing = (d: ReadQualityDocument): string => {
+  const other = isEarlierReading(d) ? d.file_name && `Latest file: ${d.file_name}` : d.file_name && d.title;
+  return [d.in_force ? `Version ${String(d.version_no ?? 1)} in force` : "Not searchable", other].filter(Boolean).join(" · ");
+};
 
 export const kindLabel: Record<ReadKind, string> = {
   typed: "Typed PDF",
@@ -35,8 +53,8 @@ export function byProblem(concerns: ReadConcern[]): { problem: ReadProblem; wher
     const found = concerns.filter((c) => c.problem === problem);
     if (found.length === 0) return [];
     const pages = found.flatMap((c) => (c.page === undefined ? [] : [c.page]));
-    if (pages.length === 0) return [{ problem, where: "In this file" }];
     const ranges = pageRanges(pages);
-    return [{ problem, where: `${/[,–]/.test(ranges) ? "Pages" : "Page"} ${ranges}` }];
+    const where = pages.length === 0 ? "In this file" : `${/[,–]/.test(ranges) ? "Pages" : "Page"} ${ranges}`;
+    return [{ problem, where: pages.length > 0 && pages.length < found.length ? `${where}, and pictures` : where }];
   });
 }

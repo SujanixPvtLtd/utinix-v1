@@ -7,7 +7,6 @@ import LinearProgress from "@mui/material/LinearProgress";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { isSettled } from "../../api/live/ingestions";
 import {
   acceptReading, getCollectionReadQuality, listReadQuality, rereadDocument,
   type ReadQualityCollection, type ReadQualityDocument,
@@ -17,16 +16,12 @@ import {
   Callout, DataTable, KeyValues, Loadable, PageHeader, Panel, RichCell, RowTable, Section, SidePanel, StatusChip, Text, useNotify,
 } from "../../components";
 import { failureText, isScanning, jobLabel } from "./IngestionLabels";
-import { byProblem, kindLabel, problemLabel } from "./ReadQualityLabels";
+import { byProblem, isEarlierReading, kindLabel, problemLabel, standing, titleOf, underWay } from "./ReadQualityLabels";
 
 const LIMIT = 500;
 type CollectionRow = ReadQualityCollection & { id: string };
 type DocumentRow = ReadQualityDocument & { id: string };
 
-// The file name first: a scan has no title of its own, and several can be "Untitled document".
-const titleOf = (d: ReadQualityDocument) => d.file_name ?? d.title ?? "Unnamed file";
-const standing = (d: ReadQualityDocument) =>
-  [d.file_name === undefined ? undefined : d.title, d.in_force ? `Version ${String(d.version_no ?? 1)} in force` : "Not searchable"].filter(Boolean).join(" · ");
 const outOf = (clean: number, all: number) => (all === 0 ? "None" : `${String(clean)} of ${String(all)}`);
 const needsCheck = (d: ReadQualityDocument) =>
   d.reading !== undefined && d.reading.concerns.length > 0 && d.reading.accepted_at === undefined;
@@ -81,7 +76,8 @@ function DocumentPanel({ document: d, onClose }: { document: DocumentRow; onClos
     onError: failed,
   });
   const r = d.reading;
-  const waiting = !isSettled(d.job.state) || d.job.state === "held";
+  const waiting = underWay(d.job.state) || d.job.state === "held";
+  const earlier = isEarlierReading(d);
   return (
     <SidePanel
       open
@@ -90,14 +86,15 @@ function DocumentPanel({ document: d, onClose }: { document: DocumentRow; onClos
       sub={standing(d)}
       footer={
         <>
-          <Button color="inherit" disabled={waiting} loading={reread.isPending} onClick={() => { reread.mutate(d.job.job_id); }}>Read again</Button>
+          <Button color="inherit" disabled={waiting} loading={reread.isPending} onClick={() => { reread.mutate(d.job.job_id); }}>{earlier ? "Read latest file again" : "Read again"}</Button>
           {r && needsCheck(d) ? <Button variant="contained" loading={accept.isPending} onClick={() => { accept.mutate(r.job_id); }}>Accept reading</Button> : null}
         </>
       }
     >
       {isScanning(d.job) ? null : d.job.failures.map((f, i) => <Callout key={i} severity="error">{`Latest file: ${failureText(f)}`}</Callout>)}
       {d.job.state === "held" ? <Callout>This file is held for a decision. It cannot be read again until then.</Callout> : null}
-      {r === undefined ? <Text muted>There is no measurement for this file. Files read before Read quality was added have none; read it again to get one.</Text> : (
+      {earlier ? <Callout>{d.in_force ? "The figures below are of the version people search now, not of the latest file." : "The figures below are of an earlier file, not of the latest one."}</Callout> : null}
+      {r === undefined ? <Text muted>{underWay(d.job.state) ? "This file is still being read." : "There is no measurement for this file. Files read before Read quality was added have none; read it again to get one."}</Text> : (
         <>
           <Quality value={r.quality} />
           <KeyValues items={[
@@ -130,10 +127,10 @@ function Documents({ collection }: { collection: ReadQualityCollection }) {
     queryKey: ["readQuality", "documents", collection.collection_id],
     queryFn: () => getCollectionReadQuality(collection.collection_id, LIMIT),
     // Files being read finish on their own: follow them until they have.
-    refetchInterval: (q) => (q.state.data?.items.some((d) => !isSettled(d.job.state)) ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.items.some((d) => underWay(d.job.state)) ? 3000 : false),
     select: (d) => ({ items: d.items.map((x) => ({ ...x, id: x.job.job_id })), total: d.items.length }),
   });
-  const reading = query.data?.items.some((d) => !isSettled(d.job.state)) ?? false;
+  const reading = query.data?.items.some((d) => underWay(d.job.state)) ?? false;
   const client = useQueryClient();
   useEffect(() => {
     // Files have just finished: the collection's totals above are out of date.
@@ -143,6 +140,7 @@ function Documents({ collection }: { collection: ReadQualityCollection }) {
   return (
     <Panel title={`Documents in ${collection.name}`}>
       <DataTable query={query} columns={documentColumns} paged onRowClick={(d) => { setOpenId(d.id); }} empty="No documents in this collection yet" />
+      {query.data && query.data.total >= LIMIT && collection.documents > query.data.total ? <Text muted>{`Showing the latest ${String(query.data.total)} of ${String(collection.documents)} documents.`}</Text> : null}
       {open ? <DocumentPanel document={open} onClose={() => { setOpenId(null); }} /> : null}
     </Panel>
   );
