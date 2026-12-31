@@ -1824,9 +1824,10 @@ class CollectionReading:
 class DocumentReading:
     """One document of a collection: its newest job, and how what people search was read.
 
-    `reading` is of the last job that published while the document is `in_force`, so a new file
-    that was refused does not hide how the one people search was read; otherwise of the newest
-    job that has one. `reading_job` is that job, the one to accept."""
+    While the document is `in_force`, `reading` is of the last job that filled the version people
+    search, and None when that job left none: never of a file that was refused or is not in force
+    yet. Otherwise it is of the newest job that has one. `reading_job` is that job, the one to
+    accept."""
 
     job: IngestionJobRow
     title: str | None  # None when nothing was ever stored for it

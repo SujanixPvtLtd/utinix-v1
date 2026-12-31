@@ -55,16 +55,17 @@ WITH newest AS (
       LEFT JOIN knowledge.document d
         ON d.collection_id = newest.collection_id AND d.external_ref = newest.doc_family_id
       LEFT JOIN LATERAL (
-            SELECT dv.version_no FROM knowledge.document_version dv
+            SELECT dv.id, dv.version_no FROM knowledge.document_version dv
              WHERE dv.document_id = d.id AND dv.status = 'effective' AND dv.valid @> now()
              ORDER BY dv.version_no DESC LIMIT 1) v ON true
       LEFT JOIN LATERAL (
             SELECT rr.* FROM knowledge.read_report rr
               JOIN knowledge.ingestion_job k ON k.id = rr.job_id
-             WHERE k.id = newest.id OR (k.collection_id = newest.collection_id
-                                        AND k.doc_family_id = newest.doc_family_id)
-             ORDER BY (v.version_no IS NOT NULL AND k.status = 'done') DESC,
-                      k.created_at DESC, k.id DESC LIMIT 1) r ON true
+             WHERE (k.id = newest.id OR (k.collection_id = newest.collection_id
+                                         AND k.doc_family_id = newest.doc_family_id))
+               AND (v.id IS NULL OR (k.status = 'done' AND
+                    coalesce(k.document_version_id, k.replaces_version) = v.id))
+             ORDER BY k.created_at DESC, k.id DESC LIMIT 1) r ON true
 )
 """
 _COLLECTIONS: Final = """

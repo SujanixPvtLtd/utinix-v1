@@ -143,6 +143,8 @@ BEGIN
     -- Two owners asking at once get one job: the second waits here and then finds the first's.
     PERFORM pg_advisory_xact_lock(hashtextextended(
         'reread:' || coalesce(j.collection_id::text || ':' || j.doc_family_id, j.id::text), 0));
+    -- Again, now that nobody else decides: the job may have published while this waited.
+    SELECT * INTO j FROM knowledge.ingestion_job WHERE id = p_job AND org_id = v_org FOR UPDATE;
     IF EXISTS (SELECT 1 FROM knowledge.ingestion_job o
                 WHERE o.org_id = v_org AND o.status IN ('queued', 'running', 'held')
                   AND (o.id = j.id OR (o.collection_id = j.collection_id
@@ -150,15 +152,19 @@ BEGIN
         outcome := 'busy';
         RETURN;
     END IF;
-    -- A job that published names its version; one that found the text already stored, and a
-    -- re-read that failed, are about the version in force. A refused new file replaces nothing.
+    -- A job that published names its version, and so does a re-read. One that found its text
+    -- already stored is about the version then in force, and only while no newer file has
+    -- published it: an old file must not take a new one's place. A refused file replaces nothing.
     IF j.status = 'done' OR j.replaces_version IS NOT NULL THEN
         v_version := coalesce(j.replaces_version, j.document_version_id, (
             SELECT v.id FROM knowledge.document_version v
               JOIN knowledge.document d ON d.id = v.document_id
              WHERE d.org_id = v_org AND d.collection_id = j.collection_id
                AND d.external_ref = j.doc_family_id AND v.status = 'effective'
-               AND v.valid @> clock_timestamp()
+               AND v.valid @> clock_timestamp() AND v.valid @> j.finished_at
+               AND NOT EXISTS (SELECT 1 FROM knowledge.ingestion_job n
+                                WHERE n.document_version_id = v.id AND n.replaces_version IS NULL
+                                  AND n.finished_at > j.finished_at)
              LIMIT 1));
         IF NOT EXISTS (SELECT 1 FROM knowledge.document_version v
                         WHERE v.id = v_version AND v.org_id = v_org AND v.status = 'effective'

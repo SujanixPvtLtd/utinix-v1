@@ -2155,8 +2155,12 @@ class FakeReadings:
         stored = self._stored(job)
         version = None if stored is None else self.chunks.current_version(stored)
         read = [j for j in self._family(job) if j.id in self.saved]
-        if version is not None:  # what people search comes before a newer file that was refused
-            read.sort(key=lambda j: j.status != "done")
+        if version is not None:  # only what filled the version people search
+            read = [
+                j
+                for j in read
+                if j.status == "done" and (j.document_version_id or j.replaces_version) == version
+            ]
         shown = read[0].id if read else None
         return DocumentReading(
             job=job,
@@ -2215,6 +2219,17 @@ class FakeReadings:
             self.outbox.append(("audit.reading_accepted", payload))
         return True
 
+    def _published_after(self, job: IngestionJobRow, version: UUID) -> bool:
+        """Whether a newer file than this job's published `version`."""
+        never = datetime.min.replace(tzinfo=UTC)
+        finished = self.queue.finished
+        return any(
+            n.document_version_id == version
+            and n.replaces_version is None
+            and finished.get(n.id, never) > finished.get(job.id, never)
+            for n in self.queue.jobs.values()
+        )
+
     async def reread(self, caller: Caller, job_id: UUID) -> tuple[RereadOutcome, UUID | None]:
         self._require_owner(caller)
         job = self.queue.jobs.get(job_id)
@@ -2226,6 +2241,8 @@ class FakeReadings:
         if job.status == "done" or job.replaces_version is not None:
             stored = self._stored(job)
             current = None if stored is None else self.chunks.current_version(stored)
+            if current is not None and self._published_after(job, current):
+                current = None  # an old file must not take a new one's place
             version = job.replaces_version or job.document_version_id or current
             if version is None or not self.chunks.still_published(version):
                 return "version_ended", None

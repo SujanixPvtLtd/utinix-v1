@@ -6,9 +6,10 @@ DEFINER functions are the authority: the tests never pre-check a role in Python.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -19,6 +20,7 @@ from tests.integration.test_postgres_held_ingestion import World, chunk, sha
 from utinix.contracts.text import MaskedText
 from utinix.vault.api import (
     create_chunk_repository,
+    create_held_review,
     create_ingestion_queue,
     create_object_store,
     create_reading_review,
@@ -107,6 +109,25 @@ async def test_a_refused_new_file_does_not_hide_the_reading_people_search(world:
     assert (document.reading, document.reading_job) == (GOOD, published)
 
 
+async def test_a_refused_file_never_stands_for_a_version_without_a_reading(world: World) -> None:
+    await world.publish("tariff", JAN)  # as one filed before 0036: no reading of it
+    await refuse(world, "bad scan", POOR)
+    review = create_reading_review(world.api)
+    (document,) = await review.documents(world.owner(), world.collection, 10) or []
+    assert (document.in_force, document.reading, document.reading_job) == (True, None, None)
+    assert (await review.collections(world.owner()))[0].to_check == 0
+
+
+async def test_a_file_that_is_not_in_force_yet_does_not_hide_the_one_that_is(world: World) -> None:
+    published = await ingest(world, "tariff", JAN, POOR)
+    await ingest(world, "tariff 2027", datetime.now(UTC) + timedelta(days=30), GOOD)
+    review = create_reading_review(world.api)
+    (document,) = await review.documents(world.owner(), world.collection, 10) or []
+    assert (document.version_no, document.reading) == (1, POOR)
+    assert document.reading_job == published
+    assert (await review.collections(world.owner()))[0].to_check == 1
+
+
 async def test_a_document_that_was_never_stored_is_listed_with_its_reading(world: World) -> None:
     refused = await refuse(world, "bad scan", POOR)
     review = create_reading_review(world.api)
@@ -171,6 +192,9 @@ async def test_a_reread_replaces_the_passages_and_keeps_the_version(world: World
     assert outcome == "queued"
     assert new_job is not None
     assert await review.reread(owner, job) == ("busy", None)  # one at a time
+    (_, noted) = world.audit(job)[-1]
+    assert world.audit(job)[-1][0] == "audit.document_reread"
+    assert (noted["new_job_id"], noted["actor_id"]) == (str(new_job), str(owner.user_id))
 
     claimed = await create_ingestion_queue(world.worker, world.org_id).claim("w1")
     assert claimed is not None
@@ -195,6 +219,47 @@ async def test_a_reread_replaces_the_passages_and_keeps_the_version(world: World
         "SELECT lower(valid) FROM knowledge.document_version WHERE id = :v", v=version
     )
     assert starts == JAN
+
+
+async def same_text_again(world: World, key: str) -> uuid.UUID:
+    """A job that found its text already stored: done, and it names no version."""
+    job = await world.running_job(key)
+    await create_ingestion_queue(world.worker, world.org_id).complete(
+        job, "w1", chunk_count=1, document_id=await world.document(), version_id=None
+    )
+    return job
+
+
+async def test_an_old_file_never_takes_the_place_of_a_newer_version(world: World) -> None:
+    await ingest(world, "tariff 2025", JAN, POOR)
+    old = await same_text_again(world, "tariff 2025 again")
+    review = create_reading_review(world.api)
+    assert (await review.reread(world.owner(), old))[0] == "queued", "nothing newer yet"
+    claimed = await create_ingestion_queue(world.worker, world.org_id).claim("w1")
+    assert claimed is not None
+    assert claimed.replaces_version is not None
+    queue = create_ingestion_queue(world.worker, world.org_id)
+    assert await queue.quarantine(claimed.id, "w1", error_code="low_quality", detail="ocr_quality")
+    await ingest(world, "tariff 2026", datetime(2026, 6, 1, tzinfo=UTC), GOOD)
+    assert await review.reread(world.owner(), old) == ("version_ended", None)
+
+
+async def test_an_old_file_does_not_replace_a_version_that_was_held_meanwhile(world: World) -> None:
+    await ingest(world, "tariff 2025", JAN, POOR)
+    held, _ = await world.hold("tariff 2026", "k-held")
+    old = await same_text_again(world, "tariff 2025 again")
+    await create_held_review(world.api).accept(world.owner(), held)
+    assert await create_reading_review(world.api).reread(world.owner(), old) == (
+        "version_ended",
+        None,
+    )
+
+
+async def test_owners_asking_at_the_same_time_get_one_job(world: World) -> None:
+    job = await ingest(world, "tariff", JAN, POOR)
+    review = create_reading_review(world.api)
+    answers = await asyncio.gather(*(review.reread(world.owner(), job) for _ in range(4)))
+    assert sorted(outcome for outcome, _ in answers) == ["busy", "busy", "busy", "queued"]
 
 
 async def test_another_text_still_needs_a_reread(world: World) -> None:
