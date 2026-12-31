@@ -21,7 +21,7 @@ from urllib.parse import unquote
 
 from utinix.shield.internal import languages
 from utinix.shield.internal.tier0 import HIDDEN_MARK
-from utinix.shield.ports import InputRequest, LanguageGuess
+from utinix.shield.ports import InputRequest, LanguageGuess, RailUnavailable
 
 _LOOKALIKES = {  # Cyrillic and Greek letters that read as Latin
     0x0430: "a", 0x0435: "e", 0x043E: "o", 0x0440: "p", 0x0441: "c", 0x0443: "y", 0x0445: "x",
@@ -59,16 +59,25 @@ class PreparedInput:
 
     ``native`` is the scan view in its language's own script when the message was typed in
     English letters ("ta-Latn"), so models that read native script understand it (ADR 0020
-    amendment). It is made from masked text and never logged (I-1, I-6).
+    amendment). It is made from masked text and never logged (I-1, I-6). ``native_failed``
+    means the copy was needed but the transliterator could not make it.
     """
 
     request: InputRequest
     prepared: Prepared
     language: LanguageGuess
     native: str | None = field(default=None, repr=False)
+    native_failed: bool = False
 
     def views(self) -> list[str]:
-        """The scan view, then the native-script copy when there is one."""
+        """The scan view, then the native-script copy when there is one.
+
+        Raises ``RailUnavailable`` when the copy was needed but could not be made, so each rail
+        that reads it follows its own fail mode, as for a down model (ADR 0020 amendment: one
+        failure rule for the normalising steps). No rail runs on a copy that was not made.
+        """
+        if self.native_failed:
+            raise RailUnavailable("native-script copy unavailable")
         return [self.prepared.scan_text, *([self.native] if self.native else [])]
 
 

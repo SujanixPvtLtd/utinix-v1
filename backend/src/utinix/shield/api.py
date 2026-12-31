@@ -487,27 +487,27 @@ class Shield:
             if identifier
             else guess_language(prepared)
         )
-        native, prepared = await self._native_copy(prepared, language)
-        item = PreparedInput(request, prepared, language, native)
+        native, failed = await self._native_copy(prepared, language)
+        item = PreparedInput(request, prepared, language, native, native_failed=failed)
         verdict = await self._run(Stage.INPUT).run(request.context, self.input_rails(), item)
         return replace(verdict, language=language.code)
 
     async def _native_copy(
         self, prepared: Prepared, language: LanguageGuess
-    ) -> tuple[str | None, Prepared]:
-        """The scan view in native script, for a message typed in English letters ("ta-Latn").
+    ) -> tuple[str | None, bool]:
+        """The scan view in native script, for a message typed in English letters ("ta-Latn"),
+        and whether a needed copy failed.
 
-        A down transliterator leaves the rails reading the original text, as before, and is
-        recorded in the message's signals rather than failing the whole input check."""
+        A down transliterator is not hidden: the rails that read the copy then raise
+        ``RailUnavailable`` and follow their own fail mode (ADR 0020 amendment)."""
         base, _, script = language.code.partition("-")
         if self._ports.transliterator is None or script != "Latn" or base in {"en", "und"}:
-            return None, prepared
+            return None, False
         try:
             native = await self._ports.transliterator.to_native(prepared.scan_text, base)
         except RailUnavailable:
-            signals = {**prepared.signals, "transliteration_unavailable": 1}
-            return None, replace(prepared, signals=MappingProxyType(signals))
-        return (native if native.strip() and native != prepared.scan_text else None), prepared
+            return None, True
+        return (native if native.strip() and native != prepared.scan_text else None), False
 
     def output_rails(self) -> list[Rail[PreparedOutput]]:
         """Rails run on every answer before it is shown."""

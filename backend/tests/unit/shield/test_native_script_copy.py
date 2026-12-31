@@ -59,7 +59,9 @@ async def test_native_script_and_english_messages_are_not_transliterated() -> No
     assert xlit.languages == []
 
 
-async def test_a_down_transliterator_fails_open_and_the_original_is_still_checked() -> None:
+async def test_a_down_transliterator_makes_the_rails_that_read_the_copy_unavailable() -> None:
+    """One failure rule (ADR 0020 amendment): no rail runs on a copy that was not made; each
+    follows its own fail mode, as for a down model. These rails fail open, so they pass."""
     found = await rows("nee oru kettavan", FakeTransliterator(unavailable=True))
-    assert found["abuse"] == (Outcome.PASS, "clean")
-    assert found["injection"][0] is Outcome.PASS
+    assert found["abuse"] == (Outcome.PASS, "rail_unavailable")
+    assert found["injection"] == (Outcome.PASS, "rail_unavailable")
