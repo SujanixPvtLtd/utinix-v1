@@ -1,6 +1,6 @@
 # My work, end to end: Madhan
 
-**Utinix v1 · Work playbook · version 2.5 · 23 Dec 2026**
+**Utinix v1 · Work playbook · version 2.6 · 29 Dec 2026**
 
 Role: **Weave** (owner), the answer engine and HTTP/SSE surface: the layer that turns a chat
 message into a verified answer or a typed refusal, one event at a time. Team
@@ -19,7 +19,7 @@ open it.
 | **Shape** | One async generator, `run_chat_answer(request, ports) -> AsyncIterator[WeaveEvent]`. Ports: `LaneClassifier`, `Retriever`, `Generator`, `QuoteVerifier`, `Clock`. State machine: CLASSIFY → RETRIEVE → SUFFICIENCY (POL-KN-04, 0.45) → GENERATE → PARSE → VERIFY → one REGENERATE on verify fail → FINAL. |
 | **Events** | 12-event SSE union, authored in `contracts/sse/events.schema.json`: `message.started/completed/stopped`, `error`, `thinking.delta`, `text.delta`, `block`, `citation`, `tool.started/finished`, `research.step`, `heartbeat`. Citations are buffered until `verify.ok`; dropped on fail (I-4). |
 | **Code** | WK1 (#37), dev chat path (#55), G1 audit (#63), real chat-SPA body (#72), audit sink wired in the real server (#73/#145), SSE clean on mid-stream port failure (#74/#190), marker-vs-ref check (#78/#181), G2 chats stored and reopened (#200, CH-17/18/19/35), prior-turn context to the Generator (#197), general chat without refusal (#204, ADR 0021), follow-up memory (#227, ADR 0022) and its uncited-rewrite fix (#232). 1187 unit tests passing locally on Windows. |
-| **Status** | Weave CH-32 is live on Spark A end-to-end: the chat SPA writes to the real `POST /messages` behind `VITE_REAL_CHAT` (#189), each answer's citations open the quoted span (#210), chats persist and reopen (#200), each new turn carries the earlier turns as context (#197), greetings and general questions answer rather than refuse (#204, ADR 0021), and a follow-up like "what about X?" is rewritten into a standalone question using the chat's prior answers (#227, ADR 0022) without picking up the garbled-rewrite "no uncited rule" trap (#232). **Five Weave-hygiene PRs merged 21 Dec:** #286 real token usage, #287 as-of in IST, #288 pin answer to question's script, #289 broader verifier normalisation and dropping dangling invalid quotes, #290 export a transcript as markdown. **23 Dec merge wave (see Stage 5F):** attachment-ingestion stack #293–#297, four-eyes services #416, share-chat #417/#425, Shield helpline/redact fix #478. Two follow-ups open: #480 (lens UTF-8 cut), #481 (shield scan bypass). Next: G3 collections, Spark-A live-check of the G1 three-row audit write, Stage 5E Phase 3 admin writes (now unblocked by #416). |
+| **Status** | Weave CH-32 live on Spark A: SPA on the real `POST /messages` behind `VITE_REAL_CHAT` (#189), citations open the quoted span (#210), chats persist and reopen (#200), prior turns feed the Generator (#197), general chat answers rather than refuses (#204, ADR 0021), follow-ups are rewritten into standalone form with the uncited-rewrite trap closed (#227 / #232, ADR 0022). **All five hygiene PRs merged (#286–#290).** **23 Dec wave:** attachment-ingestion stack #293–#297, four-eyes services #416, share-chat #417/#425, Shield helpline/redact fix #478. **23–29 Dec wave (see Stage 5G):** #510's eight Lourdu follow-up items — 1, 3, 4 and 6 merged (#515 draft-lane prompt, #514 verifier table-rows, #512 lane guard, #532 strip S1 labels); items 2, 5, 7 and 8 still open (#656 lane prompt + `Today:` date, #513 partial-path closest-clause, #533 refusal seed fixes, and #649 the language widening). #418's elided-quote fix shipped as #544. Rename/star chats via PATCH (#636, closes #161), starter questions scaffolding (#542 / #543), Conduit's LiteLLM departments ride on the gateway (#577 / #632, #578 / #630, #640), tracking issues #657 / #658. **Indian languages (22 scheduled + English, #610):** #649 widens Weave's `Lang` to 23 codes (open, mine); #655 pipes AC 4 end to end (`GateVerdict.language`, `Generator.stream(language=…)`), on hold for #649 + #617 (Shield registry widening). **Open:** #251 archive/restore (rebased 29 Dec, awaiting owner approve), #549 artifact stack step 4 (#541 / #546 / #547 merged), #492 `[NAME_n]`, #647 abuse → no title/history. Next: G3 collections, Spark-A live-check of the G1 three-row audit write, Stage 5E Phase 2 reads, Phase 3 admin writes (unblocked by #416). |
 
 ## Who waits on me, and who I wait on
 
@@ -102,7 +102,7 @@ in flight. Pick one per branch, ≤ 400 lines each.
 | ~~G1~~ | **No audit events are written.** Every chat answer must land in `utinix_audit` (I-11 CERT-In, 180-day logs). | Weave + api.chat; Vault's `AuditRepository.record` already exists | **DONE — PR #63 merged 17 Dec** (`d7f2a6c`, `size/large-ok`). Real-server wiring and file-backed HMAC key followed in **#73/#145** (18 Dec). |
 | ~~G2~~ | **Chats are not persisted.** Vault's conversation schema (#45) is there but Weave doesn't write to it. | Weave + api.chat; Vault's Chat/Message ports (#57) + Postgres repositories (#58) | **DONE 18 Dec** — chats are stored and reopened under server-created ids (**#200**, CH-17/18/19/35); each new turn now carries the earlier turns as context (**#197**); follow-up questions are rewritten into standalone form from the chat's prior answers (**#227**, ADR 0022), with the uncited-rewrite trap fixed in **#232**. |
 | G3 | **Collections are not filtered.** `ChatAnswerRequest.collections` is accepted but not passed through the wiring in #55. | api/wiring.py | Still open. 10–20 lines; plumbing + one test. |
-| ~~G4~~ | **`input_tokens` is always 0.** Conduit's per-call usage is not read back. | api/wiring.py + the `message.completed` usage dict | **In flight: PR #286** (fix/weave-80-usage-tokens) adds a `UsageTracker` shared across classifier/rewriter/generator/general and reports totals on `message.completed`. CI green, awaiting review. |
+| ~~G4~~ | **`input_tokens` is always 0.** Conduit's per-call usage is not read back. | api/wiring.py + the `message.completed` usage dict | **DONE — PR #286 merged** (`f92e727`). `UsageTracker` shared across classifier/rewriter/generator/general reports real totals on `message.completed`. |
 | G5 | **Titles come from the dev seed manifest** instead of Vault's `search_chunks` provenance. | Vault (Indra) + api/wiring.py once his field is on the return type | Still open. Blocked on Indra's migration; raise it next standup. |
 
 ## Stage 5A · G1 audit events · DONE (PR #63, merged 17 Dec as `d7f2a6c`)
@@ -165,24 +165,17 @@ in flight. Pick one per branch, ≤ 400 lines each.
   raise with Ajith/lead if the scaffold surfaces get real backends without tests;
   issue #54's mock-gating asks (repo-wide `dist/` CI check) still apply to this app.
 
-## Stage 5D · Hygiene PRs in flight (21 Dec) · ALL CI GREEN, AWAITING REVIEW
+## Stage 5D · Hygiene PRs · ALL FIVE MERGED (21–23 Dec)
 
-Five small, independently-rebasable PRs off `main`. Each is ≤ 400 lines, runs `make ci`
-locally and passes the same checks in CI (7/7). Rebased 21 Dec onto `main` after Vault's
-ToolPolicyStore series; no textual conflicts with `main`.
+Five small, independently-rebasable PRs off `main`, each ≤ 400 lines. All landed:
 
-| PR | Issue | What it does |
-|---|---|---|
-| **#286** `fix/weave-80-usage-tokens` | #80 | `UsageTracker` dataclass shared across classifier/rewriter/generator/general; FSM reports real `prompt_tokens`/`completion_tokens` totals on `message.completed` instead of the always-zero placeholder. Closes G4. |
-| **#287** `fix/weave-79-ist-dates` | #79 | `as_of` and `effective_from` are read in Asia/Kolkata, not UTC: a bare date becomes end-of-day IST; an invalid calendar date returns `as_of_invalid` instead of answering as-of-now; `effective_from` rules take force at 00:00 IST (not 05:30 IST). |
-| **#288** `fix/weave-76-answer-language` | #76 | Script-based `detect_language` for the question (hi/ta/te/kn/ml/bn/gu/or/pa/en); the wiring pins the generator's JSON-schema `language` to the question's code and the system prompt names the language, so a Hindi question never gets an English body. One regenerate on mismatch; refuse if the second try still mismatches. |
-| **#289** `fix/weave-77-verifier-normalisation` | #77 | Nine-pass `normalize_for_verify` (NFKC, Cf/ZWJ/soft-hyphen strip, markdown emphasis + list-marker strip, curly-quote/dash fold, danda → `.`, trailing punctuation, casefold). FSM drops an invalid citation the body never cites, regenerates when a body `[n]` is invalid. New `fold_char` for per-char span rewrites. |
-| **#290** `feat/weave-164-export-markdown` | #164 | `GET /api/v1/chats/{chat_id}:export` returns a `text/markdown` transcript: H1 title, `## You` / `## Utinix` per turn, citations as `[^<message-id>-<ref>]` footnotes with the source title + exact quote; owner-only via Vault RLS; ASCII `Content-Disposition` filename from the masked chat title (I-6). Route declared before the generic `/{chat_id}` so Starlette matches the specific path first. |
-
-PRs #288 and #289 both touch `backend/src/utinix/weave/internal/fsm.py` on adjacent import
-lines (`detect_language` vs `fold_char, normalize_for_verify`); whichever lands second
-needs a one-line rebase that keeps both imports. The other two shared files
-(`api/wiring.py`, `tests/unit/test_api_chat.py`) auto-merge cleanly.
+| PR | Issue | What it does | Merge |
+|---|---|---|---|
+| **#286** `fix/weave-80-usage-tokens` | #80 | `UsageTracker` dataclass shared across classifier/rewriter/generator/general; FSM reports real `prompt_tokens`/`completion_tokens` totals on `message.completed` instead of the always-zero placeholder. Closes G4. | `f92e727` |
+| **#287** `fix/weave-79-ist-dates` | #79 | `as_of` / `effective_from` read in Asia/Kolkata: a bare date becomes end-of-day IST; an invalid calendar date returns `as_of_invalid`; `effective_from` rules take force at 00:00 IST. | `59801a3` |
+| **#288** `fix/weave-76-answer-language` | #76 | Script-based `detect_language`; wiring pins the generator's JSON-schema `language` to the question's code and the system prompt names the language. One regenerate on mismatch; refuse if the second try still mismatches. | `0750d3c` |
+| **#289** `fix/weave-77-verifier-normalisation` | #77 | Nine-pass `normalize_for_verify` (NFKC, Cf/ZWJ/soft-hyphen strip, markdown emphasis + list-marker strip, curly-quote/dash fold, danda → `.`, trailing punctuation, casefold). Drops an invalid citation the body never cites; regenerates on an invalid body `[n]`. `fold_char` for per-char span rewrites. | `72fd5ee` |
+| **#290** `feat/weave-164-export-markdown` | #164 | `GET /api/v1/chats/{chat_id}:export` → `text/markdown` transcript: H1 title, `## You` / `## Utinix` per turn, citations as `[^<message-id>-<ref>]` footnotes with the source title + exact quote; owner-only via Vault RLS; ASCII `Content-Disposition` filename from the masked chat title (I-6). | `d6fa59b` |
 
 ## Stage 5F · 23 Dec merge wave · 11 PRs on main in one day
 
@@ -219,7 +212,78 @@ Queued behind the [#455](https://github.com/SujanixPvtLtd/utinix-v1/issues/455) 
 Still pending outside this wave:
 
 - **#163 step 3** (Postgres migration + adapter for `ShareRepository`): Indra.
-- **#468** `Problem.request_id` drift and **#469** `AuditRow.actor` I-2 regression on #355: Lourdu Raju — block the admin-contracts stack #351–#355.
+
+## Stage 5G · 23–29 Dec merge wave · the `#510` follow-ups, chat lifecycle, ADR 0034 languages
+
+Lourdu Raju's eight review items against #512: items 1, 3, 4 and 6 merged (four PRs),
+items 2, 5 and 7 still open (#656, #513, #533), item 8 is the language widening #649
+(open). #418's elided-quote fix shipped as #544. The chat lifecycle (rename/star +
+starter questions) shipped, Conduit completed its LiteLLM departments integration, and
+Weave's language layer is being widened to 23 ISO codes (feature issue #610, shipping
+through #649 — still open — and #655 held for #617).
+
+**`#510` follow-ups (items 1, 3, 4 and 6 merged; 5 and 7 open as #513 and #533):**
+
+| PR | What | Commit / state |
+|---|---|---|
+| [#512](https://github.com/SujanixPvtLtd/utinix-v1/pull/512) | I-4 fail-closed lane guard — misrouted utility questions go to policy (item 4) | merged `17c5c40` |
+| [#514](https://github.com/SujanixPvtLtd/utinix-v1/pull/514) | verify accepts table-row quotes, strips markdown backslash escapes (item 3) | merged `7a140c1` |
+| [#515](https://github.com/SujanixPvtLtd/utinix-v1/pull/515) | draft-lane prompt drafts from format and asks for missing text (item 1) | merged `576dc22` |
+| [#532](https://github.com/SujanixPvtLtd/utinix-v1/pull/532) | strip internal (S1) source labels from answer body (item 6) | merged `a814f88` |
+| [#513](https://github.com/SujanixPvtLtd/utinix-v1/pull/513) | partial-path sufficiency: nearest-clause refusal (item 5) | open |
+| [#533](https://github.com/SujanixPvtLtd/utinix-v1/pull/533) | refusal-ladder seed fixes for examples 25 and 34 (item 7) | open |
+| [#544](https://github.com/SujanixPvtLtd/utinix-v1/pull/544) | repair elided quotes before the verifier (#418, not a #510 item) | merged `aaa63c1` |
+
+**Chat lifecycle + scope:**
+
+| PR | What | Commit |
+|---|---|---|
+| [#543](https://github.com/SujanixPvtLtd/utinix-v1/pull/543) | `/api/v1/suggestions` + scope-line util (#542 scaffolding; `_STARTERS` fill waits on #133) | `6ae6b3f` |
+| [#636](https://github.com/SujanixPvtLtd/utinix-v1/pull/636) | rename and star chats via `PATCH /chats/{id}` — closes #161, supersedes #246 | `0c5b10e` |
+
+**Conduit's LiteLLM departments (Dasharatha):**
+
+| PR | What | Commit |
+|---|---|---|
+| [#568](https://github.com/SujanixPvtLtd/utinix-v1/pull/568) | record the chat message id on `gateway.gateway_request` (#560) | `a3ed046` |
+| [#632](https://github.com/SujanixPvtLtd/utinix-v1/pull/632) | sync LiteLLM teams and keys with the departments (#577) | `09ebdb3` |
+| [#630](https://github.com/SujanixPvtLtd/utinix-v1/pull/630) | send the department's LiteLLM key + the user's HMAC; typed budget errors (#578) | `d2f42ff` |
+| [#640](https://github.com/SujanixPvtLtd/utinix-v1/pull/640) | no user id to the outside provider; count budget refusals in metrics (#578) | `3ddf419` |
+
+**22 scheduled languages of India + English (feature issue [#610](https://github.com/SujanixPvtLtd/utinix-v1/issues/610)):**
+
+- **[#649](https://github.com/SujanixPvtLtd/utinix-v1/pull/649) (open):** widens Weave's `Lang` type from 10 to 23 ISO codes with `detect_language` disambiguating shared scripts (Devanagari hi/mr/ne/kok/mai/sa/doi/brx, Bengali bn/as, Arabic ur/sd/ks) via cue tables aligned with Shield's. Mine; raised 29 Dec; awaiting code-owner review.
+- **[#655](https://github.com/SujanixPvtLtd/utinix-v1/pull/655) (open, feat/weave-610-ac4-gate-language):** AC 4 plumbing. `GateVerdict.language`, `Generator.stream(language=…)`, `FSM` resolves `answer_language = prompt_gate.language or detect_language(query)` and uses it twice (generator + body-mismatch check). `ShieldSafetyGate._as_lang` normalises BCP 47 tags and drops unknowns; FakeGenerator records `languages_seen`. 8 files, +217 LoC, 2483 local tests pass.
+  - **Hard merge-order:** #655 waits on both **#649** (my own Weave widening) and **#617** (Karthick's Shield language-registry widening). On main today Shield already populates `verdict.language` from its script-only `guess_language`, which is coarser than Weave's new 23-code `detect_language` for shared-script languages (mr→hi, as→bn, sd→ur). Merging #655 before #617 widens its registry would regress those three. Order is **#617 → #649 → #655**.
+
+**Other open and merged (23–30 Dec):**
+
+| PR | What | State |
+|---|---|---|
+| [#656](https://github.com/SujanixPvtLtd/utinix-v1/pull/656) | `#512` follow-ups 1 + 2: lane prompt rewrite (what the answer depends on, not keywords) + `Today: YYYY-MM-DD.` in classifier system message via a `Clock` port | **open**, awaiting owner approve |
+| [#654](https://github.com/SujanixPvtLtd/utinix-v1/pull/654) | converse-admin: match the 22 Dec mockup + menu sheet (AD-SH-03) | merged `76ee188` |
+| [#546](https://github.com/SujanixPvtLtd/utinix-v1/pull/546) | vault: artifact Postgres adapter and migration (ADR 0029 step 2b) | merged `2519bee`, 30 Dec |
+| [#608](https://github.com/SujanixPvtLtd/utinix-v1/pull/608) | shield: ADR 0034, 22 scheduled languages + English in every layer | merged `1a007f4`, 30 Dec |
+| [#598](https://github.com/SujanixPvtLtd/utinix-v1/pull/598) | lens: refresh stored passages when a document is uploaded again (KN-06) | `f1d71a2` |
+
+**Tracking issues opened (from the `#512` follow-up scan):**
+
+- **#657** — Pulse counter `weave.lane.promoted` (labels `from_lane`/`to_lane`, no content per I-1).
+- **#658** — Labelled lane set `evals/golden/lane/cases.yaml` + harness, `area/shield-proof`.
+
+**Still open (my open PRs on 29 Dec):**
+
+| PR | Branch | What | Hold |
+|---|---|---|---|
+| [#251](https://github.com/SujanixPvtLtd/utinix-v1/pull/251) | `feat/weave-...-archive-chats` | archive / restore / bulk chat endpoints (Phase 4) | rebased onto `76ee188`; migration `0025_chat_archive` now chains off `0034_collection_settings`. Awaiting code-owner approve. |
+| [#549](https://github.com/SujanixPvtLtd/utinix-v1/pull/549) | artifact stack step 4 | PortFailure code mapping (#541 / #546 / #547 merged 30 Dec) | awaiting non-author, non-Lourdu code-owner. #549's two Lourdu blockers resolved in `1ab7246`. |
+| [#655](https://github.com/SujanixPvtLtd/utinix-v1/pull/655) | `feat/weave-610-ac4-gate-language` | ADR 0034 AC 4 plumbing | wait for #617 |
+| [#656](https://github.com/SujanixPvtLtd/utinix-v1/pull/656) | `fix/weave-512-lane-prompt-and-as-of` | lane prompt rewrite + `Today:` date | awaiting review |
+
+**ADRs added this wave:**
+
+- **ADR 0028 chat-scoped uploads** — never landed. #524 was closed on 30 Dec as superseded by Indra Sena Reddy's [#575](https://github.com/SujanixPvtLtd/utinix-v1/pull/575) (two file flows behind `UTINIX_FILE_FLOW`), merged `94424ca8` on 30 Dec. The injection-hardening half of the original ADR 0028 scope moved to [#698](https://github.com/SujanixPvtLtd/utinix-v1/pull/698) (strand B of #527).
+- **ADR 0034 Indian languages (22 scheduled + English)** — on main as of [#608](https://github.com/SujanixPvtLtd/utinix-v1/pull/608) (merged `1a007f4`, 30 Dec). Implementation PRs #649 (open, widening) and #655 (held on #617) reference this ADR.
 
 ## Stage 5E · Admin Weave backend (#229, 92 endpoints) · PLANNED (22 Dec)
 
@@ -240,8 +304,8 @@ Scope split from `web/admin/src/api/endpoints/*.ts` and confirmed in [#229](http
 
 | Prereq | Issue | Owner | Status (23 Dec) |
 |---|---|---|---|
-| Admin API contracts foundation — reads only | **#135** | me | **Read-only arc complete, hygiene in flight.** Five stacked PRs awaiting review: [#351](https://github.com/SujanixPvtLtd/utinix-v1/pull/351) conventions + Collections, [#352](https://github.com/SujanixPvtLtd/utinix-v1/pull/352) ACL groups, [#353](https://github.com/SujanixPvtLtd/utinix-v1/pull/353) documents, [#354](https://github.com/SujanixPvtLtd/utinix-v1/pull/354) gateway request log, [#355](https://github.com/SujanixPvtLtd/utinix-v1/pull/355) audit + decision logs. CI on the `backend` job fails on all five — the `Problem.request_id` drift raised in [#468](https://github.com/SujanixPvtLtd/utinix-v1/issues/468), plus the `AuditRow.actor` I-2 regression on #355 raised in [#469](https://github.com/SujanixPvtLtd/utinix-v1/issues/469). Both block merge until the contracts/backend shape is reconciled. |
-| Admin API contracts — writes | **#135** (same issue, later steps) | me | **Unblocked by #416 (23 Dec).** Per-resource write endpoints (`actions/*`, PATCH) can each land as one stacked PR now that the four-eyes service is on main. Starts once #351–#355 clear #468 / #469. |
+| Admin API contracts foundation — reads only | **#135** | me | **#351–#355 closed 23 Dec; #468 / #469 closed as not planned 24 Dec.** Read contracts can start fresh against the current admin OpenAPI. |
+| Admin API contracts — writes | **#135** (same issue, later steps) | me | **Unblocked by #416 (23 Dec).** Per-resource write endpoints (`actions/*`, PATCH) can each land as one stacked PR. |
 | Vault write primitives (`weave_message_event`, `weave_workflow_step`) | **#306** | Indra | In flight |
 | Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **#326** | me | **Done (23 Dec)** — [#416](https://github.com/SujanixPvtLtd/utinix-v1/pull/416) merged `a3d10b8`. Service + port + fake + 12 unit tests. ADR [0024](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0024-four-eyes-action-and-change-requests.md). Wire into #230 / #231 / #233 writes when the write contracts land. |
 
@@ -443,11 +507,24 @@ Render this playbook to PDF (needs `markdown` and Chrome):
 | ADR 0022 uncited-rewrite fix (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/232 |
 | Real chat endpoint behind `VITE_REAL_CHAT` (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/189 |
 | Chat citations open the quote (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/210 |
-| **In-flight #286** usage tokens | https://github.com/SujanixPvtLtd/utinix-v1/pull/286 |
-| **In-flight #287** IST as-of | https://github.com/SujanixPvtLtd/utinix-v1/pull/287 |
-| **In-flight #288** answer language | https://github.com/SujanixPvtLtd/utinix-v1/pull/288 |
-| **In-flight #289** verifier normalisation | https://github.com/SujanixPvtLtd/utinix-v1/pull/289 |
-| **In-flight #290** export transcript as markdown | https://github.com/SujanixPvtLtd/utinix-v1/pull/290 |
+| Hygiene PR #286 usage tokens (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/286 |
+| Hygiene PR #287 IST as-of (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/287 |
+| Hygiene PR #288 answer language (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/288 |
+| Hygiene PR #289 verifier normalisation (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/289 |
+| Hygiene PR #290 export transcript as markdown (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/290 |
+| #512 fail-closed lane guard (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/512 |
+| #515 draft-lane prompt (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/515 |
+| #636 rename/star chats (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/636 |
+| #543 /api/v1/suggestions scaffolding (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/543 |
+| #416 four-eyes services (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/416 |
+| **Open #649** Weave Lang widened to 23 ISO codes | https://github.com/SujanixPvtLtd/utinix-v1/pull/649 |
+| **Open #251** archive/restore/bulk chats | https://github.com/SujanixPvtLtd/utinix-v1/pull/251 |
+| **Open #549** artifact stack step 4 | https://github.com/SujanixPvtLtd/utinix-v1/pull/549 |
+| **Open #655** ADR 0034 AC 4 gate language (hold for #617) | https://github.com/SujanixPvtLtd/utinix-v1/pull/655 |
+| **Open #656** lane prompt + `Today:` date | https://github.com/SujanixPvtLtd/utinix-v1/pull/656 |
+| ADR 0028 chat-scoped uploads (never landed; superseded by #575) | https://github.com/SujanixPvtLtd/utinix-v1/pull/575 |
+| ADR 0034 Indian languages (22 scheduled + English) | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0034-indian-languages-in-every-layer.md |
+| #610 Indian languages feature issue | https://github.com/SujanixPvtLtd/utinix-v1/issues/610 |
 | Admin follow-ups issue | https://github.com/SujanixPvtLtd/utinix-v1/issues/54 |
 | This playbook | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/madhan-weave-playbook.md |
 | Weave README | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/backend/src/utinix/weave/README.md |
