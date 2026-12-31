@@ -87,7 +87,7 @@ async def test_suggestions_unauthenticated_returns_401() -> None:
 
 
 async def test_suggestions_returns_scope_line_and_hr_starters_for_hr() -> None:
-    response = await _get(groups=frozenset({"all-staff", "hr"}))
+    response = await _get(groups=frozenset({"hr"}))
     assert response.status_code == 200
     body: dict[str, Any] = response.json()
     # No cache: one user's response must not replay to another.
