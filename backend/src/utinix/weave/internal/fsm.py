@@ -63,7 +63,7 @@ from utinix.weave.api import (
 from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
-from utinix.weave.internal.language import dominant_script
+from utinix.weave.internal.language import detect_language, dominant_script
 from utinix.weave.internal.verification import (
     fold_char,
     normalize_for_verify,
